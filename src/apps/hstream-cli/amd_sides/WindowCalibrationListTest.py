@@ -238,7 +238,10 @@ def main(windows_header, closed_header, baseline_file, parser_source):
         expect(refused is None, "%s: the tables hold every key the line names: %s is outside them" % (name, refused))
         expect(boards in ([], ["rink.scoreboard.readings.record"]),
                "%s: the scoreboard's keys on the line are Keep timeline's alone: %s" % (name, boards))
-        environment = window.environment(play, "/games", "/configs", 7, runtime_cache="/cache")
+        environment = window.environment(play, "/games", "/configs", 7, runtime_cache="/cache",
+                                         layout_frames="/frames")
+        expect(environment.get(window.LAYOUT_FRAMES) == "/frames",
+               "%s: the scoreboard layout's directory is on a line that calibrates" % name)
         expect(environment.get("HSTREAM_CALIBRATION_PENDING") == "1"
                and environment.get("HSTREAM_CALIBRATION_START_STAGE") == play.pending
                and environment.get("HSTREAM_CALIBRATION_INVALIDATION_ID") == "OWNER"

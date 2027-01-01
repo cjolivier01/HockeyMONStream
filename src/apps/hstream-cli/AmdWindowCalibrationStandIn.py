@@ -20,6 +20,8 @@ what the window's line adds to a line of those cases:
   - a line that calibrates a new game and names the cameras' sensors alone as the method ends in the stitching
     library's words for recordings whose sensors give no offset, which this program's recordings are, with
     the status of its role (`windows`), before anything of a calibration is made; either program;
+  - the window gives every launch a directory of its own for the picture a paused run keeps for the
+    scoreboard's layout, and either program takes a line that calibrates with it and keeps nothing there;
   - the window's forced line names its owner, and where the game is pending under that owner from the input
     stage, as the window's plan of a Restart leaves it, the calibration is made under that owner: by either
     program;
@@ -198,6 +200,12 @@ class Launch(prompts.Launch):
         # that calibrates at eight bits by the precision's key, which a calibration is made at as at ten.
         if calibrates and self.options.get(PRECISION) in ("0", "false") and self.fault == "eight_bits_refused":
             return "refuse", (78, REFUSED % "calibrating at eight bits")
+        # A faulty one refuses a line that calibrates for the scoreboard layout's variable, which the window
+        # gives every launch.
+        if calibrates and self.fault == "layout_refused" and os.environ.get(window.LAYOUT_FRAMES):
+            return "refuse", (78, REFUSED % (
+                "the picture a paused run keeps for the scoreboard's layout (%s) on a launch that calibrates "
+                "first" % window.LAYOUT_FRAMES))
         if calibrates:
             # The first key, by its text, that no table holds on this line: Program's, or the panorama's.
             key = tables.outside(self.told["tables"], window.launch_keys(self.words),
@@ -210,6 +218,9 @@ class Launch(prompts.Launch):
         return what, owner
 
     def run(self):
+        # A faulty program keeps a picture for the layout's editor, which a paused run alone does.
+        if self.fault == "layout_frame_kept" and os.environ.get(window.LAYOUT_FRAMES):
+            (Path(os.environ[window.LAYOUT_FRAMES]) / "frame.png").write_text("a picture nobody paused for\n")
         if "clean" in self.flags:
             return self.clean()
         if not self.unlimited:

@@ -171,6 +171,14 @@ def main():
                 expect(["--clean" in args for args, _ in lines[at:]] == (
                     [False, True, False] if case == "restart" else [False]),
                        "%s: the cleaner's line stands between the two launches of a Restart alone" % case)
+                # Every launch carries the scoreboard layout's variable as the window sets it: a directory of
+                # the case's own, which the launch leaves empty.
+                for args, env in lines[at:]:
+                    frames = env.get(window.LAYOUT_FRAMES)
+                    expect(bool(frames) and Path(frames).is_dir() and Path(frames).parent.name.startswith("run-")
+                           and not any(Path(frames).iterdir()),
+                           "%s: a launch carries the layout's variable, a directory of the case's own, and "
+                           "leaves it empty: %s" % (case, frames))
                 for words, env in cleaners:
                     owner = env.get("HSTREAM_CALIBRATION_INVALIDATION_ID")
                     forced = [args for args, _ in lines[at:] if "--force-reconfigure" in args]
@@ -306,6 +314,13 @@ def main():
                 ("sensors_record_twice", "sensors", True, ("the record of a calibration that failed",)),
                 ("sensors_calibrates", "sensors", False, ("synchronized by another method",)),
                 ("sensors_calibrates", "sensors", True, ("synchronized by another method",)),
+                # The scoreboard layout's variable: a line that calibrates is taken with it, and a launch that
+                # was never paused keeps no picture in its directory.
+                ("layout_refused", "new_discard", True, ("the line was refused",)),
+                ("layout_refused", "restart", True, ("the line was refused",)),
+                ("layout_frame_kept", "new_discard", False, ("kept a picture for the layout",)),
+                ("layout_frame_kept", "new_stitched", True, ("kept a picture for the layout",)),
+                ("layout_frame_kept", "sensors", False, ("kept a picture for the layout",)),
                 # The launch that ends there leaves the game pending under the window's owner, without maps.
                 ("sensors_takes_the_owner", "sensors", False, ("no longer pending under the window's owner",)),
                 ("sensors_takes_the_owner", "sensors", True, ("no longer pending under the window's owner",)),

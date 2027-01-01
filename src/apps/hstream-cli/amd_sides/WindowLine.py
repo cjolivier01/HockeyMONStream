@@ -654,8 +654,9 @@ CALIBRATING_VARIABLES = {
         OPEN, "the desktop's own claim, as on a line that plays; no launch on a device has calibrated under it: "
               "no case is a desktop, and none sets it"),
     "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": (
-        REFUSED, "unit 30d: refused on a launch that calibrates first, until the first picture behind a calibration "
-                 "is played with it"),
+        PLAYED, "unit 30d: kept on a launch that calibrates, where its value is an absolute path of a directory, "
+                "as the window's is; refused on a launch that turns the saved output and on one that frames a "
+                "saved view again"),
     "HM_NO_SCOREBOARD": (PLAYED, "the shared selector's and the cropper's own; a board in use: unit 30d"),
     "HSTREAM_UI_BACKEND_SESSION": (NEVER, "another backend's"),
     "HM_UI_INITIAL_LAUNCH": (NEVER, "another backend's"),

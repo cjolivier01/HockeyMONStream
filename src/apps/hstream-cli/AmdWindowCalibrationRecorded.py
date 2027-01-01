@@ -13,8 +13,13 @@ as the launch meets them. A desktop whose window plans a calibration otherwise, 
 the state, fails it; so does a pair of cameras other than the one the records are of, by the optics the
 window reads of them.
 
-No GPU and no display: the desktop runs on Qt's offscreen platform and launches nothing but the recorder,
-which ends at once. The desktop's test then reports its run as failed, which is what a runner that ends is.
+The test asks for no GPU and no display: the desktop runs on Qt's offscreen platform and launches nothing
+but the recorder, which ends at once. The desktop's test then reports its run as failed, which is what a
+runner that ends is. Nothing in the rule keeps a GPU out of the desktop's reach: where it is run decides that.
+
+Each desktop is a launch in a session of its own that ends with this test (AmdProgramLifecycleTest.py,
+launched_apart): a desktop that outlives its limit is ended with its session's group, and a test that is
+killed leaves none. Whatever is still in a desktop's session when it has ended fails the record.
 
 The environment names what is not the rule's own:
   HSTREAM_AMD_TEST_DESKTOP   the desktop's built test program (//src/apps/hstream-ui:hstream_ui_test), with the
@@ -30,17 +35,21 @@ docs/gpu-backend-one-application-plan.md, unit 30i.
 import os
 from pathlib import Path
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
 
 import yaml
 
+from AmdProgramLifecycleTest import launched_apart
 import AmdWindowRecorder as recorder
 
 RECORDS = Path(__file__).resolve().parent / "amd_cases" / "window_records"
 # How long the desktop's test waits for a run before it gives one up, in milliseconds: its runner ends at once.
 PATIENCE_MS = "15000"
+# How long a desktop may take for one record, in seconds, before it is ended with its session's group.
+LIMIT = 900
 # The desktop's names of the window's exports, by the sink each is.
 EXPORTS = {"ENCODE_FILE": "archive-file", "ENCODE_STITCHED_FILE": "archive-stitched",
            "ENCODE_PROGRAM_4K_FILE": "archive-program-4k"}
@@ -90,10 +99,24 @@ def recorded(name, state, before, desktop, source, configuration, scratch):
     environment.update(switches(state))
     # A proxy the caller names is the desktop's too.
     environment.update({name: value for name, value in os.environ.items() if name.lower().endswith("_proxy")})
-    ended = subprocess.run([str(desktop)], env=environment, cwd=scratch / "stands", capture_output=True, text=True,
-                           timeout=900)
+    process = launched_apart([str(desktop)], env=environment, cwd=scratch / "stands", stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    late = False
+    try:
+        said, _ = process.communicate(timeout=LIMIT)
+    except subprocess.TimeoutExpired:
+        late = True
+        try:
+            # The desktop and what it started in its session's first group.
+            os.killpg(process.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        said, _ = process.communicate()
+    left = subprocess.run(["pgrep", "-s", str(process.pid)], capture_output=True, text=True).stdout.split()
+    assert not late, (name, "the desktop did not end in %d s and was ended" % LIMIT, said[-3000:])
+    assert not left, (name, "the desktop left processes in its session", left, said[-3000:])
     launches = sorted((scratch / "records").glob("launch-*")) if (scratch / "records").is_dir() else []
-    assert launches, (name, "the desktop launched nothing", ended.returncode, (ended.stdout + ended.stderr)[-3000:])
+    assert launches, (name, "the desktop launched nothing", process.returncode, said[-3000:])
     return recorder.normal(launches[0]), len(launches)
 
 
@@ -133,7 +156,7 @@ def main(arguments):
             try:
                 made, launches = recorded(name, kept["state"], kept.get("before"), desktop, source, configuration,
                                           Path(scratch))
-            except (AssertionError, subprocess.TimeoutExpired) as error:
+            except AssertionError as error:
                 print("=== %s FAILED: %s" % (name, str(error)[:3000]), flush=True)
                 failed.append(name)
                 continue

@@ -19,7 +19,8 @@ HOME, MAKER = "AmdProgramLifecycleTest.py", "launched_apart"
 # The cases' files whose launches are sessions of their own: the reader has to find the maker called in each,
 # so that a start which shows it fewer files than there are does not pass.
 KNOWN = ["AmdCalibrationCases.py", "AmdJobCases.py", "AmdPauseCommandCases.py", "AmdPlayerScanCases.py",
-         "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py", "AmdSeekCases.py"]
+         "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py", "AmdSeekCases.py",
+         "AmdWindowCalibrationRecorded.py"]
 
 
 def sessions(source):

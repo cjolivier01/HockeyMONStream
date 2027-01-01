@@ -9102,6 +9102,33 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(
           with({"--force-reconfigure", std::string("--options=") + option}),
           std::string("a forced line that names ") + option);
+    // Under the scoreboard layout's variable, which the window sets for every native launch at a directory the
+    // desktop makes for it: kept on a line that calibrates too (unit 30d), so the window's line of a game it
+    // has still to calibrate is opened with it, the panorama's and Program's.
+    {
+      const fs::path frames = games.parent_path() / "window-calibration-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      opened(
+          with(
+              {"--force-reconfigure",
+               "--output-label=",
+               "--options=stitching.sync_method=audio",
+               "--options=pipeline.hmstitcher.properties.high-bit-depth=auto"}),
+          "a forced line with the window's settings under the layout's variable");
+      opened(
+          {"p",
+           "-g",
+           "saved",
+           "--enable-sources=URI-MULTIPLE",
+           "--enable-sinks=FAKE",
+           "--force-reconfigure",
+           "--output-label=",
+           "--options=stitching.sync_method=audio",
+           "--options=pipeline.hmstitcher.properties.high-bit-depth=auto"},
+          "Program's forced line with the window's settings under the layout's variable");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    }
     // The window names the outputs' label on every line, by a word the parser makes the key of
     // (`--output-label=`, also with no text): open on a line that calibrates, and read by the label's own
     // normalizer where an option gives the key as it stands.
@@ -10413,6 +10440,21 @@ void TheViewFramedAgain(const fs::path& games) {
         "calibrating: the launch's options or overlay name plot.plot_pose, and a launch that calibrates saved "
         "names only the settings its two tables open (kOpenCalibrationSettings, kWindowCalibrationSettings)",
         "a view edit on the panorama's line that names a key of neither table");
+    // The window sets the scoreboard layout's variable for every native launch, and a launch that frames a
+    // view again is refused for it (unit 30d): the window's own Play of a saved view edit is not opened yet,
+    // whatever the window's table makes of its settings.
+    {
+      const fs::path frames = games.parent_path() / "window-view-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      refused_for(
+          with(with(program, {narrower, undrawn}), by_the_window),
+          "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+          "launch that frames the saved alignment again",
+          "a view edit with the window's settings under the layout's variable");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      fs::remove_all(frames);
+    }
     Expect(Listing(game) == listed, "a launch that frames again is opened with the game as it was");
   }
   // EACH REFUSAL OF A VIEW FRAMED AGAIN, by name.

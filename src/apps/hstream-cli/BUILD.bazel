@@ -5232,13 +5232,16 @@ py_test(
 # The same records made again by a desktop, and compared: for each record a game of the test's own with the
 # first recording of each camera, the desktop's own test program on it offscreen with the recorder as its
 # runner, and the launch the desktop makes held to the kept record, word for word, variable for variable and
-# setting for setting. No GPU and no display. HSTREAM_AMD_TEST_DESKTOP names the desktop's built test program
+# setting for setting. It asks for no GPU and no display, and nothing in the rule keeps a GPU out of the
+# desktop's reach. Each desktop is a launch in a session of its own that ends with the test
+# (AmdProgramLifecycleTest.py, launched_apart). HSTREAM_AMD_TEST_DESKTOP names the desktop's built test program
 # (//src/apps/hstream-ui:hstream_ui_test, which is no data of a rule of this package), with the desktop and the
 # launcher beside it; HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID the game whose cameras the records are of.
 py_test(
     name = "amd_window_calibration_recorded_test",
     timeout = "long",
     srcs = [
+        "AmdProgramLifecycleTest.py",
         "AmdWindowCalibrationRecorded.py",
         "AmdWindowRecorder.py",
     ],

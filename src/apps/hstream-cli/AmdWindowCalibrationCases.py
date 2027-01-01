@@ -63,10 +63,11 @@ pairs have come. The window's variable of its own process names the launch's par
 requires: the case's process. What both programs are held to alike is written once; where the answer is one
 program's own, the case names what each says (ANSWERS).
 
-What a case's line leaves out of the window's: the directory of the scoreboard layout's frame, which the
-window gives every launch (a case gives the list's builder no directory for it); the failure analysis's
-binding, which the builder does not give; the desktop's claim of the game, since no case is a desktop; and a
-managed run's variables, since none is a managed run.
+What a case's line leaves out of the window's: the failure analysis's binding, which the builder does not
+give; the desktop's claim of the game, since no case is a desktop; and a managed run's variables, since none
+is a managed run. The directory of the scoreboard layout's frame, which the window gives every launch, is one
+of the case's own, and every launch has to leave it empty: a paused run alone keeps a picture there, and no
+case pauses its launch.
 
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for the recording the cases' games are made of,
 HSTREAM_AMD_TEST_START_SECONDS, and PyYAML. Every preview draws into no window, and the default sound device
@@ -203,6 +204,8 @@ class Line:
         self.baseline = yaml.safe_load((self.structural.parent / "baseline.yaml").read_text())
         self.points = int(self.baseline["stitching"]["control_point_limit"])
         self.count = int(self.baseline["stitching"]["calibration_frame_count"])
+        # The directory the layout's variable names: the window's is one of its own, and so is the case's.
+        self.layout_frames = context.directory / ("%s-%s-layout-frames" % (name, context.role))
 
     def staged(self, stage="input", more=None, record=PROGRAMS_RECORD, restart=False):
         """The game as the window leaves it for the launch of a calibration it planned: the settings of the
@@ -252,6 +255,7 @@ class Line:
         read = calibration.Run(run.code, [text for _, text in run.log], run.left)
         case.times = ["%.6f %s" % (began + when, text) for when, text in run.log]
         case.keep(read)
+        nothing_kept(self, what)
         case.ended_well(read, what)
         left = [name for name in CLEANED if (case.state / name).exists()]
         assert not left, (self.name, what, "the cleanup left files of the calibration", left)
@@ -281,11 +285,15 @@ class Line:
         return [self.context.cli, *window.words(play, self.settings())]
 
     def environment(self, play):
-        """The window's environment for the launch, with a runtime cache of the case's own, a preview that
-        draws into no window and a default sound device that plays nothing."""
+        """The window's environment for the launch, with a runtime cache of the case's own, a directory of the
+        case's own for the scoreboard layout's picture, a preview that draws into no window and a default
+        sound device that plays nothing."""
         case, context = self.case, self.context
         cache = context.directory / (self.name + "-" + context.role + "-runtime")
-        env = window.environment(play, case.root, self.structural.parent, os.getpid(), runtime_cache=cache)
+        # The window's is a temporary directory of its user's own, with no bit for anybody else.
+        self.layout_frames.mkdir(mode=0o700, exist_ok=True)
+        env = window.environment(play, case.root, self.structural.parent, os.getpid(), runtime_cache=cache,
+                                 layout_frames=self.layout_frames)
         if window.RUNTIME_CACHE in env:
             cache.mkdir(exist_ok=True)
         devices = context.directory / (self.name + "-" + context.role + "-asound.conf")
@@ -293,6 +301,13 @@ class Line:
                            "pcm.!default { type linear slave { pcm null format S16_LE } }\n")
         env.update(HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices))
         return case.environment(env)
+
+
+def nothing_kept(line, what):
+    """The directory the layout's variable names holds nothing behind a launch: a paused run alone keeps a
+    picture for the layout's editor there, and no case pauses its launch."""
+    kept = sorted(path.name for path in line.layout_frames.iterdir())
+    assert not kept, (line.name, what, "a launch that was never paused kept a picture for the layout", kept)
 
 
 def shown_channel(play):
@@ -350,6 +365,7 @@ def launched(line, play, script=None):
     # the time it was read at: the times of this launch's lines.
     case.times = ["%.6f %s" % (began + when, text) for when, text in run.log]
     case.keep(read)
+    nothing_kept(line, "a launch of the window's line")
     assert not watch.operator.problems, (line.name, "what the operator found", watch.operator.problems,
                                          calibration.text_of(read)[-3000:])
     # What the launch said, line by line, for a case that reads more of it than the checks every case shares.
