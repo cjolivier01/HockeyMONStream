@@ -8,7 +8,9 @@ the same program doing one thing wrong, which the case named beside each fault h
 named. It also holds the lines the cases launch to the window's words: every word of a case's line is a word
 of the list (amd_sides/WindowLine.py), and a line that calibrates has the calibration's words and variables.
 The one line of a case that is no line of the window's is the cleaner's, by which the Restart's case asks for
-the cleanup the window runs in its own process: it is held to its six words.
+the cleanup the window runs in its own process: it is held to its six words. A managed run stands under a
+finalizer's stand-in (AmdPromptStandIn.py --finalize), which a fault named `finalizer:WHAT` makes do one thing
+wrong.
 """
 
 import contextlib
@@ -23,6 +25,11 @@ import sys
 import tempfile
 
 START = "60"
+# The launches of a case that has more than one, without a Restart's cleaner; which of a case's launches are of
+# a calibration still to make, where that is not its one launch; and which are managed runs, where any is.
+LAUNCHES = dict(turned_stitched=2, whole_stop=2)
+PENDING = dict(restart=[True, True], turned_stitched=[True, False], whole_stop=[True, False])
+MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True])
 
 
 def cases():
@@ -45,6 +52,16 @@ def program(directory, name, answers, application, tables, windows, fault=None):
     path.write_text("#!/bin/sh\nWINDOW_STAND_IN={} exec {} -B {} \"$@\"\n".format(
         shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
         shlex.quote(str(Path(__file__).with_name("AmdWindowCalibrationStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
+def finalizer(directory, name, fault=None):
+    """A launcher for the finalizer's stand-in (AmdPromptStandIn.py --finalize), with one fault or none."""
+    path = directory / name
+    path.write_text("#!/bin/sh\nFINALIZER_FAULT={} exec {} -B {} --finalize \"$@\"\n".format(
+        shlex.quote(fault or ""), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdPromptStandIn.py")))))
     path.chmod(0o755)
     return str(path)
 
@@ -100,6 +117,13 @@ def main():
         shutil.copy(baseline_file(), configs / "baseline.yaml")
         (configs / "ds_hockey_app_config.yaml").write_text("pipeline: {}\n")
         os.environ["HM_CONFIG_ROOT"] = str(configs)
+        # The tool the cases call beside the program: an `ffprobe` that reads how many pictures the stand-in's
+        # archive says it holds.
+        tools = scratch / "tools"
+        tools.mkdir()
+        (tools / "ffprobe").write_text('#!/bin/sh\nfor last; do :; done\nsed -n "s/ pictures$//p" "$last"\n')
+        (tools / "ffprobe").chmod(0o755)
+        os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", "")
         for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS", "HSTREAM_AMD_TEST_KEEP"):
             os.environ.pop(name, None)
         programs = scratch / "programs"
@@ -126,10 +150,14 @@ def main():
         def play(case, application, fault=None, told=tables):
             count[0] += 1
             role = "one" if application else "launcher"
+            # A fault named `finalizer:WHAT` is the finalizer's, and the program does nothing wrong.
+            unpublished = fault.split(":", 1)[1] if fault and fault.startswith("finalizer:") else None
+            fault = None if unpublished else fault
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role), application,
                           told, module.ANSWERS[role], fault)
             context = module.prompts.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
-                                             str(snapshot), patience=60)
+                                             str(snapshot), patience=60,
+                                             finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished))
             context.windows = module.ANSWERS[context.role]
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
@@ -159,26 +187,19 @@ def main():
                 role = "one" if application else "launcher"
                 at = len(lines)
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-                # THE LINES. Every word a case launches is a word of the window's list, each line that
-                # calibrates names the window's owner by its word and by its variable, and the line's
-                # variables are the list's.
+                # THE LINES. Every word a case launches is a word of the window's list, each line names the
+                # window's owner by its word and by its variable, a line of a calibration still to make has
+                # the variables of one, and the line's variables are the list's.
                 stems = [word.literal.split("%1")[0] for word in window.WORDS]
                 names = ({variable.name for variable in window.VARIABLES}
-                         | {name for _, name, _, _, _ in window.OTHER_VARIABLES} | set(window.INHERITED))
+                         | {name for _, name, _, _, _ in window.OTHER_VARIABLES} | set(window.INHERITED)
+                         | {window.BINDING})
                 # The cleanup of a Restart is asked for by the cleaner's line, between the case's two
                 # launches: the game, the word, the owner the forced line names, and the structural file.
                 cleaners = [(args[1:], env) for args, env in lines[at:] if "--clean" in args]
                 expect(["--clean" in args for args, _ in lines[at:]] == (
-                    [False, True, False] if case == "restart" else [False]),
+                    [False, True, False] if case == "restart" else [False] * LAUNCHES.get(case, 1)),
                        "%s: the cleaner's line stands between the two launches of a Restart alone" % case)
-                # Every launch carries the scoreboard layout's variable as the window sets it: a directory of
-                # the case's own, which the launch leaves empty.
-                for args, env in lines[at:]:
-                    frames = env.get(window.LAYOUT_FRAMES)
-                    expect(bool(frames) and Path(frames).is_dir() and Path(frames).parent.name.startswith("run-")
-                           and not any(Path(frames).iterdir()),
-                           "%s: a launch carries the layout's variable, a directory of the case's own, and "
-                           "leaves it empty: %s" % (case, frames))
                 for words, env in cleaners:
                     owner = env.get("HSTREAM_CALIBRATION_INVALIDATION_ID")
                     forced = [args for args, _ in lines[at:] if "--force-reconfigure" in args]
@@ -189,25 +210,69 @@ def main():
                            "%s: the cleaner's line is the game, the word, the Restart's owner and the "
                            "structural file: %s" % (case, words))
                 lines[at:] = [(args, env) for args, env in lines[at:] if "--clean" not in args]
+                managed = []
                 for args, env in lines[at:]:
-                    words = args[1:]
+                    # A managed run's line stands behind its supervisor's words: the finalizer's, which a
+                    # shell becomes once it has named its own process in the window's variable.
+                    supervised = "--" in args
+                    managed.append(supervised)
+                    words = args[args.index("--") + 2:] if supervised else args[1:]
+                    if supervised:
+                        before = args[:args.index("--")]
+                        shell = before.index("/bin/sh") if "/bin/sh" in before else -1
+                        expect(shell >= 0 and before[shell + 1:shell + 4] == [
+                            "-c", 'HSTREAM_UI_PARENT_PID=$$ exec "$@"', "supervised"]
+                               and before[shell + 5:shell + 11:2] == ["--game-dir", "--work-root", "--run-id"],
+                               "%s: a managed run's supervisor names itself as the launch's parent: %s"
+                               % (case, before[shell:]))
+                        run_directory = Path(before[before.index("--work-root") + 1]) / "game" / "runs" / before[
+                            before.index("--run-id") + 1]
+                        last = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir="
+                        expect(words[-1] == last + str(run_directory) and env.get("HM_OUTPUT_WORK_DIR") == before[
+                            before.index("--work-root") + 1],
+                               "%s: the window's last word names the run's own directory, below the output root "
+                               "the launch is given: %s" % (case, words[-1]))
+                        expect(("--telemetry-only" in before) == (not any(
+                            sink.startswith("ENCODE_") for word in words if word.startswith("--enable-sinks=")
+                            for sink in word.split("=", 1)[1].split(","))),
+                               "%s: a run for the telemetry alone where the line has no archive" % case)
+                        binding = env.get(window.BINDING, "")
+                        expect(len(binding) == 64 and all(digit in "0123456789abcdef" for digit in binding),
+                               "%s: the failure analysis' binding is 64 hexadecimal digits: %s" % (case, binding))
+                    # Every launch carries the scoreboard layout's variable as the window sets it: a directory of
+                    # the case's own, which the launch leaves empty. A launch that turns the saved output is
+                    # given none.
+                    frames = env.get(window.LAYOUT_FRAMES)
+                    turns = any(word.startswith("--options=stitching.post_stitch_rotate_degrees=") for word in words)
+                    if turns:
+                        expect(frames is None, "%s: a launch that turns is not given the layout's variable" % case)
+                    else:
+                        expect(bool(frames) and Path(frames).is_dir() and Path(frames).parent.name.startswith("run-")
+                               and not any(Path(frames).iterdir()),
+                               "%s: a launch carries the layout's variable, a directory of the case's own, and "
+                               "leaves it empty: %s" % (case, frames))
                     for word in words:
                         if word in ("twin", "game") or word.endswith("ds_hockey_app_config.yaml"):
                             continue
                         known = any(word.startswith(stem) and (stem.endswith("=") or stem == word
-                                                               or not stem.startswith("--options="))
+                                                               or not stem.startswith("--options=")
+                                                               or stem.endswith("."))
                                     for stem in stems)
                         control = word.startswith("--options=") and (
                             word[len("--options="):].split("=")[0] in window.CALIBRATING_CONTROLS)
                         expect(known or control, "%s: the word %s is a word of the window's list" % (case, word))
                     owner = [word.split("=", 1)[1] for word in words
                              if word.startswith("--clean-expected-invalidation-id=")]
-                    expect(len(owner) == 1 and env.get("HSTREAM_CALIBRATION_INVALIDATION_ID") == owner[0]
-                           and env.get("HSTREAM_CALIBRATION_PENDING") == "1"
-                           and env.get("HSTREAM_CALIBRATION_START_STAGE") == "input"
-                           and env.get("HM_STITCH_CALIBRATION_FRAME_COUNT") == "4"
-                           and env.get("HM_MAX_CONTROL_POINTS") == "1500",
-                           "%s: the line names the window's owner, and its variables a pending calibration" % case)
+                    expect(len(owner) == 1 and env.get("HSTREAM_CALIBRATION_INVALIDATION_ID") == owner[0],
+                           "%s: the line names the window's owner by its word and its variable" % case)
+                    pending = ("HSTREAM_CALIBRATION_PENDING", "HSTREAM_CALIBRATION_START_STAGE",
+                               "HM_STITCH_CALIBRATION_FRAME_COUNT", "HM_MAX_CONTROL_POINTS")
+                    if env.get("HSTREAM_CALIBRATION_PENDING"):
+                        expect([env.get(name) for name in pending] == ["1", "input", "4", "1500"],
+                               "%s: the variables of a pending calibration" % case)
+                    else:
+                        expect(not any(name in env for name in pending),
+                               "%s: a line of a calibrated game has no variable of a pending calibration" % case)
                     expect(not any(word.startswith("-t") for word in words), "%s: the line has no limit" % case)
                     # What the case gives the launch beside what this test's own environment holds.
                     held = [name for name in env if name.startswith(("HM_", "HSTREAM_")) and name not in names
@@ -215,16 +280,22 @@ def main():
                             and name not in ("HM_GAME_DIR", "HM_OUTPUT_WORK_DIR", "HSTREAM_USER_CONFIG_SNAPSHOT",
                                              "HSTREAM_AMD_PREVIEW_OFFSCREEN")]
                     expect(not held, "%s: the launch's variables are the list's: %s" % (case, held))
+                # The launches of a case, by whether each is pending and whether each is a managed run. A role
+                # that refuses a line launches it all the same.
+                waits = [bool(env.get("HSTREAM_CALIBRATION_PENDING")) for _, env in lines[at:]]
+                expect(waits == PENDING.get(case, [True]), "%s: which launches calibrate: %s" % (case, waits))
+                expect(managed == MANAGED.get(case, [False] * len(managed)),
+                       "%s: which launches are managed runs: %s" % (case, managed))
                 if case == "sensors":
                     expect(["--options=stitching.sync_method=imu" in args for args, _ in lines[at:]] == [True],
                            "sensors: the line names the sensors as the method")
                 forced = ["--force-reconfigure" in args for args, _ in lines[at:]]
-                expect(forced == ([False, True] if case == "restart" else [False]),
+                expect(forced == ([False, True] if case == "restart" else [False] * len(forced)),
                        "%s: Restart Stage's word on the forced line alone: %s" % (case, forced))
                 # Restart Stage forces in Stitching Calibration mode alone.
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
-        expect(len(module.CASES) == 6, "six cases")
+        expect(len(module.CASES) == 12, "twelve cases")
         # What a case found is each program's own where the table says so: both play the line at eight bits
         # by the box, the application at eight bits and the launcher at ten.
         for role, said in (("launcher", 0), ("one", 1)):
@@ -246,6 +317,43 @@ def main():
             expect(got.get("synchronized") is None and got.get("status") == module.ANSWERS[role]["sensors_status"]
                    and module.NO_OFFSET in (got.get("said") or ""),
                    "sensors in the %s's role ends in the library's words: %s" % (role, got))
+        # The cases of the window's whole line. Each role's own answers are the table's: the application plays
+        # the line that names the players' boxes and the launcher refuses it; a turn leaves the launcher's game
+        # its mask, its still and its corners and the application's none of them; the application keeps a
+        # timeline and says the binding's records, and the launcher neither.
+        one, launcher = module.ANSWERS["one"], module.ANSWERS["launcher"]
+        expect(one["named"] == ("plays",) and launcher["named"][0] == "refuses", "the two answers to new_named")
+        expect((found.get(("new_named", "one")) or {}).get("prompts") == ["leveling", "crop"]
+               and (found.get(("new_named", "launcher")) or {}).get("refused") == launcher["named"][1],
+               "new_named: the application plays and the launcher refuses: %s %s" % (
+                   found.get(("new_named", "one")), found.get(("new_named", "launcher"))))
+        for role in ("launcher", "one"):
+            got = found.get(("board_moved", role)) or {}
+            expect(got.get("prompts") == ["leveling", "crop"] and got.get("board") == 14 and got.get("page"),
+                   "board_moved in the %s's role: %s" % (role, got))
+            got = found.get(("turned_stitched", role)) or {}
+            keeps = module.ANSWERS[role]["turn_keeps"]
+            expect(got.get("had") == dict(mask=True, still=True, corners=True)
+                   and got.get("left") == dict(mask=keeps, still=keeps, corners=keeps) and got.get("frames", 0) >= 30,
+                   "turned_stitched in the %s's role: %s" % (role, got))
+            records = module.ANSWERS[role]["binding"]
+            for case, archives in (("whole_play", False), ("whole_archive", True)):
+                got = found.get((case, role)) or {}
+                published = got.get("published") or {}
+                expect(got.get("prompts") == ["leveling", "crop"] and got.get("page")
+                       and bool((got.get("binding") or {}).get("scopes")) == records
+                       and (published.get("database") or {}).get("name") == "game_telemetry-1.db"
+                       and bool(published.get("archives")) == archives
+                       and bool(published.get("timeline")) == (archives and module.ANSWERS[role]["timeline"]),
+                       "%s in the %s's role: %s" % (case, role, got))
+            got = found.get(("whole_stop", role)) or {}
+            stopped = dict(module.ANSWERS[role]["page_stop"])
+            expect(got.get("stopped") == stopped and got.get("frames", 0) >= 30
+                   and ((got.get("published") or {}).get("archives") or {}).get("program", {}).get("pictures")
+                   == got.get("frames"),
+                   "whole_stop in the %s's role: %s" % (role, got))
+        expect(one["turn_keeps"] != launcher["turn_keeps"] and one["timeline"] != launcher["timeline"]
+               and one["binding"] != launcher["binding"], "the two programs' answers differ where the table says")
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -326,7 +434,68 @@ def main():
                 ("sensors_takes_the_owner", "sensors", True, ("no longer pending under the window's owner",)),
                 ("sensors_leaves_maps", "sensors", False, ("maps were made",)),
                 ("sensors_leaves_maps", "sensors", True, ("maps were made",)),
-                ("claim_left", "sensors", True, ("claimed",))):
+                ("claim_left", "sensors", True, ("claimed",)),
+                # THE SCOREBOARD'S PAGE of a launch that calibrated: once, behind the restart's record and ahead
+                # of every pair and of the channel's first picture; the corners it saves are the chosen ones,
+                # and its record names the game's stitched output.
+                ("no_page", "board_moved", True, ("the pages announced",)),
+                ("no_page", "whole_play", False, ("the pages announced",)),
+                ("page_twice", "whole_archive", False, ("the pages announced",)),
+                ("page_before_restart", "board_moved", True, ("the restart was not acknowledged",)),
+                ("page_before_restart", "whole_play", False, ("the restart was not acknowledged",)),
+                ("pair_before_page", "board_moved", False, ("a pair was completed before the page",)),
+                ("page_unsaved", "board_moved", False, ("the corners saved",)),
+                ("page_elsewhere", "whole_archive", True, ("the corners saved",)),
+                ("no_commit_record", "board_moved", True, ("the committed record",)),
+                ("commit_other_output", "whole_play", True, ("does not name the game's stitched output",)),
+                ("ready_before_page", "whole_play", False, ("a first picture was shown before the page",)),
+                ("ready_before_page", "whole_archive", True, ("a first picture was shown before the page",)),
+                # A MANAGED RUN of the window's line publishes what it wrote, and nothing else: the database,
+                # one run with a sample for each pair; an archive with a picture for each; the timeline where
+                # the program keeps one.
+                ("telemetry_unrecorded", "whole_play", False, ("the telemetry published",)),
+                ("telemetry_short", "whole_play", True, ("what the database says of its run",)),
+                ("telemetry_failed", "whole_archive", False, ("what the database says of its run",)),
+                ("archive_short", "whole_archive", True, ("the pictures of the published",)),
+                ("no_timeline", "whole_archive", True, ("the timelines the run published",)),
+                ("launcher_keeps_timeline", "whole_archive", False, ("a timeline by a program that keeps none",)),
+                ("timeline_unread", "whole_archive", True, ("a line of the timeline that does not read",)),
+                ("finalizer:receipt_open", "whole_play", True, ("the run's receipt",)),
+                ("finalizer:work_left", "whole_archive", False, ("the run's working directory is left",)),
+                ("finalizer:timeline_unpublished", "whole_archive", True, ("the timelines the run published",)),
+                ("finalizer:telemetry_twice", "whole_archive", True, ("the databases the run published",)),
+                ("finalizer:game_debris", "whole_play", False, ("what the game's directory gained",)),
+                ("layout_frame_kept", "whole_play", True, ("kept a picture for the layout",)),
+                ("claim_left", "whole_archive", True, ("claimed",)),
+                # THE BINDING: the application's records under it, and none by the launcher.
+                ("binding_unsaid", "whole_play", True, ("the records under the binding",)),
+                ("binding_other", "whole_archive", True, ("the binding and the launch's name",)),
+                ("scope_skips", "whole_play", True, ("the scopes, counted from one",)),
+                ("context_invalid", "whole_archive", True, ("a record under the binding that does not read",)),
+                ("binds_other", "whole_play", False, ("a record under a binding this program does not read",)),
+                ("binds_other", "whole_archive", True, ("the records under the binding",)),
+                # A STOP AT THE OPEN PAGE of a managed run: the role's status, nothing published, no corners
+                # saved, and what the run leaves as the table says.
+                ("finalizer:interrupt_unsaid", "whole_stop", True, ("the stopped run's status",)),
+                ("finalizer:publishes_failed", "whole_stop", False, ("a stopped run published",)),
+                ("finalizer:publishes_failed", "whole_stop", True, ("a stopped run published",)),
+                ("stop_saves_corners", "whole_stop", True, ("a stopped selection saved corners",)),
+                ("claim_left", "whole_stop", False, ("what the stopped run leaves",)),
+                ("no_page", "whole_stop", True, ("the page was not reached",)),
+                ("play_takes_the_owner", "whole_stop", True, ("the calibration was touched",)),
+                # A LAUNCH THAT ONLY TURNS: nothing of a calibration is made, the alignment and the window's
+                # reserved owner stay, and what is left of the mask, the still and the corners is the role's.
+                ("turn_keeps_other", "turned_stitched", True, ("what a turn leaves",)),
+                ("turn_keeps_other", "turned_stitched", False, ("what a turn leaves",)),
+                ("turn_remaps", "turned_stitched", True, ("the alignment was made again",)),
+                ("turn_remaps", "turned_stitched", False, ("the alignment was made again",)),
+                ("turn_closed_table", "turned_stitched", True, ("the line was refused",)),
+                ("play_takes_the_owner", "turned_stitched", False, ("the saved state",)),
+                ("first_pair_elsewhere", "turned_stitched", True, ("the first pair",)),
+                # THE LINE THAT NAMES THE PLAYERS' BOXES, the detector and Home's sweater: the application
+                # plays it, and the launcher's own runner refuses it before it calibrates.
+                ("named_refused", "new_named", True, ("the line was refused",)),
+                ("boxes_play", "new_named", False, ("the status",))):
             refused(fault, case, application, *named)
         # The tables are the start-up's own. An application whose table lacks a key the window's line names
         # refuses the line for it before it takes the game, and every case that calibrates fails on that: the
@@ -335,9 +504,18 @@ def main():
         def without(key):
             return {name: [held for held in keys if held != key] for name, keys in tables.items()}
 
-        for key, plays_on in (("output.label", ("new_discard", "new_stitched", "restart")),
+        for key, plays_on in (("output.label", ("new_discard", "new_stitched", "restart", "turned_stitched")),
                               ("video_out.tone.exposure", ("new_discard", "new_preview", "new_stitched")),
-                              ("rink.tracking.cam_ignore_referees", ("new_discard", "new_preview"))):
+                              ("rink.tracking.cam_ignore_referees", ("new_discard", "new_preview")),
+                              # The scoreboard's keys: Keep timeline's word, which the window writes on every
+                              # Play of Program without an archive, and a control the operator moved.
+                              ("rink.scoreboard.readings.record", ("whole_play", "board_moved")),
+                              ("rink.scoreboard.scoreboard_scale", ("board_moved",)),
+                              ("rink.scoreboard.teams.away.icon", ("board_moved",)),
+                              # What a line names by a control its operator moved.
+                              ("pipeline.hmplaycropper.plot-player-tracking", ("new_named",)),
+                              ("pipeline.primary-gie.model-engine-file", ("new_named",)),
+                              ("game.home_is_dark", ("new_named",))):
             expect(any(key in keys for keys in tables.values()), "the tables hold %s" % key)
             for case in plays_on:
                 try:

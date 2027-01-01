@@ -687,6 +687,9 @@ CALIBRATING_VARIABLES = {
 
 # The variable the window names its own directory for the scoreboard layout's picture by.
 LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
+# The variable of the failure analysis' binding, which the window names by the stitching library's constant
+# (hm::stitching::failure::kBindingEnvironment, CalibrationFailureProtocol.h).
+BINDING = "HSTREAM_FAILURE_BINDING"
 
 # A typed word of the line that both option tables turn into a setting, with the statement of each parser that
 # does: the label's, which the window writes on every line, also with no text. A line names that setting as it
@@ -756,6 +759,11 @@ class Play:
         # The Rotation control, where the operator moved it: the stitched output's rotation in degrees, as
         # the window writes it (`QString::arg` of a double).
         self.rotation = None
+        # The players' boxes, where the operator moved the box (ANALYTICS_UNTOUCHED: its two words are left
+        # out while it is untouched), and a changed detector selection: the inference file's name and the
+        # path of the compiled detector, which the window writes together.
+        self.player_boxes = None
+        self.detector = None
         # A CALIBRATION THE WINDOW HAS STILL TO MAKE (unit 30i). The window plans it before it launches: it
         # makes the calibration's owner, publishes the game pending under it from the plan's stage and cleans
         # for that owner in its own process; the line then names the owner by a word and a variable. `pending`
@@ -877,10 +885,12 @@ def words(play, baseline):
         for key in RINK_FRAMING_KEYS:
             args.append("--options=pipeline.ds-playtracker.private-properties.%s=%d" % (key, int(framing[key])))
         for key, second in ANALYTICS_SWITCHES:
-            if key == ANALYTICS_UNTOUCHED:
+            if key == ANALYTICS_UNTOUCHED and play.player_boxes is None:
                 continue
             # A switch the baseline does not name is off, but for the one the control has on.
             value = text(bool(setting(baseline, key, key == ANALYTICS + "pose.continuous-drawing")))
+            if key == ANALYTICS_UNTOUCHED:
+                value = text(bool(play.player_boxes))
             args.append("--options=%s=%s" % (key, value))
             if second:
                 args.append("--options=%s=%s" % (second, value))
@@ -889,6 +899,10 @@ def words(play, baseline):
                 side = side_of(baseline)
                 if side is not None:
                     args += ["--options=%s=%s" % (name, side) for name in ANALYTICS_SIDE]
+        if play.detector:
+            inference, compiled = play.detector
+            args.append("--options=pipeline.primary-gie.config-file=" + inference)
+            args.append("--options=pipeline.primary-gie.model-engine-file=" + compiled)
         tiled = setting(baseline, "pipeline.primary-gie.tiled-inference.enable", 0)
         args.append("--options=pipeline.primary-gie.tiled-inference.enable=%d" % int(tiled))
         args.append("--options=telemetry.reuse.mode=" + setting(baseline, "telemetry.reuse.mode"))
@@ -957,17 +971,18 @@ def started_words(play, run_directory):
     return []
 
 
-def environment(play, games, configuration, parent, run=1, runtime_cache=None, layout_frames=None):
+def environment(play, games, configuration, parent, run=1, runtime_cache=None, layout_frames=None, binding=None):
     """What the window gives the launch's process beside what it inherits, for `play`: the games' root, the
     window's configuration root, the launching process's number, the window's count of its runs, the directory
     of the window's own that a paused run keeps the scoreboard layout's picture in (`layout_frames`) and, for a
     launch that is no managed run, a runtime cache (`runtime_cache`, a directory). Of a managed run's four
     variables its supervisor gives three, the manifest, the run's number and the runtime cache: a case's
     supervisor is the finalizer, which does not give the output root's (HM_OUTPUT_WORK_DIR), and neither does
-    this. Nor does this give the failure analysis' binding, which the window sets for every launch. The
-    calibration's owner, which the window reserves in the game's settings before every Play and names in a
-    variable and by a word, is given where the state holds one (`play.owner`), which the cases' states do
-    with a pending calibration alone; and the desktop's claim of the game is no case's."""
+    this: a case gives it where its launches are given one. The failure analysis' binding, which the window
+    sets for every launch, is given where the caller has one (`binding`: 64 hexadecimal digits, as the window
+    makes it of two identifiers). The calibration's owner, which the window reserves in the game's settings
+    before every Play and names in a variable and by a word, is given where the state holds one
+    (`play.owner`); and the desktop's claim of the game is no case's."""
     env = {
         "HM_GAME_DIR": str(games),
         "HM_CONFIG_ROOT": str(configuration),
@@ -998,5 +1013,7 @@ def environment(play, games, configuration, parent, run=1, runtime_cache=None, l
         env[RUNTIME_CACHE] = str(runtime_cache)
     if layout_frames is not None:
         env[LAYOUT_FRAMES] = str(layout_frames)
+    if binding is not None:
+        env[BINDING] = binding
     env.update(INHERITED)
     return env

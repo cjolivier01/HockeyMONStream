@@ -5153,6 +5153,13 @@ py_test(
 # sensors give no offset. Each line is built from the list of the window's words for a calibration the window
 # has still to make, on a game staged as a desktop left one for such a launch (the kept records,
 # amd_cases/window_records), and has no limit of time. A case can be named alone.
+# And the window's lines whole (unit 30n): the Play with every control of the scoreboard moved, whose board's
+# corners are chosen at the selector's page behind the calibration; the Play that names the players' boxes, a
+# changed detector and Home's sweater; Stitching Calibration mode of a calibrated game with the Rotation
+# control moved, which turns the saved output and calibrates nothing; and the window's first Play of a new
+# game as the baseline's window writes it, in one launch, without an export and with the Program archive: a
+# managed run under the finalizer, both prompts answered, the page answered, the window's owner, the layout's
+# variable and the failure analysis' binding; with the operator's Stop at that run's open page.
 HSTREAM_AMD_WINDOW_CALIBRATION_SRCS = HSTREAM_AMD_PROMPT_SRCS + [
     "AmdPauseCommandCases.py",
     "AmdWindowCalibrationCases.py",
@@ -5169,12 +5176,15 @@ py_test(
     args = [
         "$(location :hstream-cli)",
         "$(location //scripts:reference_run_user_config.yaml)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
     ],
     data = [
         ":hstream-cli",
         "//configs:baseline.yaml",
         "//configs:ds_hockey_app_config.yaml",
+        "//configs:scoreboard_layouts",
         "//scripts:reference_run_user_config.yaml",
+        "//src/apps/hstream-finalize:hstream-finalize",
     ] + HSTREAM_AMD_WINDOW_RECORDS,
     env_inherit = HSTREAM_AMD_PROMPT_ENV,
     imports = ["."],
@@ -5193,13 +5203,16 @@ py_test(
         "$(location //scripts:reference_run_user_config.yaml)",
         "--one",
         "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
     ],
     data = [
         ":hstream-cli",
         ":hstream-cli-one",
         "//configs:baseline.yaml",
         "//configs:ds_hockey_app_config.yaml",
+        "//configs:scoreboard_layouts",
         "//scripts:reference_run_user_config.yaml",
+        "//src/apps/hstream-finalize:hstream-finalize",
     ] + HSTREAM_AMD_WINDOW_RECORDS,
     env_inherit = HSTREAM_AMD_PROMPT_ENV,
     imports = ["."],
@@ -5219,6 +5232,7 @@ py_test(
     srcs = HSTREAM_AMD_WINDOW_CALIBRATION_SRCS + [
         "AmdCalibrationStandIn.py",
         "AmdPromptStandIn.py",
+        "AmdScoreboardStandIn.py",
         "AmdWindowCalibrationCaseTest.py",
         "AmdWindowCalibrationStandIn.py",
         "amd_sides/WindowTables.py",

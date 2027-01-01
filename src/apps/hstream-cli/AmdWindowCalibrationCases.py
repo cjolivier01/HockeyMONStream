@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The desktop's main window's lines that calibrate, for the AMD launcher and for the one application.
 
-    AmdWindowCalibrationCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [CASE...]
+    AmdWindowCalibrationCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [--finalizer=FINALIZER] [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one
 application (`hstream-cli-one`). SNAPSHOT, LAUNCHER and the environment are the calibration's cases' own
@@ -20,7 +20,9 @@ the settings a desktop left for such a launch, which are a kept record's (amd_ca
 down by AmdWindowRecorder.py from a desktop whose operator had switched the scoreboard off;
 amd_window_calibration_record_test holds the list's builder to each record's line), with the first recording
 of each camera, and the calibration pending under an owner of the case's own. The records are of one pair of
-cameras: the cases' recording is that pair's. A new game has nothing to clean. A game that holds a
+cameras: the cases' recording is that pair's. A case of the baseline's board takes what that operator switched
+out of the record's settings again: the game then resolves the baseline's board, which is drawn, with corners
+nobody has chosen. A new game has nothing to clean. A game that holds a
 calibration has, and a case is no desktop: it asks the program under test's own cleaner for the cleanup
 (`cleaned`), which removes what the window's cleanup removes, by the same function of the stitching library.
 
@@ -57,17 +59,79 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     stitching library's words, with a failed status, before anything of a calibration is made:
                     no prompt is asked, no pair is played, and the game stays pending under the window's
                     owner. Recordings whose sensors give one are calibrated and played, synchronized by them
+    board_moved     `new_discard` of a game with the baseline's board, every control of the scoreboard moved:
+                    the line names the board's scale, its two flips, its position, the display, a reading
+                    layout, the rate, the generated graphic's two sides, and Keep timeline's word. The
+                    calibration is made under its prompts; Program then asks for the board's corners at its
+                    first picture, at the selector's page, behind the record of its restart, and the case
+                    answers the page: the corners it saves are the game's, on the stitched output the game
+                    then names
+    new_named       `new_discard` with three things a control names once its operator has moved it: the
+                    players' boxes drawn, a changed detector selection (the inference file's name and the path
+                    of another backend's compiled detector), and which sweater is Home's. The application
+                    calibrates and plays. The launcher's own Program runner draws no players' boxes: it
+                    refuses the line before it calibrates, with the game as it was
+    turned_stitched Stitching Calibration mode of a calibrated game with the Rotation control moved, under the
+                    embedded windows: the window's line of that mode with the rotation's word and the owner the
+                    window reserves for a Play that needs no calibration (a new one in the game's settings,
+                    named by its word and its variable). The launch turns the saved output and calibrates
+                    nothing: no prompt, no stage, the alignment as it was, the turned panorama under the
+                    stitched channel. What it leaves of the game's rink mask, stitched still and scoreboard
+                    corners is each program's own: the launcher leaves the three, the application drops them
+    whole_play      THE WINDOW'S FIRST PLAY OF A NEW GAME, WHOLE, as the baseline's window writes it with no
+                    export: the embedded windows, Render on, the DriveGPT database on, both dialogs on, the
+                    baseline's board. One launch: a managed run for the telemetry alone, under the finalizer;
+                    the leveling and the crop asked and answered; the calibration complete under the window's
+                    owner; the page behind the restart, answered; the pairs under the Program channel; the
+                    run's receipt complete with the play tracker's database and nothing else, one run in it
+                    with a sample for each pair. The line names Keep timeline's word, `false`, and no
+                    timeline is kept. The launch carries the layout's variable, which it leaves empty, and
+                    the failure analysis' binding, under which the application says its records
+    whole_archive   the same with the Program archive on, of a game whose settings hold a reading layout, as
+                    an account's default gives one: the board is read at the corners the page saves, so the
+                    run has readings. It publishes the archive, a picture for each pair, the database under
+                    the archive's number, and the readings' timeline where the program keeps one: the
+                    application does, the launcher keeps none. (The baseline's own layout is the rink's, and
+                    a game without a catalog has none: such a run reads no board, and the application writes
+                    a timeline only for a run that has readings, so the baseline's Play with an export
+                    publishes none.)
+    whole_stop      the operator's Stop at the open page of `whole_archive`'s run, as the window stops a run
+                    that has shown no picture yet: by an interrupt. Nothing is published and no corners are
+                    saved; the calibration, complete by then, stays the window's owner's. The run's status,
+                    what its receipt says, whether its working directory stands and whether the game stays
+                    claimed are each program's own. Then the window's same Play again, which is its Play of
+                    a calibrated game: an owner reserved anew, nothing of a calibration asked, the page
+                    again, answered, and the run publishes
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
-requires: the case's process. What both programs are held to alike is written once; where the answer is one
-program's own, the case names what each says (ANSWERS).
+requires: the case's process, or a managed run's supervisor. What both programs are held to alike is written
+once; where the answer is one program's own, the case names what each says (ANSWERS).
 
-What a case's line leaves out of the window's: the failure analysis's binding, which the builder does not
-give; the desktop's claim of the game, since no case is a desktop; and a managed run's variables, since none
-is a managed run. The directory of the scoreboard layout's frame, which the window gives every launch, is one
-of the case's own, and every launch has to leave it empty: a paused run alone keeps a picture there, and no
-case pauses its launch.
+What a case's line leaves out of the window's: the desktop's claim of the game, since no case is a desktop;
+and, on the launch of `turned_stitched` that turns, the scoreboard layout's variable, under which no launch
+has turned an output. The directory that variable names, which the window gives every launch, is one of the
+case's own, and every launch has to leave it empty: a paused run alone keeps a picture there, and no case
+pauses its launch. The failure analysis' binding is given by the cases of the whole line.
+
+A MANAGED RUN OF A CASE STANDS UNDER THE FINALIZER, AND A DESKTOP'S DOES NOT. The window makes the run itself:
+it creates the run and its manifest below its output root (hm::publication::CreateRun and BeginRun, with
+whether the run records and whether it is one for the telemetry alone), gives its runner the output root, the
+run's number, the manifest and a runtime cache (HM_OUTPUT_WORK_DIR, HSTREAM_ARCHIVE_RUN_ID,
+HSTREAM_JOB_MANIFEST, HSTREAM_RUNTIME_CACHE_DIR), supervises the runner under its process guard, and publishes
+the run in its own process when the runner has ended well. A case's finalizer does each of those in the
+window's place, with the same library (hm::publication::RunJob): it makes the run and the manifest
+(`--telemetry-only` where the window's run is one), gives the program the manifest, the run's number and a
+runtime cache, keeps what the program prints in the run's log, and publishes. So the program is given what the
+window gives it, by another supervisor. What differs for the program: its parent is the finalizer and not the
+window's guard (the window's variable names that parent either way); it is started in a process group of its
+own with its output in the run's log, where the window reads its runner's output itself; the output root's
+variable is not the finalizer's to give, and is the case's own, which every launch of a case is given (the
+finalizer's `--work-root` names the same directory); and an interrupt reaches it through the finalizer, which
+hands the signal to the program's group, where the window signals its guard. What differs behind the program:
+a run whose program did not end well is marked failed by the finalizer, in the run's own manifest, and its
+working directory stands; the window marks its run interrupted and retires it by its own rules. A case holds
+what the finalizer leaves, and the window's own end of an interrupted run is no case's.
 
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for the recording the cases' games are made of,
 HSTREAM_AMD_TEST_START_SECONDS, and PyYAML. Every preview draws into no window, and the default sound device
@@ -83,15 +147,19 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import sys
 import tempfile
 import time
 import traceback
+import urllib.error
+import urllib.request
 import uuid
 
 import yaml
 
 import AmdCalibrationCases as calibration
+import AmdProgramLifecycleTest as harness
 import AmdPromptCases as prompts
 from AmdPromptCases import CROP, CROPPED, LEVEL, LEVELED, Operator
 
@@ -116,7 +184,8 @@ def launches():
     return module("AmdPauseCommandCases")
 
 
-CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors"]
+CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors", "board_moved", "new_named",
+         "turned_stitched", "whole_play", "whole_archive", "whole_stop"]
 
 # How many pairs a launch has reported, after its preview's first picture where it shows one, when it is told
 # to stop.
@@ -141,9 +210,30 @@ FORCED_ON = r"mode=forced-on enabled=1 "
 FORCED_OFF = r"mode=forced-off enabled=0 sources=0 unknown=0 minimum-source-bit-depth=0"
 # The two formats a rink mask's frame is kept in.
 TEN_BITS, EIGHT_BITS = "half4-bits", "rgba8"
+#   named       the window's line of a game still to calibrate with the players' boxes drawn, a changed
+#               detector selection and Home's sweater named: the application `plays`; the launcher's own
+#               Program runner draws no players' boxes and `refuses` the launch before it calibrates, with a
+#               status and words, the game as it was
+#   turn_keeps  whether a launch that only turns the saved output leaves the game its rink mask, its stitched
+#               still and the corners of its scoreboard: the launcher's stitched playback leaves the three;
+#               the application's configurator drops them once the game is claimed, as on NVIDIA
+#   timeline    whether a managed run that reads a board and writes an archive publishes the readings'
+#               timeline: the application keeps one; the launcher keeps none
+#   binding     whether a launch says the shared configurator's records under the failure analysis' binding:
+#               the application does; the launcher reads no such variable
+#   page_stop   the operator's Stop at the open page of a managed run, by an interrupt, as the window stops a
+#               run that has shown no picture: the status the run ends with, which is the finalizer's for a run
+#               it was interrupted in, whatever its program ended with; what the run's receipt says; whether
+#               its working directory stands; and whether the game stays claimed
 ANSWERS = {
-    "launcher": dict(precision=None, kept=TEN_BITS, sensors_status=1, sensors_record=True),
-    "one": dict(precision=FORCED_OFF, kept=EIGHT_BITS, sensors_status=9, sensors_record=False),
+    "launcher": dict(precision=None, kept=TEN_BITS, sensors_status=1, sensors_record=True,
+                     named=("refuses", 1, "AMD Program does not yet support diagnostic drawing: "
+                                          "pipeline.hmplaycropper.plot-player-tracking"),
+                     turn_keeps=True, timeline=False, binding=False,
+                     page_stop=dict(code=128 + signal.SIGINT, receipt="failed", working=True, claimed=False)),
+    "one": dict(precision=FORCED_OFF, kept=EIGHT_BITS, sensors_status=9, sensors_record=False,
+                named=("plays",), turn_keeps=False, timeline=True, binding=True,
+                page_stop=dict(code=128 + signal.SIGINT, receipt="failed", working=True, claimed=False)),
 }
 # The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
 NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
@@ -163,6 +253,46 @@ CLEANED = ["hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.
 NO_BOARD = dict(rink=dict(scoreboard=dict(display="none", readings=dict(layout=None, record=False))))
 # The two dialogs of a calibration, switched off in the window.
 NO_DIALOGS = dict(hstream_ui=dict(show_crop_dialog=False, show_leveling_dialog=False))
+# The baseline's board, which is a new game's: drawn, read by the rink's own layout, which a game without a
+# catalog has none of, a timeline kept, and corners nobody has chosen. What a case gives over it (`staged`).
+BASELINES_BOARD = {}
+# A reading layout saved in the game's settings, as an account's default gives one: a bundled layout, by its
+# name. With it the board is read at the corners its operator chooses, whatever stands there.
+READING_LAYOUT = "vallco"
+READS_A_BOARD = dict(rink=dict(scoreboard=dict(readings=dict(layout=READING_LAYOUT))))
+# The corners the page's operator chooses, on a canvas that is 2048 wide.
+CORNERS = [[100, 20], [300, 20], [300, 120], [100, 120]]
+# The line that announces the scoreboard selector's page, the record of the corners a selection saved, and the
+# record of a playback that started again behind its calibration.
+PAGE = harness.SCOREBOARD_SELECTOR.search
+COMMITTED = "HSTREAM_SCOREBOARD_SELECTION status=committed generation="
+RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete"
+# The two records the shared configurator says under the failure analysis' binding.
+SCOPE, CONTEXT = "HSTREAM_FAILURE_SCOPE ", "HSTREAM_FAILURE_CONTEXT "
+# The angle the Rotation control is moved to, in degrees.
+TURNED = 1.5
+# No proxy stands between a case and a page of its own launch.
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def ask(found, path, points=None):
+    """One request of the selector's page, as the desktop's dialog makes them. `found` is the match of the line
+    that announced the page; corners are posted, as the page's Save posts them. Returns the answer's status and
+    body; a page that has closed refuses the connection, which is status 0."""
+    origin, token = found.group(1), found.group(2)
+    body = json.dumps({"points": points}).encode() if points is not None else None
+    request = urllib.request.Request(origin + path + "?token=" + token, data=body,
+                                     method="POST" if body is not None else "GET")
+    if body is not None:
+        request.add_header("Origin", origin)
+        request.add_header("Content-Type", "application/json")
+    try:
+        with DIRECT.open(request, timeout=30) as answer:
+            return answer.status, answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except (urllib.error.URLError, OSError):
+        return 0, b""
 
 
 def merged(under, over):
@@ -206,8 +336,16 @@ class Line:
         self.count = int(self.baseline["stitching"]["calibration_frame_count"])
         # The directory the layout's variable names: the window's is one of its own, and so is the case's.
         self.layout_frames = context.directory / ("%s-%s-layout-frames" % (name, context.role))
+        # Whether a launch is given the layout's variable, which the window gives every launch; and the failure
+        # analysis' binding, where the case has one: the window makes one for every launch.
+        self.layout_variable, self.binding = True, None
+        # The output root every launch of a case is given (HM_OUTPUT_WORK_DIR), below which a managed run has
+        # its working directory.
+        self.output = self.case.root / "output"
+        # What the last launch was: its run, its lines, who stood beside it, and its managed run's name.
+        self.run = self.log = self.watch = self.managed_run = None
 
-    def staged(self, stage="input", more=None, record=PROGRAMS_RECORD, restart=False):
+    def staged(self, stage="input", more=None, record=PROGRAMS_RECORD, restart=False, board=None):
         """The game as the window leaves it for the launch of a calibration it planned: the settings of the
         kept record `record` with the first recording of each camera, the playback's start, and what `more`
         adds (a switch the operator moved); the scoreboard switched off; the calibration pending from `stage`
@@ -215,7 +353,10 @@ class Line:
         what that calibration left in its settings, and is published pending again. With `restart` it is the
         game as the window's plan of a Restart publishes it, before the window cleans: a forced plan lets go of
         an edited match set and of the matches kept for inspection, and the calibration's files are still
-        there, so the cleanup is not marked done (`cleaned` is what the window does next). Returns the owner."""
+        there, so the cleanup is not marked done (`cleaned` is what the window does next). With `board` the
+        scoreboard is not switched off: what the record's operator switched is taken out, so the game resolves
+        the baseline's board with corners nobody has chosen, and `board` is given over that. Returns the
+        owner."""
         case = self.case
         owner = str(uuid.uuid4())
         saved = case.saved() if case.config.is_file() else {}
@@ -225,7 +366,11 @@ class Line:
             saved = told(kept["settings"], {"{OWNER}": owner, "{LEFT 1}": first["left"], "{RIGHT 1}": first["right"]})
             start = float(self.context.start)
             saved.setdefault("playback", {})["start_seconds"] = int(start) if start == int(start) else start
-        saved = merged(saved, NO_BOARD)
+        if board is None:
+            saved = merged(saved, NO_BOARD)
+        else:
+            saved.setdefault("rink", {})["scoreboard"] = dict(perspective_polygon=None)
+            saved = merged(saved, board)
         saved = merged(saved, more or {})
         saved.setdefault("stitching", {})["calibration_frame_count"] = self.count
         state = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
@@ -277,12 +422,37 @@ class Line:
         ui = settings.get("hstream_ui") or {}
         switched.setdefault("crop_dialog", bool(ui.get("show_crop_dialog", True)))
         switched.setdefault("leveling_dialog", bool(ui.get("show_leveling_dialog", True)))
+        # Where the DriveGPT database is written: the output root's directory of the game.
+        switched.setdefault("telemetry_directory", self.output / self.case.game.name)
         return window.Play(self.case.game.name, str(self.structural), start=window_time(self.context.start),
                            pending=stage, owner=owner, control_points=self.points, frame_count=self.count,
                            **switched)
 
+    def reserved(self):
+        """The owner the window reserves for a Play that needs no calibration, before it starts the process: a
+        new one, written into the saved calibration's state, which the line then names by its word and its
+        variable. Returns it."""
+        owner = str(uuid.uuid4())
+        self.case.mark(invalidation_id=owner)
+        assert self.case.owner() == owner, (self.name, "the owner the window reserves", self.case.state_saved())
+        return owner
+
     def words(self, play):
         return [self.context.cli, *window.words(play, self.settings())]
+
+    def managed(self, play, words):
+        """The line as the managed run the window makes of it where an archive, or the database, is asked for:
+        the finalizer makes a run below the output root, as the window does, and runs the line under the run's
+        manifest. The window's last word stands behind the line: the database's directory again, the run's own.
+        The window's variable names its runner's parent, and either program refuses a launch whose parent is
+        another process; a managed run's runner is its supervisor's child, here the finalizer's, which a shell
+        becomes once it has named its own process in the variable. Returns the command and the run's name."""
+        case, finalizer = self.case, self.context.finalizer
+        command, run = case.managed(words, telemetry=not play.archives)
+        command += window.started_words(play, self.output / case.game.name / "runs" / run)
+        at = command.index(finalizer)
+        command[at:at] = ["/bin/sh", "-c", 'HSTREAM_UI_PARENT_PID=$$ exec "$@"', "supervised"]
+        return command, run
 
     def environment(self, play):
         """The window's environment for the launch, with a runtime cache of the case's own, a directory of the
@@ -293,14 +463,19 @@ class Line:
         # The window's is a temporary directory of its user's own, with no bit for anybody else.
         self.layout_frames.mkdir(mode=0o700, exist_ok=True)
         env = window.environment(play, case.root, self.structural.parent, os.getpid(), runtime_cache=cache,
-                                 layout_frames=self.layout_frames)
+                                 layout_frames=self.layout_frames if self.layout_variable else None,
+                                 binding=self.binding)
         if window.RUNTIME_CACHE in env:
             cache.mkdir(exist_ok=True)
         devices = context.directory / (self.name + "-" + context.role + "-asound.conf")
         devices.write_text("pcm.null { type null }\n"
                            "pcm.!default { type linear slave { pcm null format S16_LE } }\n")
         env.update(HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices))
-        return case.environment(env)
+        env = case.environment(env)
+        if not self.layout_variable:
+            # Whatever the caller's own environment holds.
+            env.pop(window.LAYOUT_FRAMES, None)
+        return env
 
 
 def nothing_kept(line, what):
@@ -318,20 +493,27 @@ def shown_channel(play):
 
 
 class Watch:
-    """Who stands beside a launch of the window's line: the operator who answers its prompts, and the hand
-    that tells it to stop, with the window's `q`, once its playback's pairs have come."""
+    """Who stands beside a launch of the window's line: the operator who answers its prompts, the operator of
+    the scoreboard's page, where the launch opens one (`page`: what is done at the page, a function of the
+    process and of the line that announced it), and the hand that tells it to stop, with the window's `q`, once
+    its playback's pairs have come."""
 
-    def __init__(self, line, play, script):
+    def __init__(self, line, play, script, page=None):
         self.operator = Operator(line.case, script)
         channel = shown_channel(play)
         # The channel's first picture, under whichever request the program answers its launch's own selection.
         self.ready = "HSTREAM_PREVIEW channel=%s status=ready " % channel if channel else None
         self.shown = not channel
         self.pairs, self.stopped, self.found = 0, False, None
+        self.page, self.announced, self.pages = page, None, 0
 
     def sees(self, text):
         if self.operator.sees(text):
             self.found = "prompt"
+            return True
+        announced = PAGE(text)
+        if announced:
+            self.found, self.announced = "page", announced
             return True
         if self.ready and text.startswith(self.ready):
             self.shown = True
@@ -346,20 +528,51 @@ class Watch:
         if self.found == "prompt":
             self.operator.acts(process)
             return None
+        if self.found == "page":
+            self.pages += 1
+            # A page nobody of the case answers stands until the launch's patience ends: the case fails there.
+            return self.page(process, self.announced) if self.page else None
         return "q"
 
     def steps(self):
         return [(self.sees, self.acts)] * 20
 
 
-def launched(line, play, script=None):
-    """One launch of the window's line for `play`, its prompts answered by `script`, stopped by the window's
-    `q`. Returns the launch as the calibration's cases read one, its lines with the time each was read at, and
-    the operator."""
+def answers_page(line, chosen):
+    """The page's operator: looks at the page's draft, and saves the corners `chosen`."""
+    def act(_process, found):
+        code, body = ask(found, "/initial")
+        assert code == 200, (line.name, "the page's draft", code, body[:200])
+        code, body = ask(found, "/save", points=chosen)
+        assert code == 200, (line.name, "the page's answer", code, body[:200])
+        return None
+    return act
+
+
+def stops_at_page(line):
+    """The page's operator who changes their mind: looks at the page's draft, and stops the run as the window
+    stops one that has shown no picture yet, by an interrupt."""
+    def act(process, found):
+        code, body = ask(found, "/initial")
+        assert code == 200, (line.name, "the page's draft", code, body[:200])
+        process.send_signal(signal.SIGINT)
+        return None
+    return act
+
+
+def launched(line, play, script=None, page=None, managed=False):
+    """One launch of the window's line for `play`, its prompts answered by `script` and its scoreboard's page
+    by `page`, stopped by the window's `q`; `managed`, under the finalizer, as the managed run the window makes
+    of a Play with an archive or the database on. Returns the launch as the calibration's cases read one, its
+    lines with the time each was read at, and the operator."""
     case, context = line.case, line.context
-    watch = Watch(line, play, script or {})
+    watch = Watch(line, play, script or {}, page)
+    words, line.managed_run = line.words(play), None
+    if managed:
+        assert play.managed(), (line.name, "the window makes a managed run of a Play with an archive or the database")
+        words, line.managed_run = line.managed(play, words)
     began = time.time()
-    run = launches().play(line.words(play), line.environment(play), watch.steps(), context.patience)
+    run = launches().play(words, line.environment(play), watch.steps(), context.patience)
     read = calibration.Run(run.code, [text for _, text in run.log], run.left)
     # Where the cases keep a launch's output, the prompts' case keeps it a second time with each line behind
     # the time it was read at: the times of this launch's lines.
@@ -370,6 +583,7 @@ def launched(line, play, script=None):
                                          calibration.text_of(read)[-3000:])
     # What the launch said, line by line, for a case that reads more of it than the checks every case shares.
     line.said = [text.strip() for _, text in run.log]
+    line.run, line.log, line.watch = read, run.log, watch
     return read, run.log, watch.operator
 
 
@@ -391,6 +605,19 @@ def played(line, play, run, log, what):
     first = text.find("HSTREAM_AMD_FRAME ")
     complete = text.index("HSTREAM_CALIBRATION stage=calibration status=complete")
     assert first > complete, (name, what, "a pair was reported before the calibration was complete")
+    frames = paired(line, play, run, log, what)
+    state = case.state_saved()
+    assert state and state["status"] == "complete", (name, what, "the saved state", state)
+    return frames
+
+
+def paired(line, play, run, log, what):
+    """The pairs of a launch of the window's line that was told to stop, by either program: counted from the
+    first with none left out, the first at the start, as many as the last record counts; and the channel the
+    launch shows said its first picture once, and none failed. Returns the pairs."""
+    context, name = line.context, line.name
+    text = calibration.text_of(run)
+    tail = text[-3000:]
     lines = [entry.strip() for _, entry in log]
     pairs = [dict(word.split("=", 1) for word in entry.split()[1:]) for entry in lines
              if entry.startswith("HSTREAM_AMD_FRAME ")]
@@ -407,19 +634,18 @@ def played(line, play, run, log, what):
     counted = "HSTREAM_AMD_COMPLETE frames=%d " % len(frames)
     assert len(last) <= 1 and all(entry.startswith(counted) for entry in last), (
         name, what, "the last record", last, len(frames))
-    state = case.state_saved()
-    assert state and state["status"] == "complete", (name, what, "the saved state", state)
     return len(frames)
 
 
-def calibrated_under(line, play, owner, script, what, mask=True, asked=("leveling", "crop")):
+def calibrated_under(line, play, owner, script, what, mask=True, asked=("leveling", "crop"), page=None,
+                     managed=False):
     """One launch of the window's line that makes the alignment under the window's owner, its prompts
     answered as `script` says, and plays. `asked` are the prompts the launch asks of those the script has an
     answer for: the crop is not asked again for a geometry the game holds as reviewed. The calibration is
-    saved under the window's owner, by a forced line too: the window's forced line names its owner. Returns
-    what it found."""
+    saved under the window's owner, by a forced line too: the window's forced line names its owner. `page` and
+    `managed` are the launch's (`launched`). Returns what it found."""
     case = line.case
-    run, log, operator = launched(line, play, script)
+    run, log, operator = launched(line, play, script, page, managed)
     frames = played(line, play, run, log, what)
     leveling = bool(script.get("leveling"))
     case.solved_under(run, what, leveling=leveling, mask=mask)
@@ -557,6 +783,326 @@ def sensors(line):
     return dict(synchronized=None, status=run.code, said=said[0][:200])
 
 
+def page_answered(line, chosen, what, restarted=True):
+    """The scoreboard's page of the last launch, which its operator answered with `chosen`: announced once and
+    ahead of every pair, behind the record of the playback's restart where the launch calibrated (`restarted`);
+    the corners the game then holds are the ones chosen; the launch's one committed record stands behind the
+    page and names the stitched output the game then has; and a channel the launch shows said its first
+    picture behind that record, which is the page's answer. Returns the page's place among the launch's
+    lines."""
+    case, name, lines = line.case, line.name, [text for _, text in line.log]
+    announced = [index for index, text in enumerate(lines) if PAGE(text)]
+    assert len(announced) == 1 and line.watch.pages == 1, (name, what, "the pages announced", len(announced))
+    if restarted:
+        acknowledged = [index for index, text in enumerate(lines) if text.startswith(RESTARTED)]
+        assert acknowledged and acknowledged[0] < announced[0], (
+            name, what, "the restart was not acknowledged before the operator was asked", acknowledged, announced)
+    assert not any(text.startswith("HSTREAM_AMD_FRAME ") for text in lines[:announced[0]]), (
+        name, what, "a pair was completed before the page")
+    corners = harness.scoreboard_corners(case.config)
+    assert corners == chosen, (name, what, "the corners saved", corners)
+    committed = [index for index, text in enumerate(lines) if text.startswith(COMMITTED)]
+    assert len(committed) == 1 and committed[0] > announced[0], (
+        name, what, "the committed record, once and behind the page", committed, announced)
+    # A stitched output's name is several lines, and a line another thread printed can stand between two.
+    wanted = (COMMITTED + case.saved()["rink"]["stitched_output_generation"]).split("\n")
+    at = 0
+    for text in lines[committed[0]:committed[0] + len(wanted) + 10]:
+        if at < len(wanted) and text.rstrip("\n") == wanted[at]:
+            at += 1
+    assert at == len(wanted), (name, what, "the committed record does not name the game's stitched output",
+                               wanted[at:], lines[committed[0]:committed[0] + len(wanted) + 10])
+    shown = [index for index, text in enumerate(lines) if text.startswith("HSTREAM_PREVIEW channel=")
+             and " status=ready " in text]
+    assert all(index > committed[0] for index in shown), (
+        name, what, "a first picture was shown before the page was answered", shown, committed)
+    return dict(line=announced[0], pairs_before=0)
+
+
+def bound(line, what):
+    """What the last launch said under the failure analysis' binding, by its role: the application says the
+    shared configurator's records, a scope for each graph it configures, counted from one, and that graph's
+    context, every one under the launch's binding and one name of the launch; the launcher reads no binding
+    and says none. Returns how many of each the launch said."""
+    context, name = line.context, line.name
+    read = {}
+    for prefix in (SCOPE, CONTEXT):
+        records = []
+        for entry in line.said:
+            if entry.startswith(prefix):
+                try:
+                    records.append(json.loads(entry[len(prefix):]))
+                except ValueError:
+                    raise AssertionError((name, what, "a record under the binding that does not read", entry[:300]))
+        read[prefix] = records
+    scopes, contexts = read[SCOPE], read[CONTEXT]
+    if not context.windows["binding"]:
+        assert not scopes and not contexts, (name, what, "a record under a binding this program does not read",
+                                            scopes[:1], contexts[:1])
+        return dict(scopes=0, contexts=0)
+    assert scopes and contexts, (name, what, "the records under the binding", len(scopes), len(contexts))
+    named = {(record.get("binding"), record.get("invocation")) for record in scopes + contexts}
+    assert len(named) == 1 and next(iter(named))[0] == line.binding, (
+        name, what, "the binding and the launch's name in the records", sorted(named), line.binding)
+    counted = [record.get("generation") for record in scopes]
+    assert counted == list(range(1, len(scopes) + 1)), (name, what, "the scopes, counted from one", counted)
+    of = [record.get("generation") for record in contexts]
+    assert len(set(of)) == len(of) and set(of) <= set(counted) and all("context" in record for record in contexts), (
+        name, what, "a context for a graph the launch configured, once", of, counted)
+    return dict(scopes=len(scopes), contexts=len(contexts))
+
+
+def published_timeline(line, what):
+    """The scoreboard's timeline the last launch's managed run published, by its role: the application keeps
+    the readings of a run that reads a board and writes an archive, and the run publishes them as one file
+    under the archives' number, every line of it a record that reads; the launcher keeps none. Returns the
+    file's name and its lines, or nothing."""
+    case, context, name = line.case, line.context, line.name
+    receipt = yaml.safe_load((case.state / ("hstream-job-" + line.managed_run + ".yaml")).read_text())
+    found = [Path(item["destination"]) for item in receipt.get("artifacts") or [] if item.get("kind") == "scoreboard"]
+    written = sorted(path.name for path in case.game.glob("*_scoreboard*.jsonl"))
+    if not context.windows["timeline"]:
+        assert not found and not written, (name, what, "a timeline by a program that keeps none", written)
+        return None
+    assert len(found) == 1 and found[0].is_file() and written == [found[0].name], (
+        name, what, "the timelines the run published", [path.name for path in found], written)
+    number = re.fullmatch(re.escape(case.game.name) + r"_scoreboard-(\d+)\.jsonl", found[0].name)
+    videos = {match.group(1) for match in (
+        re.fullmatch(r".*_output-with-audio-(\d+)\.mp4", Path(item["destination"]).name)
+        for item in receipt.get("artifacts") or []) if match}
+    assert number and videos == {number.group(1)}, (
+        name, what, "the timeline's number against its archives'", found[0].name, sorted(videos))
+    records = found[0].read_text().splitlines()
+    assert records, (name, what, "a timeline with no line")
+    for record in records:
+        try:
+            json.loads(record)
+        except ValueError:
+            raise AssertionError((name, what, "a line of the timeline that does not read", record[:300]))
+    return dict(name=found[0].name, lines=len(records))
+
+
+def published(line, play, frames, what):
+    """What the last launch's managed run published, and nothing else in the game's directory: for a Play
+    without an export the play tracker's database alone; with one, each archive of the line with a picture for
+    each pair the run said, the database under the archives' number, and the scoreboard's timeline where the
+    program keeps one. The database holds one run, complete, with a sample for each pair the run said.
+    Returns what was published."""
+    case = line.case
+    if not play.archives:
+        name = case.published_telemetry(line.managed_run, what)
+        return dict(database=dict(name=name, **case.recorded(case.game / name, what, line.run, frames)))
+    archives = case.published_run(line.managed_run, what, frames, ",".join(window.sinks(play)))
+    database = case.published_database(line.managed_run, what, line.run, frames)
+    return dict(archives=archives, database=database, timeline=published_timeline(line, what))
+
+
+def board_moved(line):
+    """The scoreboard's controls, each moved, on the window's line of a game still to calibrate: the line names
+    the board's scale, its two flips, its position, the display, a reading layout, the rate, the generated
+    graphic's two sides and Keep timeline's word. The calibration is made under its prompts, and Program then
+    asks for the board's corners at its first picture: the page, behind the restart, answered."""
+    owner = line.staged(board=BASELINES_BOARD)
+    sides = dict(home=dict(name="Harbor", color="#112233"), away=dict(name="Summit", color="#DDEEFF"))
+    play = line.play(owner, embedded=False, render=False, drivegpt=False, scoreboard_scale=1.25,
+                     flips=dict(flip_horizontal=True, flip_vertical=True), scoreboard_position="upper-right",
+                     display="both", layout=READING_LAYOUT, reading_rate=5, teams=sides)
+    named = window.launch_keys(window.words(play, line.settings()))
+    board = sorted(key for key in named if key.startswith("rink.scoreboard."))
+    assert len(board) == 14 and len(set(board)) == 14, (line.name, "the scoreboard's keys on the line", board)
+    what = "the window's Play of a game still to calibrate, the scoreboard's controls moved"
+    found = calibrated_under(line, play, owner, BOTH, what, page=answers_page(line, CORNERS))
+    return dict(found, page=page_answered(line, CORNERS, what), board=len(board))
+
+
+def new_named(line):
+    """What a line that calibrates names by a control its operator moved, beside `new_discard`'s words: the
+    players' boxes drawn, a changed detector selection (the inference file's name and the path of another
+    backend's compiled detector), and which sweater is Home's. The application calibrates and plays. The
+    launcher's own Program runner draws no players' boxes, and refuses the launch before it calibrates."""
+    context, case = line.context, line.case
+    owner = line.staged(more=dict(game=dict(home_is_dark=True)))
+    compiled = case.root / "detector" / "compiled_b1_gpu0_fp16.engine"
+    compiled.parent.mkdir(parents=True, exist_ok=True)
+    inference = line.settings()["pipeline"]["primary-gie"]["config-file"]
+    play = line.play(owner, embedded=False, render=False, drivegpt=False, player_boxes=True,
+                     detector=(inference, str(compiled)))
+    named = window.launch_keys(window.words(play, line.settings()))
+    for key in ("plot.plot_individual_player_tracking", "pipeline.hmplaycropper.plot-player-tracking",
+                "pipeline.primary-gie.config-file", "pipeline.primary-gie.model-engine-file", "game.home_is_dark",
+                "pipeline.player-analytics.home-is-dark"):
+        assert key in named, (line.name, "the line does not name", key)
+    what = "the window's Play of a game still to calibrate, the boxes, the detector and Home's sweater named"
+    answer = context.windows["named"]
+    if answer[0] == "plays":
+        return calibrated_under(line, play, owner, BOTH, what)
+    _, status, words = answer
+    before = case.config.read_bytes()
+    run, log, operator = launched(line, play, BOTH)
+    text = calibration.text_of(run)
+    case.ended(run, status, what)
+    assert words in text, (line.name, what, "the refusal's words", text[-3000:])
+    assert not operator.asked and not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (
+        line.name, what, "a refused launch asked a prompt or played a pair", operator.prompts())
+    assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (line.name, what, "a stage was made")
+    assert case.config.read_bytes() == before and not (case.state / "stitching_generation_id").exists(), (
+        line.name, what, "a refused launch wrote the game's settings or made maps")
+    return dict(refused=status, said=words)
+
+
+def standing(case):
+    """What a game holds of the three things a turn of its saved output retires: its rink mask, its stitched
+    still, and corners of its scoreboard."""
+    corners = harness.scoreboard_corners(case.config)
+    return dict(mask=(case.state / "rink_mask_0.png").exists(), still=(case.state / "s.png").exists(),
+                corners=bool(corners) and corners != [[0, 0]] * 4)
+
+
+def turned_stitched(line):
+    """Stitching Calibration mode of a calibrated game with the Rotation control moved: the window's line of
+    that mode with the rotation's word, under the owner the window reserves for a Play that needs no
+    calibration. The launch turns the saved output and calibrates nothing: the turned panorama plays under the
+    stitched channel, the alignment is as it was, and no prompt is asked. What the launch leaves of the game's
+    rink mask, stitched still and scoreboard corners is each program's own."""
+    context, case = line.context, line.case
+    owner = line.staged()
+    first = calibrated_under(line, line.play(owner, embedded=False, render=False, drivegpt=False), owner, BOTH,
+                             "the calibration the case begins from")
+    # Corners of the saved output, which its operator chose before the board was switched off.
+    harness.write_scoreboard_corners(case.config, CORNERS)
+    had, maps = standing(case), case.maps()
+    assert had["mask"] and had["corners"], (line.name, "the game the case begins from", had)
+    reserved = line.reserved()
+    # A launch that turns the saved output is not given the layout's variable here: no launch has turned an
+    # output under it.
+    line.layout_variable = False
+    play = line.play(reserved, stage=None, calibration_mode=True, rotation=TURNED)
+    words = window.words(play, line.settings())
+    assert "--options=stitching.post_stitch_rotate_degrees=%g" % TURNED in words, (line.name, "the rotation's word")
+    what = "Stitching Calibration mode with the Rotation control moved"
+    run, log, operator = launched(line, play, {})
+    text = calibration.text_of(run)
+    assert "does not yet support" not in text, (line.name, what, "the line was refused", text[-3000:])
+    case.ended_well(run, what)
+    assert "ERROR from" not in text and "Internal data stream error" not in text, (line.name, what, "an error")
+    assert not case.stages(run) and not operator.asked, (
+        line.name, what, "a stage of a calibration was made, or a prompt asked", case.stages(run), operator.prompts())
+    frames = paired(line, play, run, log, what)
+    state = case.state_saved()
+    assert state and state["status"] == "complete" and state["invalidation_id"] == reserved, (
+        line.name, what, "the saved state", state)
+    assert case.maps() == maps, (line.name, what, "the alignment was made again")
+    left = standing(case)
+    keeps = context.windows["turn_keeps"]
+    assert left == {part: stood and keeps for part, stood in had.items()}, (
+        line.name, what, "what a turn leaves of the mask, the still and the corners", had, left, keeps)
+    return dict(first=first["frames"], frames=frames, had=had, left=left)
+
+
+def whole(line, archives, what):
+    """The window's whole line of a new game in one launch, as the baseline's window writes it: DriveGPT on,
+    so a managed run; both dialogs on, each prompt answered; Render on under the embedded windows; the
+    baseline's board, whose corners nobody has chosen, its page answered; the layout's variable; the
+    calibration's owner by its word, its variable and the game's pending state; and the failure analysis'
+    binding. With `archives`, a reading layout is saved in the game, so that the board is read at the corners
+    the page saves. The game is staged and the launch's binding made; returns the owner and the window's
+    state."""
+    board = merged(BASELINES_BOARD, READS_A_BOARD) if archives else BASELINES_BOARD
+    owner = line.staged(board=board)
+    line.binding = uuid.uuid4().hex + uuid.uuid4().hex
+    play = line.play(owner, archives=list(archives))
+    assert play.managed() and play.capture_telemetry() and play.render and play.embedded, (line.name, "the state")
+    keeps = "--options=rink.scoreboard.readings.record=false"
+    assert (keeps in window.words(play, line.settings())) == (not archives), (line.name, "Keep timeline's word")
+    return owner, play
+
+
+def whole_played(line, owner, play, what):
+    """That line launched, to its end: the calibration under its prompts and the window's owner, the page
+    behind the restart, the pairs under the preview, what the run published, and the records under the
+    binding."""
+    found = calibrated_under(line, play, owner, BOTH, what, page=answers_page(line, CORNERS), managed=True)
+    found.update(page=page_answered(line, CORNERS, what))
+    found.update(published=published(line, play, found["frames"], what))
+    return dict(found, binding=bound(line, what))
+
+
+def whole_play(line):
+    """The whole line without an export: the window's first Play of a new game. A managed run for the
+    telemetry alone: the calibration is made under its prompts in the run's passes, Program asks for the
+    board's corners at a page behind the restart, and the run publishes the play tracker's database and
+    nothing else. The line names Keep timeline's word, `false`, and no timeline is kept."""
+    what = "the window's first Play of a new game, whole"
+    owner, play = whole(line, [], what)
+    return whole_played(line, owner, play, what)
+
+
+def whole_archive(line):
+    """The whole line with the Program archive on, of a game whose settings hold a reading layout: the run
+    publishes the archive, the database under its number and, where the program keeps one, the scoreboard's
+    timeline, read at the corners the page saved."""
+    what = "the window's first Play of a new game with the Program archive, whole"
+    owner, play = whole(line, ["ENCODE_FILE"], what)
+    return whole_played(line, owner, play, what)
+
+
+def whole_stop(line):
+    """The operator's Stop at the open page of `whole_archive`'s run: the window stops a run that has shown no
+    picture yet by an interrupt. The calibration is complete by then, under the window's owner. Nothing is
+    published: no archive, no database and no timeline stands in the game's directory, and no corners are
+    saved. What the stopped run leaves is each program's own: its status, whether the game stays claimed, what
+    its receipt says, and whether its working directory stands. Then the window's same Play again, which is
+    its Play of a calibrated game: under an owner the window reserves anew, with nothing of a calibration
+    asked; the page again, answered, and the run publishes."""
+    context, case = line.context, line.case
+    what = "a Stop at the open page of the window's first Play with the Program archive"
+    owner, play = whole(line, ["ENCODE_FILE"], what)
+    answer = context.windows["page_stop"]
+    run, log, operator = launched(line, play, BOTH, stops_at_page(line), managed=True)
+    text = calibration.text_of(run)
+    assert "does not yet support" not in text, (line.name, what, "the line was refused", text[-3000:])
+    assert line.watch.pages == 1, (line.name, what, "the page was not reached", text[-3000:])
+    assert run.code == answer["code"], (line.name, what, "the stopped run's status", run.code, text[-3000:])
+    assert not run.left, (line.name, what, "a process is left", run.left)
+    assert "MIOpen Error" not in text, (line.name, what, "MIOpen could not keep its kernels")
+    assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (line.name, what, "a pair was played")
+    # The calibration was complete before the page: it stays the window's owner's, and no corners are saved.
+    case.solved_under(run, what, leveling=True, mask=True)
+    state = case.state_saved()
+    assert state and state["status"] == "complete" and state["invalidation_id"] == owner, (
+        line.name, what, "the saved state", state)
+    assert harness.scoreboard_corners(case.config) is None, (line.name, what, "a stopped selection saved corners")
+    # Nothing is published.
+    gained = sorted(path.name for path in set(case.game.iterdir()) - case.game_held)
+    assert not gained, (line.name, what, "a stopped run published", gained)
+    record = case.state / ("hstream-job-" + line.managed_run + ".yaml")
+    receipt = (yaml.safe_load(record.read_text()) or {}).get("state") if record.is_file() else None
+    working = (line.output / case.game.name / "runs" / line.managed_run).exists()
+    claimed = (case.state / "game-operation.yaml").exists()
+    left = dict(receipt=receipt, working=working, claimed=claimed)
+    assert left == {part: answer[part] for part in left}, (line.name, what, "what the stopped run leaves", left)
+    nothing_kept(line, what)
+    stopped = dict(code=run.code, **left)
+    # The window's same Play again: the game is calibrated now.
+    again = "the window's Play again, of the game the stopped run calibrated"
+    reserved = line.reserved()
+    line.binding = uuid.uuid4().hex + uuid.uuid4().hex
+    play = line.play(reserved, stage=None, archives=["ENCODE_FILE"])
+    maps = case.maps()
+    run, log, operator = launched(line, play, {}, answers_page(line, CORNERS), managed=True)
+    text = calibration.text_of(run)
+    assert "does not yet support" not in text, (line.name, again, "the line was refused", text[-3000:])
+    case.ended_well(run, again)
+    assert "ERROR from" not in text and "Internal data stream error" not in text, (line.name, again, "an error")
+    assert not case.stages(run) and not operator.asked, (
+        line.name, again, "a stage of a calibration was made, or a prompt asked", case.stages(run))
+    frames = paired(line, play, run, log, again)
+    assert case.maps() == maps and case.owner() == reserved, (line.name, again, "the calibration was touched")
+    page = page_answered(line, CORNERS, again, restarted=False)
+    return dict(stopped=stopped, frames=frames, page=page, published=published(line, play, frames, again),
+                binding=bound(line, again))
+
+
 def play_case(context, name):
     """One case, on a game of its own. Returns what it found."""
     assert name in CASES, ("the window's lines that calibrate", "no such case", name)
@@ -575,7 +1121,8 @@ def main():
     arguments = sys.argv[1:]
     application = "--one" in arguments
     launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
-    arguments = [a for a in arguments if a != "--one" and not a.startswith("--launcher=")]
+    finalizer = next((a.split("=", 1)[1] for a in arguments if a.startswith("--finalizer=")), None)
+    arguments = [a for a in arguments if a != "--one" and not a.startswith(("--launcher=", "--finalizer="))]
     if len(arguments) < 2:
         print(__doc__, file=sys.stderr)
         return 2
@@ -585,7 +1132,8 @@ def main():
     failures = []
     with tempfile.TemporaryDirectory(prefix="amd-window-calibration-") as scratch:
         context = prompts.Context(cli, application, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch,
-                                  snapshot, launcher=str(Path(launcher).resolve()) if launcher else None)
+                                  snapshot, launcher=str(Path(launcher).resolve()) if launcher else None,
+                                  finalizer=str(Path(finalizer).resolve()) if finalizer else None)
         context.windows = ANSWERS[context.role]
         for name in names:
             try:
