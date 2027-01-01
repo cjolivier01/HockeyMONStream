@@ -118,7 +118,7 @@ BOARD = "rink.scoreboard."
 STILL = "s.png"
 ZEROS = [[0, 0]] * 4
 # The canvas of a view framed again under Auto crop, which is the content's crop: smaller than the corners a
-# page saved on the view it replaces reach.
+# page saved on the view it replaces reach, and so small that no player is tracked on it.
 AUTO_CROPPED = (447, 90)
 RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete"
 READY = "HSTREAM_PREVIEW channel="
@@ -532,8 +532,9 @@ class Launch(prompts.Launch):
     def record_run(self, pairs):
         """The play tracker's database of a managed run that records by the window's words: in the directory the
         line names last, the run's own, where the finalizer finds it. One run, complete at the stream's end, with
-        a sample for each pair the launch said, at that pair's time from the first. A faulty program leaves a
-        sample out, or closes its run as failed."""
+        a sample for each pair the launch said, at that pair's time from the first, and Program's camera from
+        the first frame with players: none for a run that tracked nobody. A faulty program leaves a sample out,
+        closes its run as failed, or records a camera with no player."""
         directory = self.options.get(DATABASE)
         if (not self.managed() or self.options.get(RECORDS) != "true" or not directory
                 or "stitching-calibration-only" in self.flags or self.fault == "telemetry_unrecorded"):
@@ -551,10 +552,13 @@ class Launch(prompts.Launch):
                 "CREATE TABLE config_events(kind TEXT, artifact_contents TEXT);")
             connection.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", (
                 self.game.name, 0 if failed else 1, "failed" if failed else "end-of-stream", samples))
+            tracked = self.framed != AUTO_CROPPED
             for pair in range(samples):
                 connection.execute("INSERT INTO frames VALUES (?, ?)", (pair + 1, pair * PERIOD_NS))
-                connection.execute("INSERT INTO tracks VALUES (?)", (pair + 1,))
-                connection.execute("INSERT INTO cameras VALUES (?, 'program')", (pair + 1,))
+                if tracked:
+                    connection.execute("INSERT INTO tracks VALUES (?)", (pair + 1,))
+                if tracked or self.fault == "camera_without_players":
+                    connection.execute("INSERT INTO cameras VALUES (?, 'program')", (pair + 1,))
             connection.execute("INSERT INTO config_events VALUES ('run-configuration', 'schema: stand-in')")
             connection.commit()
         finally:
@@ -671,7 +675,9 @@ class Launch(prompts.Launch):
                     pairs[0] += 1
                     self.wait()
                 counted = pairs[0] - (1 if self.fault == "fewer_pairs" else 0)
-                return said("HSTREAM_AMD_COMPLETE frames=%d %s" % (counted, text.split(" ", 2)[2]))
+                # A run on the canvas of an Auto crop tracks no player.
+                tracks = "track-observations=0" if self.framed == AUTO_CROPPED else text.split(" ", 2)[2]
+                return said("HSTREAM_AMD_COMPLETE frames=%d %s" % (counted, tracks))
             return said(text)
 
         base.say = say

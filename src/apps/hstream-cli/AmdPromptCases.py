@@ -531,14 +531,16 @@ class Case(calibration.Case):
             self.name, what, "what the game's directory gained", sorted(path.name for path in gained))
         return named["telemetry"].name
 
-    def recorded(self, database, what, run, frames, outcomes=None):
+    def recorded(self, database, what, run, frames, outcomes=None, tracked=True):
         """What a published database of the play tracker holds of `run`, whose pairs were `frames`: one run,
         complete at the stream's end, with a sample for each pair the run said, at that pair's time from the
         first, and Program's camera with some of them. So nothing of a graph the launch retired for its
         calibration is in it: such a graph says no pair. Returns how many rows each of its tables holds and its
         configuration events by kind, which is what the two programs' databases of one launch are compared by.
         `outcomes` are the ways a complete run may say it ended, where the run was not one that played to its
-        limit: a run its operator stopped; the one found is then returned too."""
+        limit: a run its operator stopped; the one found is then returned too. `tracked` is whether the run
+        tracked a player: the camera starts at the first frame with players, so a run that tracked none has
+        no row of Program's camera."""
         try:
             (_, complete, outcome, counted), samples, _, cameras, _ = telemetry_run(database)
         except AssertionError as error:
@@ -550,7 +552,8 @@ class Case(calibration.Case):
         assert len(said) == frames and samples == [moment - said[0] for moment in said], (
             self.name, what, "the database's samples against the pairs the run said", samples[:4], said[:4],
             len(samples), len(said))
-        assert 0 < cameras <= frames, (self.name, what, "Program's camera in the database", cameras, frames)
+        assert (0 < cameras <= frames) if tracked else cameras == 0, (
+            self.name, what, "Program's camera in the database", cameras, frames, tracked)
         connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
         try:
             tables = [row[0] for row in connection.execute(

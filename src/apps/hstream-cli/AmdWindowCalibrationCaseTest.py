@@ -446,6 +446,10 @@ def main():
                 0 <= x < width and 0 <= y < height for x, y in got["chosen"])
                 and not all(0 <= x < width and 0 <= y < height for x, y in got.get("held") or []),
                 "view_auto in the %s's role, the corners chosen inside the canvas: %s" % (role, got))
+            # On that canvas the run tracked nobody, and its database holds no row of Program's camera.
+            rows = (((got.get("published") or {}).get("database") or {}).get("rows") or {})
+            expect(got.get("tracked") is False and rows.get("cameras") == 0 and rows.get("frames", 0) >= 30,
+                   "view_auto in the %s's role, a run that tracked nobody: %s" % (role, got))
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -662,7 +666,9 @@ def main():
                 # The same on the state the desktop's Save leaves under Auto crop.
                 ("reframe_keeps_corners", "view_auto", True, ("the pages announced",)),
                 ("reframe_retires_late", "view_auto", False, ("the corners the game's file held at the page",)),
-                ("page_unsaved", "view_auto", True, ("the corners saved",))):
+                ("page_unsaved", "view_auto", True, ("the corners saved",)),
+                ("camera_without_players", "view_auto", True, ("Program's camera in the database",)),
+                ("camera_without_players", "view_auto", False, ("Program's camera in the database",))):
             refused(fault, case, application, *named)
         # The tables are the start-up's own. An application whose table lacks a key the window's line names
         # refuses the line for it before it takes the game, and every case that calibrates fails on that: the

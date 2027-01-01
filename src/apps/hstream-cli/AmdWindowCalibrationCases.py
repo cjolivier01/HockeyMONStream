@@ -983,16 +983,18 @@ def published_timeline(line, what):
     return dict(name=found[0].name, lines=len(records))
 
 
-def published(line, play, frames, what):
+def published(line, play, frames, what, tracked=True):
     """What the last launch's managed run published, and nothing else in the game's directory: for a Play
     without an export the play tracker's database alone; with one, each archive of the line with a picture for
     each pair the run said, the database under the archives' number, and the scoreboard's timeline where the
     program keeps one. The database holds one run, complete, with a sample for each pair the run said; how it
-    says the run ended, which the window's `q` ended, is returned with it. Returns what was published."""
+    says the run ended, which the window's `q` ended, is returned with it. `tracked` is whether the run
+    tracked a player, where the case knows a run that tracks none. Returns what was published."""
     case = line.case
     if not play.archives:
         name = case.published_telemetry(line.managed_run, what)
-        return dict(database=dict(name=name, **case.recorded(case.game / name, what, line.run, frames, STOPPED)))
+        return dict(database=dict(name=name, **case.recorded(case.game / name, what, line.run, frames, STOPPED,
+                                                             tracked)))
     archives = case.published_run(line.managed_run, what, frames, ",".join(window.sinks(play)))
     database = case.published_database(line.managed_run, what, line.run, frames, STOPPED)
     return dict(archives=archives, database=database, timeline=published_timeline(line, what))
@@ -1330,7 +1332,9 @@ def view_auto(line):
     programs frame a canvas of 447 by 90, where the `width` request's is 1,418 by 464, and nothing is claimed
     here of whether that canvas is what an operator wants. The page refuses a corner outside the picture it
     shows, so the page's operator chooses other corners inside the canvas the game's maps record when the page
-    is announced."""
+    is announced. On a panorama of that size neither program tracks a player there: the run's last record
+    counts no observation of a track, and the play tracker's database, which holds Program's camera from the
+    first frame with players, is held to the run's own count: its frames, and no row of the camera."""
     return view_played(line, "the window's Play behind a saved view edit under Auto crop, the corners the "
                        "desktop's Save kept beside the request", plan=STAGED_AUTO, kept=True)
 
@@ -1404,10 +1408,18 @@ def view_played(line, what, held=None, plan=STAGED_PLAN, kept=False):
             line.name, what, "the corners the game's file held at the page", at_page)
         assert chosen != held, (line.name, what, "the operator chose the corners the game's file held", chosen)
         found.update(held=held, at_page=at_page["corners"])
+    tracked = True
     if kept:
         made = case.record()
         found.update(chosen=chosen, canvas=[int(made["canvas-width"]), int(made["canvas-height"])])
-    return dict(found, published=published(line, play, frames, what))
+        # How many observations of a track the run's last record counts: the play tracker's database holds
+        # Program's camera from the first frame with players, and none where the run tracked nobody.
+        observed = re.findall(r"^HSTREAM_AMD_COMPLETE frames=\d+ track-observations=(\d+)",
+                              calibration.text_of(run), re.M)
+        assert len(observed) == 1, (line.name, what, "the run's last record", observed)
+        tracked = int(observed[0]) > 0
+        found.update(tracked=tracked)
+    return dict(found, published=published(line, play, frames, what, tracked))
 
 
 def play_case(context, name):
