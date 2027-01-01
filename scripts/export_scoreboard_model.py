@@ -9,7 +9,12 @@ final class/mask logits; mask-to-polygon processing stays bounded to this canvas
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
+
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 
 def main():
