@@ -1646,14 +1646,17 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
   // that Program is not played yet, and was refused above. A player scan's graph (unit 31f) has no cropper
   // either: it draws no board and asks for no corners, and is asked as the panorama's line is.
-  const hm::application::amd::ScoreboardLine board{
-      launch.calibration_only || scans,
-      seen->Calibrates(),
-      seen->solves || seen->reframes || seen->turns,
-      manifest && *manifest,
-      seen->turns && (archives || renders || stitched_job),
-      seen->turns,
-      seen->reframes};
+  // The line is filled by name: every member is a truth value, and one given by position can land in
+  // another member unseen.
+  hm::application::amd::ScoreboardLine board;
+  board.calibration_only = launch.calibration_only || scans;
+  board.calibrates = seen->Calibrates();
+  board.retires_corners = seen->solves || seen->reframes || seen->turns;
+  board.managed = manifest && *manifest;
+  board.turns_under_outputs = seen->turns && (archives || renders || stitched_job);
+  board.turns = seen->turns;
+  board.reframes = seen->reframes;
+  board.job = job;
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the

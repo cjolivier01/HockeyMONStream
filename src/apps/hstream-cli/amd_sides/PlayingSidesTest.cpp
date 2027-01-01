@@ -11680,8 +11680,10 @@ void TheExportedJob(const fs::path& games) {
   opened(job("ENCODE_PROGRAM_4K_FILE"), "the same job with no option on its line");
   opened(job(four), "a job into the four archives, of the game without its rink mask");
   // The same game with corners nobody has chosen: the page would open behind the mask's passes in a managed
-  // run, which the scoreboard's own question refuses (unit 30d), with the flag as without it; run detached,
-  // the job asks nobody and goes on.
+  // run, which the scoreboard's own question refuses (unit 30d), with the flag as without it. Run detached
+  // or with prompts disabled the job would come to its first picture without corners, which no launch with
+  // the job's flag has played behind the mask's passes: refused by the job's name. The same line without the
+  // flag goes on there.
   {
     plays(false, "  scoreboard: {}\n");
     const std::string behind_passes =
@@ -11690,9 +11692,20 @@ void TheExportedJob(const fs::path& games) {
         "calibrated; no launch of the one application has played that page under a manifest";
     refused_for(bare, behind_passes, "a job of a game without its rink mask whose board's corners nobody has chosen");
     refused_for(flagless(bare), behind_passes, "and the same line without the flag, in the same sentence");
-    setenv("HSTREAM_PROGRAM_BATCH", "1", 1);
-    opened(bare, "the same job run detached: nobody is asked, and the mask is made in passes of its own");
-    unsetenv("HSTREAM_PROGRAM_BATCH");
+    for (const char* unattended : {"HSTREAM_PROGRAM_BATCH", "HM_NO_SCOREBOARD"}) {
+      setenv(unattended, "1", 1);
+      refused_for(
+          bare,
+          std::string(
+              "an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
+              "(--encode-job with ") +
+              unattended +
+              "=1): the launch draws or reads a scoreboard, and Program of saved would come to its first picture "
+              "without corners once the game is calibrated; no launch has played a job there",
+          std::string("the same job with nobody to ask, behind the mask's passes: ") + unattended);
+      opened(flagless(bare), std::string("and the same line without the flag goes on: ") + unattended);
+      unsetenv(unattended);
+    }
     plays(false, board_off);
   }
   opened(

@@ -231,6 +231,12 @@ JOB_MAKES_NO_MASK = ("an encode job of a game that would be calibrated first: ga
                      "switch the stitcher's own rink mask off "
                      "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make "
                      "none and the job would play without one")
+# A job whose board has no corners behind a calibration, with nobody to ask (unit 30d): no launch with the
+# job's flag has come to a first picture without corners behind the mask's passes or a turn.
+JOB_NOBODY_BEHIND = ("an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
+                     "(--encode-job with %s=1): the launch draws or reads a scoreboard, and Program of game would "
+                     "come to its first picture without corners once the game is calibrated; no launch has played a "
+                     "job there")
 JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
                        "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
                        "for its corners at its first picture once the turned output's rink mask is made")
@@ -2457,6 +2463,17 @@ def main():
                 "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
                 "a job of a game without its rink mask, with a key outside the calibration's table", unmasked,
                 **under)
+    # The same game with corners nobody has chosen (unit 30d). The job's page behind the mask's passes is the
+    # managed run's refusal, as its line's. With nobody to ask the job would come to its first picture without
+    # corners, which a job of a game that plays has played and no job behind passes: by the job's name.
+    unchosen = program_game(without=("rink_mask_0.png",))
+    unchosen["~/run.yaml"] = running["~/run.yaml"]
+    job_refused(job, under_manifest, "a job of a game without its rink mask whose board's corners nobody has chosen",
+                unchosen, **under)
+    for variable in ("HSTREAM_PROGRAM_BATCH", "HM_NO_SCOREBOARD"):
+        job_refused(job, JOB_NOBODY_BEHIND % variable,
+                    f"the same job with nobody to ask behind the mask's passes, under {variable}", unchosen, **under,
+                    **{variable: "1"})
     # The window's table (unit 30i) opens no key for a job's line: the tone's, which a line without the flag that
     # calibrates may name, is a key outside the job's one table.
     job_refused([*job, "--options=video_out.tone.exposure=0"],

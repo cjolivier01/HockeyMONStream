@@ -280,6 +280,9 @@ struct ScoreboardLine {
   bool turns = false;
   // The start-up sees the launch frame a saved alignment again (unit 30g), on either line.
   bool reframes = false;
+  // The line holds the job's flag (`--encode-job`, JobLaunch.h). No launch with the flag has played a first
+  // picture without corners behind a calibration, whoever is or is not there to ask.
+  bool job = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
@@ -294,7 +297,10 @@ struct ScoreboardLine {
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
 // which no launch has played; the selector's page behind a calibration in a managed run ("selecting the
 // scoreboard's corners behind a calibration in a managed run: ..."), which no launch has played either:
-// behind a calibration the page is played on every set of sinks of a launch that is no managed run; the
+// behind a calibration the page is played on every set of sinks of a launch that is no managed run; an
+// exported job whose board has no corners behind a calibration, run detached or with prompts disabled ("an
+// encode job whose scoreboard has no corners behind a calibration, with nobody to ask: ..."), which no
+// launch with the job's flag has played; the
 // layout's variable; and
 // the timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and
 // the configurator reads its reading settings all the same: reading settings that do not resolve ("a launch

@@ -376,8 +376,24 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
                           : DrawnAtCornersOfTheOutputLeft("a new alignment", *key, "the new alignment", game);
     if (const auto ends = FirstPictureEndsTheLaunch(*use, environment, game))
       return *ends;
-    if (line.calibrates && use->unselected &&
-        AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks) {
+    // What the first picture behind a calibration does for a board without corners; nothing where the launch
+    // calibrates nothing or its board has corners.
+    std::optional<FirstPicture> behind;
+    if (line.calibrates && use->unselected)
+      behind = AtTheFirstPicture(use->read, environment).does;
+    // An exported job whose board has no corners behind a calibration, with nobody to ask: run detached it
+    // would ask nobody and save nothing, and with prompts disabled its selector would save the four zeros. A
+    // job of a game that plays has played both (unit 31j). Behind the mask's passes or a turn no launch with
+    // the job's flag has come to a first picture without corners: refused by the job's name.
+    if (line.job && (behind == FirstPicture::kAsksNobody || behind == FirstPicture::kSavesTheZeros))
+      return std::string(
+                 "an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
+                 "(--encode-job with ") +
+          (behind == FirstPicture::kAsksNobody ? "HSTREAM_PROGRAM_BATCH=1" : "HM_NO_SCOREBOARD=1") +
+          "): the launch draws or reads a scoreboard, and Program of " + game +
+          " would come to its first picture without corners once the game is calibrated; no launch has played a job "
+          "there";
+    if (behind == FirstPicture::kAsks) {
       // The selector's page behind a turn of the saved output (unit 30c), under an archive or a preview: no
       // launch of the one application has played one. Into the sink that discards it is opened.
       if (line.turns_under_outputs)
