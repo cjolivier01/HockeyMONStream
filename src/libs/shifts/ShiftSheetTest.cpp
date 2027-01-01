@@ -630,6 +630,20 @@ void WhatTheListThenShows() {
       "on away:12 1000000-1030000; on away:9 1000000-1030000 | 8 rows: 6 unchanged, 0 moved, 0 given, 2 added; 0 "
       "removed",
       "And in the other order of rows");
+  // The same of two players the list has no shift of, whose order among the players is the rows' own.
+  Fixture wider;
+  wider.roster = Numbers({"4", "07", "17", "22", "71"}, {"9", "12", "30"});
+  const std::string two_of_away =
+      "on away:12 1000000-1030000; on away:30 1000000-1030000 | 8 rows: 6 unchanged, 0 moved, 0 given, 2 added; 0 "
+      "removed";
+  same(
+      wider.Comes(wider.Sheet().Add("away", "12", "700", "730").Add("away", "30", "700", "730")),
+      two_of_away,
+      "Two rows of away's players without a shift, added over one time");
+  same(
+      wider.Comes(wider.Sheet().Add("away", "30", "700", "730").Add("away", "12", "700", "730")),
+      two_of_away,
+      "And in the other order of rows");
   // The same number on both sides is two players.
   Fixture both;
   both.list.players.push_back(Of("home", "9", {{400000, 470000}}));
