@@ -11606,9 +11606,10 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
           "\"], source_dimensions: [256, 128], polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n",
       "Program of a game whose scoreboard is its own camera");
   Expect(hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says the camera");
-  // THE LINE'S OWN TWO VALUES of a camera's launch reach the camera's question through the start-up's line of
-  // a scoreboard, which is filled by position (its eighth and ninth): whether the launch writes an archive or
-  // shows a preview, and where the line says it plays from. The camera's own line is filled from them by name.
+  // THE LINE'S OWN VALUES of a camera's launch reach the camera's question through the start-up's line of a
+  // scoreboard, which is filled by name: whether the launch writes an archive or shows a preview, where the
+  // line says it plays from, and whether it frames a saved alignment again. The camera's own line is filled
+  // from them by name.
   {
     const auto with = [&](std::vector<std::string> line, const std::vector<std::string>& more) {
       line.insert(line.end(), more.begin(), more.end());
