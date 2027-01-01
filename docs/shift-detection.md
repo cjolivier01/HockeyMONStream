@@ -35,7 +35,7 @@ scan lists when it ends). The command is `src/apps/hstream-shifts/Scan.cpp`. Non
 
 A scan needs a software decoder for the archive's codec, and the Jetson's libavcodec has hardware decoders
 alone. There `scan` ends with status 69 before its pass over the telemetry, and says that a scan reads
-published files and runs on a desktop that holds the game. `import`, `list` and `cut` work there.
+published files and runs on a desktop that holds the game. The tool's commands that scan nothing work there.
 
 ### A program of its own
 
@@ -298,7 +298,10 @@ is what a roster is typed from. Warnings and refusals go to standard error, and 
 the pass over the telemetry, which says what the scan took: the archive, its kind and how it was paired, the
 database, the key pictures and the threads. It is said by a scan that goes on to the telemetry. A game that
 holds the scan's evidence already is answered in one line on standard output, and a launch that rules the
-scan out in one line of refusal: neither says that it scans.
+scan out in one line of refusal: neither says that it scans. A scan also shows lines that the libraries under
+it say. The number reader's session says `ONNX CPU inference threads=N` on standard error when the reader is
+opened, which is before the look at the game's evidence, so both of those scans say it too; and a reader that
+has to fetch its model says `Downloading pretrained asset: ` with the file on standard output before that.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -330,22 +333,53 @@ of at most 40 instants, the recogniser, and the plan, which is every look and ev
 of the run. The process that scanned that game held 859 MB at its peak, with 98,602 looks and 467,536 track
 rows in its plan; a game of an hour and a half has about 160,000 and 750,000.
 
+### What the settings were measured against
+
+`shifts.scan` of `configs/baseline.yaml` holds the values a scan runs with. These are the measurements behind
+them, which the baseline's comments give beside each key:
+
+- `routes`, the 4K copy and then the master: the 4K copy holds 94% of the reads the run's stitched archive
+  gives, and it is the kind whose whole-game scans were measured. The master is the same picture at four
+  times the decoding.
+- `minimum_look_interval_ms`, 250: every key picture of an NVIDIA run's archive is taken, also the one that
+  comes 267 ms after the last ("What it takes of a run").
+- `warn_below_looks_per_second`, 1.9, and `refuse_below_looks_per_second`, 0.75: with every second key
+  picture of an NVIDIA run's archive, 1.05 looks a second, a solver's score was 3 to 4 points lower; with
+  every fourth, 0.53 looks a second, it was 9 to 11 points lower.
+- `bands`: both are read and a solver takes the surer answer. With the torso alone its score was 4 to 7
+  points lower, with the narrower band alone about one.
+- `gate.share`, 0.5: the better half of the looks holds about nine in ten of the reads that count, 90.7 to
+  94% in six games, and cost a solver nothing, at half the reader's work.
+- `batch`, 8, the bands that go through the recogniser in one run, and `cpu_fraction` and `maximum_threads`,
+  a half and eight ("Threads and memory"): the reader's own timings, under "The number reader" below ("What
+  it costs").
+- `summary_confidence`, 0.65: the confidence from which a solver was measured to take a read.
+
+`gate.model` and `shifts.play.model` name models that are built into the library: "Which looks are read"
+above and "Play and periods" below say what each is.
+
 ### What it costs
 
-One recorded game of an hour, scanned by the tool as it is built, on the desktop above, from a local disk,
-with the shipped settings. The run has 219,532 samples at 59.94 a second; its telemetry database is 1.8 GB
-and its 4K Program copy, HEVC, 13.5 GB with 7,718 key pictures.
+One recorded game of an hour, scanned on the desktop above, from a local disk, with the shipped settings,
+by the tool as it was built while the scan still ran in the tool's own process. The run has 219,532 samples
+at 59.94 a second; its telemetry database is 1.8 GB and its 4K Program copy, HEVC, 13.5 GB with 7,718 key
+pictures.
 
 | | |
 | --- | --- |
 | instants, looks | 7,718 and 98,602 |
 | looks the gate kept, bands read | 49,301 and 98,602 |
-| the pass over the telemetry | 13 s, with the database in the host's memory |
+| the pass over the telemetry | 13 s |
 | the scan | 997 s: 99 bands a second; 7,717 pictures decoded in 384 s of the two decoding threads |
 | publishing | 0.1 s |
 | in all | 17 minutes of wall time, 7,321 s of CPU |
 | peak memory | 859 MB |
 | the evidence | 83 MB |
+
+Two later builds scanned the same game whole and wrote the same evidence, byte for byte. One took 14 minutes
+16 s of wall time, 11.4 s of them for the pass over the telemetry, 6,264 s of CPU and 766 MB at its peak. The
+other, with the scan in the program the tool starts, took 15 minutes 50 s, 1.0 s of them for that pass,
+7,005 s of CPU and 763 MB.
 
 Publishing is a copy of the evidence into the game, with one sync of the copy: 0.1 s onto the local disk
 above. Onto a network share, the desktop's home on a file server, over NFS, the same 83 MB were published in
@@ -1166,8 +1200,8 @@ With the shipped settings that is the stock reader alone, its `torso` and `band`
 0.65.
 
 **Whose sweater a look shows.** Nothing is configured about colours. The solver learns them inside each
-game from the reads themselves: a look whose read is a two-digit number that one team lists and the other
-does not is labelled with that team. From the labelled looks' 69 colour numbers it fits a linear
+game from the reads themselves: a look whose read is a two-digit number other than 10 that one team lists
+and the other does not is labelled with that team. From the labelled looks' 69 colour numbers it fits a linear
 discriminant between the two teams, and a look whose colour is whole then gets one number, the log-odds
 that its sweater is team A's, scaled by `front.colour_temper` and kept inside `front.colour_look_cap`. A
 look read both ways by two readers labels nothing. A look whose colour is not whole labels nothing either,
@@ -1226,8 +1260,8 @@ therefore does not trust an id across a contact.
 A scoresheet is typed before the game. It can print a number nobody wears where another is worn. Decoder
 T's first result is used to repair that, before any decoder gives its answer:
 
-- **A number is discovered** when the stock reader keeps giving a two-digit number that a team does not
-  list, on bodies of that team's colour, and no listed number explains it: at least
+- **A number is discovered** when the stock reader keeps giving a two-digit number other than 10 that a team
+  does not list, on bodies of that team's colour, and no listed number explains it: at least
   `paths.discover_min_looks` looks at confidence `paths.discover_confidence` or more, on at least
   `paths.discover_min_segments` bodies with two such looks each, each body's colour at
   `paths.discover_colour` for that team; at most `paths.discover_max_explained` of the looks on bodies that
@@ -1236,10 +1270,10 @@ T's first result is used to repair that, before any decoder gives its answer:
   Numbers are added one at a time, the most read first, at most `paths.discover_rounds`; after each the
   front end and the decoder are run again, because the next candidate may have been this one misread. A
   discovered number is added at the end of the list, as a skater.
-- **A listed number is replaced** for each number discovered on a team: among that team's listed two-digit
-  skaters whose stays by decoder T last `paths.replace_max_stay_s`, 60 s, or less in all, the one seen
-  least is taken off the roster (the shortest stays first, then the fewest instants that read him, then the
-  smaller number).
+- **A listed number is replaced** for each number discovered on a team: among that team's listed skaters with
+  a two-digit number other than 10 whose stays by decoder T last `paths.replace_max_stay_s`, 60 s, or less in
+  all, the one seen least is taken off the roster (the shortest stays first, then the fewest instants that
+  read him, then the smaller number).
 
 Both are reported: the numbers discovered, with how many looks and bodies spoke for each, and the numbers
 taken off. A person should confirm them. Setting `paths.discover_min_looks` to 0 switches discovery off, and
@@ -1273,7 +1307,7 @@ below says so. The baseline says in a line or two what each key is.
 | `paths` | `iou_cut`, `contact_merge_s` | where an id is cut |
 | `paths` | `p_stay_into`, `p_stay_out`, `p_other` | the chains, and how probably a body is nobody of the roster |
 | `paths` | `park_window_s`, `park_range_bh`, `park_play_share`, `park_penalty` | what standing still is, and what it counts against a skater |
-| `paths` | `conf_hi`, `w_segment_cap`, `conf_min_stock`, `w2_stock_min` | reads of two-digit numbers |
+| `paths` | `conf_hi`, `w_segment_cap`, `conf_min_stock`, `w2_stock_min` | reads of two-digit numbers other than 10 |
 | `paths` | `hit_rate.<reader>`, `invented_floor`, `rate_prior_looks`, `w1_scale`, `w1_cap`, `w1_hi_bonus`, `sure_body` | reads of one-digit numbers and of 10 |
 | `paths` | `colour_segment_cap` | a segment's colour |
 | `paths` | `discover_confidence`, `discover_min_looks`, `discover_min_segments`, `discover_colour`, `discover_max_explained`, `discover_digit_ratio`, `discover_other_team_share`, `discover_rounds` | numbers the roster lacks |
@@ -1290,7 +1324,7 @@ shipped list of readers is the stock reader alone.
 
 **Fitted on labelled games: the model, `src/libs/shifts/models/solver-v1.json`.** It holds, for all three
 decoders, what was measured on games whose shifts had been written down by hand: decoder T's weights of a
-two-digit read (`w2_stock`, `w2_pinned`, `w2_agree`), decoder P's table of sighting rates, decoder L's four
+read of 11 to 99 (`w2_stock`, `w2_pinned`, `w2_agree`), decoder P's table of sighting rates, decoder L's four
 tables by age, and the weights of a shift's and a candidate's confidence. Each block says where its numbers
 come from, and the file says which games by their role: three development games and three validation games,
 with two more kept apart and scored once after every number was fixed. The file is embedded when the
@@ -1336,8 +1370,10 @@ program, not to a description of it.
   `start <= s + 0.5 < end`, a stretch of play is play from its rounded start up to its rounded end, a time
   in a stoppage belongs to the stretch before it. `SolverGround.h` holds the ones that are functions, each
   with its test.
-- The targets are compiled with `-ffp-contract=off`, as the play detector is. `solver_front_test` and
-  `solver_paths_test` hold it. Each works a small case out once more in the test, a product and a sum each
+- `solver_ground`, `solver_front` and `solver_paths` are compiled with `-ffp-contract=off`, as the play
+  detector is. `solver_front_test` and `solver_paths_test` hold it for the front end and for the decoder; in
+  `solver_ground` GCC fuses nothing without it, for either processor below, so no test can tell its option.
+  Each of the two tests works a small case out once more in the test, a product and a sum each
   and in the library's order: a colour model of three numbers, a parent and its child in the chain, a body
   that stands in part of its rows. The library's values have to be those to the bit, and a product fused
   into the sum after it gives others. Without the option GCC 13.3 has 65 fused instructions in the front
@@ -1451,10 +1487,10 @@ stay together. It starts from the front end and the list of skaters that decoder
    classes of number (two digits other than 10; 10; one digit), how many such sightings a second come of a
    player who is on, and of one who is off. A sighting speaks for its skater by the ratio of the two, spread
    over its seconds; a second of a period that no sighting covers speaks a little against him, by the
-   difference of all the rates. A sighting of three reads or more of a two-digit number, two of them the
-   stock reader's, comes a hundred times as often of a player who is on as of one who is off; a single read
-   of a one-digit number by the stock reader 1.6 times as often, and one by the other reader as often of
-   either.
+   difference of all the rates. A sighting of three reads or more of a two-digit number other than 10, two of
+   them the stock reader's, comes a hundred times as often of a player who is on as of one who is off; a
+   single read of a one-digit number by the stock reader 1.6 times as often, and one by the other reader as
+   often of either.
 4. **Periods.** A period counts from `presence.period_lead_s`, 30 s, before its detected start to
    `presence.period_tail_s`, 10 s, after its end. Outside the periods no absence counts against anybody,
    and nobody is shown. Where no period was detected every second counts.
@@ -1543,7 +1579,9 @@ on the roster: a team that lists few skaters rests briefly.
 - **The rate table is for one look rate and one reader**: about two looks a second of the stock reader.
 
 **The port.** Decoder P is held to the Python program as the front end and decoder T are, with the same
-rules of rounding and order and with `-ffp-contract=off`.
+rules of rounding and order and with `-ffp-contract=off`. One expectation of `solver_presence_test` holds
+the option: a skater's own rates from a probability of 1e-20 a second come out otherwise where a product is
+fused into the sum after it. The decoder's other products were not gone through one by one.
 
 - The sightings are the program's **bit for bit**: which reads are one, their times, their counts and what
   contests them. So are the seconds a sighting covers.

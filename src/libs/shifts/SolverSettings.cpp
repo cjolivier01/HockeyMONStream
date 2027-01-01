@@ -239,7 +239,7 @@ absl::StatusOr<SolverPathsSettings> ResolveSolverPathsSettings(const YAML::Node&
 namespace {
 namespace presence {
 
-// A bound: a number as every other of the section is written, or one with a minus sign before it, which a
+// A bound: a number as a key without a sign is written, or one with a minus sign before it, which a
 // range that begins at 0 then refuses. nullopt for anything else. A text's element at its size is a zero
 // character, which is no minus sign.
 std::optional<double> Bound(const std::string& text) {
