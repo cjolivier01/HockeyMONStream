@@ -4118,7 +4118,7 @@ read in the panorama and the stitch is in high bit depth, the configurator
 gives the stitcher the same corners to leave untoned for the reader, and the
 stitcher keeps that region for the rotation it was given under, not for the
 output the corners were chosen on ("leaving the corners of the output a launch
-replaces untoned on the output it makes: ...", by reading, no launch has shown
+replaces untoned on the output it makes: ...", by the code, no launch has shown
 the region): on Program's line such a board is read and the sentence before is
 said, and the panorama's line, which has no cropper, comes to this one. An
 eight-bit stitch goes on, and the layout's variable alone gives the stitcher

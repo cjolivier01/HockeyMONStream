@@ -35460,7 +35460,7 @@ nothing at the launch: the configurator's test is a reading layout in use
 (`stitcher_leaves_scoreboard_untoned()` of `configurator.h`), and the variable
 sets only the flag beside it. The statements are
 `kStitcherGivenCornersStatements` and `kStitcherLeavesUntonedStatements`, held
-to standing once in the two files. This refusal is by reading and rows: no
+to standing once in the two files. This refusal is by the code and rows: no
 launch has shown the region.
 
 Four real corners are read for both by the corners' place alone, whatever
