@@ -30,12 +30,14 @@ file gone) has its mask made first, on Program's line, by both programs: the mas
 complete, the mask's file and the frame it was made from are written, and the calibration is complete under
 the owner it had; nothing of it is in an archive.
 
-A launch at a rotation (`--stitch-rotate-degrees`) that is not the one the game's saved output is of turns that
-output, by both programs: the saved rink mask, the stitched still and the scoreboard's corners go, and the
-settings name the turned output. Program's line then makes the turned output's mask first, as above; the
-panorama's line makes none and leaves the game without the three. An archive says the rotation its pictures
-are of. A line that hides the board (`pipeline.hmplaycropper.show-scoreboard=0`) draws and reads none and
-asks for no corners.
+A launch at a rotation (`--stitch-rotate-degrees`, or the rotation the game's settings name where the line
+names none) that is not the one the game's saved output is of turns that output, by both programs: the saved
+rink mask, the stitched still and the scoreboard's corners go, and the settings name the turned output. So does
+a rotated launch of a game whose settings name no stitched output, as a desktop's Save of a moved Rotation
+control leaves one: such a game holds no record of the rotation a mask was made for. Program's line then makes
+the turned output's mask first, as above; the panorama's line makes none and leaves the game without the three.
+An archive says the rotation its pictures are of. A line that hides the board
+(`pipeline.hmplaycropper.show-scoreboard=0`) draws and reads none and asks for no corners.
 
 A run claims the game while it plays and leaves what a playback writes. It begins at the line's start, or at the
 game's saved one (`playback.start_seconds`), with the first pair at or after it, and plays the line's limit or
@@ -533,13 +535,17 @@ def program(words):
     named = re.search(r"^  stitched_output_generation: (.*)$", saved_text, re.M)
     output = "unturned" if rotation == 0 else "turned by %s%s" % (
         rotation, ", in its own words" if fault == "names_another_output" else "")
-    turns = named is not None and named.group(1) != output and fault != "does_not_turn"
+    # A game that names no saved output holds no record of a mask's rotation either, as a desktop's Save of a
+    # moved Rotation control leaves it: a rotated launch finds it stale by that record's rule, and turns.
+    turns = (named.group(1) != output if named is not None else rotation != 0) and fault != "does_not_turn"
     if turns:
         for gone in ("rink_mask_0.png", "s.png"):
             if (state / gone).exists() and not (fault == "turn_keeps_the_mask" and gone == "rink_mask_0.png"):
                 (state / gone).unlink()
         if fault != "turn_keeps_the_name":
-            saved_text = saved_text.replace(named.group(0), "  stitched_output_generation: " + output)
+            names = "  stitched_output_generation: " + output
+            saved_text = saved_text.replace(named.group(0), names) if named is not None else re.sub(
+                r"^rink:$", "rink:\n" + names, saved_text, count=1, flags=re.M)
         if fault != "turn_keeps_the_corners":
             saved_text = re.sub(r"^(\s*perspective_polygon:).*$", r"\1 ~", saved_text, flags=re.M)
         (state / "config.yaml").write_text(saved_text)

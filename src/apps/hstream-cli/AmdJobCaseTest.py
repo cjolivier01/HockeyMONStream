@@ -336,9 +336,10 @@ def main(arguments):
                 ("records_nothing", "desktop_mask_passes", (True,), ("the receipt's kind",)),
                 ("refuses_the_desktops_recipe", "desktop_mask_passes", (True,), status),
                 ("launcher_plays_the_job", "desktop_mask_passes", (False,), status),
-                ("does_not_turn", "desktop_turned", (True,), ("what the stitched-only job that turns left",)),
-                ("turn_keeps_the_corners", "desktop_turned", (True,),
-                 ("what the stitched-only job that turns left",)),
+                # The game of the desktop's job at a turn is as the window's Save leaves it: its mask, its still
+                # and its corners are gone before the job, and a program that does not turn is known by the
+                # stitched output the game then names.
+                ("does_not_turn", "desktop_turned", (True,), ("the job did not turn the saved output",)),
                 ("turn_keeps_the_name", "desktop_turned", (True,), ("the job did not turn the saved output",)),
                 ("panorama_turn_says_a_stage", "desktop_turned", (True,),
                  ("the stitched-only job that turns says a stage of a calibration",)),

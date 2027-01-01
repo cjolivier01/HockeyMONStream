@@ -289,8 +289,8 @@ COMMITTED = "HSTREAM_SCOREBOARD_SELECTION status=committed generation="
 RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete"
 # The two records the shared configurator says under the failure analysis' binding.
 SCOPE, CONTEXT = "HSTREAM_FAILURE_SCOPE ", "HSTREAM_FAILURE_CONTEXT "
-# The angle the Rotation control is moved to, in degrees.
-TURNED = 1.5
+# The angle the Rotation control is moved to: a whole number of degrees, which is what the control holds.
+TURNED = 2
 # No proxy stands between a case and a page of its own launch.
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
@@ -1002,7 +1002,7 @@ def turned_stitched(line):
     line.layout_variable = False
     play = line.play(reserved, stage=None, calibration_mode=True, rotation=TURNED)
     words = window.words(play, line.settings())
-    assert "--options=stitching.post_stitch_rotate_degrees=%g" % TURNED in words, (line.name, "the rotation's word")
+    assert "--options=stitching.post_stitch_rotate_degrees=%d" % TURNED in words, (line.name, "the rotation's word")
     what = "Stitching Calibration mode with the Rotation control moved"
     run, log, operator = launched(line, play, {})
     text = calibration.text_of(run)

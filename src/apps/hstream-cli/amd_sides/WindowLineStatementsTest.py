@@ -437,6 +437,13 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
     for statement in window.RECIPE_STATEMENTS:
         expect(main_window.count(statement) == 1 and saves.count(statement) == 1,
                "the function that saves a preset has the recipe's statement, once in the source: %s" % statement)
+    # The rotation's word is a whole number of degrees: the function its value comes from answers an integer,
+    # and the statement that writes a moved control into a game writes the same number.
+    turn = body(main_window, window.ROTATION_FUNCTION)
+    for statement in window.ROTATION_STATEMENTS:
+        expect(turn.count(statement) == 1, "the function of the rotation's word has the statement once: %s" % statement)
+    expect(main_window.count(window.ROTATION_SAVED) == 1,
+           "a moved Rotation control is saved as ninety less the control's whole number, once in the source")
 
     # Restart Stage forces a calibration for a run in Stitching Calibration mode alone (unit 30i): the member
     # pipelineArguments writes its word under is given that one value and `false`, and the request it is made

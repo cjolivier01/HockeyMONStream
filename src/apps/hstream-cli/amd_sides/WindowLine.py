@@ -761,8 +761,9 @@ class Play:
         self.layout = None
         self.reading_rate = None
         self.teams = {}
-        # The Rotation control, where the operator moved it: the stitched output's rotation in degrees, as
-        # the window writes it (`QString::arg` of a double).
+        # The Rotation control, where the operator moved it: the stitched output's rotation, a whole number of
+        # degrees, which is what the control holds (HStreamWindow::stitchRotationOverride answers an integer,
+        # and only where the control is not the saved one).
         self.rotation = None
         # The players' boxes, where the operator moved the box (ANALYTICS_UNTOUCHED: its two words are left
         # out while it is untouched), and a changed detector selection: the inference file's name and the
@@ -893,9 +894,10 @@ def words(play, baseline):
     precision = play.precision or text(setting(baseline, "pipeline.hmstitcher.properties.high-bit-depth"))
     args.append("--options=pipeline.hmstitcher.properties.high-bit-depth=" + precision)
     if play.rotation is not None and not play.job:
-        # QString::arg of a double writes it as `%g` does. A job's line has no such word: an exported job
+        # A whole number of degrees, as the control holds one. A job's line has no such word: an exported job
         # resolves its rotation from the saved settings.
-        args.append("--options=stitching.post_stitch_rotate_degrees=%g" % play.rotation)
+        assert int(play.rotation) == play.rotation, "the window's Rotation control holds whole degrees"
+        args.append("--options=stitching.post_stitch_rotate_degrees=%d" % play.rotation)
     for key in ("stitching.canvas_renderer", "stitching.blend_mode"):
         args.append("--options=%s=%s" % (key, text(setting(baseline, key))))
     if play.memory_profile:
@@ -999,6 +1001,15 @@ RECIPE_STATEMENTS = [
     'if (argument.startsWith("--options=runtime.gpu_memory_profile="))',
     'config["hstream_ui"]["job"]["arguments"] = job_arguments;',
 ]
+# THE ROTATION'S WORD names a whole number of degrees: the function the word's value comes from answers an
+# integer, ninety less the control's, and only where the control is not the saved one; a Save writes the same
+# number into the game.
+ROTATION_FUNCTION = "std::optional<int> HStreamWindow::stitchRotationOverride() const {"
+ROTATION_STATEMENTS = [
+    "if (saved == saved_camera_controls_.end() || saved->second == selected)",
+    "return 90 - selected;",
+]
+ROTATION_SAVED = 'config["stitching"]["post_stitch_rotate_degrees"] = 90 - slider_value("Stitch_Rotate_Degrees");'
 # What a line that stands alone and is exported leaves out or writes otherwise, as the window's statements say:
 # no window and no picture, no pace, no forced calibration and no owner, the panorama's line for the stitched
 # archive alone, no rotation's word, and no switch of the job's recording. (Each is a statement of GOVERNING or
