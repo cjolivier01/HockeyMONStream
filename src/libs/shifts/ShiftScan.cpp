@@ -980,7 +980,7 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
     for (const auto& recording : recordings)
       databases.insert(recording.database_path);
     if (databases.empty())
-      return absl::FailedPreconditionError(
+      return absl::NotFoundError(
           request.run ? game.string() + " has no telemetry database of run " + std::to_string(*request.run)
                       : game.string() + " has no telemetry database of a completed run of the game " + request.game_id +
                   " (--game-id names the game where the directory's name is not its id)");
@@ -1006,7 +1006,7 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
         if (archive.kind == route && archive.label == run->label && archive.generation == run->run)
           found.archives.push_back({game / archive.name, archive.kind, "name"});
     if (found.archives.empty())
-      return absl::FailedPreconditionError(
+      return absl::NotFoundError(
           game.string() + " holds no archive of run " + std::to_string(run->run) +
           (run->label.empty() ? std::string() : " with the label " + run->label) + " that a scan reads (" +
           Join(settings.routes, ", ") + "): --database FILE --archive FILE names a pair that is not named alike");

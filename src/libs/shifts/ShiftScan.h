@@ -232,8 +232,10 @@ struct GameScanSources {
 // The database and the archives of a game's run. With neither a run nor files: the game's only telemetry
 // database. An archive is the run's by its name: the database's label and number, one of the routes, not
 // still being published. Files named by a person that are of another label or number need proof, a
-// completed receipt of a managed run that names both, or the person's word. FailedPrecondition says what is
-// missing or what does not fit and what to pass instead; NotFound where a named file is not there.
+// completed receipt of a managed run that names both, or the person's word. NotFound says what the game does
+// not hold: the directory itself, a named file, a telemetry database of a completed run (of the run that was
+// named, where one was), an archive of the run that a scan reads. FailedPrecondition says what does not fit
+// and what to pass instead.
 absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& request, const ScanSettings& settings);
 
 // Publishes a complete work file as the game's evidence: the look for an owner of the game, the shift lock,

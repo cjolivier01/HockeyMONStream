@@ -6405,8 +6405,9 @@ def scan_sources(made):
     """Which files a scan of a game reads, and what it refuses before it reads a picture."""
     games = made.games
     game = games.new()
+    # What a game does not hold is something missing, as a game without a list is for `list`.
     refused(made.scan(game), f"{game} has no telemetry database of a completed run of the game game-a (--game-id "
-            "names the game where the directory's name is not its id)")
+            "names the game where the directory's name is not its id)", status=MISSING)
     # A hand-written archive, 120 pictures at 30 a second with a key picture every ten, and its run.
     written(made.maker, "h264", game / SCAN_ARCHIVE)
     run = write_run(games.root / "run-120.db", games.schema, 120, rate=(30, 1))
@@ -6414,9 +6415,9 @@ def scan_sources(made):
     shutil.copyfile(run, game / "game-a_telemetry-4.db")
     refused(made.scan(game), f"{game} has 2 telemetry databases (runs 3, 4): name the run with --run N, or its "
             "files with --database and --archive")
-    refused(made.scan(game, "--run", "9"), f"{game} has no telemetry database of run 9")
+    refused(made.scan(game, "--run", "9"), f"{game} has no telemetry database of run 9", status=MISSING)
     refused(made.scan(game, "--run", "4"), f"{game} holds no archive of run 4 that a scan reads (program_4k, "
-            "program): --database FILE --archive FILE names a pair that is not named alike")
+            "program): --database FILE --archive FILE names a pair that is not named alike", status=MISSING)
     files = ("--database", game / "game-a_telemetry-4.db", "--archive", game / SCAN_ARCHIVE)
     refused(made.scan(game, *files), f"{SCAN_ARCHIVE} carries another label or number than game-a_telemetry-4.db, "
             "and no completed receipt of a managed run names both: nothing shows that it is that run's archive. "
@@ -6436,9 +6437,10 @@ def scan_sources(made):
     other = games.new("a-directory")
     shutil.copyfile(run, other / SCAN_DATABASE)
     refused(made.scan(other), f"{other} has no telemetry database of a completed run of the game a-directory "
-            "(--game-id names the game where the directory's name is not its id)")
+            "(--game-id names the game where the directory's name is not its id)", status=MISSING)
     refused(made.scan(other, "--game-id", "game-a"), f"{other} holds no archive of run 3 that a scan reads "
-            "(program_4k, program): --database FILE --archive FILE names a pair that is not named alike")
+            "(program_4k, program): --database FILE --archive FILE names a pair that is not named alike",
+            status=MISSING)
 
     # An archive that cannot be the run's: the run has more than eight pictures the archive lacks.
     game = games.new()
@@ -6678,22 +6680,24 @@ def scan_again(made, game, whole):
     assert result.returncode == DONE and result.stdout == (
         f"{evidence} is the evidence of this run, archive, reader and settings already: nothing was scanned. "
         "--restart scans the run anew\n"), result
-    said_only(result, scanning())
+    # That line is all: a command that scans nothing does not say that it scans.
+    said_only(result)
     after = evidence.stat()
     assert (before.st_ino, before.st_mtime_ns, before.st_size) == (after.st_ino, after.st_mtime_ns, after.st_size)
     assert made.kept(game) == [], made.kept(game)
     # A scan computes on a share of the CPUs it may use, and on all of them under a managed runtime: with a
     # hundredth of them that is one thread to read and one to decode, and under a managed runtime, on a host of
     # three CPUs or more, two that decode.
+    # Each on a game of its own, which the scan scans: the threads are in the line a scan says when it goes on.
     hundredth = made.baseline((("shifts", "scan", "cpu_fraction"), "0.01"))
-    result = made.scan(game, config=hundredth)
+    result = made.scan(made.game(), config=hundredth)
     assert result.returncode == DONE and said(result.stderr)[0].endswith(
         ": 60 key pictures, 1 thread reading and 1 decoding"), result.stderr
     if len(os.sched_getaffinity(0)) >= 3:
-        result = made.scan(game, config=hundredth, managed=True)
+        result = made.scan(made.game(), config=hundredth, managed=True)
         assert result.returncode == DONE and said(result.stderr)[0].endswith(" reading and 2 decoding"), result.stderr
     # A runtime is managed where its variable is 1: one whose variable is 0 computes on its share.
-    result = made.scan(game, config=hundredth, managed="0")
+    result = made.scan(made.game(), config=hundredth, managed="0")
     assert result.returncode == DONE and said(result.stderr)[0].endswith(
         ": 60 key pictures, 1 thread reading and 1 decoding"), result.stderr
     # The game's id is its directory's name, however the directory is written.
@@ -6721,11 +6725,12 @@ def scan_again(made, game, whole):
         assert evidence.stat().st_ino == before.st_ino, evidence
         assert sorted(os.listdir(directory)) == [f"{SCAN_RUN}.scanning"], os.listdir(directory)
         (directory / f"{SCAN_RUN}.scanning").unlink()
-    # A work directory that is not there is refused when the scan comes to its work.
-    result = made.run("scan", game, "--restart", "--work-dir", made.work / "no-such-directory")
-    assert result.returncode == REFUSED and progress(result.stdout)[1] == [], result
-    assert said(result.stderr)[-1] == (f"hstream-shifts scan: {made.work}/no-such-directory is not the full path of "
-                                       "a directory that is there"), result.stderr
+    # A work directory that is not there is refused before anything is read: no line of progress, and no
+    # other line, comes before its name. So is one that is not written in full.
+    for directory in (made.work / "no-such-directory", "work"):
+        refused(made.run("scan", game, "--restart", "--work-dir", directory),
+                f"{directory} is not the full path of a directory that is there")
+    assert evidence.stat().st_ino == before.st_ino and made.kept(game) == [], made.kept(game)
     # Asked for, the scan is made anew and gives the same evidence. What it takes away first is the run's work:
     # the files named by the run's id and the work's ending with something between them. A note of that run,
     # a name with nothing between the two, and the work of another run stay as they are.
@@ -6818,11 +6823,15 @@ def scan_launches(made):
                       launch=LAUNCH.replace("plot-player-tracking: 0", "plot-player-tracking: 1"))
     game = made.game(database=drawn)
     evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
-    result = made.scan(game)
-    assert result.returncode == REFUSED and result.stdout == "", result
-    (line,) = said(result.stderr)[1:]
-    assert line.startswith("hstream-shifts scan: the run drew into its own picture: ") and line.endswith(
-        ". Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the same"), line
+    # The refusal is the one line, before the pass over the telemetry and before the scan says that it scans,
+    # also where the run is to be scanned anew.
+    for more in ((), ("--restart",)):
+        result = made.scan(game, *more)
+        assert result.returncode == REFUSED and result.stdout == "", result
+        (line,) = said(result.stderr)
+        assert line.startswith("hstream-shifts scan: the run drew into its own picture: ") and line.endswith(
+            ". Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the "
+            "same"), line
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
     # The run's first 19 samples have no Program camera: the two instants before it have no place in the
     # picture, no picture is decoded for them, and their looks are stored unread.
@@ -6842,7 +6851,7 @@ def scan_launches(made):
     before = evidence.stat()
     result = made.scan(game)
     assert result.returncode == REFUSED and result.stdout == "", result
-    (line,) = said(result.stderr)[1:]
+    (line,) = said(result.stderr)
     assert line.startswith("hstream-shifts scan: the run drew into its own picture: "), line
     assert (evidence.stat().st_ino, evidence.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
     assert made.kept(game) == [], made.kept(game)

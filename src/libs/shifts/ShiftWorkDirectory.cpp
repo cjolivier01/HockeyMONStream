@@ -84,13 +84,19 @@ std::vector<fs::path> DefaultWorkCandidates() {
   return candidates;
 }
 
+absl::Status CheckNamedWorkDirectory(const fs::path& place) {
+  if (!place.is_absolute() || !IsDirectory(place))
+    return absl::FailedPreconditionError(place.string() + " is not the full path of a directory that is there");
+  return absl::OkStatus();
+}
+
 absl::StatusOr<WorkDirectory> ChooseWorkDirectory(const WorkDirectoryRequest& request) {
   const FilesystemProbe probe = request.probe ? request.probe : FilesystemProbe(ProbeFilesystem);
   WorkDirectory chosen;
   if (request.named) {
     const fs::path& place = *request.named;
-    if (!place.is_absolute() || !IsDirectory(place))
-      return absl::FailedPreconditionError(place.string() + " is not the full path of a directory that is there");
+    if (const absl::Status there = CheckNamedWorkDirectory(place); !there.ok())
+      return there;
     if (const std::string fault = PerUserDirectory(place, &chosen.directory); !fault.empty())
       return absl::FailedPreconditionError(place.string() + " cannot hold a scan's work: " + fault);
     const auto filesystem = probe(place);
