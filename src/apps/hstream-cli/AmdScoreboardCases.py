@@ -677,7 +677,7 @@ class Case:
         # What a run writes beside its game (the readings' timeline) goes under the case's own directory.
         env["HM_OUTPUT_WORK_DIR"] = str(self.directory / "output")
         # The launcher is asked for the shared graph, which is the graph the one application plays; the
-        # application refuses a launch under a runner's name. A stitched playback and a launch that
+        # application has that graph alone and is asked nothing. A stitched playback and a launch that
         # calibrates first are asked nothing: the launcher chooses their graphs itself.
         if runner and not self.context.application:
             env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
