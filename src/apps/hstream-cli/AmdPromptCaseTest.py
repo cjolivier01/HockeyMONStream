@@ -266,6 +266,12 @@ def main():
                 ("no_preview", "review", True, ("no paint-preview.png",)),
                 ("claim_released_while_asked", "desk_calibration", True, ("the game is not claimed",)),
                 ("claim_released_while_asked", "review", False, ("the game is not claimed",)),
+                # What the program says of an answer: the numbers it was answered.
+                ("record_other_angle", "desk_calibration", False, ("the angles",)),
+                ("record_other_angle", "desk_calibration", True, ("the angles",)),
+                ("record_other_angle", "monitor_kept_graph", True, ("the angles",)),
+                ("record_other_edge", "desk_calibration", True, ("the crop",)),
+                ("record_other_edge", "desk_one_pass", False, ("the crop",)),
                 # What the answers leave in the game.
                 ("answer_ignored", "desk_calibration", False, ("the leveling's angles in the game",)),
                 ("answer_ignored", "prompt_held", True, ("the leveling's angles in the game",)),
@@ -442,6 +448,11 @@ def main():
         accepted("desk_calibration", False, "a termination that is another program's, in a launch that is not stopped",
                  "terminate_other")
         accepted("prompt_no_owner", True, "a crop that is always asked, in a launch that is refused", "crop_always")
+        # The other notation is no fault: a program whose standard output is in fixed notation writes an
+        # answer's numbers with seventeen decimals, and every case that reads an answer's record takes them.
+        for case, application in (("desk_calibration", False), ("desk_calibration", True),
+                                  ("monitor_kept_graph", True), ("outputs_one_pass", True)):
+            accepted(case, application, "an answer's numbers in fixed notation", "fixed_notation")
         # A case that is none.
         for none in ("calibrated", "none"):
             try:

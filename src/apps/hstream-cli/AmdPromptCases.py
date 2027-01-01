@@ -304,6 +304,14 @@ def streams(path):
     return ", ".join(said)
 
 
+def numbers(words):
+    """Each of these words as a number; nothing where one of them is no number."""
+    try:
+        return [float(word) for word in words]
+    except ValueError:
+        return None
+
+
 class Operator:
     """Who answers a launch's prompts. `script` maps a prompt (`leveling`, `crop`, `paint`) to its answers, in
     the order that prompt is asked: an answer is the text of its file, or a function of the process and the
@@ -677,11 +685,17 @@ class Case(calibration.Case):
         assert operator.prompts() == [prompt for prompt, _ in expected], (
             self.name, what, "the prompts asked", operator.prompts())
         for (prompt, reply), (_, status, rest) in zip(expected, records[1::2]):
+            # A record's numbers are read as numbers: a program writes each with a double's precision and
+            # the notation its standard output has at that moment (`0.5`, `0.50000000000000000`), and a
+            # reader takes either, as the desktop does.
             if prompt == "leveling" and reply != SKIP:
-                yaw, pitch, roll = reply.split()[1:]
-                assert rest == "yaw=%s pitch=%s roll=%s" % (yaw, pitch, roll), (self.name, what, "the angles", rest)
+                said = re.fullmatch(r"yaw=(\S+) pitch=(\S+) roll=(\S+)", rest)
+                assert said and numbers(said.groups()) == numbers(reply.split()[1:]), (
+                    self.name, what, "the angles", rest)
             if prompt == "crop":
-                assert rest == "auto=" + " ".join(reply.split()[1:]), (self.name, what, "the crop", rest)
+                words, wanted = rest.split(), reply.split()[1:]
+                assert (len(words) == 5 and words[0] == "auto=" + wanted[0]
+                        and numbers(words[1:]) == numbers(wanted[1:])), (self.name, what, "the crop", rest)
 
     def leveled(self, what, angles=LEVELED, crop=CROPPED):
         """What the answers left in the game: the framing the operator chose."""

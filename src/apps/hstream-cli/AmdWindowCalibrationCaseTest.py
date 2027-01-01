@@ -424,6 +424,12 @@ def main():
                    "%s: the order behind the first pause's command is each program's own: %s, %s"
                    % (case, (found.get((case, "one")) or {}).get("order"),
                       (found.get((case, "launcher")) or {}).get("order")))
+        # Nor is the other notation a fault: a program whose detector was compiled ahead of its prompts writes
+        # an answer's numbers with seventeen decimals, and the case reads them as numbers.
+        for case, application in (("kept_program", True), ("kept_stitched", False), ("new_preview", True)):
+            accepted(case, application, "an answer's numbers in fixed notation", fault="fixed_notation")
+        refused("record_other_angle", "kept_program", True, "the angles")
+        refused("record_other_edge", "kept_restart", True, "the crop")
         # The launcher reads nothing while it calibrates, and is the same launch at that pace.
         got = accepted("kept_stitched", False, "the launcher at the host's other pace", fault="asks_while_paused")
         expect(bool(got) and got.get("order") == ["asked", "asked", "prepared", "resumed"],
