@@ -434,10 +434,12 @@ def finalize(words):
     where the program recorded one, under the archives' number, a receipt in the game's state that names them
     and says complete, and the publication's lock beside the receipt; then the working directory is gone, the
     log with it, at once. The program is told to write below the run's directory, which a real program reads
-    from the manifest. An interrupt or a termination the finalizer is sent is handed to its program, and a
-    program that did not end well has nothing published: the run's receipt says so, and its working directory
-    stands. The readings' timeline of a scoreboard, where the program kept one, is published under the
-    archives' number, without a sidecar. FINALIZER_FAULT names one thing it does wrong."""
+    from the manifest. The game's record of the run is written before the program starts and says admitted
+    until a publication replaces it. An interrupt or a termination the finalizer is sent is handed to its
+    program, and a program that did not end well, or a run the finalizer was interrupted in, has nothing
+    published: the run's own manifest says failed, with the status, the game's record still says admitted, and
+    the working directory stands. The readings' timeline of a scoreboard, where the program kept one, is
+    published under the archives' number, without a sidecar. FINALIZER_FAULT names one thing it does wrong."""
     fault = os.environ.get("FINALIZER_FAULT", "")
     game = Path(words[words.index("--game-dir") + 1])
     run = words[words.index("--run-id") + 1]
@@ -445,6 +447,9 @@ def finalize(words):
     command = words[words.index("--") + 1:]
     work.mkdir(parents=True)
     (work / "run.yaml").write_text("state: running\n")
+    state = game / "_hockeymon"
+    receipt = state / ("hstream-job-" + run + ".yaml")
+    receipt.write_text(json.dumps(dict(state="admitted")) + "\n")
     say("Encoding job; log: " + str(work / "pipeline.log"))
     with open(work / "pipeline.log", "w") as log:
         program = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
@@ -463,10 +468,8 @@ def finalize(words):
         # A faulty finalizer ends with its program's.
         if interrupted and fault != "interrupt_unsaid":
             status = 128 + interrupted[0]
-    state = game / "_hockeymon"
-    receipt = state / ("hstream-job-" + run + ".yaml")
     if status != 0 and fault != "publishes_failed":
-        receipt.write_text(json.dumps(dict(state="failed", artifacts=[])) + "\n")
+        (work / "run.yaml").write_text("state: failed\nrunner_exit: %d\n" % status)
         return status
     artifacts = []
     for path in sorted(work.rglob("*")):

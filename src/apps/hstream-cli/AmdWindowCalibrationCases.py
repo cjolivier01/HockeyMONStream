@@ -100,11 +100,11 @@ calibration has, and a case is no desktop: it asks the program under test's own 
     whole_stop      the operator's Stop at the open page of `whole_archive`'s run, as the window stops a run
                     that has shown no picture yet: by an interrupt. Nothing is published and no corners are
                     saved; the calibration, complete by then, stays the window's owner's. The run's status,
-                    what its receipt says, whether its working directory stands, whether the game stays
-                    claimed and whether the program plays the pairs that were under way behind the stop are
-                    each program's own. Then the window's same Play again, which is its Play of a calibrated
-                    game: an owner reserved anew, nothing of a calibration asked, the page again, answered,
-                    and the run publishes
+                    what the game's record of the run and the run's own manifest say, whether its working
+                    directory stands, whether the game stays claimed and whether the program plays the pairs
+                    that were under way behind the stop are each program's own. Then the window's same Play
+                    again, which is its Play of a calibrated game: an owner reserved anew, nothing of a
+                    calibration asked, the page again, answered, and the run publishes
     view_board      the window's Play behind a saved view edit, of a game with the baseline's board: a request
                     to frame the saved alignment again, which the desktop's own Save staged (the view edit's
                     cases have the account: AmdViewEditCases.py; HSTREAM_AMD_TEST_STAGED names the staged
@@ -143,7 +143,8 @@ own with its output in the run's log, where the window reads its runner's output
 variable is not the finalizer's to give, and is the case's own, which every launch of a case is given (the
 finalizer's `--work-root` names the same directory); and an interrupt reaches it through the finalizer, which
 hands the signal to the program's group, where the window signals its guard. What differs behind the program:
-a run whose program did not end well is marked failed by the finalizer, in the run's own manifest, and its
+a run whose program did not end well, or that the finalizer was interrupted in, is marked failed by the
+finalizer, in the run's own manifest, the game's record of the run stays as the admission wrote it, and the
 working directory stands; the window marks its run interrupted and retires it by its own rules. A case holds
 what the finalizer leaves, and the window's own end of an interrupted run is no case's.
 
@@ -246,9 +247,11 @@ TEN_BITS, EIGHT_BITS = "half4-bits", "rgba8"
 #               the application does; the launcher reads no such variable
 #   page_stop   the operator's Stop at the open page of a managed run, by an interrupt, as the window stops a
 #               run that has shown no picture: the status the run ends with, which is the finalizer's for a run
-#               it was interrupted in, whatever its program ended with; what the run's receipt says; whether
-#               its working directory stands; whether the game stays claimed; and whether the program plays
-#               pairs behind the stop (`plays`). The application ends a run that is interrupted at its page as
+#               it was interrupted in, whatever its program ended with; what the game's record of the run says
+#               (`receipt`: the finalizer writes it when it admits the run, and only a publication replaces
+#               it) and what the run's own manifest says, in its working directory (`run`); whether that
+#               directory stands; whether the game stays claimed; and whether the program plays pairs behind
+#               the stop (`plays`). The application ends a run that is interrupted at its page as
 #               it ends one at its recording's end: the page closes with nothing saved, the pairs that were
 #               under way are played with no board, its channel shows its first picture, and its last record
 #               counts them
@@ -257,12 +260,12 @@ ANSWERS = {
                      named=("refuses", 1, "AMD Program does not yet support diagnostic drawing: "
                                           "pipeline.hmplaycropper.plot-player-tracking"),
                      turn_keeps=True, timeline=False, binding=False,
-                     page_stop=dict(code=128 + signal.SIGINT, receipt="failed", working=True, claimed=False,
-                                    plays=False)),
+                     page_stop=dict(code=128 + signal.SIGINT, receipt="admitted", run="failed", working=True,
+                                    claimed=False, plays=False)),
     "one": dict(precision=FORCED_OFF, kept=EIGHT_BITS, sensors_status=9, sensors_record=False,
                 named=("plays",), turn_keeps=False, timeline=True, binding=True,
-                page_stop=dict(code=128 + signal.SIGINT, receipt="failed", working=True, claimed=False,
-                               plays=True)),
+                page_stop=dict(code=128 + signal.SIGINT, receipt="admitted", run="failed", working=True,
+                               claimed=False, plays=True)),
 }
 # The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
 NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
@@ -1085,8 +1088,8 @@ def whole_stop(line):
     picture yet by an interrupt. The calibration is complete by then, under the window's owner. Nothing is
     published: no archive, no database and no timeline stands in the game's directory, and no corners are
     saved. What the stopped run leaves is each program's own: its status, whether the game stays claimed, what
-    its receipt says, whether its working directory stands, and whether it plays the pairs that were under way
-    behind the stop. Then the window's same Play again, which is
+    the game's record of the run and the run's own manifest say, whether its working directory stands, and
+    whether it plays the pairs that were under way behind the stop. Then the window's same Play again, which is
     its Play of a calibrated game: under an owner the window reserves anew, with nothing of a calibration
     asked; the page again, answered, and the run publishes."""
     context, case = line.context, line.case
@@ -1121,12 +1124,16 @@ def whole_stop(line):
     assert not gained, (line.name, what, "a stopped run published", gained)
     record = case.state / ("hstream-job-" + line.managed_run + ".yaml")
     receipt = (yaml.safe_load(record.read_text()) or {}).get("state") if record.is_file() else None
-    working = (line.output / case.game.name / "runs" / line.managed_run).exists()
+    directory = line.output / case.game.name / "runs" / line.managed_run
+    working = directory.exists()
+    manifest = directory / "run.yaml"
+    marked = (yaml.safe_load(manifest.read_text()) or {}).get("state") if manifest.is_file() else None
     claimed = (case.state / "game-operation.yaml").exists()
     nothing_kept(line, what)
     # What the stopped run leaves, which is each program's own: held once the Play that follows has been
     # played, so that a program that answers otherwise is still shown that Play.
-    stopped = dict(code=run.code, receipt=receipt, working=working, claimed=claimed, plays=bool(behind))
+    stopped = dict(code=run.code, receipt=receipt, run=marked, working=working, claimed=claimed,
+                   plays=bool(behind))
     said = text[-3000:]
     print("=== %s: the stopped run leaves %s" % (line.name, json.dumps(stopped)), file=sys.stderr, flush=True)
     # The window's same Play again: the game is calibrated now.
