@@ -58,8 +58,9 @@
 // line the start-up sees play and on one it sees calibrate (the desktop sets the variable for
 // every native launch, a new game's among them). A launch that turns the saved output keeps the refusal,
 // Program's line, which makes its mask again, as the panorama's, which makes none: no launch has played a
-// turn with the variable. So does any other value, though the application takes one that does not begin
-// with `/` for no request at all.
+// turn with the variable. So does a launch that frames a saved alignment again (unit 30g), which no launch
+// has played with the variable either, and any other value, though the application takes one that does not
+// begin with `/` for no request at all.
 //
 // The directory the readings' timeline is written to is the configurator's to resolve once the game is
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
@@ -233,8 +234,12 @@ std::optional<std::string> ReadLayoutFrameVariable();
 // variable is not set, and nothing where its value is an absolute path of a directory. `turns`: the start-up
 // sees the launch turn the saved output (unit 30c), whether Program's line then makes the mask again for the
 // turned output or the panorama's line plays it without one: no launch has played a turn with the variable,
-// and it is refused.
-std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool turns);
+// and it is refused. `reframes`: the start-up sees the launch frame a saved alignment again (unit 30g): no
+// launch has played a view edit with the variable either, and it is refused in a sentence of its own.
+std::optional<std::string> LayoutFrameNotKept(
+    const std::optional<std::string>& variable,
+    bool turns,
+    bool reframes = false);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
 // refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the
@@ -261,9 +266,9 @@ struct ScoreboardLine {
   bool calibration_only = false;
   // The start-up sees the launch calibrate.
   bool calibrates = false;
-  // The start-up sees the launch make its alignment or turn the saved output (unit 30c): the corners the
-  // game has saved are retired with the output they were chosen on, and the launch is asked as one without
-  // them.
+  // The start-up sees the launch make its alignment, frame it again (unit 30g) or turn the saved output
+  // (unit 30c): the corners the game has saved are retired with the output they were chosen on, and the
+  // launch is asked as one without them.
   bool retires_corners = false;
   // The launch writes archives and shows no preview.
   bool archives_alone = false;
@@ -273,6 +278,8 @@ struct ScoreboardLine {
   // The start-up sees the launch turn the saved output (unit 30c), whatever else it does: Program's line,
   // which makes the mask again for the turned output, and the panorama's, which makes none.
   bool turns = false;
+  // The start-up sees the launch frame a saved alignment again (unit 30g), on either line.
+  bool reframes = false;
   // The launch writes an archive or shows a preview: a camera behind a calibration is played into the sink
   // that discards alone (ScoreboardCameraLaunch.h).
   bool outputs = false;

@@ -36,4 +36,13 @@ std::optional<std::string> RinkFramingOverANewAlignment(const ProgramLaunch& lau
       "), and rink-aware framing could not start behind the calibration";
 }
 
+std::optional<std::string> RinkFramingOverAViewFramedAgain(const ProgramLaunch& launch, const std::string& why) {
+  const auto framing = hm::program::ResolveProgramRinkFraming(launch.configuration);
+  if (!framing.ok() || !*framing)
+    return std::nullopt;
+  return "a camera framed by the rink map on a launch that frames its alignment again: the reviewed rink map of " +
+      launch.game.filename().string() + " is of the view the launch replaces (" + why +
+      "), and rink-aware framing could not start behind the view edit";
+}
+
 } // namespace hm::application::amd

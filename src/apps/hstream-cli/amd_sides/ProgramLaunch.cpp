@@ -184,6 +184,17 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
         return restored.status();
       launch.restored = std::move(*restored);
     }
+    // The layers below the line, for a game whose calibration is saved as complete (unit 30g): what the
+    // configurator compares such a launch with before it stages a view edit. One more merge of the layers
+    // that are read already, for a line that has options or an overlay.
+    if ((!options.options.empty() || !options.settings_overlay.empty()) &&
+        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string()) == "complete") {
+      auto below =
+          hm::config::ResolveProgramConfiguration(baseline->values, user, merged, native, {}, nullptr, nullptr);
+      if (!below.ok())
+        return below.status();
+      launch.below = std::move(*below);
+    }
     // What the AMD launcher gives its stitcher by these layers is kept for model preparation, whose
     // document has no layers (LauncherStitcher.h, unit 25b): a launch that goes on is the last one resolved.
     KeepLauncherStitcher(ReadLauncherStitcher(launch.configuration));
