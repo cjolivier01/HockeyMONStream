@@ -1473,10 +1473,10 @@ stay together. It starts from the front end and the list of skaters that decoder
    classes of number (two digits other than 10; 10; one digit), how many such sightings a second come of a
    player who is on, and of one who is off. A sighting speaks for its skater by the ratio of the two, spread
    over its seconds; a second of a period that no sighting covers speaks a little against him, by the
-   difference of all the rates. A sighting of three reads or more of a two-digit number, two of them the
-   stock reader's, comes a hundred times as often of a player who is on as of one who is off; a single read
-   of a one-digit number by the stock reader 1.6 times as often, and one by the other reader as often of
-   either.
+   difference of all the rates. A sighting of three reads or more of a two-digit number other than 10, two of
+   them the stock reader's, comes a hundred times as often of a player who is on as of one who is off; a
+   single read of a one-digit number by the stock reader 1.6 times as often, and one by the other reader as
+   often of either.
 4. **Periods.** A period counts from `presence.period_lead_s`, 30 s, before its detected start to
    `presence.period_tail_s`, 10 s, after its end. Outside the periods no absence counts against anybody,
    and nobody is shown. Where no period was detected every second counts.
@@ -1564,7 +1564,9 @@ on the roster: a team that lists few skaters rests briefly.
 - **The rate table is for one look rate and one reader**: about two looks a second of the stock reader.
 
 **The port.** Decoder P is held to the Python program as the front end and decoder T are, with the same
-rules of rounding and order and with `-ffp-contract=off`.
+rules of rounding and order and with `-ffp-contract=off`. One expectation of `solver_presence_test` holds
+the option: a skater's own rates from a probability of 1e-20 a second come out otherwise where a product is
+fused into the sum after it. The decoder's other products were not gone through one by one.
 
 - The sightings are the program's **bit for bit**: which reads are one, their times, their counts and what
   contests them. So are the seconds a sighting covers.
