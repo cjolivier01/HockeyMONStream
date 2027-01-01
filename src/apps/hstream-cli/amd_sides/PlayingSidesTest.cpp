@@ -10946,13 +10946,14 @@ void TheViewFramedAgain(const fs::path& games) {
         "file (" +
             seen + ") and leaves the line's, and nothing holds those to the stitched output the launch makes",
         "a view edit with corners by the launch's overlay");
-    // The calibration's closed table refuses the same line by the key's name, behind that sentence: with the
-    // board switched off nothing is drawn at the corners, and the table answers.
+    // The calibration's two tables refuse the same line by the key's name, behind that sentence: with the
+    // board switched off nothing is drawn at the corners, and the tables answer.
     refused_for(
         with(program, {narrower, undrawn, "--settings-overlay", corners.string()}),
         "calibrating: the launch's options or overlay name rink.scoreboard.perspective_polygon, and a launch that "
-        "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "the same line with the board switched off is the closed table's to refuse");
+        "calibrates saved names only the settings its two tables open (kOpenCalibrationSettings, "
+        "kWindowCalibrationSettings)",
+        "the same line with the board switched off is the tables' to refuse");
     fs::remove(corners);
   }
   // The layout's variable on a launch that frames a view again: the desktop sets it on every launch of the
@@ -11752,13 +11753,9 @@ void TheExportedJob(const fs::path& games) {
       calibrates + unreviewed + plays_saved,
       "a job under the variable of the mask's review, of a game whose mask is not marked reviewed");
   // Without the flag the line is a managed run that is asked a prompt, which is played since unit 30g's second
-  // part: nothing refuses it for the prompt. The job's own line names a setting that a launch which calibrates
-  // may not (the closed table answers); the line with no option goes on.
-  refused_for(
-      flagless(bare),
-      "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
-      "saved names only the settings its table opens (kOpenCalibrationSettings)",
-      "and the same line without the flag: a managed run that is asked a prompt is refused for its setting alone");
+  // part: nothing refuses it for the prompt. The job's own line names the sound's switch at the one value the
+  // window's table opens it at on a line that calibrates (unit 30i), and goes on, as the line with no option.
+  opened(flagless(bare), "and the same line without the flag: a managed run that is asked a prompt goes on");
   opened(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
       "and with no option: a managed run that is asked a prompt goes on");

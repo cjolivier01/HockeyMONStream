@@ -1936,10 +1936,12 @@ void TheSides(const fs::path& configs, const fs::path& root) {
           return read;
         }());
         fs::remove(overlay);
+        const std::string said =
+            cornered.ok() ? Said(amd::CalibrationNamesOutsideItsTable(*cornered, Program())) : "unresolved";
         Expect(
-            cornered.ok() && Said(amd::CalibrationNamesOutsideItsTable(*cornered)) == outside(key),
-            "the scoreboard's corners by the launch's overlay are outside the table, the board switched off (" + key +
-                "): " + (cornered.ok() ? Said(amd::CalibrationNamesOutsideItsTable(*cornered)) : "unresolved"));
+            said == outside(key),
+            "the scoreboard's corners by the launch's overlay are outside both tables, the board switched off (" + key +
+                "): " + said);
       }
     }
     // THE TABLE'S VALUES (CalibrationValueDoesNotRead): a name is not a value. Each key's value is read as
