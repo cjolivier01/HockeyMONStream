@@ -57,6 +57,7 @@
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
+#include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PipelineRuntimePaths.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/RunningExecutablePath.h"
@@ -75,6 +76,7 @@
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
+#include "src/apps/hstream-cli/amd_sides/ReaderAhead.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -3082,6 +3084,240 @@ void WriteH264Camera(const fs::path& recording, int width, int height, int fps, 
   gst_object_unref(output);
   gst_object_unref(input);
   gst_object_unref(graph);
+}
+
+// The reader that model preparation begins ahead of a launch's first source (unit 24c, ReaderAhead.h), at
+// the sources. The first making of sources waits for the making that stands and gives its element what it
+// made. That reader is the one the element would make, value for value, and stands where the application
+// then tells the source to begin. The wait has the bound of one operation of the source's own, past which
+// the making is stopped and the source is made with none. And the release of what model preparation kept
+// ends a making that no source took. What opens the cameras is a stand-in here: no camera is opened, and a
+// reader is told by what it was made from.
+void TheReaderBegunAheadOfTheSources(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::sources;
+  namespace amd = hm::application::amd;
+  namespace ahead = hm::application::amd::ahead;
+  namespace run = hm::application::amd::run;
+  using hm::program::VaStereoLentReader;
+  using std::chrono::milliseconds;
+  using std::chrono::steady_clock;
+  Application application;
+  const auto preview = application.MakePreview();
+  const fs::path node = "/dev/dri/the-stand-in";
+  // The pipeline's document as the configurator writes it for the two cameras the context's configuration
+  // names: the step reads the document, and a making the configuration.
+  const auto pipeline_of = [&](uint64_t left_ns, uint64_t right_ns) {
+    return YAML::Load(
+        "source0: {enable: 1, type: 3, uri-list: ['file://" + chapters.left_first.string() + "', 'file://" +
+        chapters.left_second.string() + "']}\n" + "source1: {enable: 1, type: 3, uri-list: ['file://" +
+        chapters.right.string() + "']}\n" +
+        "hmstitcher: {enable: 1, properties: {high-bit-depth: 1}, left-frame-offset-ns: " + std::to_string(left_ns) +
+        ", right-frame-offset-ns: " + std::to_string(right_ns) + "}\n");
+  };
+  // The stand-in: its work lasts `work_ms`, or until it is stopped where `never` is set, and makes a reader
+  // without cameras, told by the configuration a reader of the plan would be made from and by its place.
+  struct Opened {
+    std::atomic<int> began{0}, stopped{0}, made{0}, work_ms{0};
+    std::atomic<bool> never{false}, fails{false};
+  } opened;
+  const ahead::Opener opener = [&opened, node](const ahead::Plan& plan) -> amd::Ahead<VaStereoLentReader>::Work {
+    return [&opened, plan, node](amd::AheadStop& stop) -> std::optional<VaStereoLentReader> {
+      ++opened.began;
+      const auto ends_at = steady_clock::now() + milliseconds(opened.work_ms.load());
+      while (!stop.Asked() && (opened.never.load() || steady_clock::now() < ends_at))
+        std::this_thread::sleep_for(milliseconds(1));
+      if (stop.Asked()) {
+        ++opened.stopped;
+        return std::nullopt;
+      }
+      if (opened.fails.load())
+        return std::nullopt;
+      VaStereoLentReader lent;
+      lent.config = hm::program::VaStereoReaderConfig(plan.settings, node, plan.frame_offsets);
+      lent.placed = plan.place;
+      ++opened.made;
+      return lent;
+    };
+  };
+  auto& making = amd::ReaderAheadOfTheProcess();
+  auto& slot = amd::LentReaderOfTheProcess();
+  // Waits until `done` answers yes, for five seconds at most.
+  const auto until = [](const std::function<bool()>& done) {
+    const auto bound = steady_clock::now() + std::chrono::seconds(5);
+    while (!done()) {
+      if (steady_clock::now() > bound)
+        return false;
+      std::this_thread::sleep_for(milliseconds(1));
+    }
+    return true;
+  };
+  const uint64_t start = 3 * GST_SECOND;
+  // Forty milliseconds: two frames of the right camera's fifty a second.
+  const uint64_t right_ns = 40 * GST_MSECOND;
+  Expect(!making.Standing() && !slot.Holds(), "nothing stands before a reader is begun");
+
+  // A making that still works when the launch's first source is made: the source's making waits for it,
+  // and gives its element what it made.
+  {
+    const auto context = Context(games, "ahead-taken", chapters);
+    application.stage_contexts[0] = {context};
+    NvDsSourceConfig* configs = context->config.multi_source_config;
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    context->config.hmsticher_config.right_frame_offset_ns = right_ns;
+    YAML::Node document = context->configurator().config();
+    document["pipeline"] = pipeline_of(0, right_ns);
+    const YAML::Node pipeline = document["pipeline"];
+    // With no start kept of the line nothing is begun, and the source is made as it ever was.
+    ahead::KeepPlays(std::nullopt);
+    Silent("a beginning with no start kept", [&] {
+      Expect(!ahead::Begin(document, pipeline, opener), "a line whose start was not kept begins no reader");
+    });
+    ahead::KeepPlays(ahead::Plays{start});
+    opened.work_ms = 150;
+    const auto began = steady_clock::now();
+    Silent("the beginning", [&] {
+      Expect(ahead::Begin(document, pipeline, opener), "the reader is begun, as model preparation's step begins it");
+    });
+    Expect(making.Standing(), "the making stands");
+    SilentButForTheMux("the first source behind a making that works", [&] {
+      Expect(create_multi_source_bin(2, configs, &bin), "the launch's first source is made");
+    });
+    Expect(steady_clock::now() - began >= milliseconds(150), "the making of sources waited for the making that stood");
+    Expect(
+        opened.began == 1 && opened.made == 1 && opened.stopped == 0 && !making.Standing() && !slot.Holds(),
+        "and took what it made: nothing stands behind it");
+    GstElement* const element = Element(&bin);
+    const auto held = element ? VaStereoSourceElement::GivenReaderConfig(element) : std::nullopt;
+    Expect(held.has_value(), "the element was given the reader that was begun ahead");
+    Expect(
+        element && VaStereoSourceElement::GivenReaderPlace(element) == std::optional<GstClockTime>(start),
+        "which stands at the launch's start");
+    // The application then tells the source where it begins, and the cameras' offsets: the reader that was
+    // begun is the reader this element makes of them, each value, and stands at that place.
+    Silent("the start the application tells", [&] {
+      Expect(configure_uri_playlist_initial_offsets(&bin, 0, right_ns, 0, start), "a start is taken");
+    });
+    const auto told = run::Positioned();
+    const auto* settings = element ? VaStereoSourceElement::Settings(element) : nullptr;
+    Expect(told && settings, "the source has its start, and says what it was made from");
+    if (held && told && settings) {
+      const auto own = hm::program::VaStereoReaderConfig(*settings, node, told->frame_offsets);
+      Expect(told->start == start, "the place the source is told is the place the reader stands at");
+      Expect(
+          told->frame_offsets == (std::array<double, 2>{0, 2}) && held->frame_offsets == own.frame_offsets,
+          "the reader's offsets are the ones the source is told");
+      Expect(held->chapters == own.chapters, "its chapters are the source's");
+      for (size_t camera = 0; camera < 2; ++camera) {
+        const auto& given = held->readers[camera];
+        const auto& mine = own.readers[camera];
+        Expect(
+            given.codec == mine.codec && given.format == mine.format && given.render_node == mine.render_node &&
+                given.maximum_queued_frames == mine.maximum_queued_frames &&
+                given.operation_timeout == mine.operation_timeout &&
+                given.cancellation_poll_interval == mine.cancellation_poll_interval &&
+                given.maximum_output_surfaces == mine.maximum_output_surfaces &&
+                given.read_ahead.time == mine.read_ahead.time && given.read_ahead.bytes == mine.read_ahead.bytes &&
+                given.read_ahead.buffers == mine.read_ahead.buffers,
+            "camera " + std::to_string(camera) + "'s decoder is the one the source makes");
+      }
+    }
+    // A source that is made again in the pass finds nothing to wait for and is given nothing.
+    SilentButForTheMux("a source made again", [&] {
+      Expect(create_multi_source_bin(2, configs, &bin), "the source is made again");
+    });
+    Expect(
+        Element(&bin) && !VaStereoSourceElement::GivenReaderConfig(Element(&bin)) && opened.began == 1,
+        "a source made behind the first is given none, and none was begun for it");
+    Silent("the release", [&] { release_uri_playlist_generation_state(&bin); });
+    application.stage_contexts[0].clear();
+  }
+
+  // A making that made nothing: the source is made with none given, as it ever was.
+  {
+    const auto context = Context(games, "ahead-failed", chapters);
+    application.stage_contexts[0] = {context};
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    YAML::Node document = context->configurator().config();
+    document["pipeline"] = pipeline_of(0, 0);
+    opened.work_ms = 0;
+    opened.fails = true;
+    Silent("the beginning of a making that fails", [&] {
+      Expect(ahead::Begin(document, document["pipeline"], opener), "a making that will make nothing is begun");
+    });
+    SilentButForTheMux("the first source behind a making that failed", [&] {
+      Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), "the source is made");
+    });
+    Expect(
+        Element(&bin) && !VaStereoSourceElement::GivenReaderConfig(Element(&bin)) && !making.Standing() &&
+            !slot.Holds(),
+        "a making that failed gives the source nothing, and says nothing");
+    opened.fails = false;
+    Silent("the release", [&] { release_uri_playlist_generation_state(&bin); });
+    application.stage_contexts[0].clear();
+  }
+
+  // The wait's bound: one operation of the source's own (`runtime.amd.operation_timeout_ms`, which a game
+  // names here). A making that has not ended by then is stopped and waited for, and the source is made with
+  // no reader given: it opens its cameras itself.
+  {
+    const auto context =
+        Context(games, "ahead-bound", chapters, "runtime:\n  amd:\n    operation_timeout_ms: 300\n");
+    application.stage_contexts[0] = {context};
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    YAML::Node document = context->configurator().config();
+    document["pipeline"] = pipeline_of(0, 0);
+    opened.never = true;
+    const int stopped = opened.stopped.load();
+    Silent("the beginning of a making that does not end", [&] {
+      Expect(ahead::Begin(document, document["pipeline"], opener), "a making that does not end is begun");
+    });
+    const auto began = steady_clock::now();
+    SilentButForTheMux("the first source behind a making that does not end", [&] {
+      Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), "the source is made all the same");
+    });
+    const auto waited = steady_clock::now() - began;
+    Expect(
+        waited >= milliseconds(300) && waited < milliseconds(5000),
+        "the making of sources waited one operation's time and no longer: " +
+            std::to_string(std::chrono::duration_cast<milliseconds>(waited).count()) + " ms");
+    Expect(opened.stopped == stopped + 1 && !making.Standing(), "past the bound the making was stopped, and waited for");
+    Expect(
+        Element(&bin) && !VaStereoSourceElement::GivenReaderConfig(Element(&bin)) && !slot.Holds(),
+        "and the source is given no reader: it opens its cameras itself");
+    const auto* settings = Element(&bin) ? VaStereoSourceElement::Settings(Element(&bin)) : nullptr;
+    Expect(settings && settings->operation_timeout == 300 * GST_MSECOND, "the bound was the source's own operation's time");
+    opened.never = false;
+    Silent("the release", [&] { release_uri_playlist_generation_state(&bin); });
+    application.stage_contexts[0].clear();
+  }
+
+  // A making that no source took: the release of what model preparation kept ends it, with what it made.
+  {
+    const auto context = Context(games, "ahead-released", chapters);
+    application.stage_contexts[0] = {context};
+    YAML::Node document = context->configurator().config();
+    document["pipeline"] = pipeline_of(0, 0);
+    opened.never = true;
+    const int stopped = opened.stopped.load();
+    Silent("the beginning of a making nobody takes", [&] {
+      Expect(ahead::Begin(document, document["pipeline"], opener), "a making is begun");
+    });
+    Silent("the release of what was prepared", [] { hm::application::ReleasePreparedModels(); });
+    Expect(
+        opened.stopped == stopped + 1 && !making.Standing() && !slot.Holds(),
+        "the release of what model preparation kept stops a making that stands");
+    opened.never = false;
+    opened.work_ms = 0;
+    const int made = opened.made.load();
+    Silent("the beginning of a making that ends", [&] {
+      Expect(ahead::Begin(document, document["pipeline"], opener), "a making that ends by itself is begun");
+    });
+    Expect(until([&] { return opened.made.load() == made + 1 && slot.Holds(); }), "what it made is in the slot");
+    Silent("the release of what was prepared, again", [] { hm::application::ReleasePreparedModels(); });
+    Expect(!making.Standing() && !slot.Holds(), "and the release ends the reader it made, which no source took");
+    application.stage_contexts[0].clear();
+  }
+  ahead::KeepPlays(std::nullopt);
 }
 
 // What the element is made from, value by value, where the configuration says other things than the plain
@@ -6167,6 +6403,31 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            "max-canvas-dimension-applied=0\n";
     const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
     opened(program, "Program of a game that has its mask");
+    // Where Program's line plays from is kept for the reader that model preparation begins ahead of the
+    // launch's first source (unit 24c, ReaderAhead.h): the start the line names, or that it names none. A
+    // stitched playback keeps nothing, and neither does a launch that is refused.
+    {
+      namespace ahead = hm::application::amd::ahead;
+      Expect(
+          ahead::KeptPlays() && !ahead::KeptPlays()->start_ns,
+          "Program's line that names no start: kept, with no start of the line's");
+      std::vector<std::string> from = program;
+      from.push_back("--start-time=60.25");
+      opened(from, "Program from a start its line names");
+      Expect(
+          ahead::KeptPlays() && ahead::KeptPlays()->start_ns == std::optional<uint64_t>(60250 * GST_MSECOND),
+          "the line's start is kept, as the launcher's parser reads it");
+      opened(playback, "a stitched playback behind it");
+      Expect(!ahead::KeptPlays(), "a stitched playback keeps no start: no reader is begun ahead for it");
+      opened(from, "Program from a start again");
+      Expect(ahead::KeptPlays().has_value(), "kept again");
+      std::vector<std::string> unknown = from;
+      unknown.push_back("--no-such-option");
+      std::optional<int> finished;
+      (void)Says("Program with a word no table has", [&] { finished = Start(unknown); });
+      Expect(finished && !ahead::KeptPlays(), "a launch that is refused keeps nothing of the line before it");
+      opened(program, "and Program of the game once more");
+    }
     // The same game without corners, which plays at once (unit 30d): the page at Program's first picture,
     // for a board that is drawn and for one that is read with a layout. With nobody to ask a layout in use
     // would end the run at that picture, in the cropper's sentence: refused before the claim.
@@ -8475,6 +8736,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused(measured({}), "a detection benchmark with the layout's variable set to nothing");
       unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
       opened(measured({}), "the same benchmark without the variable");
+      Expect(
+          !hm::application::amd::ahead::KeptPlays(),
+          "a detection benchmark keeps no start: no reader is begun ahead for it (unit 24c)");
     }
     // No line the application's own benchmark takes without a limit: the launcher's takes a clip's end
     // for one.
@@ -10491,6 +10755,9 @@ void ThePlayerScansLines(const fs::path& games) {
     return kept;
   };
   opened(with(scan, starts), "a scan from where its line starts");
+  Expect(
+      !hm::application::amd::ahead::KeptPlays(),
+      "a player scan keeps no start: no reader is begun ahead for it (unit 24c)");
   opened(with(scan, wraps), "the desktop's scan, which wraps from a reference to Playback start");
   // What the desktop puts on its scan's line beside: the mux's settings and the stitcher's show in one group,
   // and the control points' selection, here the one the saved calibration was made with.
@@ -12458,6 +12725,9 @@ void TheExportedJob(const fs::path& games) {
   std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
   opened(bare, "the exporter's own line: the 4K copy with the recorded sound");
   Expect(!hm::gpu_preview::renderer_available(), "a job has no renderer");
+  Expect(
+      hm::application::amd::ahead::KeptPlays().has_value(),
+      "Program's job keeps where its line plays from, as Program's line does (unit 24c)");
   opened(job(four), "a job into the four archives");
   opened(job("ENCODE_STITCHED_FILE,ENCODE_FILE"), "a job into the Program archive and the stitched one");
   opened(
@@ -12480,6 +12750,7 @@ void TheExportedJob(const fs::path& games) {
   // The stitched-only job: the panorama's line into the stitched archive alone, as the exporter writes it.
   // The launcher's parser takes no archive on that line, so the same line without the job's flag is none.
   opened(stitched_only, "the stitched-only job, as the exporter writes it");
+  Expect(!hm::application::amd::ahead::KeptPlays(), "the stitched-only job keeps no start (unit 24c)");
   opened(
       {"p",
        "--stitching-calibration-only",
@@ -14645,6 +14916,7 @@ int main(int argc, char** argv) {
   TheSourcesASeekReplaces(games, chapters);
   AStopBehindAPausedPipeline(games, chapters);
   WhatTheElementIsMadeFrom(games, root, chapters);
+  TheReaderBegunAheadOfTheSources(games, chapters);
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
   ThePreviewsChannelsAcrossASeek(games, chapters);

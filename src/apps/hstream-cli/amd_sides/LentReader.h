@@ -20,13 +20,19 @@
 // outlive the record the sources' side keeps of a bin, which a pipeline's release erases. What is put in
 // stays until it is taken, replaced or let go:
 //   - put where sources are released whose element's thread left a reader: a seek's step 4, and a
-//     pipeline's release;
+//     pipeline's release; and by the thread that makes a launch's reader ahead of its first source
+//     (ReaderAhead.h, unit 24c), which puts a reader that stands at that source's start;
 //   - taken where the next sources are made, a seek's step 5 or the next pipeline's making, and given to
 //     the new element, whose thread uses it or destroys it (VaStereoSourceElement::GiveReader): it uses it
-//     where the cameras, the settings and every chapter's file are what the reader was made from;
+//     where the cameras, the settings and every chapter's file are what the reader was made from. A
+//     reader that is still being made ahead is waited for there first;
 //   - ended where the application releases what model preparation kept (ReleasePreparedModels), which it
 //     does once a pipeline has its models and when a preparation pass ends, however it ends: so no reader
-//     is held past a launch's end, and none crosses from one pass to the next (EndLentReader).
+//     is held past a launch's end, and none crosses from one pass to the next (EndLentReader). A making
+//     ahead that still stands is stopped there first;
+//   - ended at the process's end, in a process that has begun a reader ahead, by that making's object
+//     (ReaderAhead.cpp): a reader left here as it is would keep its cameras' streaming threads while the
+//     process's libraries go.
 //
 // The slot's lock is its own and is held for the exchange alone. A reader ends with two decoders going
 // down: whatever leaves the slot without being handed on is destroyed by the caller's thread with no lock
@@ -88,10 +94,12 @@ bool LendReaderOf(GstElement* element);
 
 // Gives `element`, which has not started, the reader in the process's slot, if one stands there. True
 // where the element took it. A reader the element does not take (an element that is no stereo source)
-// ends here.
+// ends here. A reader that is being made ahead (ReaderAhead.h) is waited for first, up to one operation's
+// time of the element's own; past that it is stopped and ended, and nothing of it is given.
 bool GiveLentReaderTo(GstElement* element);
 
 // Ends the reader in the process's slot, if one stands there, on the caller's thread. True where one did.
+// A reader that is being made ahead (ReaderAhead.h) is stopped first and its thread waited for.
 // Two decoders go down with it. Before a reader was lent they went down inside the stop of their pipeline,
 // which the application bounds with its teardown's watchdog (common/ShutdownWatchdog.h); this end is
 // bounded the same way, by one operation's time of the reader's own (`runtime.amd.operation_timeout_ms`)

@@ -6,12 +6,15 @@
 
 #include "hstream/src/libs/common/ShutdownWatchdog.h"
 #include "hstream/src/libs/common/pipeline_utils.h"
+#include "src/apps/hstream-cli/amd_sides/ReaderAhead.h"
 
 namespace hm::application::amd {
 
 LentSlot<hm::program::VaStereoLentReader>& LentReaderOfTheProcess() {
   // Never destroyed: a reader that stood here at the process's end would end with GStreamer already gone.
-  // The application lets the slot go where a preparation pass ends.
+  // The application lets the slot go where a preparation pass ends. In a process that has begun a reader
+  // ahead (ReaderAhead.cpp, unit 24c), what stands here at the process's end is ended by that making's
+  // object, which goes early; in any other it is left as it is.
   static auto* const slot = new LentSlot<hm::program::VaStereoLentReader>();
   return *slot;
 }
@@ -25,6 +28,12 @@ bool LendReaderOf(GstElement* element) {
 }
 
 bool GiveLentReaderTo(GstElement* element) {
+  // A reader that is being made ahead of this source (ReaderAhead.h, unit 24c) is waited for first: what
+  // its thread makes goes to the slot. The wait lasts no longer than one operation of the source's own may
+  // (`runtime.amd.operation_timeout_ms`): past that the making is stopped and ended, and the source opens
+  // its cameras itself. Where none is being made this waits for nothing.
+  const auto* settings = hm::program::VaStereoSourceElement::Settings(element);
+  AwaitReaderAhead(settings ? settings->operation_timeout : 0);
   auto lent = LentReaderOfTheProcess().Take();
   if (!lent)
     return false;
@@ -33,6 +42,9 @@ bool GiveLentReaderTo(GstElement* element) {
 }
 
 bool EndLentReader() {
+  // A reader that is still being made ahead (ReaderAhead.h, unit 24c) is stopped first, and its thread
+  // waited for: what it had put in the slot ends below, with whatever else stands there.
+  EndReaderAhead();
   auto last = LentReaderOfTheProcess().Take();
   if (!last)
     return false;
