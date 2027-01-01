@@ -71,11 +71,13 @@ preview's channel stands selected with no picture yet: its first picture comes b
                     the window gives every launch, the application asks its pipeline to wait before it
                     acknowledges. Where a pause sent during a solve lands is each program's own (`place`):
                     the application prepares it at once, in the graph that still calibrates; the launcher
-                    reads no command while it calibrates and prepares it behind the calibration. Each pause
-                    keeps a description alone for the layout's editor, which says in the program's own words
-                    why there is no picture (`stitched`): no frame yet, or no corners, which a game has none
-                    of behind a calibration that made its output. No pair is said between a pause's
-                    acknowledgment and the request of its resume. The window's `q` then ends the launch
+                    reads no command while it calibrates and prepares it behind the calibration. The
+                    application's solve goes on behind that acknowledgment whenever the process is not
+                    stopped, so a prompt of its is answered wherever it is asked, ahead of the pause's resume
+                    or behind it. Each pause keeps a description alone for the layout's editor, which says in
+                    the program's own words why there is no picture (`stitched`): no frame yet, or no corners,
+                    which a game has none of behind a calibration that made its output. No pair is said while
+                    the process is paused. The window's `q` then ends the launch
     kept_restart    the same mode without a pause, and Restart Stage there: the game is published pending under
                     a new owner as the window's plan of a Restart publishes it, cleaned for that owner, and
                     calibrated again by the window's forced line under the stitched monitor. The leveling is
@@ -646,39 +648,85 @@ def paused_twice(line, play, owner, script, what, mask):
     """One launch of the window's line from the recording's beginning, its prompts answered as `script` says,
     paused while its solve runs and again while it plays, and stopped by the window's `q`. A pause is the
     desktop's: the command, the acknowledgment, the process stopped for a while, and the resume once the
-    process has gone on for a moment. Where the pause sent during the solve is prepared is each program's own,
-    and so is the order of the launch's steps: the application prepares it at once and is asked its prompts
-    behind its resume; the launcher is asked its prompts first and prepares it behind the calibration. Held
-    beside what `calibrated_there` holds: every step taken; the four acknowledgments, each once and in their
-    order; the place of the first; what each pause kept in the layout's directory, a description alone in the
-    program's own words, and nothing there at the end; and no pair between a pause's acknowledgment and the
-    request of its resume. Returns what it found."""
+    process has gone on for a moment. Where the pause sent during the solve is prepared is each program's own:
+    the application prepares it at once, and the launcher behind the calibration, with its prompts answered
+    by then. A solve goes on while the process is paused for as long as the process is not stopped, so where
+    a prompt of the application's falls, ahead of that pause's resume or behind it, is the host's pace, and
+    each is answered where it is asked. Held beside what `calibrated_there` holds: every step taken; the four
+    acknowledgments, each once and in their order; the place of the first; what each pause kept in the
+    layout's directory, a description alone in the program's own words, and nothing there at the end; and no
+    pair between the first pause's acknowledgment and its resume's, nor between the second's and the request
+    of its resume. Returns what it found, the order the launch took behind the first pause's command among
+    it."""
     case, context, base = line.case, line.context, launches()
     pace, answers = context.pace, context.windows["paused"]
     words = answers["stitched" if play.calibration_mode else "program"]
     asked = [prompt for prompt in ("leveling", "crop", "paint") if script.get(prompt)]
     operator = Operator(case, script)
-    seen = {}
+    # What each pause kept, and the order the first pause's acknowledgments and the prompts came in.
+    seen, order = {}, []
 
-    def keeps(tag):
+    def keeps(tag, resumes=None):
+        """A step's act at a pause's acknowledgment: what the pause kept is read and taken away, and the
+        process stands still for a while. With `resumes`, a pause's number, the process then goes on for a
+        moment and the act asks for that pause's resume itself: every line the launch says from the
+        acknowledgment on is then read by the steps behind this one."""
         def act(process, found):
             seen[tag] = kept_there(line)
             for path in line.layout_frames.iterdir():
                 path.unlink()
-            return base.stand_still(pace.still)(process, found)
+            base.stand_still(pace.still)(process, found)
+            if resumes is None:
+                return None
+            time.sleep(pace.quiet)
+            return "@process-resume %d" % resumes
         return act
 
-    def pause(generation, tag):
-        return [(base.prepared(generation), keeps(tag)), (base.After(pace.quiet), "@process-resume %d" % generation),
-                (base.resumed(generation), None)]
+    def acknowledged(generation):
+        """A step's time: the acknowledgment of the pause `generation`. A pause the program says has failed
+        is acknowledged by no line, and ends the wait for one here."""
+        wanted = base.prepared(generation)
 
-    prompted = [(operator.sees, lambda process, _found: operator.acts(process))] * len(asked)
-    solving = pause(1, "solving")
-    steps = ([(FEATURES, "@process-pause 1")] + (solving + prompted if answers["place"] == "at once" else
-                                                 prompted + solving) +
+        def found(text):
+            assert not text.startswith("runtime process pause failed"), (
+                line.name, what, "a pause failed", generation, text.strip())
+            return text == wanted
+        return found
+
+    def behind_the_first_pause():
+        """The steps behind the command of the pause that is sent while the solve runs: that pause's
+        acknowledgment, its resume's, and the launch's prompts, each taken where it comes. The order the two
+        acknowledgments and the calibration's end have to have is the place's, held below."""
+        left = {"prepared": acknowledged(1), "resumed": base.resumed(1)}
+        at_the_pause = keeps("solving", resumes=1)
+
+        def found(text):
+            which = False
+            if "prepared" in left and left["prepared"](text):
+                which = "prepared"
+            elif "resumed" in left and text == left["resumed"]:
+                which = "resumed"
+            elif operator.sees(text):
+                which = "asked"
+            if which:
+                left.pop(which, None)
+                order.append(which)
+            return which
+
+        def act(process, which):
+            if which == "prepared":
+                return at_the_pause(process, which)
+            if which == "asked":
+                return operator.acts(process)
+            return None
+        return [(found, act)] * (len(asked) + 2)
+
+    playing = acknowledged(2)
+    steps = ([(FEATURES, "@process-pause 1")] + behind_the_first_pause() +
              [("HSTREAM_PREVIEW channel=%s status=ready " % shown_channel(play), None),
-              (base.More(PAUSED_AFTER), "@process-pause 2")] + pause(2, "playing") +
-             [(base.More(STOPPED_AFTER), "q")])
+              (base.More(PAUSED_AFTER), "@process-pause 2"), (playing, keeps("playing")),
+              (base.After(pace.quiet), "@process-resume 2"), (base.resumed(2), None),
+              (base.More(STOPPED_AFTER), "q")])
     began = time.time()
     # A stand-in's launch is read in step, where its test says so: a program's never is.
     run = base.play(line.words(play), line.environment(play), steps, context.patience,
@@ -713,14 +761,17 @@ def paused_twice(line, play, owner, script, what, mask):
         names, described = seen[tag]
         assert names == ["frame.json"] and described.get("error") == expected and "source" not in described, (
             line.name, what, "what the pause kept, " + tag, names, described, expected)
-    for generation in (1, 2):
-        # From the acknowledgment to the step that asks for the resume: the lines read between the two.
-        stopped = next(index for index, (when, _) in enumerate(steps) if when == base.prepared(generation))
-        between = [entry for _, entry in run.log[run.taken[stopped][1]:run.taken[stopped + 1][1]]
-                   if entry.startswith("HSTREAM_AMD_FRAME ")]
-        assert not between, (line.name, what, "a pair was said while the process was paused", generation, between[:2])
+    # The first pause: from its acknowledgment to its resume's.
+    between = [entry for entry in lines[at:lines.index(base.resumed(1))] if entry.startswith("HSTREAM_AMD_FRAME ")]
+    assert not between, (line.name, what, "a pair was said while the process was paused", 1, between[:2])
+    # The second: from its acknowledgment to the step that asks for its resume, the lines read between the two.
+    at_step = next(index for index, (when, _) in enumerate(steps) if when is playing)
+    between = [entry for _, entry in run.log[run.taken[at_step][1]:run.taken[at_step + 1][1]]
+               if entry.startswith("HSTREAM_AMD_FRAME ")]
+    assert not between, (line.name, what, "a pair was said while the process was paused", 2, between[:2])
     nothing_kept(line, what + ", behind its pauses")
-    return dict(found, place=answers["place"], kept=[seen["solving"][1]["error"], seen["playing"][1]["error"]])
+    return dict(found, place=answers["place"], order=order,
+                kept=[seen["solving"][1]["error"], seen["playing"][1]["error"]])
 
 
 def kept_stitched(line):

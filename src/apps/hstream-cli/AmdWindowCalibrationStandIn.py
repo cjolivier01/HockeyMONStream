@@ -48,7 +48,10 @@ what the window's line adds to a line of those cases:
     with its cleanup not marked; under another owner the line is refused in the stitching library's words.
 
 Told one fault, it does that one thing wrong: the cases' own test (AmdWindowCalibrationCaseTest.py) holds
-each case to refusing the fault named beside it.
+each case to refusing the fault named beside it. One word it can be told is no fault: `asks_while_paused` is
+a host's other pace. The solve of a program that prepares its pause while it calibrates goes on behind the
+acknowledgment for as long as the process is not stopped, and with that word it comes to its first prompt
+before the program has read the pause's resume: a case takes the launch in either order.
 
 WINDOW_STAND_IN is JSON, the prompts' stand-in's own words (`application`, `fault`, `pace`, `answers`),
 `tables` (the closed table's keys, the window's of both of its lines, and the window's of Program's alone) and
@@ -166,6 +169,9 @@ class Launch(prompts.Launch):
         # The application reads its commands while its graph calibrates; the launcher reads none until its
         # calibration is complete. A faulty program has the other's place.
         self.reads_while_it_calibrates = self.application != (self.fault == "pause_other_place")
+        # At the host's other pace (asks_while_paused): the pause whose resume has not been read yet, and
+        # whether the solve has come to a prompt since.
+        self.resume_owed, self.has_asked = None, False
 
     def commanded(self):
         # A launch with no limit of time reads its input itself (run): the calibration's stand-in, which
@@ -204,6 +210,10 @@ class Launch(prompts.Launch):
             base.say("runtime process pause failed: paced pipeline did not quiesce")
         self.kept_for_the_layout(generation)
         base.say("HSTREAM_PROCESS_PAUSE status=prepared generation=%s" % generation)
+        if self.fault == "asks_while_paused" and not self.has_asked:
+            # The solve goes on, and the input is read again once it has asked a prompt (serve).
+            self.resume_owed = generation
+            return
         while True:
             line = self.input.next(0.005)
             if line == "q":
@@ -217,13 +227,22 @@ class Launch(prompts.Launch):
         """The commands the launch's input holds now, taken: a pause of the process. Whatever else a case
         sends while a launch calibrates is not this stand-in's to play."""
         while self.input is not None:
+            if self.resume_owed is not None and not self.has_asked:
+                return
             line = self.input.next()
             if line is None:
                 return
             if line.split()[0] == "@process-pause":
                 self.pause(line.split()[1])
+            elif line.split()[0] == "@process-resume" and self.resume_owed is not None:
+                self.resume_owed = None
+                base.say("HSTREAM_PROCESS_PAUSE status=resumed generation=%s" % line.split()[1])
             elif line == "q":
                 raise base.Stopped(0)
+
+    def ask(self, prompt, directory):
+        self.has_asked = True
+        return super().ask(prompt, directory)
 
     def wait(self):
         super().wait()

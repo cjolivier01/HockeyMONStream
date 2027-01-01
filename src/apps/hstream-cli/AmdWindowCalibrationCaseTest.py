@@ -404,10 +404,30 @@ def main():
                 ("pause_says_pairs", "kept_stitched", True, ("a pair was said while the process was paused",)),
                 ("pause_says_pairs", "kept_program", False, ("a pair was said while the process was paused",))):
             refused(fault, case, application, *named)
-        # A pause sent during a solve that is prepared in the other program's place: the case's steps are the
-        # role's own, and the launch stops answering them.
-        for application in (False, True):
-            refused("pause_other_place", "kept_stitched", application, "no end", patience=8)
+        # A pause sent during a solve that is prepared in the other program's place: every step is taken, and
+        # the place is the role's own.
+        refused("pause_other_place", "kept_stitched", True, "a pause sent during a solve is prepared at once")
+        refused("pause_other_place", "kept_stitched", False,
+                "a pause sent during a solve is prepared behind the calibration")
+        refused("pause_other_place", "kept_program", True, "a pause sent during a solve is prepared at once")
+        # A host's other pace is no fault: the application's solve comes to its first prompt before the
+        # application has read the resume of the pause it prepared, and the case answers it there.
+        for case in ("kept_stitched", "kept_program"):
+            more = ["asked"] * (2 if case == "kept_program" else 1)
+            got = accepted(case, True, "a prompt asked ahead of the first pause's resume", fault="asks_while_paused")
+            expect(bool(got) and got.get("place") == "at once"
+                   and got.get("order") == ["prepared", "asked", "resumed"] + more,
+                   "%s with a prompt asked ahead of the first pause's resume: %s" % (case, got))
+            # At the stand-in's own pace the resume is read first, and the launcher's prompts come first.
+            expect((found.get((case, "one")) or {}).get("order") == ["prepared", "resumed", "asked"] + more
+                   and (found.get((case, "launcher")) or {}).get("order") == ["asked"] + more + ["prepared", "resumed"],
+                   "%s: the order behind the first pause's command is each program's own: %s, %s"
+                   % (case, (found.get((case, "one")) or {}).get("order"),
+                      (found.get((case, "launcher")) or {}).get("order")))
+        # The launcher reads nothing while it calibrates, and is the same launch at that pace.
+        got = accepted("kept_stitched", False, "the launcher at the host's other pace", fault="asks_while_paused")
+        expect(bool(got) and got.get("order") == ["asked", "asked", "prepared", "resumed"],
+               "the launcher at the host's other pace: %s" % got)
         # The tables are the start-up's own. An application whose table lacks a key the window's line names
         # refuses the line for it before it takes the game, and every case that calibrates fails on that: the
         # label's key, which the parser makes of a word the window writes on every line; a key of both lines;

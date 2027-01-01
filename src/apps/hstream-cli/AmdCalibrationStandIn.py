@@ -786,6 +786,9 @@ class Launch:
                         self.first_picture()
                 elif words[0] == "@process-pause":
                     paused, leaks = True, self.fault == "pause_says_pairs"
+                    # A faulty program says that its pipeline did not come to wait.
+                    if self.fault == "pause_fails":
+                        say("runtime process pause failed: paced pipeline did not quiesce")
                     self.keeps_for_the_layout(words[1])
                     say("HSTREAM_PROCESS_PAUSE status=prepared generation=%s" % words[1])
                 elif words[0] == "@process-resume":

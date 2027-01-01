@@ -673,6 +673,8 @@ def main():
                 ("layout_other_size", "kept_layout_picture", True, ("the picture's size",)),
                 ("layout_other_source", "kept_layout_picture", False, ("the description of the picture",)),
                 ("pause_says_pairs", "kept_layout_picture", True, ("a pair was said while the process was paused",)),
+                ("pause_fails", "kept_layout_picture", True, ("the pause failed",)),
+                ("pause_fails", "kept_layout_picture", False, ("the pause failed",)),
                 ("resume_twice", "kept_layout_picture", False, ("the acknowledgments",)),
                 ("mask_solves", "kept_layout_picture", True, ("the stages of a mask alone",)),
                 ("mask_replaces_maps", "kept_layout_picture", False, ("the launch replaced the maps",)),

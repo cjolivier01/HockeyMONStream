@@ -2265,8 +2265,13 @@ def kept_layout_picture(case):
             path.unlink()
         return base.stand_still(pace.still)(process, found)
 
+    def acknowledged(text):
+        # A pause the program says has failed is acknowledged by no line: the wait for one ends here.
+        assert not text.startswith("runtime process pause failed"), (case.name, what, "the pause failed", text.strip())
+        return text == base.prepared(3)
+
     steps = [("HSTREAM_PREVIEW channel=stitched status=ready ", None), (base.More(6), "@process-pause 3"),
-             (base.prepared(3), keeps), (base.After(pace.quiet), "@process-resume 3"), (base.resumed(3), None),
+             (acknowledged, keeps), (base.After(pace.quiet), "@process-resume 3"), (base.resumed(3), None),
              (base.More(6), "q")]
     sent = base.play(line, case.environment(unseen(case, {LAYOUT_FRAMES: str(kept)})), steps, context.patience)
     run = Run(sent.code, [text for _, text in sent.log], sent.left)
