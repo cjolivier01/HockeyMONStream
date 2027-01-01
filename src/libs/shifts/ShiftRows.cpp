@@ -137,11 +137,10 @@ absl::StatusOr<ImportedShiftRows> ImportShiftRows(const ImportRequest& request, 
     return list.status();
   ImportedShiftRows imported;
   imported.list = std::move(*list);
-  // The list is of the file that was given, and says so: its format and the hash of its bytes.
+  // The list is of the file that was given, and says so: its format and the hash of its bytes. Both are what a
+  // list's rules take, which the table's import held the rest of the list to.
   imported.list.source.format = "rows";
   imported.list.source.sha256 = json::Sha256Hex(request.text);
-  if (const absl::Status rules = ValidateShiftList(imported.list); !rules.ok())
-    return rules;
   imported.read = std::move(*read);
   return imported;
 }

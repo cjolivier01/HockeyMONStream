@@ -219,6 +219,22 @@ def sheets(games, maker):
     result = games.run("sheet", game, "--archive", stitched, "--out", games.root / "by-name.csv")
     assert (result.returncode, result.stdout) == (DONE, of_stitched % (games.root / "by-name.csv")), result
     (game / stitched).unlink()
+    # An archive whose name is not UTF-8 is an archive a video is cut from, and none a sheet can name: its
+    # first line is text a spreadsheet has to keep.
+    odd = b"game-a-stitched_\xe9_output-with-audio-3.mp4"
+    directory = os.fsencode(game)
+    for suffix in (b"", b".hstream-archive.json"):
+        copy = Path(os.fsdecode(directory + b"/" + odd + suffix))
+        copy.write_bytes((game / (ARCHIVE + suffix.decode())).read_bytes())
+    result = subprocess.run([os.fsencode(games.tool), b"sheet", directory, b"--archive", odd, b"--out",
+                             os.fsencode(games.root / "of-an-odd-name.csv")], env=games.environment(None),
+                            capture_output=True, stdin=subprocess.DEVNULL, timeout=60, check=False)
+    assert (result.returncode, result.stdout) == (REFUSED, b""), result
+    assert result.stderr.endswith(b"hstream-shifts sheet: a sheet names its archive by the archive's file name, in "
+                                  b"UTF-8\n"), result.stderr
+    assert not (games.root / "of-an-odd-name.csv").exists()
+    for suffix in (b"", b".hstream-archive.json"):
+        os.unlink(directory + b"/" + odd + suffix)
     assert state(game) == before
 
     # What the command prints is how a person learns the sheet's name: where that cannot be written the

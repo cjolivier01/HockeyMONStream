@@ -377,14 +377,15 @@ void TheSheetThatIsWritten() {
 
   // Past an hour the column a person reads says the hour, the minute and the second.
   Fixture long_game;
-  long_game.list.players = {Of("home", "17", {{4023000, 4083500}, {7485000, 7499000}})};
+  long_game.list.players = {Of("home", "17", {{3900000, 3910000}, {4023000, 4083500}, {7485000, 7499000}})};
   long_game.source = Source(0, 300000, 7200000);
   const std::string long_text = long_game.Printed();
   same(
       long_text.substr(long_text.find('\n') + 1),
       "id,side,number,start,end,at,shift,period,state\n"
-      "1,home,17,3723,3784,1:02:03,1,,detected\n"
-      "2,home,17,7185,7199,1:59:45,2,,detected\n",
+      "1,home,17,3600,3610,1:00:00,1,,detected\n"
+      "2,home,17,3723,3784,1:02:03,2,,detected\n"
+      "3,home,17,7185,7199,1:59:45,3,,detected\n",
       "A sheet of shifts past the first hour");
 
   // A shift's period is the first it has time in. Before the first period, and between two, it has none.
@@ -618,6 +619,17 @@ void WhatTheListThenShows() {
       "on away:12 400000-430000; on home:22 1000000-1030000 | 8 rows: 6 unchanged, 0 moved, 0 given, 2 added; 0 "
       "removed",
       "Two rows added: the earlier one first");
+  // Two of one side at one time stand by their numbers as text, whichever row comes first.
+  same(
+      made.Comes(made.Sheet().Add("away", "9", "700", "730").Add("away", "12", "700", "730")),
+      "on away:12 1000000-1030000; on away:9 1000000-1030000 | 8 rows: 6 unchanged, 0 moved, 0 given, 2 added; 0 "
+      "removed",
+      "Two rows of away's added over one time");
+  same(
+      made.Comes(made.Sheet().Add("away", "12", "700", "730").Add("away", "9", "700", "730")),
+      "on away:12 1000000-1030000; on away:9 1000000-1030000 | 8 rows: 6 unchanged, 0 moved, 0 given, 2 added; 0 "
+      "removed",
+      "And in the other order of rows");
   // The same number on both sides is two players.
   Fixture both;
   both.list.players.push_back(Of("home", "9", {{400000, 470000}}));
