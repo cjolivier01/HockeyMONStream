@@ -1434,6 +1434,13 @@ def left_unflushed(document):
             f"synchronize {document.parent}: Input/output error. The file is left as it is")
 
 
+def usage_of(synopsis):
+    """A command's usage: its synopsis with the two switches every command takes, after each of its forms."""
+    switches = " [--no-wait] [--follow-stdin]"
+    return ("Usage: hstream-shifts " + synopsis.replace("\n  hstream-shifts ", switches + "\n  hstream-shifts ") +
+            switches + "\n")
+
+
 def import_a_table(games):
     game = games.new()
     result = games.run("import", game, "--name", "first", games.table, "--format", "table", "--clock", "game")
@@ -4133,7 +4140,7 @@ def rosters(games):
     assert tree(fresh) == ["notes.txt"], tree(fresh)
 
     # What `roster` does not take.
-    usage = f"Usage: hstream-shifts {ROSTER} [--no-wait] [--follow-stdin]\n"
+    usage = usage_of(ROSTER)
     set_is = "--set is SIDE=LIST, such as home=4,8,17,22,g31,u1,x9"
     before = path.read_text()
     for arguments, said in (((), "roster takes a game directory"),
@@ -4488,7 +4495,14 @@ def corrections(games):
         assert path.read_text() == before, arguments
 
     # What `correct` does not take.
-    usage = f"Usage: hstream-shifts {CORRECT} [--no-wait] [--follow-stdin]\n"
+    # Each of the command's two forms is shown with the two switches every command takes.
+    usage = usage_of(CORRECT)
+    assert usage == (
+        "Usage: hstream-shifts correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K "
+        "--to SIDE:NUMBER |\n"
+        "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N] [--no-wait] "
+        "[--follow-stdin]\n"
+        "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N] [--no-wait] [--follow-stdin]\n"), usage
     one = "correct takes one of --confirm, --drop, --give, --on, --off and --same-as, or --undo, or --redo"
     whose = "correct takes whose shifts: --video FILE, a video of his, or --player SIDE:NUMBER"
     whole = " takes back or brings back a whole command: it names no video, no player and no time"
