@@ -164,7 +164,13 @@ def main():
         if fault == "leaves_a_process":
             subprocess.Popen(["sleep", "30"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL)
-        sys.stdout.flush()
+        try:
+            sys.stdout.flush()
+        except RuntimeError:
+            # A termination's handler ends the run here, and it can come while the run is inside the
+            # stream's own write: the interpreter lets no second call in, and what that write held goes
+            # with the run. The run still ends with the termination's status.
+            pass
         os._exit(status)
 
     signal.signal(signal.SIGTERM, lambda *_: ended(143))

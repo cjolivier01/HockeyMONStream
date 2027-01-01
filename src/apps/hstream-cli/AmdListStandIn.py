@@ -123,6 +123,14 @@ def complain(text):
     stand(text)
 
 
+def said_at_a_signal(text, descriptor=1):
+    """A line said from a signal's handler: the whole line in one write, past the stream's buffer. The handler
+    can come while the run is inside that buffer's own write, and a second write through the buffer from there
+    is an error of the interpreter's own (a reentrant call): it ended a stand-in that was to say a line and die
+    by its signal in an error instead, and its fault's row then failed for another reason than its own."""
+    os.write(descriptor, (text + "\n").encode())
+
+
 def grouped(text):
     """The settings one `--options` word names: KEY=VALUE, and more of them behind commas. A value may hold
     a comma: what stands behind one and is no KEY=VALUE belongs to the value before it."""
@@ -526,9 +534,10 @@ def program(words):
                 for path in files.values():
                     path.unlink()
             if fault == "term_words":
-                complain(CANCELLED + "Program runtime cancelled")
+                said_at_a_signal(CANCELLED + "Program runtime cancelled", 2)
             if fault == "term_complete_then_dies":
-                last_record()
+                said_at_a_signal("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (
+                    run["pairs"], 7 * run["pairs"]))
             if fault != "term_handled":
                 die_by_the_signal()
         elif fault == "term_dies":
