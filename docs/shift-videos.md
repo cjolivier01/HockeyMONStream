@@ -79,7 +79,8 @@ HSTREAM_SHIFTS stage=solve done=4 total=4
 solved shifts-3.evidence with the roster of revision 1: 20 skaters, 80 shifts of which 0 without a read, 14 candidates: /home/me/Videos/game-a/_hockeymon/shifts/shifts-3.json
 home: 10 skaters, 40 shifts; fewer than five named in 0.0% of the play
 away: 10 skaters, 40 shifts; fewer than five named in 0.0% of the play; nobody on the roster, its numbers taken from the evidence: 31,32,33,34,35,36,37,38,39,41
-warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other sweaters, a goalie's among them as a skater's. `roster --set away=LIST` says who played
+warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other sweaters, a goalie's among them as a skater's. A solve with away on the roster takes the roster's numbers instead
+`hstream-shifts roster /home/me/Videos/game-a --set away=LIST` says who played for away
 reading the evidence took 0.0 s, the solve 0.2 s; peak memory 80.9 MB
 ```
 
@@ -1621,7 +1622,7 @@ is read, and none has a fallback in the program.
 ```
 hstream-shifts roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]
     [--no-wait] [--follow-stdin]
-hstream-shifts roster GAME --suggest [--run N]
+hstream-shifts roster GAME --suggest [--run N] [--follow-stdin]
 ```
 
 `GAME/_hockeymon/shifts/roster.json` says which numbers each side wore in the
@@ -1666,7 +1667,9 @@ away:
   than one; no other option goes with `--suggest`. `docs/shift-detection.md`,
   "Without a roster", has the rules and how good they were measured to be.
 
-What `roster GAME` alone prints is its result, as what `list` prints is: it
+What `roster GAME` alone prints is its result, as what `list` prints is, and
+so is what `--suggest` prints (and what `detect` prints of it for a game
+without a roster): it
 ends with status 0 only when all of it is written, says what the system said
 and ends with status 1 where a write fails, and is stopped where it prints. A
 command that changes the roster says its lines, the roster `--show` asks for
@@ -1737,7 +1740,7 @@ as it is.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the roster is saved, or shown, or says that already |
-| 1 | it failed: a file could not be read or written, a roster is not JSON, the roster that was asked for could not be written to the standard output, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
+| 1 | it failed: a file could not be read or written, a roster is not JSON, the roster or the suggestion that was asked for could not be written to the standard output, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes: a side that is not written as one among it |
 | 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none |
 | 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster, the evidence a suggestion is read from |
@@ -1750,6 +1753,7 @@ as it is.
 ```
 hstream-shifts solve GAME [--run N] [--from TIME] [--to TIME] [--no-wait] [--follow-stdin]
 hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] [--to TIME]
+    [--follow-stdin]
 hstream-shifts detect GAME [--run N] [--work-dir DIR] [--game-id ID] [--no-wait] [--follow-stdin]
 ```
 
@@ -1790,6 +1794,11 @@ What it says:
   whose sweaters show no number, fewer than three decoders with a say, a run
   that drew into its own picture, a frame rate the play was not measured at,
   a detector that boxes bodies twice, a solve between two game times.
+  A warning is a sentence of the list, which a window and a page show as
+  well: it says what is so and names no command. Under the warnings `solve`
+  says how a command answers two of them, a line each: `roster GAME --set
+  SIDE=LIST` for a side nobody typed, `correct` with `--same-as` or `--on`
+  for a player whose sweater shows no number.
 - Last, how long reading the evidence and the solve took, and the most memory
   the process held.
 
@@ -1857,7 +1866,9 @@ suggested or solved, with status 130 and the line `stopped after the scan,
 whose evidence is in the game; no list was written`. Under `--follow-stdin`
 the scan reads the standard input while it runs and the tool reads it from
 then on, so the end of that input, or a line `q`, stops whichever of the two
-is at work. A stop during the solve is the solve's, which writes nothing.
+is at work. A stop during the solve is the solve's, which writes nothing. A
+stop that reaches the tool before it has started the scan starts none:
+`stopped; nothing was written`, status 130.
 
 What `solve` leaves in a game is the list, saved as an import's is: whole
 through `work/`, under the shift lock, with the inventory refreshed ("What
@@ -1871,9 +1882,9 @@ one file's hash and hold another's shifts.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the list is written |
-| 1 | it failed: a file could not be read or written, an evidence file is damaged, a roster is not JSON, or the inventory could not be refreshed after the save |
+| 1 | it failed: a file could not be read or written, an evidence file is damaged, a roster is not JSON, or a step failed after the save, where the line says that the list has its name: its directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes: a game beside the three files, `--game-start` with a game, a `--to` that is not after `--from` |
-| 65 | refused by name: a file that is no evidence, one of another version or one its scan did not complete; a roster of another schema, one that breaks a rule, or one with two dressed players of a side under one number; the evidence of more than one run and no `--run`; an evidence that states no start and no `--game-start`, or another start than the one given; a `--from` and a `--to` with nothing of the run between them; a reader or a band of the baseline that the evidence does not know |
+| 65 | refused by name: a file that is no evidence, one of another version or one its scan did not complete; an evidence whose game's id or files' names a list cannot state, as names that are not UTF-8 (`a shift list cannot state this run: ...`), which a scan refuses today and an earlier one did not; a roster of another schema, one that breaks a rule, or one with two dressed players of a side under one number; the evidence of more than one run and no `--run`; an evidence that states no start and no `--game-start`, or another start than the one given; a `--from` and a `--to` with nothing of the run between them; a reader or a band of the baseline that the evidence does not know |
 | 69 | not there: the game directory, the run's evidence, the game's roster or a player on it, the solver's model of the baseline's name; for `detect`, also what `scan` lacks |
 | 75 | try again later: an operation owns the game, `--no-wait` met another shift command, or the evidence changed while it was read |
 | 78 | a key of the baseline's `shifts.solver` is missing or malformed, or `workflow.poll_interval_ms`, which a solve without a game does not read |
