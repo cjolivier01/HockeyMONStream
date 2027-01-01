@@ -496,8 +496,8 @@ spreadsheet"):
   <game>-sheet-imported-<name>-v2.csv
 ```
 
-A sheet is no document of the game: it is not registered, nothing but
-`correct --sheet` reads one, and it is written under a version no entry of
+A sheet is no document of the game: it is not registered, `correct --sheet`
+is the one command that reads one, and it is written under a version no entry of
 the directory has, without replacing a file and without the shift lock. It
 is there and not beside the recordings for what it is for. The web service
 pins a `.csv` that lies directly in a registered game's directory as one of

@@ -2123,9 +2123,9 @@ command says which lines they are.
 
 ### What a spreadsheet does to a sheet
 
-LibreOffice Calc 24.2.7 was given the sheet above, and what it saved is kept
-as test data (`src/libs/shifts/testdata/sheets/`, whose `README.md` says how
-each file was made):
+LibreOffice Calc 24.2.7 was given a sheet of these six shifts, and what it
+saved is kept as test data (`src/libs/shifts/testdata/sheets/`, whose
+`README.md` says how each file was made):
 
 | What was done | What came back | Read as |
 | --- | --- | --- |
@@ -2198,12 +2198,12 @@ nothing is written without --apply
 
 That sheet had the start of row 2 moved from 10 to 8, the end of row 3 from
 46 to `0:50`, row 4 given to `home:17`, row 6 deleted and a row added for
-`home:7` from 41 to 55. The first line counts the rows by what became of
-them; the notes go to the standard error. Without `--apply` nothing is
-written. With it the statements are appended through the save every
-correction goes through, under one action, and the command then prints what
-`correct` prints after any word: what is left of each player it spoke of,
-and the videos that are out of date.
+home's `7`, which is the side's `07`, from 41 to 55. The first line counts
+the rows by what became of them; the notes go to the standard error. Without
+`--apply` nothing is written. With it the statements are appended through the
+save every correction goes through, under one action, and the command then
+prints what `correct` prints after any word: what is left of each player it
+spoke of, and the videos that are out of date.
 
 ```
 $ hstream-shifts correct ~/Videos/game-a --sheet edited.csv --apply
@@ -2249,8 +2249,9 @@ game once such a file is changed, which is what a sheet is for; and
 inventory does not list it, no run's number is read from it, and the sweep of
 superseded exports takes no file of that name.
 
-A sheet is no document of the game. Nothing reads one but `correct --sheet`,
-and it can be removed when it has been applied. Before `sheet` writes into
+A sheet is no document of the game. `correct --sheet` reads one and no other
+command does, and it can be removed when it has been applied. Before `sheet`
+writes into
 `GAME/shifts` it looks whether an operation owns the game, as `video` does;
 for a sheet that goes elsewhere it does not.
 
