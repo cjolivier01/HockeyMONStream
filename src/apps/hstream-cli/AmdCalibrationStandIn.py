@@ -42,14 +42,29 @@ Outputs. A line's archives are written and its preview is shown by the graph tha
 that says how many pictures it holds, under a name of the role's program; a preview under the desktop's
 channels says once that the channel shown first presented its first picture, and, where it is the
 application's and draws into no window, says at the run's end how many pictures that channel drew; launched
-with the Rink layer it says the rink mask the layer loaded. The launcher calibrates in passes of their own,
-whatever the line's sinks are. The application calibrates in the graph the line asks for where the mask is of
-the first frame, where none is made, and where a completion is asked for: it retires that graph, with every
-output closed, and makes it again, or keeps it where the launch is not paced, begins at the recording's start
-and has its reference there. A graph it would keep with an archive, a preview or the monitor on the line it
-refuses before it takes the game. A recording's replay on Program's line of a game that is calibrated first is
-refused by both, each in its own words, the application before it takes the game; so is, by the application, a
-launch that makes the alignment of a game whose own settings frame the camera by the rink map.
+with the Rink layer it says the rink mask the layer of the channel it shows loaded, once, behind the
+calibration. The launcher calibrates in passes of their own, whatever the line's sinks are. The application
+calibrates in the graph the line asks for where the mask is of the first frame, where none is made, and where
+a completion is asked for: it retires that graph, with every output closed, and makes it again, or keeps it
+where the launch is not paced, begins at the recording's start and has its reference there. A graph it keeps
+has the line's outputs on it, whatever is made in it: an alignment, a mask alone, a completion. A recording's
+replay on Program's line of a game that is calibrated first is refused by both, each in its own words, the
+application before it takes the game; so is, by the application, a launch that makes the alignment of a game
+whose own settings frame the camera by the rink map.
+
+Sizes. A solve's maps have a canvas, which their record names: as wide as the width they are made at allows,
+and of odd sides where the solve's frame is not the recording's first. A launch's stitcher says that canvas
+in a line of its own. Each archive of a line's sink says the size it is encoded at: Program's for Program's
+archive, the canvas's with each side rounded down to an even number for the stitched one. A channel says its
+first picture at the size of the picture it shows (Program's, the canvas, a camera's) fitted to the budget of
+one preview, which the application says and the launcher does not; the launcher's own runner shows Program's
+picture at its own size.
+
+Commands. A launch whose input is a pipe is sent commands, as a desktop sends them, and says its pairs at a
+pace: a seek begins another run of pairs at the first pair at or after its place, and the channel shown says
+its first picture again; a pause of the process is acknowledged, and no pair is said until its resume, which
+is acknowledged too; the key `p` makes the application wait until `r` and is refused by the launcher, which
+has no such key; `q` ends the run.
 
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
@@ -57,9 +72,12 @@ CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), 
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
+import select
 import signal
+import stat
 import sys
 import time
 import uuid
@@ -72,15 +90,42 @@ ALIGNMENT = ["hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_fil
 MAPS = ["mapping_0000.tif", "mapping_0001.tif"]
 MASK = "rink_mask_0.png"
 PAIRS = 15
+# The time between two pairs, in nanoseconds.
+PERIOD = 16683333
 # The stand-in's recording, in seconds: a reference at or past it has no pair.
 LENGTH = 6 * 3600
 FILTERS = ("stitching.control_point_filtering.epipolar_ransac",
            "stitching.control_point_filtering.homography_consistency")
+# The sizes the stand-in says. Program's picture and a camera's; the budget of one preview, the low memory
+# profile's, with the ordinary one; the surfaces a preview's pool holds and the bound of a side. The cases'
+# test writes them into the baseline the cases read, and has its `ffprobe` say the camera's.
+PROGRAM, CAMERA = (3840, 2160), (7680, 4320)
+BUDGET, ORDINARY, POOL, SIDE = 32 * 1024 * 1024, 512 * 1024 * 1024, 8, 16384
+# What a solve's crop takes of the width its maps are made at, and the canvas's height: for a solve whose
+# frame is the recording's first, and for any other, whose canvas has odd sides.
+CANVASES = ((122, 614), (141, 613))
 
 
 def say(text):
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
+
+
+def fitted(picture, budget=BUDGET):
+    """A picture as a preview shows it: in its own shape, as large as the budget of one preview allows
+    (hm::preview::NativePreviewSize, for the stand-in's pool and bound)."""
+    width, height = picture
+
+    def size(scale):
+        return max(2, int(width * scale) & ~1), max(2, int(height * scale) & ~1)
+
+    def stored(sized):
+        return ((sized[0] * 4 + 255) & ~255) * sized[1] * (POOL + 2)
+
+    scale = min(1.0, SIDE / width, SIDE / height)
+    while stored(size(scale)) > budget:
+        scale *= min(0.999, math.sqrt(budget / stored(size(scale))))
+    return size(scale)
 
 
 class Stopped(Exception):
@@ -120,6 +165,9 @@ class Launch:
         self.config = self.state / "config.yaml"
         self.claim = self.state / "game-operation.yaml"
         self.interrupted = False
+        # Whether the launch's calibration is made in the graph its line asks for (run), and whether an
+        # interrupt ended it as a run that was stopped (wait).
+        self.in_its_own_graph = self.stopped_well = False
         # Whether the game had maps when the launch began.
         self.had_maps = (self.state / "stitching_generation_id").exists()
         signal.signal(signal.SIGINT, self.interrupt)
@@ -222,6 +270,42 @@ class Launch:
         """The matcher that finds the control points, as the launch asks for it."""
         return self.own("control_point_matcher", "akaze-hamming")
 
+    def canvas(self):
+        """The stitched canvas of the game's maps, as their record names it; a first solve's where it names
+        none."""
+        try:
+            size = int(self.recorded("canvas-width") or 0), int(self.recorded("canvas-height") or 0)
+        except ValueError:
+            size = (0, 0)
+        return size if min(size) > 0 else (2048 - CANVASES[0][0], CANVASES[0][1])
+
+    def says_its_canvas(self, what):
+        """How often the launch says the stitcher's line of its canvas's size. The application's graph says it
+        once where it made the alignment and twice where its stitcher began with the game's maps. The launcher
+        says it in each of its passes and on its graph of the panorama, and not where its own Program runner
+        plays a game that needed nothing made."""
+        if self.application:
+            return 1 if what == "solve" else 2
+        return 3 if what != "play" or "stitching-calibration-only" in self.flags else 0
+
+    def shown_size(self, channel):
+        """The size a channel says its first picture at: the picture it shows (Program's, the launch's canvas,
+        a camera's) fitted to the budget of one preview; Program's own size by the launcher, whose own runner
+        shows Program's picture as its output has it. A faulty program says the cameras' size, as a channel
+        that went by a play tracker's caps behind a stitcher that sized its canvas late would."""
+        if self.fault == "picture_unfitted":
+            return CAMERA
+        if channel == "program":
+            return fitted(PROGRAM) if self.application else PROGRAM
+        return fitted(CAMERA if channel.startswith("source") else self.canvas())
+
+    def budget_said(self):
+        """The application says the budget of one preview where it builds a preview under the desktop's
+        channels; the launcher says none. A faulty application says none either."""
+        if self.application and self.shown_first() and self.fault != "budget_unsaid":
+            say("HSTREAM_PREVIEW_MEMORY per-route-budget-bytes=%d routes=%d" % (
+                BUDGET, self.values.get("ui-preview-windows", "").count(":")))
+
     def recorded(self, name):
         """A line of the record of the game's maps, or nothing."""
         record = self.state / "stitching_canvas_provenance"
@@ -273,8 +357,15 @@ class Launch:
         """Between two records: the owner's stop and the interrupt are looked for, as a calibration looks."""
         time.sleep(self.pace)
         if self.interrupted:
-            # The signal's status for the launcher, the application's own for the application.
+            # The signal's status for the launcher, the application's own for the application: its 1 where
+            # the calibration is made in passes of its own, and where it is made in the graph the launch asks
+            # for, the status of a run that was stopped, with the application's word for a stage that ended
+            # without an error.
             status = self.answers["interrupted"]
+            if self.in_its_own_graph and "interrupted_own" in self.answers:
+                status = self.answers["interrupted_own"]
+                if self.application:
+                    self.stopped_well = True
             if self.fault == "stop_other":
                 status = 1 if status != 1 else 128 + signal.SIGINT
             raise Stopped(0 if self.fault == "stop_status" else status)
@@ -335,11 +426,16 @@ class Launch:
             if kept and name in MAPS:
                 continue
             (self.state / name).write_text("%s of %s\n" % (name, owner))
+        # The canvas: as wide as the width the maps are made at allows, less what the crop takes, and of odd
+        # sides where the solve's frame is not the recording's first, as the canvases of two frames differ.
+        # A solve at no width is as wide as one at 2048.
+        cap = int(width) if str(width).isdigit() and int(width) > max(taken for taken, _ in CANVASES) else 2048
+        taken, height = CANVASES[0 if float(self.values.get("start-time", "0")) == 0 else 1]
         (self.state / "stitching_canvas_provenance").write_text(
-            "version=2\nmax-output-width=%s\ncanvas-width=%s\ncontrol-point-matcher=%s\n"
+            "version=2\nmax-output-width=%s\ncanvas-width=%d\ncanvas-height=%d\ncontrol-point-matcher=%s\n"
             "control-point-filtering=%s\ncontrol-point-selection=%s\n"
             "calibration-frame-diagnostics=representative=0;pooled=1;accepted=%s\n%s" % (
-                width, width, matcher, filters, method,
+                width, cap - taken, height, matcher, filters, method,
                 ",".join(["192"] * (1 if self.fault == "one_pair" else self.count())),
                 "manual-control-points=%s\n" % manual if manual else ""))
         # The frames a desktop inspects, kept under the calibration's owner where its variable asks for them.
@@ -601,15 +697,90 @@ class Launch:
                                   "(hm::application::StartUp)" % self.game.name)
         return what, owner
 
-    def archive(self, name, pictures):
-        """An archive of the launch, in the output directory of its game."""
+    def archive(self, name, pictures, sink=None, kind=None, size=None):
+        """An archive of the launch, in the output directory of its game, and, for an archive of a sink of the
+        line, the two records a program says of it: the output's, which names the sink's kind, and the
+        archive's, which names the size it is encoded at."""
         output = Path(os.environ["HM_OUTPUT_WORK_DIR"]) / self.game.name
         output.mkdir(parents=True, exist_ok=True)
         (output / name).write_text("%d pictures\n" % pictures)
+        if sink is not None:
+            say("HSTREAM_OUTPUT type=archive sink=%d kind=%s existed=0 size=-1 mtime-ms=-1 codec=hevc path=%s" % (
+                sink, kind, output / name))
+            say("HSTREAM_AMD_ARCHIVE sink=%d width=%d height=%d bitrate-kbps=29506" % ((sink,) + tuple(size)))
+
+    def commanded(self):
+        """Whether the launch is sent commands: its input is a pipe, as the cases' runner that sends them
+        opens it."""
+        return stat.S_ISFIFO(os.fstat(0).st_mode)
+
+    def play_commanded(self, first):
+        """A run that is sent commands: its pairs from the pair `first` on, at a pace, to the line's limit,
+        and each command taken when its line has ended. Returns the pairs it said. A faulty program refuses
+        the seek, takes it without a new run of pairs, lands it three pairs on, or does not say the first
+        picture again; says a pair inside the process's pause; a faulty application refuses the key as the
+        launcher does, and a faulty launcher says nothing of it."""
+        limit = math.ceil(float(self.values.get("time-limit", "0.25")) * 10**9 / PERIOD)
+        sequence, at, total, held = 0, first, 0, b""
+        paused = waiting = leaks = False
+        waits = self.application and self.fault != "key_refused"
+        while total < limit:
+            readable, _, _ = select.select([0], [], [], 0.01 if paused or waiting else 0)
+            if readable:
+                read = os.read(0, 4096)
+                if not read:
+                    break
+                held += read
+            while b"\n" in held:
+                line, _, held = held.partition(b"\n")
+                words = line.decode().split()
+                if not words:
+                    continue
+                if words[0] == "q":
+                    return total
+                if words[0] == "@seek" and self.fault == "seek_refused":
+                    say("HSTREAM_SEEK status=failed generation=%s reason=not-admitted" % words[2])
+                elif words[0] == "@seek":
+                    place = int(words[1])
+                    say("HSTREAM_SEEK status=ok generation=%s position_ns=%d" % (words[2], place))
+                    if self.fault != "seek_no_timeline":
+                        # The first pair at or after the place begins a run of pairs of its own.
+                        sequence, at = 0, -(-place // PERIOD) + (3 if self.fault == "seek_elsewhere" else 0)
+                    if self.fault != "seek_unshown":
+                        # The preview's side says its budget again where a seek's source is made.
+                        self.budget_said()
+                        self.first_picture()
+                elif words[0] == "@process-pause":
+                    paused, leaks = True, self.fault == "pause_says_pairs"
+                    say("HSTREAM_PROCESS_PAUSE status=prepared generation=%s" % words[1])
+                elif words[0] == "@process-resume":
+                    paused = False
+                    # A resume is acknowledged once; a faulty program says it twice.
+                    for _ in range(2 if self.fault == "resume_twice" else 1):
+                        say("HSTREAM_PROCESS_PAUSE status=resumed generation=%s" % words[1])
+                elif words[0] in ("p", "r") and waits:
+                    waiting = words[0] == "p"
+                elif words[0] in ("p", "r") and self.fault != "key_unsaid":
+                    say("runtime command failed: unsupported or malformed AMD Program command")
+            if (paused and not leaks) or waiting:
+                continue
+            leaks = False
+            say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, at * PERIOD))
+            sequence, at, total = sequence + 1, at + 1, total + 1
+            time.sleep(0.002)
+        return total
 
     def first_picture(self):
+        # A faulty program's channel of Stitched's or of a camera's on Program's line fails at its first
+        # picture, in the words of an output that is given a picture of another size than its caps, and the
+        # run goes on without it.
+        channel = self.shown_first()
+        if self.fault == "channel_fails" and channel != "program" and "stitching-calibration-only" not in self.flags:
+            say("HSTREAM_PREVIEW channel=%s status=failed generation=2 message=Program surface disagrees with "
+                "its negotiated caps" % channel)
+            return
         say("HSTREAM_PREVIEW channel=%s status=ready generation=1 message=First GPU frame presented "
-            "resolution=1280x720" % self.shown_first())
+            "resolution=%dx%d" % ((channel,) + self.shown_size(channel)))
 
     def restart(self, saved, before):
         """The playback's restart: the detector's file is opened, which a case can hold, and the game is read
@@ -640,8 +811,7 @@ class Launch:
     def refused_for_its_outputs(self, saved, what):
         """What both programs refuse of a launch that calibrates, by what else the launch asks for: a
         recording's replay on Program's line, each in its own words; and, the application alone, a camera
-        framed by the rink map on a launch that makes the alignment, and an archive, a preview or the monitor
-        on a graph it would keep. Nothing where the launch goes on."""
+        framed by the rink map on a launch that makes the alignment. Nothing where the launch goes on."""
         program = "stitching-calibration-only" not in self.flags
         replays = self.options.get("telemetry.reuse.mode", "off") != "off"
         if program and replays and what in ("solve", "mask") and self.fault != "replay_opens":
@@ -662,9 +832,12 @@ class Launch:
             return 78, ("The AMD application does not yet support a camera framed by the rink map on a launch "
                         "that makes its alignment: the reviewed rink map of %s is of the alignment the launch "
                         "replaces (hm::application::StartUp)" % self.game.name)
+        # An archive, a preview or the monitor on a graph the application keeps is played, whatever is made in
+        # that graph, and the launcher plays the line in passes. A faulty program refuses such a line, as the
+        # application did before unit 30m.
         own, kept = self.own_graph(what)
         outputs = any(sink == "RENDER" or sink.startswith("ENCODE_") for sink in self.sinks())
-        if own and kept and outputs and self.application != (self.fault == "kept_other"):
+        if own and kept and outputs and self.fault == "kept_outputs_refused":
             return 78, ("The AMD application does not yet support an archive, a preview or the stitched monitor "
                         "on a graph that calibrates and goes on playing: %s would be calibrated in the launch's "
                         "own graph (hm::application::StartUp)" % self.game.name)
@@ -736,7 +909,23 @@ class Launch:
         if self.fault == "claim_gone":
             # A calibration that says its records with the game given back already.
             self.claim.unlink()
+        self.in_its_own_graph = what in ("solve", "mask") and self.own_graph(what)[0]
         try:
+            # A channel says its first picture behind the launch's calibration. A faulty program's says one
+            # before it, as an output that opened at its graph's build would.
+            if self.fault == "shows_early" and what != "play" and self.shown_first():
+                self.first_picture()
+            # A graph the application keeps is built before its calibration, and its Rink layer asks for no
+            # mask there. A faulty application's asks the game at the build, where the mask is the one the
+            # launch is about to make again, or none: each channel of Program's line says that it cannot be
+            # read.
+            if (self.fault == "layer_early" and self.application and what in ("solve", "mask") and
+                    self.makes_mask() and all(self.own_graph(what)) and self.shown_first() and
+                    "rink" in os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")):
+                for channel in ("program", "stitched"):
+                    say("HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=validation-failed "
+                        "message=FAILED_PRECONDITION: Field mask was generated with a different rink mask "
+                        "frame time" % (channel, self.state / MASK))
             if what == "stuck":
                 # The alignment is made again with nothing removed; its rink mask is not published.
                 self.solve(saved, None)
@@ -807,20 +996,13 @@ class Launch:
             # An archive on the line is written by the playback, under the name the role's program gives it:
             # a text that says how many pictures it holds, which the cases' test reads in ffprobe's place.
             sinks = self.sinks()
-            held = PAIRS - 1 if self.fault == "archive_short" else PAIRS
-            if ("ENCODE_FILE" in sinks and self.fault != "archive_missing") or (
-                    "RENDER" in sinks and self.fault in ("preview_archives", "monitor_archives")):
-                self.archive("program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4", held)
-            if "ENCODE_STITCHED_FILE" in sinks and self.fault != "stitched_missing":
-                self.archive("stitched_output-with-audio.mkv" if self.application else "stitched_output.mp4", held)
-            # A preview under the desktop's channels: the channel shown first presents its first picture, and
-            # a preview launched with the Rink layer says the mask the layer loaded.
-            channel = self.shown_first()
-            if channel:
-                self.first_picture()
-                layers = os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")
-                if "rink" in layers and channel == "program" and self.fault != "layer_unloaded":
-                    say("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (self.state / MASK))
+            # The stitcher's line of its canvas's size, which the launch's stitched outputs are of. A faulty
+            # program's stitcher says another size behind it.
+            canvas = self.canvas()
+            for _ in range(self.says_its_canvas(what)):
+                say("Stitched canvas size: %d x %d" % canvas)
+            if self.fault == "canvas_resized":
+                say("Stitched canvas size: %d x %d" % CAMERA)
             # A calibration with several pairs in the graph that goes on playing (one the application makes
             # in the launch's own graph and keeps: own_graph): the application's records begin with the last
             # pair its stitcher took, the launcher's, which calibrates in passes, with the first. A faulty
@@ -829,22 +1011,53 @@ class Launch:
             kept = what == "solve" and own and stays
             taken = self.count() - 1 if kept else 0
             first = taken if self.application != (self.fault in ("kept_from_first", "kept_from_last")) else 0
-            # How many pairs such a launch says: the launcher the pairs of the line's limit; the application,
-            # whose kept graph is not bounded by a count of pairs, some more. A faulty program says as many
-            # as the other does.
-            more = kept and self.application != (self.fault in ("kept_at_limit", "kept_past_limit"))
+            # How many pairs a launch says whose graph the application keeps, whatever was made in it (an
+            # alignment, a mask alone, a completion): the launcher the pairs of the line's limit; the
+            # application, whose kept graph is not bounded by a count of pairs, some more. A faulty program
+            # says as many as the other does. An archive holds a picture for each pair the run says.
+            more = own and stays and self.application != (self.fault in ("kept_at_limit", "kept_past_limit"))
             said = PAIRS + 7 if more else PAIRS
-            for pair in range(said):
+            held = said - 1 if self.fault == "archive_short" else said
+            # Each archive says its size: Program's, and the canvas's with each side rounded down to an even
+            # number. A faulty program says the cameras' size of one of them, as an archive that went by the
+            # caps a stitcher said before it sized its canvas would.
+            if ("ENCODE_FILE" in sinks and self.fault != "archive_missing") or (
+                    "RENDER" in sinks and self.fault in ("preview_archives", "monitor_archives")):
+                self.archive("program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4", held,
+                             2, "program", CAMERA if self.fault == "program_unfitted" else PROGRAM)
+            if "ENCODE_STITCHED_FILE" in sinks and self.fault != "stitched_missing":
+                self.archive("stitched_output-with-audio.mkv" if self.application else "stitched_output.mp4", held,
+                             5, "stitched",
+                             CAMERA if self.fault == "stitched_unfitted" else (canvas[0] & ~1, canvas[1] & ~1))
+            # A preview under the desktop's channels: the channel shown first presents its first picture, and
+            # a preview launched with the Rink layer says the mask the layer loaded.
+            channel = self.shown_first()
+            if channel:
+                self.budget_said()
+                self.first_picture()
+                # The Rink layer of the channel shown, on Program's line: the panorama's monitor draws none,
+                # and a camera's channel has none. A faulty program says a mask for a camera's channel, or
+                # says the mask of the channel it shows twice.
+                layers = os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")
+                layer = not channel.startswith("source") or self.fault == "layer_camera"
+                if ("rink" in layers and "stitching-calibration-only" not in self.flags and layer and
+                        self.fault != "layer_unloaded"):
+                    for _ in range(2 if self.fault == "layer_twice" else 1):
+                        say("HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=loaded" % (
+                            channel, self.state / MASK))
+            if self.commanded():
+                said = self.play_commanded(first)
+            for pair in range(0 if self.commanded() else said):
                 # A faulty program leaves a number out of its records' count, or says one record half a
                 # period late.
                 sequence = pair + 1 if self.fault == "pair_skipped" and pair >= 3 else pair
                 late = 8341666 if self.fault == "period_off" and pair == 5 else 0
-                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, (first + pair) * 16683333 + late))
+                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, (first + pair) * PERIOD + late))
             # The application's preview says what each channel drew into no window. The launcher's own Program
             # runner says no count and its shared graph says one, which the cases do not read: none is said here.
             if channel and self.application and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1":
                 say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (
-                    channel, 0 if self.fault == "no_draw" else PAIRS))
+                    channel, 0 if self.fault in ("no_draw", "channel_fails") else min(said, PAIRS)))
             tracks = 0 if "stitching-calibration-only" in self.flags else 247
             if self.fault == "tracks_in_panorama":
                 tracks = 247
@@ -855,13 +1068,23 @@ class Launch:
             if shows and self.fault == "preview_writes":
                 saved.setdefault("stitching", {})["control_point_selection"] = "quality-coverage"
                 self.write(saved)
+            # The panorama's line without its mask makes none. A faulty program leaves a mask's file behind it.
+            if self.fault == "mask_left" and "stitching-calibration-only" in self.flags and not self.makes_mask():
+                (self.state / MASK).write_text("a mask nobody asked for\n")
             return 3 if self.fault == "status" else 0
         except Stopped as stopped:
             if self.fault == "failed_on_stop":
                 say("HSTREAM_CALIBRATION stage=features status=failed message=Stopped")
+            # A launch that is stopped in its calibration has opened no output. A faulty program leaves an
+            # archive's file.
+            if self.fault == "stopped_archive" and any(sink.startswith("ENCODE_") for sink in self.sinks()):
+                self.archive("program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4", 0)
             if self.fault != "no_cancel_word":
                 say("CANCELLED: Stitching calibration cancelled")
-                say("hstream-cli: CANCELLED: Stitching calibration cancelled")
+                # The application's own last line says the status it ends with: the stop, or, where its one
+                # stage ended as a run that was stopped, that the run went well.
+                say("App run successful" if self.stopped_well else
+                    "hstream-cli: CANCELLED: Stitching calibration cancelled")
             return stopped.status
         finally:
             self.give_back()

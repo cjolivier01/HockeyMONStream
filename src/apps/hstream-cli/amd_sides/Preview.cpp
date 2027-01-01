@@ -83,6 +83,7 @@
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
+#include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
@@ -160,6 +161,10 @@ struct Built {
   std::function<hm::application::amd::PreviewRinkMask()> rink_mask;
   // The pair clock's rate.
   int rate_n = 0, rate_d = 0;
+  // The graph calibrates and is kept: its outputs are open and it was not calibrated when it was made.
+  bool kept = false;
+  // The source pad of the graph's stitcher, where it has one: whose caps name the size of the panoramas.
+  std::shared_ptr<GstPad> panorama;
 };
 
 class AmdPreview final : public hm::application::Preview {
@@ -574,6 +579,10 @@ class AmdPreview final : public hm::application::Preview {
     const NvDsSourceConfig& camera = context.config.multi_source_config[0];
     built->rate_n = camera.camera_fps_n;
     built->rate_d = camera.camera_fps_d;
+    built->kept = outputs.open && !outputs.calibrated_when_made;
+    if (GstElement* stitcher = context.pipeline.hmstitcher_bin.elem_hmstitcher)
+      if (GstPad* source = gst_element_get_static_pad(stitcher, "src"))
+        built->panorama = std::shared_ptr<GstPad>(source, [](GstPad* pad) { gst_object_unref(pad); });
     const std::filesystem::path directory =
         GameDirectory(application_.game_id && *application_.game_id ? *application_.game_id : "");
     // The desktop's rink map, where its checkbox asks for it: prepared before anything plays.
@@ -634,12 +643,22 @@ class AmdPreview final : public hm::application::Preview {
         mask.canvas_height = static_cast<int>(size->second);
       }
     } else {
-      // The document is not the game's any more, or not yet (unit 30b). A graph the application keeps makes
-      // its calibration itself, behind this build; a graph that replaces a retired one is made with the
-      // document the launch resolved before the calibration. In both the document's output is the one the
-      // calibration replaces, or none. The output is named by the game's saved settings where the layer is
-      // asked for: nothing while they name none, and the mask of the output they name from then on.
-      mask.generation_as_saved = [directory] { return SavedStitchedOutput(directory); };
+      // The document is not the game's any more, or not yet (unit 30b). A graph that replaces a retired one
+      // is made with the document the launch resolved before the calibration: the output is named by the
+      // game's saved settings where the layer is asked for, nothing while they name none, and the mask of
+      // the output they name from then on.
+      //
+      // A graph the application keeps makes its calibration itself, behind this build, and the layers are
+      // first asked for at this build. What the game names then is no output, or, for a calibrated game
+      // whose rink mask the launch makes again, the output whose mask the calibration replaces: so the
+      // launch names none, there is no mask, and nothing is said of one (unit 30m). The first frame that
+      // leaves the graph's stitcher names its output, and the layer's reader takes that name from the run's
+      // watch (PreviewRinkMasks.h) where the layer is asked again: where an output opens, at the graph's
+      // first picture.
+      if (outputs.calibrated_when_made)
+        mask.generation_as_saved = [directory] { return SavedStitchedOutput(directory); };
+      else
+        mask.generation_as_saved = [] { return std::string(); };
     }
     if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"))
       mask.invalidation = owner;
@@ -698,6 +717,16 @@ class AmdPreview final : public hm::application::Preview {
     parts.pending_events = built ? built->launch.pending_events : 0;
     if (name.picture == PreviewPicture::kStitched && built)
       parts.rink_mask = built->rink_mask;
+    // Stitched's pictures are the stitcher's panoramas, and in a kept graph the stitcher says its caps a
+    // second time, at its canvas's size (unit 30m): the channel's demux hands later caps on.
+    parts.later_caps = name.picture == PreviewPicture::kStitched && built && built->kept;
+    // The caps that come to the channel are the play tracker's, which keep the play tracker's first size
+    // (LaterCaps.h): the later size reaches the demux only where the channel takes it from the stitcher's
+    // own source caps. It asks in every graph with a stitcher: with saved maps the two sizes agree.
+    if (name.picture == PreviewPicture::kStitched && built && built->panorama)
+      parts.picture_size = [panorama = built->panorama](int* width, int* height) {
+        return SizeSaidAt(panorama.get(), width, height);
+      };
     parts.open = [this, built, name](const GstCaps* picture, GstElement* handoff, PreviewPictureTaken taken)
         -> absl::StatusOr<std::unique_ptr<PreviewOutput>> {
       if (!built)

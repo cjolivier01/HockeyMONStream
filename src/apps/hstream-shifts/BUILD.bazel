@@ -31,6 +31,8 @@ cc_binary(
         "Progress.h",
         "Roster.cpp",
         "ScanProgram.cpp",
+        "Sheet.cpp",
+        "Sheet.h",
         "Shown.cpp",
         "Shown.h",
         "Solve.cpp",
@@ -55,8 +57,10 @@ cc_binary(
         "//src/libs/shifts:import",
         "//src/libs/shifts:json",
         "//src/libs/shifts:numbers_read",
+        "//src/libs/shifts:rows",
         "//src/libs/shifts:scan_settings",
         "//src/libs/shifts:settings",
+        "//src/libs/shifts:sheet",
         "//src/libs/shifts:solver",
         "//src/libs/shifts:solver_model",
         "//src/libs/shifts:solver_settings",
@@ -179,4 +183,31 @@ py_test(
         "//src/libs/shifts:solver_cases_script",
     ],
     main = "ShiftsSolveToolTest.py",
+)
+
+# The built tool where a sheet and the league's rows are concerned: `sheet` and the file it writes under a
+# game's `shifts/`, `correct --sheet` with `--apply` and without and the one `--undo` that takes a sheet back,
+# `import --format rows` on a file typed from one its writer made, and `roster --known-as`. A source of its
+# own that takes its games and its helpers from ShiftsToolTest.py.
+py_test(
+    name = "shifts_sheet_tool_test",
+    size = "medium",
+    srcs = [
+        "ShiftsSheetToolTest.py",
+        "ShiftsToolTest.py",
+    ],
+    args = [
+        "$(location :hstream-shifts)",
+        "$(location //src/libs/media:synthetic_mp4_file)",
+        "$(location //configs:baseline.yaml)",
+        "$(location //src/libs/recording:schema.sql)",
+    ],
+    data = [
+        ":hstream-shifts",
+        ":slow_file_shim.so",
+        "//configs:baseline.yaml",
+        "//src/libs/media:synthetic_mp4_file",
+        "//src/libs/recording:schema.sql",
+    ],
+    main = "ShiftsSheetToolTest.py",
 )

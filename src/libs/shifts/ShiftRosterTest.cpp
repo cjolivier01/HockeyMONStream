@@ -632,6 +632,111 @@ void Saves() {
       absl::IsInvalidArgument(status) && !fs::exists(file),
       "A roster that breaks a rule is not saved: " + Said(status));
 }
+
+// What another source calls a player: said, said again, taken away, and what that leaves as it was.
+void KnownAs() {
+  const LoadedRoster example = Loaded(kExample);
+  json::Node tree = RosterTreeToEdit(example);
+  const auto known = [&](const char* source, const char* side, const char* number, const char* other) {
+    return Said(SetRosterKnownAs(&tree, source, {side, number}, other));
+  };
+  // What the document then says of a player's two other numbers, `scoresheet/analyst`.
+  const auto of = [&](const char* side, const char* number) -> std::string {
+    const auto text = PrintRosterForSave(example, tree);
+    const auto read = text.ok() ? ParseRoster(*text) : absl::StatusOr<Roster>(text.status());
+    if (!read.ok())
+      return Said(read.status());
+    for (const RosterPlayer& player : read->side(side))
+      if (player.number == number)
+        return player.scoresheet + "/" + player.analyst;
+    return "no such player";
+  };
+  same(known("scoresheet", "home", "17", "71"), "OK", "A number a scoresheet lists a player under");
+  same(of("home", "17"), "71/", "It is in the document");
+  same(known("scoresheet", "home", "22", "25"), "OK", "Another number for a player who had one");
+  same(known("analyst", "home", "22", "2"), "OK", "And a second source beside it");
+  same(of("home", "22"), "25/2", "Both");
+  same(known("analyst", "away", "35", "1"), "OK", "The other side may use a number this side uses");
+  same(of("away", "35"), "/1", "The other side's player");
+  same(known("analyst", "home", "4", "25"), "OK", "A number of one source may be another player's in the other");
+  same(known("scoresheet", "home", "u1", "07"), "OK", "A sweater without a number has one on a scoresheet");
+  same(of("home", "u1"), "07/", "With its zero");
+  // The hash a list records of the roster it was made with is of the numbers worn, and is as it was: what a
+  // source calls a player makes no list look stale. The document's other members are as they were too.
+  const auto text = PrintRosterForSave(example, tree);
+  expect(text.ok(), "The roster prints: " + Said(text.status()));
+  if (text.ok()) {
+    const auto read = ParseRoster(*text);
+    expect(read.ok() && read->revision == 4 && read->own == "home", "The next revision, the own side as it was");
+    if (read.ok()) {
+      same(RosterSha256(*read), kExampleHash, "the hash a list records, after six numbers of other sources");
+      same(Side(read->home), "4,8,17,22,g31,u1,x9", "the home side as it was");
+      same(Side(read->away), "12,27,g35", "the away side as it was");
+    }
+  }
+  // Taken away: with no number, and with the number he wears, which a source that says nothing lists him
+  // under anyway. The member goes, and with the last of them the object that held it.
+  same(known("scoresheet", "home", "17", ""), "OK", "Taken away with no number");
+  same(of("home", "17"), "/", "Gone");
+  expect(
+      !tree.Member("teams").Member("home").Member("players").Element(2).Member("known_as"), "And its object with it");
+  same(known("analyst", "home", "31", "31"), "OK", "Taken away with the number worn");
+  same(of("home", "31"), "/", "Gone too");
+  same(known("scoresheet", "home", "22", ""), "OK", "One of a player's two");
+  same(of("home", "22"), "/2", "The other stays");
+  // What is not there is taken away without a fault and without a change.
+  const std::string before = json::Print(tree);
+  same(known("scoresheet", "home", "8", ""), "OK", "Nothing to take away");
+  same(known("analyst", "home", "17", "17"), "OK", "Nor here");
+  expect(json::Print(tree) == before, "The tree is as it was");
+  // A member a later build wrote beside the two stays, and keeps the object.
+  json::Node later =
+      RosterTreeToEdit(Loaded(Home("{\"number\": \"5\", \"known_as\": {\"league\": \"55\", \"scoresheet\": \"6\"}}")));
+  expect(SetRosterKnownAs(&later, "scoresheet", {"home", "5"}, "").ok(), "Taken away beside a later member");
+  const json::Node kept = later.Member("teams").Member("home").Member("players").Element(0).Member("known_as");
+  expect(kept.Names() == std::vector<std::string>({"league"}) && kept.Member("league").text() == "55", "It stays");
+
+  // A player is listed as he is worn where another player is listed under that number, too: it is said of
+  // the one, and nothing is asked of the other.
+  same(known("scoresheet", "home", "4", "8"), "OK", "4 is listed as 8, a number another player wears");
+  same(known("scoresheet", "home", "8", "8"), "OK", "And 8 as he is worn");
+  same(of("home", "8"), "/", "Which is no entry");
+  same(of("home", "4"), "8/25", "The other keeps his");
+  same(known("scoresheet", "home", "4", ""), "OK", "Taken away again");
+
+  // What is refused, and changes nothing.
+  const std::string unchanged = json::Print(tree);
+  same(
+      known("scoresheet", "home", "99", "9"),
+      "NOT_FOUND: the roster's home side holds no number 99",
+      "A player the side does not hold");
+  same(
+      known("scoresheet", "away", "17", "9"),
+      "NOT_FOUND: the roster's away side holds no number 17",
+      "The other side's");
+  same(
+      known("league", "home", "17", "9"),
+      "INVALID_ARGUMENT: a player is known by another number on the scoresheet or in the analyst's table",
+      "A source that is neither");
+  for (const char* other : {"u1", "123", "5a", "a", " 5", "-1"})
+    same(
+        known("scoresheet", "home", "17", other),
+        "INVALID_ARGUMENT: the number another source lists a player under is one or two digits",
+        std::string("A number that is none: ") + other);
+  // One player a number in one source: 22 is 2 in the analyst's table, so 8 is not.
+  same(
+      known("analyst", "home", "8", "2"),
+      "FAILED_PRECONDITION: the roster knows home:22 by 2 there already, and home:8 cannot be known by the same number",
+      "A number another player of the side has in that source");
+  same(known("analyst", "home", "22", "2"), "OK", "The player who has it may be given it again");
+  expect(json::Print(tree) == unchanged, "A refusal changes nothing");
+  // A game without a roster holds no player to speak of.
+  json::Node none = RosterTreeToEdit(LoadedRoster{});
+  same(
+      Said(SetRosterKnownAs(&none, "scoresheet", {"home", "17"}, "9")),
+      "NOT_FOUND: the roster's home side holds no number 17",
+      "No roster");
+}
 } // namespace
 
 int main() {
@@ -642,6 +747,7 @@ int main() {
   Typed();
   Edits();
   Saves();
+  KnownAs();
   if (ok)
     std::cout << "shift_roster_test passed\n";
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;

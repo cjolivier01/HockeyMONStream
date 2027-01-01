@@ -36,8 +36,13 @@ import functools
 import hashlib
 import json
 import math
+import os
 import struct
 import sys
+
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 OUT_W, OUT_H = 128, 32
 PRECISION_BITS = 22  # Pillow's fixed point for eight-bit pictures

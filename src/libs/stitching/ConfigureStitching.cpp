@@ -7423,8 +7423,8 @@ void RinkModelPrewarm::Start() {
   try {
     impl_->thread = std::thread([impl = impl_.get()] {
       // A name of its own, not the stitcher worker's it started with: it can outlive that worker, and a wedged
-      // shutdown's report lists threads by name. Threads started from here take the name along. One is ONNX
-      // Runtime's own, which the first session of a process starts and which stays until the process ends.
+      // shutdown's report lists threads by name. Threads started from here take the name along: a CPU session's
+      // workers, which end with it. One stayed to the process's end: ONNX Runtime's event client's, no longer started.
       pthread_setname_np(pthread_self(), "rink-session");
       absl::StatusOr<RinkInference> session = absl::UnknownError("The rink model's session was not created");
       std::shared_ptr<RinkCpuFallbackNotice> cpu_fallback;

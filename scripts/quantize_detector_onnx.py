@@ -10,6 +10,10 @@ import os
 from pathlib import Path
 import tempfile
 
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 
 def image_paths(list_path):
   paths = []

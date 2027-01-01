@@ -417,6 +417,16 @@ Made-up data alone: no recording, no model's file.
   sums and quantiles, the gate's ten numbers and its score, the colour of pictures a formula makes, and a
   hash of both colour conversions over every colour. `testdata/shift_scan_cases.py` writes the table; it
   needs numpy 2 and OpenCV and is run by hand, as the play detector's tables are.
+  Seventeen of the table's rows were looked for by that script and hold the libraries' `-ffp-contract=off`:
+  six boxes whose share inside the picture, six lists of scores whose quantile and five boxes of a turned
+  picture whose place come out as another double where a product is fused into the sum after it. The shares
+  and the quantiles are the measured scanner's answers. A turned box has no answer in the table: the test
+  turns it with the mapping Highlights uses, a product and a sum each, and is compiled with the option
+  itself. Built without the option and with `-mfma`, GCC 13.3 for x86-64 fuses twelve products of `looks`
+  and two of `gate`, and the two tests fail on fourteen of the seventeen rows; the other three are turned
+  boxes that tell products GCC fuses for ARM64, where it fuses seventeen of `looks`, and not for x86-64.
+  Seven of the twelve on x86-64 and seven of the seventeen on ARM64 cannot move a result: each adds half a
+  width or half a height to an edge, and a half is exact.
 - `shift_overlays_test`: the brand mark's rectangle holds everything the product's own drawing code emits
   for it, and the scoreboard's bound everything the generated scoreboard emits, over sizes, scales, names
   and positions; and what a launch configuration is read as.
@@ -1331,7 +1341,15 @@ program, not to a description of it.
   `start <= s + 0.5 < end`, a stretch of play is play from its rounded start up to its rounded end, a time
   in a stoppage belongs to the stretch before it. `SolverGround.h` holds the ones that are functions, each
   with its test.
-- The targets are compiled with `-ffp-contract=off`, as the play detector is.
+- The targets are compiled with `-ffp-contract=off`, as the play detector is. `solver_front_test` and
+  `solver_paths_test` hold it. Each works a small case out once more in the test, a product and a sum each
+  and in the library's order: a colour model of three numbers, a parent and its child in the chain, a body
+  that stands in part of its rows. The library's values have to be those to the bit, and a product fused
+  into the sum after it gives others. Without the option GCC 13.3 has 65 fused instructions in the front
+  end and 22 in the decoder for x86-64 with `-mfma`, and 16 and 18 for ARM64, where it fuses on three more
+  lines of the front end (the two substitutions and a look's score). Each line's product was fused alone,
+  with `std::fma`, and the tests fail for each line but two, whose products are exact: half a box's width,
+  and the area of a box whose sides are single-precision numbers, which is how a scan stores them.
 - So the segments and each look's segment are the program's **bit for bit**. The colour values and the
   probabilities are not: the program solves the discriminant's 69 equations and multiplies through a linear
   algebra library, and has exponentials and logarithms of its own; here the equations are solved by a
@@ -1771,6 +1789,18 @@ among them; which decode reads which reader; the affinity of two players over ha
 the clip and under the evidence it asks for; who is left out of a roster too long, ties included; each
 refusal by its whole message; and that a stop is asked for once a step of every decode.
 
+The test holds the target's `-ffp-contract=off` as well. It works the score of a team of five out once
+more from what a decode started from and what its trace holds, each product and each sum by itself and in
+the decoder's order (a team of five is one set at every step, so nothing is chosen), and the decoder's
+score has to be that to the bit, in all three decodes of eight games: two made by hand, four that a
+sequence makes, and two in which nobody is read in the period. It holds three ages of the model's first
+table and two measured rates to their arithmetic the same way, and what a stay's reads are worth: asked
+for exactly the worth worked out by hand, the stay counts for the affinities, and asked for a last place
+more it does not. The sequence's games, the two silent ones, the ages and the rates' numbers were looked
+for: in each, one product fused alone into the sum after it gives another double. Without the option GCC
+13.3 fuses products on fourteen lines of the decoder (30 fused instructions for x86-64 with `-mfma`, 28
+for ARM64). With one line's product fused alone, by `std::fma`, the test fails for each of the fourteen.
+
 It also holds the port to the program on the made-up games of `solver_cases.py`.
 `testdata/solver_lineup_cases.inc` is what the program's decoder L answered for 39 runs: the 22 of
 `solver_cases.py`, and 17 of them with settings of the decoder, its tables by age or the game's periods
@@ -2113,7 +2143,11 @@ All on made-up numbers.
   and more; a weak number; each part of the confidence against its arithmetic; candidates of five seconds
   and of four, a hole that is not closed, what one decoder shows beyond a shift and inside a hole the
   clean-up closed; unnamed stretches at the least length, a mean of two and a half and of three and a half
-  empty places, a team without a skater.
+  empty places, a team without a skater. A shift's and a candidate's confidence are also held to the bit
+  at weights that were looked for, the bias and then each weight's product added by itself: that holds the
+  target's `-ffp-contract=off`. Of the six products GCC 13.3 fuses in the vote without the option, the
+  test fails for four when that product is fused alone, with `std::fma`; the other two are a weight by
+  one or by nothing, which is exact.
 - `//src/libs/shifts:shift_solver_test` holds the port to the program on the made-up games of
   `solver_cases.py`. `testdata/solver_vote_cases.inc` is what the program, whole, answered for 33 runs: the
   22 of `solver_cases.py` and eleven that change the vote's settings or leave decoders out (a vote of one
@@ -2137,6 +2171,32 @@ All on made-up numbers.
   more often is that number misread and is not suggested, and is a number like another once the rule is set
   aside; and of two numbers seen in nine minutes each, the two-digit one is suggested and the one-digit one,
   under its own thresholds, is not.
+- The same test holds the list writer's `-ffp-contract=off`. The writer computes one thing, a look's box in
+  a turned picture, and rounds it to whole pixels, so a fused product shows only where an edge of the box
+  lies on half a pixel to the last place. The test works the box out once more by hand, a product and a sum
+  each, at five cameras, and the list's box is that to the pixel. Three of the cameras were looked for: each
+  puts one look's box on half a pixel to the last place (a top of 510.5, a left edge of 44.5, a left edge
+  two last places below 880.5), and the test counts the boxes that lie so at each camera. Of the ten
+  products GCC 13.3 fuses there without the option (for x86-64 with `-mfma` and for ARM64), four are a
+  half, which is exact; the test fails for each of the other six when that product is fused alone, with
+  `std::fma`. The place takes the C library's sine and cosine: on a host whose library gives another last
+  place for ten degrees the three boxes still lie within a million-millionth of half a pixel, which is
+  what the test counts, and the test passes, but a fused product may no longer give the other pixel there.
+- The same test holds the roster suggestion's `-ffp-contract=off`, with three cases of hand-made bodies
+  that were looked for (`TheTwoGroups`), each at the number where one of the suggestion's two rules turns
+  and with the answer exact arithmetic gives. A body whose colour is exactly the middle of the two
+  sweaters' is not nearer the second side's mean, so it is the first side's; with the product of the
+  spread's sum fused it comes out nearer the second. Two bodies that lie exactly across the direction the
+  colours vary most in (two colour numbers vary together, and each of the two bodies is as far above the
+  looks' mean in one as below it in the other) are not beyond the middle, so both are the first side's,
+  twice with other sweaters; with a product of the scatter, of the direction's length, of the direction or
+  of a look's place along it fused, the direction's two parts come out unequal or a place comes out beyond
+  the middle, and one of the two bodies or both go to the second side. Without the option GCC 13.3 fuses
+  products on five lines there (42 fused instructions for x86-64 with `-mfma`, 9 for ARM64), and the test
+  fails for each of the five when that line's product is fused alone, with `std::fma`. Built without the
+  option and with `-mfma` for x86-64 it fails in two of the three cases: in three of the loops the compiler
+  there multiplies four colour numbers at a time, adds the products in order and fuses the last colour
+  number's alone, which is nothing in these cases; for ARM64 it fuses every product of those loops.
 - The same test holds the list: the sides and the numbers' spelling, a `7` beside a `07`, a player who is
   not dressed, a sweater without a number, a goalie; the clock, with a first instant that is not the
   archive's first picture; every member of the list of one game against the evidence and the roster it was

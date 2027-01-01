@@ -16,10 +16,11 @@ const Command kCommands[] = {
      "Copies the time ranges RANGES.txt lists out of SOURCE.mp4 into the new file OUT.mp4, without decoding.",
      Cut},
     {"import",
-     "import GAME --name NAME FILE --format table|times|list [--player SIDE:NUMBER]\n"
+     "import GAME --name NAME FILE --format table|times|list|rows [--player SIDE:NUMBER] [--side SIDE]\n"
      "      (--clock game | --clock archive --archive FILE [--archive-start TIME]) [--bounds stay|clip]\n"
      "      [--teams TEAM=SIDE,TEAM=SIDE] [--game-id ID]",
-     "Makes the game's list imported-NAME from a table of shifts, a player's list of times or a detector's document.",
+     "Makes the game's list imported-NAME from a table of shifts, a player's list of times, a detector's document "
+     "or the league's shift rows.",
      Import},
     {"list",
      "list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
@@ -33,16 +34,19 @@ const Command kCommands[] = {
      "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.",
      Video},
     {"roster",
-     "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]\n"
+     "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME]\n"
+     "      [--known-as SOURCE SIDE:NUMBER=OTHER ...] [--show]\n"
      "  hstream-shifts roster GAME --suggest [--run N]",
-     "Types, copies or shows the game's roster: the numbers each side wore, and which side is the owner's; or "
-     "prints the numbers a scan read, as a roster to type.",
+     "Types, copies or shows the game's roster: the numbers each side wore, which side is the owner's, and what a "
+     "scoresheet or an analyst's table calls a player; or prints the numbers a scan read, as a roster to type.",
      Roster},
     {"correct",
      "correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
      "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N]\n"
-     "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]",
-     "Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or takes that back.",
+     "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]\n"
+     "  hstream-shifts correct GAME --sheet FILE [--apply] [--shifts NAME | --run N]",
+     "Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or takes that "
+     "back; or says what a sheet that a person changed says.",
      Correct},
     {"scan", kScanSynopsis, kScanSummary, RunScanProgram},
     {"solve",
@@ -54,6 +58,11 @@ const Command kCommands[] = {
      "detect GAME [--run N] [--work-dir DIR] [--game-id ID]",
      "Scans a finished run and solves it; for a game without a roster it prints the numbers to type one from.",
      Detect},
+    {"sheet",
+     "sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE] [--game-id ID]",
+     "Writes a list of the game with its corrections applied as a sheet for a spreadsheet program, into "
+     "GAME/shifts/: `correct --sheet` takes it back.",
+     Sheet},
 };
 
 void PrintUsage(std::ostream& out) {

@@ -1,7 +1,12 @@
 import argparse
+import os
 from pathlib import Path
 import tempfile
 import unittest
+
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 try:
   import quantize_detector_onnx as quantizer

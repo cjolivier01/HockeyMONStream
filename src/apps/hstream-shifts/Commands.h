@@ -118,15 +118,17 @@ std::optional<std::chrono::milliseconds> AdmissionPatience(
 
 // cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]
 int Cut(const std::vector<std::string>& arguments);
-// import GAME --name NAME FILE --format table|times|list ...
+// import GAME --name NAME FILE --format table|times|list|rows ...
 int Import(const std::vector<std::string>& arguments);
 // list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] ...
 int List(const std::vector<std::string>& arguments);
 // video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) ...
 int Video(const std::vector<std::string>& arguments);
-// roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show] | roster GAME --suggest [--run N]
+// roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--known-as SOURCE SIDE:NUMBER=OTHER ...]
+// [--show] | roster GAME --suggest [--run N]
 int Roster(const std::vector<std::string>& arguments);
-// correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | ...) | correct GAME (--undo | --redo)
+// correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | ...) | correct GAME (--undo | --redo) |
+// correct GAME --sheet FILE [--apply]
 int Correct(const std::vector<std::string>& arguments);
 
 // scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture] ...
@@ -150,6 +152,8 @@ int Solve(const std::vector<std::string>& arguments);
 // game has a roster. It ends with the scan's status where that is not kDone, and with kStopped where a stop
 // is there when the scan has ended.
 int Detect(const std::vector<std::string>& arguments);
+// sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE]
+int Sheet(const std::vector<std::string>& arguments);
 
 // What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of
 // the game's run shows again and again on each of two sweater colours, as a roster is typed, and with

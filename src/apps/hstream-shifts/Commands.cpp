@@ -296,7 +296,8 @@ int RunCommand(const Command* command, const std::vector<std::string>& words, si
   sigaction(SIGTERM, &action, nullptr);
   // Whoever reads this command's output may go away. A command whose result is a file goes on: its result is
   // that file and its status. A command whose result is what it prints, as `list` and a dry run of `video`,
-  // fails with the write's error instead (PrintCommandResult).
+  // fails with the write's error instead (PrintCommandResult). `sheet` does both: it leaves its file, and
+  // fails where it cannot say which file that is.
   std::signal(SIGPIPE, SIG_IGN);
   if (!OpenStandardDescriptors()) {
     complain("a standard descriptor is closed and /dev/null cannot be opened in its place");

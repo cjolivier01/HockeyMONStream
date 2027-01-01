@@ -1,5 +1,5 @@
-// hstream-shifts import: makes a game's shift list from a table of shifts, from one player's list of times
-// or from the document a detector writes.
+// hstream-shifts import: makes a game's shift list from a table of shifts, from one player's list of times,
+// from the document a detector writes or from the league's shift rows.
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -19,6 +19,8 @@
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/shifts/ShiftImport.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRoster.h"
+#include "hstream/src/libs/shifts/ShiftRows.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 #include "src/apps/hstream-shifts/Commands.h"
@@ -81,12 +83,55 @@ std::vector<std::pair<std::string, std::string>> ParseTeams(const std::string& t
   }
   return teams;
 }
+
+// --format rows: the league's shift rows, one side's, read against the game's roster, which says which of
+// its players a scoresheet lists under another number. `read` is what the file was read as.
+absl::StatusOr<shifts::ShiftList> ImportRows(
+    const shifts::ImportRequest& request,
+    const shifts::LoadedRoster& roster,
+    const std::string& side,
+    shifts::ShiftRowsRead* read) {
+  shifts::ShiftRowsRequest rows;
+  rows.side = side;
+  // A game without a roster has one that holds no player, which says nothing of a number.
+  rows.roster = &roster.roster;
+  auto imported = shifts::ImportShiftRows(request, rows);
+  if (!imported.ok())
+    return imported.status();
+  *read = std::move(imported->read);
+  return std::move(imported->list);
+}
+
+// What is said of a file of shift rows beside its list: how many of its rows have no place in an archive and
+// are left out, and which of its numbers the roster knows as a player who wears another. Numbers and counts,
+// and nothing else of the file.
+std::string RowsSaid(const shifts::ShiftRowsRead& read, const std::string& side) {
+  std::string said = "of the file's " + std::to_string(read.rows) + (read.rows == 1 ? " row, " : " rows, ") +
+      std::to_string(read.kept) + (read.kept == 1 ? " is a shift" : " are shifts") + " of the list";
+  if (read.without_video > 0)
+    said += " and " + std::to_string(read.without_video) + (read.without_video == 1 ? " has" : " have") +
+        " no video times and " + (read.without_video == 1 ? "is" : "are") + " left out";
+  said += "\n";
+  for (const auto& [listed, worn] : read.known_as)
+    said +=
+        "the file's " + listed + " is " + side + ":" + worn + ", by what the roster says a scoresheet lists him as\n";
+  return said;
+}
 } // namespace
 
 int Import(const std::vector<std::string>& words) {
   const Arguments arguments(
       words,
-      {"--name", "--format", "--player", "--clock", "--archive", "--archive-start", "--bounds", "--teams", "--game-id"},
+      {"--name",
+       "--format",
+       "--player",
+       "--side",
+       "--clock",
+       "--archive",
+       "--archive-start",
+       "--bounds",
+       "--teams",
+       "--game-id"},
       {});
   if (arguments.plain().size() != 2)
     throw UsageError{"import takes a game directory and the file to import"};
@@ -104,8 +149,8 @@ int Import(const std::vector<std::string>& words) {
         conflict->role + " state, not as a shift document. Give the import another name"};
   shifts::ImportRequest request;
   request.format = arguments.Value("--format").value_or("");
-  if (request.format != "table" && request.format != "times" && request.format != "list")
-    throw UsageError{"--format is table, times or list"};
+  if (request.format != "table" && request.format != "times" && request.format != "list" && request.format != "rows")
+    throw UsageError{"--format is table, times, list or rows"};
   if (const auto player = arguments.Value("--player")) {
     if (request.format != "times")
       throw UsageError{"--player goes with --format times: the other formats name their players themselves"};
@@ -120,6 +165,13 @@ int Import(const std::vector<std::string>& words) {
       throw UsageError{"--teams goes with --format list"};
     request.teams = ParseTeams(*teams);
   }
+  // A file of shift rows is one team's and does not say which.
+  const auto side = arguments.Value("--side");
+  if (side.has_value() != (request.format == "rows"))
+    throw UsageError{
+        "--format rows and --side SIDE go together: the rows are one side's, and the file does not say whose"};
+  if (side && !shifts::IsSide(*side))
+    throw UsageError{"--side is home or away"};
   request.bounds = arguments.Value("--bounds").value_or("");
   if (!request.bounds.empty() && request.bounds != "stay" && request.bounds != "clip")
     throw UsageError{"--bounds is stay or clip"};
@@ -131,6 +183,8 @@ int Import(const std::vector<std::string>& words) {
   const auto archive_start = arguments.Value("--archive-start");
   if ((request.clock == "archive") != archive.has_value())
     throw UsageError{"--clock archive and --archive FILE go together"};
+  if (request.format == "rows" && request.clock != "archive")
+    throw UsageError{"--format rows takes --clock archive: the file's video seconds are positions in an archive"};
   if (archive_start && !archive)
     throw UsageError{"--archive-start goes with --archive"};
   std::optional<int64_t> typed_start;
@@ -194,7 +248,16 @@ int Import(const std::vector<std::string>& words) {
     request.origin_source = origin->source;
   }
 
-  auto list = shifts::ImportShifts(request);
+  // A file of shift rows is read against the game's roster, where the game has one.
+  shifts::LoadedRoster roster;
+  if (request.format == "rows") {
+    auto loaded = shifts::LoadRoster(shifts::RosterPath(game));
+    if (!loaded.ok())
+      return Fail(loaded.status());
+    roster = std::move(*loaded);
+  }
+  shifts::ShiftRowsRead rows;
+  auto list = request.format == "rows" ? ImportRows(request, roster, *side, &rows) : shifts::ImportShifts(request);
   if (!list.ok())
     return Fail(absl::Status(list.status().code(), file + ": " + std::string(list.status().message())));
   const auto document = shifts::PrintShiftList(*list);
@@ -223,6 +286,8 @@ int Import(const std::vector<std::string>& words) {
   if (request.archive)
     said += "its times were positions in " + request.archive->name + ", which begins at " +
         shifts::FormatTime(*request.archive->start_time_ms) + " of the game (" + request.origin_source + ")\n";
+  if (request.format == "rows")
+    said += RowsSaid(rows, *side);
   std::cout << said << std::flush;
   return kDone;
 }

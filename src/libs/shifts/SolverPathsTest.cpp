@@ -5,6 +5,9 @@
 // turns. To the program it was ported from: every made-up game of solver_cases.py goes through the front end
 // and the decoder, and that program's table has to come out again. And to what the cases are for: the
 // claims of the measured program's own test, as far as they are this decoder's.
+// TheChainsArithmetic and TheStandingArithmetic hold the library's -ffp-contract=off: they work a parent and
+// its child, and a body that stands part of the time, out once more, a product and a sum each, and the
+// library's posteriors are those to the bit, which a product fused into the sum after it does not give.
 // usage: solver_paths_test BASELINE.yaml
 #include "hstream/src/libs/shifts/SolverPaths.h"
 
@@ -770,6 +773,93 @@ void TheChain() {
   }
 }
 
+// ---- The chain's arithmetic.
+
+// The posteriors of a parent and its one child, the parent's row first, worked out as ChainPosteriors works
+// them out, each product and each sum by itself and in its order. Each row's evidence, its largest as 1.
+// Upward: the child's row to a sum of 1; what it tells its parent, its own identity kept or one drawn anew;
+// that into the parent's row; the parent's row to a sum of 1. Downward: the parent's row times the prior, to
+// a sum of 1; the child reads it without what it told, keeps it or draws anew, and its row times that, to a
+// sum of 1.
+std::vector<double> ChainOfTwoByHand(
+    const std::vector<double>& log_evidence,
+    size_t columns,
+    double stay,
+    const std::vector<double>& prior) {
+  std::vector<double> rows = log_evidence;
+  double* parent = rows.data();
+  double* child = rows.data() + columns;
+  for (double* row : {parent, child}) {
+    const double largest = *std::max_element(row, row + columns);
+    for (size_t x = 0; x < columns; ++x)
+      row[x] = std::exp(row[x] - largest);
+  }
+  const auto to_one = [&](double* row) {
+    double sum = 0.0;
+    for (size_t x = 0; x < columns; ++x)
+      sum += row[x];
+    for (size_t x = 0; x < columns; ++x)
+      row[x] /= sum;
+  };
+  to_one(child);
+  std::vector<double> message(columns), predicted(columns);
+  double drawn = 0.0;
+  for (size_t x = 0; x < columns; ++x)
+    drawn += prior[x] * child[x];
+  for (size_t x = 0; x < columns; ++x)
+    message[x] = stay * child[x] + (1.0 - stay) * drawn;
+  for (size_t x = 0; x < columns; ++x)
+    parent[x] *= message[x];
+  to_one(parent);
+  double sum = 0.0;
+  for (size_t x = 0; x < columns; ++x) {
+    parent[x] *= prior[x];
+    sum += parent[x];
+  }
+  for (size_t x = 0; x < columns; ++x)
+    parent[x] = parent[x] / sum;
+  sum = 0.0;
+  for (size_t x = 0; x < columns; ++x) {
+    predicted[x] = parent[x] / std::max(message[x], 1e-300);
+    sum += predicted[x];
+  }
+  for (size_t x = 0; x < columns; ++x)
+    predicted[x] = stay * (predicted[x] / sum) + (1.0 - stay) * prior[x];
+  sum = 0.0;
+  for (size_t x = 0; x < columns; ++x) {
+    child[x] *= predicted[x];
+    sum += child[x];
+  }
+  for (size_t x = 0; x < columns; ++x)
+    child[x] = child[x] / sum;
+  return rows;
+}
+
+void TheChainsArithmetic() {
+  // A parent and a child of three and of four identities, at four probabilities to copy.
+  struct Two {
+    std::vector<double> prior, log_evidence;
+  };
+  const Two chains[] = {
+      {{0.2, 0.3, 0.5}, {0.3, -1.2, 2.0, 0.0, 0.7, -0.4}},
+      {{0.3, 0.35, 0.35}, {0.0, 4.0, 0.0, 0.0, 0.0, 1.5}},
+      {{0.1, 0.2, 0.3, 0.4}, {-2.0, 1.1, 0.2, 3.0, 0.0, -1.0, 0.5, 0.5}}};
+  for (const Two& chain : chains)
+    for (const double stay : {0.95, 0.9, 0.7, 0.35}) {
+      const size_t columns = chain.prior.size();
+      std::vector<double> rows = chain.log_evidence;
+      ChainPosteriors(&rows, columns, {-1, 0}, {0.0, stay}, chain.prior, {0, 1});
+      const std::vector<double> by_hand = ChainOfTwoByHand(chain.log_evidence, columns, stay, chain.prior);
+      bool same = true;
+      for (size_t i = 0; i < rows.size(); ++i)
+        same = same && rows[i] == by_hand[i];
+      Expect(
+          same,
+          "A parent and a child of " + std::to_string(columns) + " identities that copies at " + Show(stay) +
+              ": the posteriors worked out by hand, to the bit");
+    }
+}
+
 // ---- T7 to T9, T11: what a segment's looks say.
 
 // One id alone for ten steps with looks at its fourth step: one segment without a parent. Its posterior
@@ -1188,6 +1278,51 @@ void TheColourAndTheStanding() {
     Expect(
         Near(beliefs.Posterior(2, 0), 0.3, 1e-13) && Near(beliefs.Posterior(2, 1), 0.35, 1e-13),
         "The other id, which nothing was read on, is its prior");
+  }
+}
+
+// A segment without a parent, as the chain works it out: each column's evidence, the largest as 1, to a sum
+// of 1; times the prior; to a sum of 1. Each operation by itself and in that order.
+std::vector<double> AloneByHand(const std::vector<double>& log_evidence, double p_other) {
+  const size_t columns = log_evidence.size();
+  std::vector<double> row = log_evidence;
+  const double largest = *std::max_element(row.begin(), row.end());
+  double sum = 0.0;
+  for (double& value : row)
+    sum += value = std::exp(value - largest);
+  for (double& value : row)
+    value /= sum;
+  sum = 0.0;
+  for (size_t x = 0; x < columns; ++x)
+    sum += row[x] *= x == 0 ? p_other : (1.0 - p_other) / static_cast<double>(columns - 1);
+  for (double& value : row)
+    value = value / sum;
+  return row;
+}
+
+void TheStandingArithmetic() {
+  // The body of TheStandingStill that drifts: it stands in 86 of its 91 rows. One look reads 17 at 0.7,
+  // which weighs 3; a goalie is listed too. The skater's column is 3 less the penalty times 86/91, one
+  // product and one difference, whatever the penalty.
+  Ice ice;
+  ice.Play(0, 100);
+  for (int64_t step = 0; step <= 90; ++step)
+    ice.Box(step, 1, static_cast<double>(step), 100);
+  const size_t look = ice.Look(2.0, 1);
+  ice.Done();
+  Reads reads(ice.evidence, Listed({17}, {}, {30}));
+  reads.Stock(look, "17", 0.7);
+  SolverPathsSettings settings = paths_baseline;
+  const auto segments = Take(CutPathSegments(ice.evidence, settings), "a body that drifts, with a look");
+  Expect(segments.size() == 1 && segments.parked[0] == 86.0 / 91.0, "It stands in 86 of its 91 rows");
+  for (const double penalty : {0.3, 0.7, 1.1, 1.3, 1.7, 2.3, 2.9, 3.1}) {
+    settings.park_penalty = penalty;
+    const auto beliefs = Take(InferPathIdentities(reads.front, segments, settings, model.paths), "beliefs");
+    const std::vector<double> by_hand = AloneByHand({0.0, 3.0 - penalty * (86.0 / 91.0), 0.0}, settings.p_other);
+    Expect(
+        beliefs.posterior == by_hand,
+        "A body that stands part of the time, at a penalty of " + Show(penalty) +
+            ": its posterior worked out by hand, to the bit");
   }
 }
 
@@ -2999,9 +3134,11 @@ int main(int argc, char** argv) {
   TheStandingStill();
   TheLooks();
   TheChain();
+  TheChainsArithmetic();
   TheReadWeights();
   TheTwoReaders();
   TheColourAndTheStanding();
+  TheStandingArithmetic();
   TheWeakNumbers();
   TheDiscovery();
   TheStays();

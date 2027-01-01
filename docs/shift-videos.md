@@ -1,19 +1,24 @@
 # Shift videos
 
 A shift video shows one player's shifts of a game, one after the other. This
-document describes what exists of that, as nine commands of one tool:
+document describes what exists of that, as ten commands of one tool:
 
 - `hstream-shifts cut` copies time ranges out of a published archive into one
   new MP4.
 - `hstream-shifts import` makes a game's shift list from a table of shifts,
-  from one player's list of times or from the document a detector writes.
+  from one player's list of times, from the document a detector writes or
+  from the league's shift rows.
 - `hstream-shifts list` prints a list with the game's corrections applied:
   each player's shifts, what to check, what to look at first.
 - `hstream-shifts video` cuts a video for each player from a list, and a
   review file of the shifts and candidates that want a look.
-- `hstream-shifts roster` keeps the numbers each side wore.
+- `hstream-shifts roster` keeps the numbers each side wore, and the number
+  another source lists a player under.
 - `hstream-shifts correct` says of a shift that it is the player's, that it is
   not, or whose it is, one command a word, and takes a word back.
+- `hstream-shifts sheet` writes a list as a sheet for a spreadsheet program,
+  and `correct --sheet` takes the sheet back with what a person changed in
+  it: a second way to correct.
 - `hstream-shifts scan` reads the sweater numbers of a finished run into the
   run's evidence file, which is what shifts are found from. The tool starts a
   program of its own for it, `hstream-shifts-scan`, which stands beside the
@@ -104,6 +109,10 @@ $ hstream-shifts correct ~/Videos/game-a --player home:17 --drop 3
 $ hstream-shifts roster ~/Videos/game-a --set home=11,12,13,14,15,16,17,18,19,x21,g30
 $ hstream-shifts solve ~/Videos/game-a
 ```
+
+Somebody who would rather change a table than type a command a shift writes
+the list as a sheet, changes it in a spreadsheet program and hands it back
+("Correct with a spreadsheet").
 
 **6. Cut the video** ("A player's video"):
 
@@ -557,7 +566,7 @@ and applied whenever a list is read: by `list`, by `video` and by `correct`.
 ### Import a list
 
 ```
-hstream-shifts import GAME --name NAME FILE --format table|times|list [--player SIDE:NUMBER]
+hstream-shifts import GAME --name NAME FILE --format table|times|list|rows [--player SIDE:NUMBER] [--side SIDE]
     (--clock game | --clock archive --archive FILE [--archive-start TIME]) [--bounds stay|clip]
     [--teams TEAM=SIDE,TEAM=SIDE] [--game-id ID] [--no-wait] [--follow-stdin]
 ```
@@ -574,7 +583,7 @@ $ hstream-shifts import ~/Videos/game-a --name scoresheet shifts.csv --format ta
 imported 4 shifts of 3 players as imported-scoresheet: /home/me/Videos/game-a/_hockeymon/shifts/imported-scoresheet.json
 ```
 
-#### The three formats
+#### The four formats
 
 **`--format table`** is a table of shifts of any number of players. Its first
 line names the columns:
@@ -642,6 +651,41 @@ A time in such a document is a number of seconds. It is taken where it is a
 whole number of milliseconds (`604`, `611.5`, `58.125`) and refused otherwise,
 so nothing is rounded.
 
+**`--format rows`** is the league's file of shift rows, `stats/shift_rows.csv`:
+one row a shift of one team's players, which the owner's statistics tool
+writes from his sheets (HockeyMONWeb's `scripts/parse_stats_inputs.py`,
+`_write_shift_rows_csv`). The file is one team's and does not say which, so
+`--side SIDE` does; and its video seconds are positions in an archive, so it
+takes `--clock archive --archive FILE`.
+
+```
+Jersey #,Player,Period,Game Seconds,Game Seconds End,Video Seconds,Video Seconds End,Source,Import Key
+```
+
+| Column | What is made of it |
+| --- | --- |
+| `Jersey #` | the number the scoresheet lists, one or two digits: the number worn, unless the roster says a scoresheet lists one of the side's players under it ("A game's roster", `--known-as`), who is then the player |
+| `Video Seconds`, `Video Seconds End` | the shift, as positions in the archive: seconds, or `[[H:]MM:]SS[.mmm]`. A row with both cells empty has no place in an archive: it is counted and left out |
+| `Player`, `Import Key` | not read. The first is a person's name and the second a hash over it: nothing of either is stored, printed or logged, and a row that is refused is named by its line |
+| `Period`, `Game Seconds`, `Game Seconds End`, `Source` | not read: the scoreboard's clock at both ends says nothing of where a video shows the shift |
+
+The three columns that are read are found by their names, wherever they
+stand, so a file with its columns in another order is the same file. The
+list records the format as `rows`.
+
+```
+$ hstream-shifts import ~/Videos/game-a --name league stats/shift_rows.csv --format rows --side home \
+      --clock archive --archive game-a-program_4k_output-with-audio-3.mp4
+imported 7 shifts of 4 players as imported-league: /home/me/Videos/game-a/_hockeymon/shifts/imported-league.json
+its times were positions in game-a-program_4k_output-with-audio-3.mp4, which begins at 00:05:00.000 of the game (sidecar)
+of the file's 9 rows, 7 are shifts of the list and 2 have no video times and are left out
+the file's 52 is home:22, by what the roster says a scoresheet lists him as
+```
+
+The statistics tool writes a jersey without a zero before it, so a player who
+wears `07` is `7` in the file: `roster --known-as scoresheet home:07=7` says
+so, and the import's last lines say which numbers it read that way.
+
 #### Which clock the times are on
 
 No start is assumed. The command line says what the file's times are:
@@ -698,7 +742,8 @@ start, and the import says that it is not there.
 coming on to leaving, stoppages included. `--bounds clip` says that an
 interval is what a video should show, as it stands. A table and a detector's
 document are stays unless the command line says otherwise; a list of times is
-clips, because that is what such lists have been.
+clips, because that is what such lists have been, and so are the league's
+rows.
 
 #### What is refused, and what is not checked
 
@@ -724,14 +769,24 @@ lists a player twice or that names a goalie it also gives shifts; more than
 64 players a side, 256 shifts a player, 256 candidates a player, 4096 unnamed
 rows, 4096 stretches of play or 16 periods.
 
+Of a file of shift rows, by the line: a first line without one of the three
+columns that are read, which is named beside the nine the writer writes, or
+with one twice; a row with one of its two video cells and not the other, with
+a video cell that is no time, or with a jersey that is not one or two digits;
+a file none of whose rows has its video times; and a roster that knows two of
+the side's players by one number of the file. The limits above are refused by
+the file's own line.
+
 A game's id and an archive's name are bytes of a directory and of a command
 line, and either is refused where it is not UTF-8: `game_id must be UTF-8`,
 `source.archive.name must be UTF-8`, by the names of the list's members they
 would be. No command reads a list that holds a text in another encoding.
 
-Not checked: whether a number is on a roster, since a game has no roster
-document yet; and whether two intervals of one player overlap. They are kept
-as they are, and `list` counts the time they share once.
+Not checked: whether a number is on the game's roster, and whether two
+intervals of one player overlap. Both are kept as they are. `list` names a
+player with a shift who is not on the roster among its checks, where the
+roster lists his side's players ("Look at a list"), and counts the time two
+intervals share once.
 
 ### Look at a list
 
@@ -990,6 +1045,11 @@ for them it changes nothing.
 `import` reads one setting, `workflow.poll_interval_ms` of the baseline: for
 that long it asks again while the game's admission is busy, which a save of
 the game's settings makes it for a moment.
+
+`sheet` writes one file, under `GAME/shifts/` beside the players' videos
+("Where a sheet is written"), and nothing under `_hockeymon` but the admission
+lock its look for an owner makes. It takes no shift lock: it reads the list
+and the corrections as two whole files, and the sheet says which they were.
 
 ### A game registered with the web service
 
@@ -1620,8 +1680,8 @@ is read, and none has a fallback in the program.
 ## A game's roster
 
 ```
-hstream-shifts roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]
-    [--no-wait] [--follow-stdin]
+hstream-shifts roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME]
+    [--known-as SOURCE SIDE:NUMBER=OTHER ...] [--show] [--no-wait] [--follow-stdin]
 hstream-shifts roster GAME --suggest [--run N] [--follow-stdin]
 ```
 
@@ -1655,7 +1715,20 @@ away:
   other roster has to say its own side, and this one too, with `--own` in the
   same command where it does not yet. A side typed in the same command is
   typed last.
-- `--show` prints the roster after a change; `roster GAME` alone prints it.
+- `--known-as SOURCE SIDE:NUMBER=OTHER` says under which number another
+  source lists a player: `--known-as scoresheet home:22=52` for a player who
+  wears 22 and stands on the scoresheet as 52. `SOURCE` is `scoresheet`, which
+  `import --format rows` reads, or `analyst`, an analyst's table, which is
+  kept and which nothing reads yet. `OTHER` is one or two digits. The player
+  has to be on the roster, and a side cannot have two players under one
+  number of one source. **An entry is taken away** with nothing after the
+  `=` (`home:22=`), or with the number he wears (`home:22=22`): both say that
+  the source lists him as he is worn, which is what a roster says of a player
+  without the entry. The option is given once for each entry, and is applied
+  after a side that the same command types.
+- `--show` prints the roster after a change; `roster GAME` alone prints it,
+  and after the two sides what each source calls a player:
+  `home, known as: 22 is 52 on the scoresheet, 31 is 1 in the analyst's table`.
 - `--suggest` prints a roster the evidence of a scan suggests, and writes
   nothing: the numbers each of two sweater colours shows again and again, as
   the `--set` words to type them with, and after them every number the scan
@@ -1710,7 +1783,7 @@ most:
 | `players[].number` | the number worn in this game, the key, once on its side; the same number on the other side is another player |
 | `players[].role` | `goalie`; a skater has none |
 | `players[].dressed` | `false` for a player who did not play; left out otherwise |
-| `players[].known_as` | the number another source has the same player under, where it is not the number worn: `scoresheet` and `analyst`, each one or two digits. No command writes it yet; `roster` shows it and keeps it where a side is typed again |
+| `players[].known_as` | the number another source has the same player under, where it is not the number worn: `scoresheet` and `analyst`, each one or two digits. `roster --known-as` writes it; `roster` shows it and keeps it where a side is typed again |
 
 It holds numbers and nothing else: no name, and no note about a player. A
 sweater without a number is told from another by looking, not by a
@@ -1722,8 +1795,9 @@ a save is refused where the file is no longer what the edit began from
 ("Another editor saved this roster. Reopen before saving."), the rule the
 corrections have. Before it takes the lock, which makes a game's private
 state, it tries the edit once on the roster as it stands: a command that is
-refused, as a copy into a game that says no own side is, leaves a game without
-private state as it was.
+refused, as a copy into a game that says no own side is, or a `--known-as`
+for a player the roster does not hold, leaves a game without private state as
+it was.
 
 A roster that has its name is saved, also where a step after that fails: the
 flush of its directory ("What the commands do to a game"), or the refresh of
@@ -1741,9 +1815,9 @@ as it is.
 | --- | --- |
 | 0 | the roster is saved, or shown, or says that already |
 | 1 | it failed: a file could not be read or written, a roster is not JSON, the roster or the suggestion that was asked for could not be written to the standard output, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
-| 64 | the command line is not one the tool takes: a side that is not written as one among it |
-| 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none |
-| 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster, the evidence a suggestion is read from |
+| 64 | the command line is not one the tool takes: a side that is not written as one among it, and a `--known-as` that is not `SOURCE SIDE:NUMBER=OTHER` |
+| 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none, a number of a source that another player of the side is known by already |
+| 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster, the evidence a suggestion is read from, the player a `--known-as` names |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command |
 | 78 | the baseline's `workflow.poll_interval_ms` is missing or malformed, which only a command that changes the roster reads; for `--suggest`, a key of `shifts.solver` or `shifts.scan` |
 | 130 | it was stopped, and the roster was not changed |
@@ -1902,11 +1976,13 @@ published it.
 hstream-shifts correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |
     --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N] [--no-wait] [--follow-stdin]
 hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N] [--no-wait] [--follow-stdin]
+hstream-shifts correct GAME --sheet FILE [--apply] [--shifts NAME | --run N] [--no-wait] [--follow-stdin]
 ```
 
 One command says one thing of a game's shifts. It appends statements to the
 game's corrections ("A game's corrections"), and from then on every list of
-the game is read with them.
+the game is read with them. The third form says in one command what a person
+changed in a sheet of the list ("Correct with a spreadsheet").
 
 | The person says | Command | Statements |
 | --- | --- | --- |
@@ -2029,14 +2105,285 @@ takes back the command before.
 
 | Exit status | Meaning |
 | --- | --- |
-| 0 | the statements are written, or the list said that already |
-| 1 | it failed: a file could not be read or written, a document is not JSON, or a step failed after the save, where the line says that the corrections are saved: their directory could not be flushed, or the inventory could not be refreshed |
+| 0 | the statements are written, or the list said that already; for `--sheet` without `--apply`, what the sheet says is printed |
+| 1 | it failed: a file could not be read or written, a document is not JSON, what a sheet says could not be written to the standard output, or a step failed after the save, where the line says that the corrections are saved: their directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes |
-| 65 | refused by name: a number the video or the player does not have, with what it has; a number that is another span in the newest video; a time that is no position, or lies over a join; a list without an archive that is given no `--clock game`; a shift given to the player who has it; a line-mate with no shift a video holds; a list on another clock; a document of another schema |
-| 69 | not there: the game directory, a list, the video's sidecar, a player the list does not hold, anything to undo or to redo |
+| 65 | refused by name: a number the video or the player does not have, with what it has; a number that is another span in the newest video; a time that is no position, or lies over a join; a list without an archive that is given no `--clock game`; a shift given to the player who has it; a line-mate with no shift a video holds; a list on another clock; a document of another schema; for `--sheet`, a file that is no sheet, a row of it by its line and column, a sheet whose list or corrections are no longer the ones it was written for, and statements the game's corrections cannot hold |
+| 69 | not there: the game directory, a list, the video's sidecar, a player the list does not hold, anything to undo or to redo, the sheet |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command |
 | 78 | a key of the baseline's `shifts` section is missing or malformed, said by its name; or `workflow.poll_interval_ms` is |
 | 130 | it was stopped, and nothing was written |
+
+## Correct with a spreadsheet
+
+```
+hstream-shifts sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE] [--game-id ID]
+    [--no-wait] [--follow-stdin]
+hstream-shifts correct GAME --sheet FILE [--apply] [--shifts NAME | --run N] [--no-wait] [--follow-stdin]
+```
+
+A second way to correct, for somebody who would rather change a table than
+type a command a shift. `sheet` writes a list with the game's corrections
+applied as comma-separated values, one row a shift. A person opens the file
+in a spreadsheet program, changes rows and saves it as CSV again.
+`correct --sheet` reads it, compares each row with the row that was written
+and says which statements the changes are; with `--apply` it appends them, as
+one command, which one `--undo` takes back.
+
+```
+$ hstream-shifts sheet ~/Videos/game-a
+wrote /home/me/Videos/game-a/shifts/game-a-sheet-imported-first-v1.csv: 6 shifts of 5 players in the list imported-first, of a game without corrections
+its times are whole seconds of game-a-program_4k_output-with-audio-3.mp4, which begins at 00:05:00.000 of the game (sidecar)
+```
+
+The list is chosen as `list` and `video` choose it (`--shifts NAME`,
+`--run N`), and the archive as `video` chooses it (`--route KIND`,
+`--archive FILE`, "Which archive it is cut from"): a sheet's times are
+positions in that archive, which is what a player shows while the person
+looks for a shift.
+
+### The file
+
+```
+hstream-shift-sheet-v1,list=imported-first,list_sha256=4df0…3279,corrections=0,archive=game-a-program_4k_output-with-audio-3.mp4,start_ms=300000,length_ms=60000,rows=08b9…1233
+id,side,number,start,end,at,shift,period,state
+1,home,07,12,30,0:00:12,1,,imported
+2,home,17,10,26,0:00:10,1,,imported
+3,home,17,40,46,0:00:40,2,,imported
+4,home,22,20,29,0:00:20,1,,imported
+5,away,9,5,51,0:00:05,1,,imported
+6,away,u1,31,36,0:00:31,1,,imported
+```
+
+The first line says what the sheet was written for: the list by its name and
+by the SHA-256 of its file, the revision of the game's corrections (0 for a
+game without any), the archive, the game time of the archive's first picture
+and the archive's length in milliseconds, and a hash of the rows. Each of its
+cells is `NAME=VALUE`, because a spreadsheet takes a hash or a revision that
+stands alone in a cell for a number, and gives a long one back in scientific
+notation.
+
+The second line names the columns. Each line after it is one shift that
+stands, the players in the list's order. A shift a person dropped has no row,
+and neither has one that lies wholly outside the archive; `sheet` says how
+many those are.
+
+| Column | Holds | Read back |
+| --- | --- | --- |
+| `id` | the row's number as it was written | yes: it says which row this is |
+| `side` | `home` or `away` | yes |
+| `number` | the number worn, or `u1` to `u9` | yes |
+| `start`, `end` | where the shift begins and ends: positions in the archive, in whole seconds | yes |
+| `at` | the start as a player shows it, `H:MM:SS` | no |
+| `shift` | the shift's number among the player's shifts ("The numbers a person sees") | no |
+| `period` | its period, in a list that has periods | no |
+| `state` | what became of the shift, in `list`'s words: `detected`, `imported`, `added`, `confirmed`, `edited` | no |
+
+A list holds milliseconds and a sheet whole seconds. A start is written as
+the second it lies in and an end as the second that holds it, so the two
+cells hold the shift whole; at the archive's two ends they stop. Read back,
+**a cell that still shows what was written for its row is untouched**, and
+the time it stands for stays the list's own, to the millisecond. A cell that
+shows anything else is the whole second it shows. So a sheet that comes back
+as it was written gives no statement, whatever a spreadsheet made of its
+text, and a start moved from 10 to 8 begins at 8.000.
+
+### What a person may change
+
+- A `start` or an `end`: he came on earlier or later, or left earlier or
+  later.
+- A row's `number`, or its `side` and `number`: the shift is that player's.
+- Delete a row: it is not his shift.
+- Add a row, with `side`, `number`, `start` and `end` and no `id`: he was on
+  the ice from here to there.
+- The order of the rows and of the columns, columns of the person's own
+  between them, and empty rows: none of that is read.
+
+A time is written as seconds (`754`), as minutes and seconds (`12:34`) or as
+hours, minutes and seconds (`0:12:34`), with a fraction of zeros or without.
+A time of day is read too, since that is what a spreadsheet saves where a
+time is typed: `12:12:34 AM` is `0:12:34`.
+
+Leave as they are: the first line, the names of the five columns that are
+read back, and the `id` of a row that was written.
+
+| What changed | Statements |
+| --- | --- |
+| a row is gone | `off`, scope `shift`, over the shift: it stays in the list, dropped |
+| a row names another player | that for the one, `on` over it for the other |
+| a start is later, or an end earlier | `off`, scope `span`, over what he loses |
+| a start is earlier, or an end later | `on` over what he gains |
+| a row was added | `on` over it |
+| nothing | none |
+
+Every `off` stands before the first `on`. The statements are then held to the
+rules a list is read by ("A game's corrections"): where those rules would show
+something else than the sheet (a cut that leaves a piece shorter than
+`shifts.correct.minimum_piece_seconds`, which they let go; an `on` that takes
+back a shift a person dropped earlier), the statements that put it right
+follow, until the list shows each player the time his rows give him. Two rows
+of one player that overlap or touch are one shift in the list, and the
+command says which lines they are.
+
+### What a spreadsheet does to a sheet
+
+LibreOffice Calc 24.2.7 was given a sheet of these six shifts, and what it
+saved is kept as test data (`src/libs/shifts/testdata/sheets/`, whose
+`README.md` says how each file was made):
+
+| What was done | What came back | Read as |
+| --- | --- | --- |
+| opened with the defaults, saved as `.ods` or `.xlsx`, that saved as CSV | every row as wide as the widest, so the first line one cell longer; `07` as `7`; times and the first line's cells as they were | no statement |
+| saved as CSV with **Quote all text cells**, or with a byte order mark | the text cells in quotes; three bytes before the first line | no statement |
+| saved with `;` or a tab as the field separator, or in UTF-16 | another file | refused by what it is: `save the sheet as comma-separated values` |
+| `0:00:08` typed into a start | `12:00:08 AM` under English (USA), `00:00:08` under English (UK) | eight seconds |
+| `0:50` typed into an end, for fifty seconds | `12:50:00 AM`, `00:50:00`: fifty minutes | fifty minutes, with a note |
+
+The last row is the one to know. A spreadsheet takes a typed `0:50` for ten
+to one at night, and the sheet says fifty minutes from then on; nothing in
+the file tells it from a typed fifty minutes. It is read as it stands, and
+for each changed time that shows hours and minutes and no seconds the command
+names the line, the column and the other reading:
+
+```
+hstream-shifts correct: line 5, column end: shows hours and minutes without seconds and is read as 3000 seconds. A spreadsheet writes minutes and seconds that way where it takes them for a time of day: if that is what was typed, the time is 50 seconds
+```
+
+So type a time as a whole number of seconds, or with its hours (`0:00:50`),
+and read what `correct --sheet` prints before `--apply`.
+
+A spreadsheet also shows `07` as `7`. A `7` in a changed or an added row is
+the side's `07` where the side has no `7`; on a side that has both it is `7`.
+A row that was written for `07` and shows `7` is untouched and stays his, and
+on a side that has a `7` as well the command says so, because a person who
+typed that 7 to give the shift away gets nothing of it: `correct --give`
+does that.
+
+### What is refused
+
+A sheet is held to the list and the corrections it was written for. Against
+others, every shift a new detection moved and every word said since would
+come back as a correction.
+
+- The list was imported or solved again since, or the game's corrections
+  changed, by any `correct`, an undo too. The command says which, and to
+  write the sheet again. So a sheet is written, changed and applied before
+  anything else is corrected, and the next round begins with a new sheet.
+
+  ```
+  hstream-shifts correct: edited.csv: the game's corrections changed since the sheet was written, from revision 0 to 1: write the sheet again with `hstream-shifts sheet`
+  ```
+- The command names another list than the sheet's.
+- The rows are not the rows this build writes for the list and the
+  corrections as they stand, as after a change of a `shifts.correct` setting.
+- A row cannot be read, said by its line and its column and without any text
+  of the file: a time that is none, a position past the archive's end, an end
+  at or before its start, a side that is neither, a number that is none or
+  that neither the roster nor the list has on that side, an `id` the sheet
+  was not written with or has twice. Nothing is appended for a sheet with one
+  such row.
+- The file is larger than 4 MiB, or holds more than 65536 rows.
+
+### Say what it says, then apply it
+
+```
+$ hstream-shifts correct ~/Videos/game-a --sheet edited.csv
+hstream-shifts correct: lines 4 and 6 overlap or touch: the list shows them as one shift of home:17
+sheet edited.csv of the list imported-first, positions in game-a-program_4k_output-with-audio-3.mp4: 6 rows, 2 as written, 2 moved, 1 given away, 1 added; 1 removed
+  home:22: the shift found from 00:05:20.000 to 00:05:28.400 is not his
+  away:u1: the shift found from 00:05:31.500 to 00:05:36.000 is not his
+  home:17 on the ice from 00:05:08.000 to 00:05:10.500
+  home:17 on the ice from 00:05:25.250 to 00:05:28.400
+  home:07 on the ice from 00:05:41.000 to 00:05:55.000
+  home:17 on the ice from 00:05:45.750 to 00:05:50.000
+6 statements
+nothing is written without --apply
+```
+
+That sheet had the start of row 2 moved from 10 to 8, the end of row 3 from
+46 to `0:50`, row 4 given to `home:17`, row 6 deleted and a row added for
+home's `7`, which is the side's `07`, from 41 to 55. The first line counts
+the rows by what became of them; the notes go to the standard error. Without
+`--apply` nothing is written. With it the statements are appended through the
+save every correction goes through, under one action, and the command then
+prints what `correct` prints after any word: what is left of each player it
+spoke of, and the videos that are out of date.
+
+```
+$ hstream-shifts correct ~/Videos/game-a --sheet edited.csv --apply
+...
+6 statements
+home:22: 1 shift, on ice 00:00:00.000, video holds 0: 1 dropped
+away:u1: 1 shift, on ice 00:00:00.000, video holds 0: 1 dropped
+home:17: 2 shifts, on ice 00:00:30.400
+home:07: 2 shifts, on ice 00:00:31.800
+$ hstream-shifts correct ~/Videos/game-a --undo
+took back action 1, 6 statements:
+...
+```
+
+A sheet that says what the list says already writes nothing, with `--apply`
+and without. `--sheet` goes with `--shifts` and `--run` and with no other
+word of `correct`: it names every player and every time itself. Where
+neither is given, the list is the one the sheet names.
+
+What the command prints where it writes nothing is its result, as what `list`
+prints is: it ends with 0 only when all of it is written. A write that fails
+is status 1 (`cannot write what the sheet says to the standard output: ...`),
+and a stop while nobody takes a line is 130. The command has given the game's
+shift lock back before it prints, so a reader that takes its time holds no
+other command that changes the game.
+
+Without `--apply` the command says what `--apply` would do, and refuses what
+`--apply` would refuse before it writes. A game's corrections hold 4096
+statements and 1 MiB at most ("A game's corrections"): statements that do not
+fit are refused with status 65 either way, and nothing is printed of them.
+
+### Where a sheet is written
+
+```
+GAME/shifts/
+  game-a-sheet-imported-first-v1.csv
+  game-a-sheet-shifts-3-v1.csv
+  game-a-sheet-shifts-3-v2.csv
+```
+
+The name is `GAME-sheet-LIST-vK.csv`: the game directory's name, cleaned as
+a video's is ("Where a video is written and what it is called"), the list's
+name, and a version that is one more than the highest any entry of
+`GAME/shifts` has under that name. A sheet is never replaced: writing one
+again writes the next version. It is written whole into a temporary and given
+its name only then, so a `sheet` that is stopped before that leaves no sheet.
+A sheet that has its name stays: where a step after that fails, the flush of
+its directory, the command says that the file holds the whole sheet and is
+left as it is, and ends with status 1.
+
+`--out FILE` writes the sheet there instead, where no file is replaced
+either. Two places are refused: directly in the game directory, and anywhere
+under `GAME/_hockeymon`. The web service pins a `.csv` that lies directly in
+a registered game's directory as one of the game's results, and refuses the
+game once such a file is changed, which is what a sheet is for; and
+`_hockeymon` holds what the game keeps. `GAME/shifts` is neither, and what
+"What leaves the videos alone" says of a video there holds for a sheet: the
+inventory does not list it, no run's number is read from it, and the sweep of
+superseded exports takes no file of that name.
+
+A sheet is no document of the game. `correct --sheet` reads one and no other
+command does, and it can be removed when it has been applied. Before `sheet`
+writes into
+`GAME/shifts` it looks whether an operation owns the game, as `video` does;
+for a sheet that goes elsewhere it does not.
+
+| Exit status | Meaning, for `sheet` |
+| --- | --- |
+| 0 | the sheet is written, and the command said where |
+| 1 | it failed: a file could not be read or written; a step failed after the sheet had its name, and the line says that the file is left as it is; or the sheet is written and what the command prints of it could not be, which its last line then says |
+| 64 | the command line is not one the tool takes |
+| 65 | refused by name: an `--out` directly in the game directory or under its `_hockeymon`, an `--out` that exists, a `GAME/shifts` that is a link or no directory, more than one list to choose from, corrections that were made on another clock than the list's |
+| 69 | not there: the game directory, a list, an archive of the kind or of the name asked for, the directory of `--out` |
+| 75 | try again later: an operation owns the game, or its admission stayed busy; only for a sheet that is written into the game |
+| 78 | a key of the baseline's `shifts` section is missing or malformed, said by its name; or, for a sheet that is written into the game, `workflow.poll_interval_ms` is |
+| 130 | it was stopped: no sheet was written, unless the stop came while the command said where the sheet is, and its line then says that the sheet was written |
 
 ## What to look at first
 
@@ -2139,8 +2486,8 @@ work.
 
 On an AMD host, for which no package is made,
 `make perf-rocm` builds both with the rest. `import`, `video`, `correct`, `scan`,
-`solve`, `detect`, a `roster` that changes something or suggests, and `list`,
-but for its chapters, read the
+`solve`, `detect`, `sheet`, a `roster` that changes something or suggests, and
+`list`, but for its chapters, read the
 bundled `configs/baseline.yaml`, which a build in a checkout finds by itself.
 `scan` also needs the number reader's model, a file of 96 MB that the first
 scan fetches into `~/.hstream/models` (`docs/shift-detection.md`, "How the
@@ -2212,6 +2559,21 @@ holds the same rules on every host by where each range begins and ends.
   lock, the save through `work/`, the look for an owner, where a run and an
   archive begin, and what ties a list to a run and to an archive.
 - `ShiftImport` turns the three formats into a list.
+- `ShiftCsv` reads comma-separated values as a spreadsheet program saves
+  them: a byte order mark, either line end, cells in quotes with commas,
+  doubled quotes and line ends in them, each record with the line it begins
+  on. The sheet and the league's rows are read through it.
+- `ShiftRows` reads the league's shift rows into the table `ShiftImport`
+  takes, each shift on the line its row has in the file, so that what the
+  import refuses it refuses by the file's own line (`ImportShiftRows`). The
+  format is another repository's: `shift_rows_test` holds the file as
+  `_write_shift_rows_csv` of HockeyMONWeb's `scripts/parse_stats_inputs.py`
+  wrote one, byte for byte.
+- `ShiftSheet` is the sheet: `PrintSheet` writes one from what
+  `EffectiveShifts` gives, `ParseSheet` reads one as a spreadsheet saved it,
+  and `PlanSheet` turns what differs, by value, into statements, which it
+  then applies through `EffectiveShifts` itself and puts right until each
+  player has the time his rows give him. It reads no file and no clock.
 - `ShiftSettings` resolves the baseline's `shifts.video`, `shifts.correct`
   and `shifts.review` blocks, each key refused by its name where it is missing
   or malformed.
@@ -2278,8 +2640,19 @@ killed. And it runs `detect` on the
 scan's made-up run, where the host can scan it: without a roster, with one,
 with the run and the game's id it hands to its scan, with what it can
 meet once the scan is done, and stopped while the real program scans; on a
-build that decodes no picture it holds `detect` to the scan's refusal. Two
-tests of
+build that decodes no picture it holds `detect` to the scan's refusal.
+`Sheet.cpp` has `sheet` and what
+`correct --sheet` asks of a sheet: the file read, and its statements as the
+one correction `Correct.cpp` then shows, or saves as it saves a verb's.
+`//src/apps/hstream-shifts:shifts_sheet_tool_test` (`ShiftsSheetToolTest.py`,
+with its games and helpers from `ShiftsToolTest.py` as well) runs the built
+tool where a sheet and the league's rows are concerned: the file `sheet`
+writes, byte for byte, its names and where `--out` may point, with each exit
+status; `correct --sheet` on a sheet as it was written and as a spreadsheet
+saves it, on a changed one with `--apply` and without, the one `--undo` after
+it, and what it refuses; `import --format rows` on the writer's file, with a
+roster and without, and that no name and no key of the file is in anything
+the game then holds or the command says; and `roster --known-as`. Two tests of
 one source (`ShiftsToolTest.py`) run the rest of the built tool:
 `//src/apps/hstream-shifts:shifts_tool_test` has the cases of `cut` on
 hand-written MP4s and of `import`, `list` and `video` on games it makes in a
@@ -2297,8 +2670,16 @@ disk answers at once where a share makes a cut wait, so the test preloads
 staged file, which it finds below the game's `work/`; fails a synchronization
 of such a file where a case asks for one that fails; records the
 `sync_file_range` calls such a file is handed over with; and fails one of
-them where a case asks for a write the file system did not take. The libraries
-have `shift_documents_test`, `shift_storage_test`, `shift_import_test`,
+them where a case asks for a write the file system did not take. The sheet
+has three tests of its library. `shift_sheet_test` has what is written, what
+is read of each spelling, each kind of change and what is refused, and then a
+table of 150 made-up lists and edits (`testdata/shift_sheet_cases.inc`): a
+script with its own statement of the rules, `testdata/shift_sheet_cases.py`,
+says which time each player has to have once a sheet's statements are
+applied, and `shift_sheet_cases_test` holds the table to the script.
+`shift_sheet_saved_test` reads the files a spreadsheet program saved
+(`testdata/sheets/`). The libraries have `shift_csv_test`, `shift_rows_test`,
+`shift_documents_test`, `shift_storage_test`, `shift_import_test`,
 `shift_settings_test`, `shift_corrections_test`, `shift_roster_test`,
 `effective_shifts_test`, `shift_review_test`, `shift_clips_test`,
 `shift_videos_test`, `shift_correct_test` and `published_archives_test`.

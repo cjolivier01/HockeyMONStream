@@ -59,6 +59,8 @@ const char* ImportedFrom(const std::string& format) {
     return "a table";
   if (format == "times")
     return "a player's times";
+  if (format == "rows")
+    return "a file of shift rows";
   return "a detector's list";
 }
 

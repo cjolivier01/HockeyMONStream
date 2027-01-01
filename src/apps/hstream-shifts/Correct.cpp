@@ -1,6 +1,7 @@
 // hstream-shifts correct: what a person says of a game's shifts, one command a word: this shift is his, it is
 // not, it is another player's, he was on from here to there, he was not. Each appends statements to the
-// game's corrections, and the last can be taken back and brought back.
+// game's corrections, and the last can be taken back and brought back. A sheet that a person changed gives
+// its statements the same way, all of them as one command's (`--sheet`; Sheet.cpp reads it).
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -19,6 +20,7 @@
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "hstream/src/libs/shifts/ShiftVideos.h"
 #include "src/apps/hstream-shifts/Commands.h"
+#include "src/apps/hstream-shifts/Sheet.h"
 #include "src/apps/hstream-shifts/Shown.h"
 
 namespace hm::shifts_tool {
@@ -106,7 +108,8 @@ std::vector<shifts::PlayerKey> PlayersOf(const std::vector<shifts::Statement>& s
 int Correct(const std::vector<std::string>& words) {
   const Arguments arguments(
       words,
-      {"--video",
+      {"--sheet",
+       "--video",
        "--player",
        "--confirm",
        "--drop",
@@ -118,10 +121,13 @@ int Correct(const std::vector<std::string>& words) {
        "--clock",
        "--shifts",
        "--run"},
-      {"--undo", "--redo"});
+      {"--undo", "--redo", "--apply"});
   if (arguments.plain().size() != 1)
     throw UsageError{"correct takes a game directory"};
   const fs::path game = arguments.plain()[0];
+  // correct GAME --sheet FILE [--apply]: a sheet names every player and time itself (Sheet.h).
+  CheckSheetWords(arguments);
+  const auto sheet_name = arguments.Value("--sheet");
 
   // One word a command.
   shifts::CorrectionRequest request;
@@ -138,7 +144,7 @@ int Correct(const std::vector<std::string>& words) {
       {"--same-as", shifts::CorrectionVerb::kSameAs}};
   const bool undo = arguments.Flag("--undo"), redo = arguments.Flag("--redo");
   std::string said_with;
-  int given = undo + redo;
+  int given = undo + redo + sheet_name.has_value();
   for (const Verb& verb : verbs)
     if (arguments.Value(verb.option)) {
       ++given;
@@ -146,12 +152,14 @@ int Correct(const std::vector<std::string>& words) {
       said_with = verb.option;
     }
   if (given != 1)
-    throw UsageError{"correct takes one of --confirm, --drop, --give, --on, --off and --same-as, or --undo, or --redo"};
+    throw UsageError{
+        "correct takes one of --confirm, --drop, --give, --on, --off and --same-as, or --undo, or --redo, or --sheet "
+        "FILE"};
   const auto video_name = arguments.Value("--video");
   const auto player_text = arguments.Value("--player");
   const auto to = arguments.Value("--to");
   const auto clock = arguments.Value("--clock");
-  if (undo || redo) {
+  if (undo || redo || sheet_name) {
     if (video_name || player_text || to || clock)
       throw UsageError{
           std::string(undo ? "--undo" : "--redo") +
@@ -213,6 +221,17 @@ int Correct(const std::vector<std::string>& words) {
   std::error_code error;
   if (!fs::is_directory(game, error))
     return Fail(absl::NotFoundError(game.string() + " is not a game directory"));
+  // A sheet is read before anything of the game is. The list it was written for is the list it corrects;
+  // where the command names another, the sheet is refused for it.
+  std::optional<SheetFile> sheet;
+  if (sheet_name) {
+    auto read = ReadSheetFile(*sheet_name);
+    if (!read.ok())
+      return Fail(read.status());
+    sheet = std::move(*read);
+    if (named.empty() && !run)
+      named = sheet->sheet.source.list_name;
+  }
   // The video a person watched says whose shifts and which list.
   shifts::PublishedVideo watched;
   if (video_name) {
@@ -280,7 +299,8 @@ int Correct(const std::vector<std::string>& words) {
       context.effective = &shown->effective;
       context.videos = &videos;
       context.video = &settings->video;
-      const auto plan = shifts::PlanCorrection(request, context);
+      const auto plan = sheet ? PlanSheetCorrection(*sheet, game, *shown, settings->correct, request.created_utc)
+                              : shifts::PlanCorrection(request, context);
       if (!plan.ok())
         return Fail(plan.status());
       shifts::AppendAction(&tree, loaded, plan->statements, shown->list.clock);
@@ -291,6 +311,30 @@ int Correct(const std::vector<std::string>& words) {
       players = plan->players;
     }
     after = shifts::EffectiveShifts(shown->list, edited, settings->correct);
+    // A sheet's statements are said, and appended only where the command says so.
+    if (sheet) {
+      const bool same = shifts::SameShifts(shown->effective, after);
+      if (same || !arguments.Flag("--apply")) {
+        // Without --apply the command says what --apply would do, so it refuses what --apply would refuse
+        // before it writes: corrections that cannot hold these statements, in the save's own words.
+        if (!same)
+          if (const auto saved = shifts::PrintCorrectionsForSave(shown->corrections, tree); !saved.ok())
+            return Fail(saved.status());
+        // Nothing is written, so the lock is given back before anything is printed: a reader who takes no
+        // line holds this command, and no other command that changes the game with it.
+        lock->reset();
+        // What is said of a sheet that writes nothing is the command's result: it goes through the tool's
+        // writer of one (Commands.h), which fails where a write fails and stops where the command is asked to.
+        const absl::Status printed = PrintCommandResult(
+            said +
+                (same ? "the list " + shown->chosen.name + " says that already: nothing is written\n"
+                      : std::string("nothing is written without --apply\n")),
+            "what the sheet says");
+        if (!printed.ok())
+          Say(std::string(printed.message()));
+        return printed.ok() ? kDone : ExitStatusOf(printed);
+      }
+    }
     // A word that changes nothing in the list is not written: the list says it already.
     if (!undo && !redo && shifts::SameShifts(shown->effective, after)) {
       std::cout << said + "the list " + shown->chosen.name + " says that already: nothing is written\n" << std::flush;

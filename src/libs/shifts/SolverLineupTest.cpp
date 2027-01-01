@@ -5,6 +5,10 @@
 // goes through the front end, decoder T's repairs of the roster and decoder L, and that program's table of
 // decoder L has to come out again, the decoded set of every step of every round with it. And to what the
 // cases are for: the claims of the measured program's own test, as far as they are this decoder's.
+// TheDecodesArithmetic, TheStaysWorth, three ages of TheAgeTable and two rates of TheRounds hold the
+// library's -ffp-contract=off: a score of a team of five, what a stay's reads are worth, a table's value and
+// a rate are worked out once more, a product and a sum each, and the library's are those to the bit, which a
+// product fused into the sum after it does not give.
 // usage: solver_lineup_test BASELINE.yaml
 #include "hstream/src/libs/shifts/SolverLineup.h"
 
@@ -572,6 +576,14 @@ void TheAgeTable() {
       leave[0] == 0.078 && leave[5] == 0.078 && leave[150] == 0.725 && leave[899] == 0.725,
       "The model's table at its ends");
   Expect(leave[10] == (0.148 - 0.078) / (15.0 - 5.0) * (10.0 - 5.0) + 0.078, "And between its first two knots");
+  // Three ages that were looked for: at each the slope times the seconds, fused into the sum after it, gives
+  // another double than the product and the sum each by itself, which is what the measured program's
+  // interpolation gives.
+  Expect(
+      leave[14] == (0.148 - 0.078) / (15.0 - 5.0) * (14.0 - 5.0) + 0.078 &&
+          leave[18] == (0.339 - 0.148) / (25.0 - 15.0) * (18.0 - 15.0) + 0.148 &&
+          leave[30] == (0.511 - 0.339) / (37.5 - 25.0) * (30.0 - 25.0) + 0.339,
+      "At 14, 18 and 30 s: the slope times the seconds, then the knot's value added");
   Expect(
       leave[38] == (0.675 - 0.511) / (52.5 - 37.5) * (38.0 - 37.5) + 0.511, "And just after a knot at a half second");
 }
@@ -1358,6 +1370,66 @@ void TheRounds() {
         "And his rate: his reads while on, less that background over his instants on");
   }
   {
+    // The same two lines with the free change before the period's fourth step: the first line is read in
+    // the first three instants, in which 60 is read four times while he is decoded off. His number's
+    // background is two thirds of a read an instant, and that times his 77 instants on is no whole number:
+    // what is left for him is one product and one difference, each by itself. (Looked for: with four reads
+    // in three instants and a first guess that weighs 83 instants, the product fused into the difference
+    // gives his rate another double.)
+    SolverLineupSettings single = settings;
+    single.step_seconds = 0.5;
+    single.stop_change_after_s = 1.5;
+    single.rate_prior_instants = 83;
+    Hand hand;
+    ice(&hand);
+    hand.Skaters(kA, {11, 22, 33, 44, 55, 60, 66, 77, 88, 99}).Skaters(kB, {71, 72, 73, 74, 75});
+    for (size_t i = 20; i < 23; ++i)
+      for (const char* number : {"11", "22", "33", "44", "55"})
+        for (size_t k = 0; k < 3; ++k)
+          hand.Look(i).Read(number, 0.9);
+    for (const size_t i : {20, 20, 21, 22})
+      hand.Look(i).Read("60", 0.9);
+    for (size_t i = 23; i < 100; ++i)
+      for (const char* number : {"60", "66", "77", "88", "99"})
+        for (size_t k = 0; k < 2; ++k)
+          hand.Look(i).Read(number, 0.9);
+    SolverLineupTrace trace;
+    hand.Solve(single, &trace);
+    const auto& a = trace.teams[0].rounds;
+    bool lines = trace.steps.size() == 80 && trace.steps[3].before == kFree && a[0].decoded.size() == 80;
+    for (size_t j = 0; lines && j < 80; ++j)
+      lines = a[0].decoded[j] == (j < 3 ? 0u : 251u);
+    Expect(lines, "The first decode: the first line in the first three steps, the second line from the fourth on");
+    // 60: 154 reads while on and four while off, at a half each.
+    const double first = (1.0 - 0.1) * 79.0 / (instants * 0.5);
+    Expect(a[0].rate[0][5] == first, "60's first guess, of all his reads");
+    const double off_rate = 2.0 / 3.0, on = 77.0, exposure = 77.0;
+    Expect(a[1].background[0][5] == off_rate, "His number's background: two reads in his three instants off");
+    Expect(
+        a[1].rate[0][5] == ((on - off_rate * exposure) + 83.0 * first) / (exposure + 83.0),
+        "And his rate: his reads while on, less that background over his instants on, to the bit");
+  }
+  {
+    // The first guess's weight is the setting's, and the weight times the guess is one product, added to the
+    // reads by itself. (Looked for: at 59 and at 113 instants the product, fused into that sum, gives another
+    // double; at the baseline's 100 it does not.)
+    for (const double weight : {59.0, 113.0}) {
+      SolverLineupSettings other = settings;
+      other.rate_prior_instants = weight;
+      Hand hand;
+      ice(&hand);
+      hand.Skaters(kA, {11, 12, 13, 14, 15}).Skaters(kB, {31, 32, 33, 34, 35});
+      for (size_t i = 0; i < 8; ++i)
+        hand.Look(20 + 4 * i).Read("12", 0.9);
+      SolverLineupTrace trace;
+      hand.Solve(other, &trace);
+      const double first = (1.0 - 0.1) * 4.0 / (instants * 1.0);
+      Expect(
+          trace.teams[0].rounds[1].rate[0][1] == (4.0 + weight * first) / (instants + weight),
+          "A first guess with the weight of " + std::to_string(static_cast<int>(weight)) + " instants, to the bit");
+    }
+  }
+  {
     // Two readers that both read: the first decode reads the stock reader alone and the second reader's
     // rates are measured on it; the second decode reads the second reader alone and the stock reader's
     // rates are measured on it; the third reads both. In whichever order the readers are in use.
@@ -1393,6 +1465,418 @@ void TheRounds() {
           a[2].rate[stock][1] == measured && a[2].rate[pinned][1] == measured,
           order + "after the second decode the stock reader's are");
     }
+  }
+}
+
+// ---- The decode's arithmetic.
+
+// The score of each period for team A where it has five skaters, worked out once more, each product and each
+// sum by itself and in the decoder's order, from what a decode started from and what the trace holds of it:
+// the steps, the events, both teams' rates, backgrounds and shares, team A's affinities and the sets team B
+// was decoded as the round before. A team of five is one set at every step, so nothing is chosen, and the
+// score is what every step adds: that nobody changed on the fly, what a change at a stoppage or on the fly
+// would have cost where a member leaving and entering again scores higher, the silence of each player, the
+// line's coherence, and each read. One channel.
+std::vector<double> ScoresOfFiveByHand(
+    const SolverLineupTrace& trace,
+    size_t round,
+    const SolverLineupSettings& settings) {
+  const SolverLineupTrace::Team& team = trace.teams[0];
+  const SolverLineupTrace::Team& other = trace.teams[1];
+  const SolverLineupTrace::Round& mine = team.rounds[round];
+  const SolverLineupTrace::Round& theirs_now = other.rounds[round];
+  const size_t n = 5, others = other.players.size(), texts = trace.vocabulary.size(), count = trace.steps.size();
+  const auto rho = [&](size_t player, size_t text) {
+    return mine.rate[0][player] * team.share[0][player * texts + text];
+  };
+  const auto their_rho = [&](size_t player, size_t text) {
+    return theirs_now.rate[0][player] * other.share[0][player * texts + text];
+  };
+  std::vector<int> wearer(texts, -1);
+  for (size_t player = 0; player < n; ++player)
+    for (size_t text = 0; text < texts; ++text)
+      if (trace.vocabulary[text] == team.players[player])
+        wearer[text] = static_cast<int>(player);
+
+  // The tables by age.
+  const std::vector<double> fly_leave = LineupAgeTable(model.lineup.fly_leave_by_age);
+  const std::vector<double> fly_enter = LineupAgeTable(model.lineup.fly_enter_by_rest);
+  const std::vector<double> leave = LineupAgeTable(model.lineup.stop_leave_by_age);
+  const std::vector<double> enter = LineupAgeTable(model.lineup.stop_enter_by_rest);
+  const auto stay_on = [&](size_t age) { return std::log1p(-leave[age]); };
+  const auto stop_out = [&](size_t age) { return stay_on(age) - std::log(leave[age]); };
+  const auto stop_in = [&](size_t age) { return std::log1p(-enter[age]) - std::log(enter[age]); };
+  const double resting = static_cast<double>(1) * settings.fly_enter_ref;
+  const auto fly_in = [&](size_t age) { return -std::log(fly_enter[age] / resting); };
+
+  // The instants a second over all steps.
+  double instants = 0.0;
+  std::vector<double> durations;
+  for (const SolverLineupStep& step : trace.steps) {
+    instants += static_cast<double>(step.i1 - step.i0);
+    durations.push_back(step.t1 - step.t0);
+  }
+  const double instants_a_second = instants / std::max(LineupSum(durations.data(), count), 1e-9);
+  const double recent[] = {
+      settings.fly_exit_recent_s[0] * instants_a_second, settings.fly_exit_recent_s[1] * instants_a_second};
+
+  // What silence costs a player, and each text's rate from the set.
+  std::vector<double> mu(n, 0.0), row(std::max(texts, n)), from_set(texts, 0.0), silence_ratio(n);
+  for (size_t player = 0; player < n; ++player) {
+    for (size_t text = 0; text < texts; ++text)
+      row[text] = rho(player, text);
+    const double read = LineupSum(row.data(), texts);
+    for (size_t text = 0; text < texts; ++text)
+      row[text] = mine.background[0][text] * std::log1p(row[text] / mine.background[0][text]);
+    mu[player] += std::max(settings.silence_weight * read, LineupSum(row.data(), texts));
+  }
+  for (size_t player = 0; player < n; ++player)
+    for (size_t text = 0; text < texts; ++text)
+      from_set[text] += rho(player, text);
+  for (size_t player = 0; player < n; ++player)
+    silence_ratio[player] = mu[player] / settings.silence_shape;
+
+  // What each event says whoever of team A is on: its own background, and team B's rate of the text, from
+  // the set team B was decoded as the round before, or from its share of the time before its first decode.
+  const SolverLineupLattice their_sets(others);
+  std::vector<double> expected(texts);
+  for (size_t text = 0; text < texts; ++text) {
+    double all = 0.0;
+    for (size_t player = 0; player < others; ++player)
+      all += their_rho(player, text);
+    expected[text] = theirs_now.background[0][text] + static_cast<double>(5) / static_cast<double>(others) * all;
+  }
+  std::vector<double> weight(trace.events.size()), constant(trace.events.size());
+  std::vector<uint32_t> heard(count, 0);
+  for (size_t e = 0; e < trace.events.size(); ++e) {
+    const SolverLineupTrace::Event& event = trace.events[e];
+    const size_t text = static_cast<size_t>(event.text), step = static_cast<size_t>(event.step);
+    weight[e] = event.weight_a;
+    if (weight[e] > 0.5)
+      heard[step] |= 1u << (wearer[text] + 1);
+    double theirs = 0.0;
+    if (round == 0) {
+      theirs = expected[text];
+    } else {
+      for (const uint8_t player : their_sets.Members(other.rounds[round - 1].decoded[step]))
+        theirs += their_rho(player, text);
+      theirs = theirs_now.background[0][text] + theirs;
+    }
+    constant[e] = weight[e] * mine.background[0][text] + (1.0 - weight[e]) * theirs;
+  }
+
+  // The line's coherence: the affinities of the set's pairs.
+  double pairs = 0.0;
+  for (size_t p = 0; p < n; ++p)
+    for (size_t q = 0; q < n; ++q)
+      pairs += mine.affinity[p * n + q];
+  const double coherence = settings.line_weight * 0.5 * pairs;
+
+  // The walk, a period at a time.
+  std::vector<double> scores;
+  for (size_t begin = 0; begin < count;) {
+    size_t end = begin + 1;
+    while (end < count && !trace.steps[end].first)
+      ++end;
+    double value = 0.0, last_fly = std::numeric_limits<double>::infinity();
+    double since[n] = {};
+    int32_t read_at[n] = {}, now = 0;
+    uint16_t age[n] = {};
+    // A member leaves and enters again where that scores higher: the best of the five, less the swap's cost.
+    const auto swap =
+        [&](double cost, const std::function<double(size_t)>& out, const std::function<double(size_t)>& in) {
+          double best = (value - out(0)) - in(0);
+          for (size_t player = 1; player < n; ++player) {
+            const double entered = (value - out(player)) - in(player);
+            if (entered > best)
+              best = entered;
+          }
+          best -= cost;
+          if (best > value)
+            value = best;
+        };
+    for (size_t j = begin; j < end; ++j) {
+      const SolverLineupStep& step = trace.steps[j];
+      const int32_t in_step = static_cast<int32_t>(step.i1 - step.i0);
+      const double duration = step.t1 - step.t0;
+      if (j == begin) {
+        for (double& seconds : since)
+          seconds = -step.to_faceoff;
+      } else {
+        const double elapsed = step.t0 - trace.steps[j - 1].t0;
+        for (size_t player = 0; player < n; ++player) {
+          since[player] += elapsed;
+          age[player] = static_cast<uint16_t>(std::min(std::max(since[player], 0.0), 899.0));
+        }
+        last_fly += elapsed;
+        if (step.play) {
+          for (size_t player = 0; player < n; ++player)
+            row[player] = fly_leave[age[player]];
+          value = value - duration * LineupSum(row.data(), n);
+        }
+        if (step.before == kFly) {
+          const auto out = [&](size_t player) {
+            const double quiet = static_cast<double>(now - read_at[player]);
+            const double read_lately = quiet < recent[0] ? settings.fly_exit_recent_cost[0]
+                : quiet < recent[1]                      ? settings.fly_exit_recent_cost[1]
+                                                         : 0.0;
+            const double burst = last_fly < settings.fly_burst_window_s ? settings.fly_burst_bonus : 0.0;
+            return (-std::log(fly_leave[age[player]]) + read_lately) - burst;
+          };
+          swap(settings.fly_extra_cost - std::log(duration), out, [&](size_t player) { return fly_in(age[player]); });
+        } else if (step.before == kFree) {
+          for (size_t player = 0; player < n; ++player)
+            row[player] = stay_on(age[player]);
+          value = value + LineupSum(row.data(), n);
+          swap(
+              0.0,
+              [&](size_t player) { return stop_out(age[player]); },
+              [&](size_t player) { return stop_in(age[player]); });
+          last_fly = std::numeric_limits<double>::infinity();
+        }
+      }
+      // Silence, then who was heard, the line, and the reads.
+      for (size_t player = 0; player < n; ++player) {
+        const double quiet = static_cast<double>(now - read_at[player]);
+        row[player] = mu[player] / (1.0 + quiet * silence_ratio[player]);
+      }
+      value = value - static_cast<double>(in_step) * LineupSum(row.data(), n);
+      now += in_step;
+      for (size_t player = 0; player < n; ++player)
+        if ((heard[j] >> (player + 1)) & 1u)
+          read_at[player] = now;
+      if (step.play)
+        value = value + duration * coherence;
+      std::vector<double> said;
+      for (size_t e = 0; e < trace.events.size(); ++e)
+        if (static_cast<size_t>(trace.events[e].step) == j)
+          said.push_back(std::log(constant[e] + weight[e] * from_set[static_cast<size_t>(trace.events[e].text)]));
+      value = value + LineupSum(said.data(), said.size());
+    }
+    scores.push_back(value);
+    begin = end;
+  }
+  return scores;
+}
+
+// What the reads of one of team A's five are worth for his stay, as the affinities count it after the first
+// decode, worked out once more from the trace: for each event of his number, in the events' order, the
+// logarithm of one plus its weight times his rate over what the event says whoever is on, which is the
+// weight times his number's background and the rest of one times team B's rate of the text; added a step
+// at a time, then over the steps. A team of five is one set, so his stay is the whole period.
+double StayWorthByHand(const SolverLineupTrace& trace, size_t player) {
+  const SolverLineupTrace::Team& team = trace.teams[0];
+  const SolverLineupTrace::Team& other = trace.teams[1];
+  // The rates the second decode starts from are those the first decode left.
+  const SolverLineupTrace::Round& mine = team.rounds[1];
+  const SolverLineupTrace::Round& theirs = other.rounds[1];
+  const size_t others = other.players.size(), texts = trace.vocabulary.size();
+  std::vector<double> evidence(trace.steps.size(), 0.0);
+  for (const SolverLineupTrace::Event& event : trace.events) {
+    const size_t text = static_cast<size_t>(event.text);
+    if (trace.vocabulary[text] != team.players[player])
+      continue;
+    double all = 0.0;
+    for (size_t p = 0; p < others; ++p)
+      all += theirs.rate[0][p] * other.share[0][p * texts + text];
+    const double expected = theirs.background[0][text] + static_cast<double>(5) / static_cast<double>(others) * all;
+    const double weight = event.weight_a;
+    const double rest = weight * mine.background[0][text] + (1.0 - weight) * expected;
+    evidence[static_cast<size_t>(event.step)] += std::log1p(weight * mine.rate[0][player] / rest);
+  }
+  double worth = 0.0;
+  for (const double of_step : evidence)
+    worth += of_step;
+  return worth;
+}
+
+// A made-up game for the decode's arithmetic: team A's five against six of team B, instants `apart` seconds
+// apart, play from 30 s to `play_end` after the stoppage before it. At each instant a sequence puts up to
+// `most` looks, each of one of six colours, which reads a number of the team of its colour four times in
+// five and a number of the other team otherwise. With `most` 0 nobody is read in the period: one look reads
+// a number at the game's first instant, ten seconds before the period's stoppage, so that there is a reader.
+void DecodeGame(uint64_t seed, double apart, double play_end, int64_t most, Hand* hand) {
+  const size_t count = static_cast<size_t>(60.0 / apart);
+  hand->Instants(0.25, apart, count).Play(30, play_end).Period(30, play_end);
+  hand->Skaters(kA, {11, 12, 13, 14, 15}).Skaters(kB, {31, 32, 33, 34, 35, 36});
+  if (most == 0) {
+    hand->Look(0, 1.3).Read("11", 0.9);
+    return;
+  }
+  SolverCaseRng sequence(seed);
+  const double colours[] = {1.3, 0.4, -0.7, -1.1, 2.1, -2.3};
+  const char* numbers[] = {"11", "12", "13", "14", "15", "31", "32", "33", "34", "35", "36"};
+  for (size_t i = 0; i < count; ++i) {
+    const int64_t looks = sequence.Below(most + 1);
+    for (int64_t k = 0; k < looks; ++k) {
+      const double z = colours[sequence.Below(6)];
+      const bool own = sequence.Below(5) < 4;
+      const bool of_a = (z > 0) == own;
+      hand->Look(i, z).Read(numbers[of_a ? sequence.Below(5) : 5 + sequence.Below(6)], 0.9);
+    }
+  }
+}
+
+void TheDecodesArithmetic() {
+  const SolverLineupSettings settings = lineup_baseline;
+  // Team A's score in each of the three decodes against the score worked out by hand.
+  const auto by_hand = [&](const SolverLineupTrace& trace, const std::string& game) {
+    for (size_t round = 0; round < 3; ++round) {
+      const std::vector<double> scores = ScoresOfFiveByHand(trace, round, settings);
+      const std::vector<double>& best = trace.teams[0].rounds[round].best;
+      Expect(
+          best.size() == 1 && scores.size() == 1 && best[0] == scores[0],
+          game + ", decode " + std::to_string(round + 1) +
+              ": the score of team A's one set worked out by hand, to the bit" +
+              (best.size() == 1 && scores.size() == 1 ? Told(best[0], scores[0]) : std::string()));
+      Expect(trace.teams[0].rounds[round].total == best, game + ": with one set the scores' sum is that score");
+    }
+  };
+  const char* ours[] = {"11", "12", "13", "14", "15"};
+  {
+    // Team A's five against six of team B, on the baseline's steps: a stoppage of ten steps with its free
+    // change before the second, then ten steps of play. The looks have a colour, so no event weighs a half.
+    // Each of team A is read in the stoppage and in the play, and some looks of the other colour read team
+    // A's numbers. Team B's first five are read through the first half of the play; in the second half its
+    // sixth skater is read in the fifth's place.
+    Hand hand;
+    hand.Instants(0.25, 0.5, 120).Play(30, 50).Period(30, 50);
+    hand.Skaters(kA, {11, 12, 13, 14, 15}).Skaters(kB, {31, 32, 33, 34, 35, 36});
+    const char* first_half[] = {"31", "32", "33", "34", "35"};
+    const char* second_half[] = {"31", "32", "33", "34", "36"};
+    for (size_t i = 20; i < 100; ++i) {
+      if (i % 3 == 0)
+        hand.Look(i, 1.3).Read(ours[i % 5], 0.9);
+      if (i % 7 == 2)
+        hand.Look(i, 0.4).Read(ours[(i / 7) % 5], 0.9);
+      if (i % 11 == 5)
+        hand.Look(i, -0.7).Read(ours[(i / 11) % 5], 0.9);
+      if (i >= 60)
+        for (size_t k = 0; k < 5; ++k)
+          hand.Look(i, -1.1).Read((i < 80 ? first_half : second_half)[k], 0.9);
+    }
+    SolverLineupTrace trace;
+    hand.Solve(settings, &trace);
+    Expect(
+        trace.steps.size() == 20 && trace.steps[1].before == kFree && trace.steps[10].play &&
+            trace.steps[11].before == kFly && trace.channels.size() == 1 && trace.teams[0].players.size() == 5,
+        "Twenty steps, a free change and changes on the fly, one channel, five of team A");
+    bool varied = false;
+    for (const uint32_t set : trace.teams[1].rounds[0].decoded)
+      varied = varied || set != trace.teams[1].rounds[0].decoded[0];
+    Expect(varied, "Team B is decoded as more than one set");
+    by_hand(trace, "Twenty steps");
+  }
+  {
+    // The same teams with half a second of play, in one step: two of team A whose stays count have played
+    // half a second together, which is more than chance in a game counted as one second, so the second and
+    // the third decode start from an affinity and the line's coherence adds to the score.
+    Hand hand;
+    hand.Instants(0.25, 0.5, 120).Play(30, 30.5).Period(30, 30.5);
+    hand.Skaters(kA, {11, 12, 13, 14, 15}).Skaters(kB, {31, 32, 33, 34, 35, 36});
+    for (size_t i = 20; i < 61; ++i) {
+      if (i % 3 == 0)
+        hand.Look(i, 1.3).Read(ours[i % 2], 0.9);
+      if (i % 7 == 2)
+        hand.Look(i, 0.4).Read(ours[2 + (i / 7) % 3], 0.9);
+      if (i % 4 == 1)
+        hand.Look(i, -1.1).Read(i % 8 == 1 ? "31" : "36", 0.9);
+    }
+    SolverLineupTrace trace;
+    hand.Solve(settings, &trace);
+    Expect(
+        trace.steps.size() == 11 && trace.steps[10].play && trace.steps[10].t1 - trace.steps[10].t0 == 0.5,
+        "Ten steps of the stoppage and one of play, half a second long");
+    double together = 0.0;
+    for (const double affinity : trace.teams[0].rounds[1].affinity)
+      together += std::fabs(affinity);
+    Expect(together > 0.0, "The second decode starts from affinities that are not all nothing");
+    by_hand(trace, "Half a second of play");
+  }
+  // Games that were looked for among some thousands that a sequence makes (DecodeGame): in each, one product
+  // of the decode or another, fused alone into the sum after it, gives team A's score another double. What
+  // each tells: the other team's rate of a text and this team's own in what an event says whoever is on, and
+  // the read itself; each text's rate from the set, and from the set the other team was decoded as; a
+  // player's silence, the longer he has gone unread, and the step's instants of it; the other team's rates
+  // of a text added up.
+  struct Game {
+    uint64_t seed;
+    double apart, play_end;
+    int64_t most;
+  };
+  for (const Game& game :
+       {Game{173, 0.3, 50, 1}, Game{52, 0.3, 30.7, 1}, Game{330, 0.7, 30.9, 2}, Game{52, 0.5, 30.5, 3}}) {
+    Hand hand;
+    DecodeGame(game.seed, game.apart, game.play_end, game.most, &hand);
+    SolverLineupTrace trace;
+    hand.Solve(settings, &trace);
+    by_hand(
+        trace,
+        "Made-up game " + std::to_string(game.seed) + " with instants " + std::to_string(game.apart) + " s apart");
+  }
+  // Two games in which nobody is read in the period, with every stay counted: a score is then so small that
+  // a product of seconds shows in it. In 10.2 s of play, that nobody changes on the fly during a step; in
+  // 0.595 s of play, which is more together than chance in a game counted as a second, the line's coherence.
+  SolverLineupSettings counted = settings;
+  counted.line_min_evidence = 0.0;
+  for (const Game& game : {Game{1, 0.7, 40.2, 0}, Game{1, 0.3, 30.595, 0}}) {
+    Hand hand;
+    DecodeGame(game.seed, game.apart, game.play_end, game.most, &hand);
+    SolverLineupTrace trace;
+    hand.Solve(counted, &trace);
+    Expect(trace.events.empty() && trace.channels.size() == 1, "Nobody is read in the period, and there is a reader");
+    for (size_t round = 0; round < 3; ++round) {
+      const std::vector<double> scores = ScoresOfFiveByHand(trace, round, counted);
+      Expect(
+          trace.teams[0].rounds[round].best == scores && scores.size() == 1 && scores[0] < 0.0,
+          "A period of play to " + std::to_string(game.play_end) + " s in which nobody is read, decode " +
+              std::to_string(round + 1) + ": the score worked out by hand, to the bit");
+    }
+    if (game.play_end < 31) {
+      double together = 0.0;
+      for (const double affinity : trace.teams[0].rounds[1].affinity)
+        together += std::fabs(affinity);
+      Expect(together > 0.0, "With under a second of play the second decode starts from affinities");
+    }
+  }
+}
+
+void TheStaysWorth() {
+  // A stay counts for the affinities from exactly what its reads are worth, and not a last place above it.
+  // A made-up game of 0.7 s of play, in which two of team A whose stays count have an affinity. It was
+  // looked for: either product of what an event says whoever is on, fused into the sum after it, gives the
+  // stay of the player worth least another worth.
+  const SolverLineupSettings settings = lineup_baseline;
+  const auto solve = [](const SolverLineupSettings& with, SolverLineupTrace* trace) {
+    Hand hand;
+    DecodeGame(218, 0.3, 30.7, 1, &hand);
+    hand.Solve(with, trace);
+  };
+  SolverLineupTrace trace;
+  solve(settings, &trace);
+  // The player of team A whose stay is worth the least above nothing, and one whose stay is worth more.
+  double worth[5];
+  size_t least = 5, more = 5;
+  for (size_t player = 0; player < 5; ++player)
+    worth[player] = StayWorthByHand(trace, player);
+  for (size_t player = 0; player < 5; ++player)
+    if (worth[player] > 0 && (least == 5 || worth[player] < worth[least]))
+      least = player;
+  for (size_t player = 0; player < 5; ++player)
+    if (least < 5 && player != least && worth[player] > worth[least])
+      more = player;
+  Expect(least < 5 && more < 5, "Two of team A are read, one for more than the other");
+  if (least == 5 || more == 5)
+    return;
+  for (const bool counts : {true, false}) {
+    SolverLineupSettings at = settings;
+    at.line_min_evidence = counts ? worth[least] : std::nextafter(worth[least], 2 * worth[least]);
+    SolverLineupTrace second;
+    solve(at, &second);
+    Expect(
+        (second.teams[0].rounds[1].affinity[least * 5 + more] != 0.0) == counts,
+        counts ? "A stay counts where its reads are worth exactly what is asked, worked out by hand"
+               : "And does not where a last place more is asked");
   }
 }
 
@@ -2253,6 +2737,8 @@ int main(int argc, char** argv) {
   TheLookAlikes();
   TheFirstRates();
   TheRounds();
+  TheDecodesArithmetic();
+  TheStaysWorth();
   TheAffinities();
   TheLongRoster();
   TheRefusals();

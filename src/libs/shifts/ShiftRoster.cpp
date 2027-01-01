@@ -295,4 +295,45 @@ absl::Status CopyRosterOwnSide(json::Node* tree, const std::string& side, const 
   return absl::OkStatus();
 }
 
+absl::Status SetRosterKnownAs(
+    json::Node* tree,
+    const std::string& source,
+    const PlayerKey& player,
+    const std::string& other) {
+  if (source != "scoresheet" && source != "analyst")
+    return absl::InvalidArgumentError(
+        "a player is known by another number on the scoresheet or in the analyst's table");
+  if (!other.empty() && !IsListedNumber(other))
+    return absl::InvalidArgumentError("the number another source lists a player under is one or two digits");
+  const std::string who = player.side + ":" + player.number;
+  const Node players = tree->Member("teams").Member(player.side).Member("players");
+  Node node;
+  for (size_t i = 0; i < players.Size(); ++i) {
+    const Node row = players.Element(i);
+    const Node number = row.Member("number");
+    if (number.text() == player.number) {
+      node = row;
+      continue;
+    }
+    // One player a number: a source that lists two players under one number says which of them nowhere.
+    const Node listed = row.Member("known_as").Member(source);
+    if (other != player.number && listed.IsText() && listed.text() == other)
+      return absl::FailedPreconditionError(
+          "the roster knows " + player.side + ":" + number.text() + " by " + other + " there already, and " + who +
+          " cannot be known by the same number");
+  }
+  if (!node)
+    return absl::NotFoundError("the roster's " + player.side + " side holds no number " + player.number);
+  if (other.empty() || other == player.number) {
+    // Taken away, and with the last of them the member that held them. Where there is none, nothing goes.
+    Node known = node.Member("known_as");
+    known.Remove(source);
+    if (known.Names().empty())
+      node.Remove("known_as");
+    return absl::OkStatus();
+  }
+  ObjectMember(&node, "known_as").Set(source, Node::Text(other));
+  return absl::OkStatus();
+}
+
 } // namespace hm::shifts
