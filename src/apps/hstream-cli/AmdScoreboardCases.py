@@ -91,9 +91,10 @@ CASES = [
     "refused_first_picture", "select_first_preview",
     # The page behind a calibration.
     "after_calibration", "own_graph", "kept_graph", "calibration_preview", "calibration_preview_archive",
+    "calibration_preview_paced", "calibration_archive", "page_held_archive",
     # The picture a paused run keeps for the layout's editor.
     "layout_discard", "layout_preview", "layout_preview_discard", "layout_archive", "layout_preview_archive",
-    "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration"]
+    "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration", "layout_turned"]
 # The board's own camera, which either program plays (unit 31i). No stand-in makes a recording's colours:
 # the cases are a device's, and the cases' own test plays none of them.
 CAMERA_CASES = ["camera_drawn", "camera_read", "camera_stop", "camera_pause", "camera_seek", "camera_refused",
@@ -111,6 +112,15 @@ SILENT = "--options=pipeline.hmaudio.enable=0"
 UNHEARD = "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"
 SHOWN = "--options=pipeline.hmplaycropper.show-scoreboard=1"
 HIDDEN = "--options=pipeline.hmplaycropper.show-scoreboard=0"
+# A rotation that is not the saved output's: a launch at it turns the saved output.
+TURN = "--stitch-rotate-degrees=1.5"
+# What the shared cropper says, without corners, in the description a paused run keeps for the layout's
+# editor. A launch that turns plays on the shared graph in both programs.
+NO_CORNERS = "Select the four scoreboard corners first."
+# What the shared library says in that description on the panorama's line, where the stitched output a frame
+# names is not the one the corners it was given are of, or it was given none (scoreboard/PausedLayoutFrame.cpp,
+# ObserveStitched).
+OTHER_OUTPUT = "Select the scoreboard corners for the current stitched output."
 
 PAGE = harness.SCOREBOARD_SELECTOR.search
 ASKED = "@set-property playcropper0 scoreboard-reselect=1"
@@ -206,6 +216,29 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  once its pipeline plays, which no sink of its waits a picture for: the line stands
 #                  before a first picture's page on every set of sinks. The launcher reads its input from
 #                  the launch on and says none
+#   stitched_alone Program's line into the stitched archive alone on a game that is calibrated first. The
+#                  cases ask the launcher for its shared graph on a line that plays and for no graph on one
+#                  that calibrates first; the launcher's own choice there has no stitched archive, and it
+#                  refuses the line as written before it calibrates anything (`refuses`, with its status and
+#                  its words). The application has the one graph: it calibrates, opens the page and writes
+#                  the panorama's file (`plays`)
+#   restart_pair   where a launch's first pair stands against the record of its restart, behind a
+#                  calibration with no page: the launcher acknowledges the restart at its first pair, whose
+#                  record may stand ahead of the restart's (`ahead`); the application says the restart's
+#                  record first (`behind`)
+#   managed_new    a managed run's line of a new game, which has no state directory: the application's
+#                  start-up refuses it before the claim, by that name, ahead of every question of a
+#                  scoreboard (`refuses`, with its status and its words). The launcher is given none (None)
+#   panorama_turn  the panorama's line at another rotation than the saved output's: the application's
+#                  configurator retires the game's corners with the output they were chosen on (`retires`);
+#                  the launcher's stitched playback leaves the game its corners (`keeps`)
+#   managed_page   the page behind a calibration in a managed run (`HSTREAM_JOB_MANIFEST`), on a launch that
+#                  writes an archive and is asked a completion, which it makes in the graph its line asks for.
+#                  Under a manifest the one application plays that page under a preview behind a calibration
+#                  made in passes, and on no other managed run (the window's cases play it, unit 30n):
+#                  its start-up refuses the launch before it claims the game (`refuses`, with its status and
+#                  its words). The launcher is given no such launch here: a managed run of the launcher's is
+#                  its finalizer's, which these cases do not start (None)
 #   camera_clock   the game's time a camera's picture is asked for, which is the time of a reading under the
 #                  camera. The launcher gives its cropper the first pair's own time, and a picture's time is
 #                  that and the time since (`pair`). The application's cropper counts frames on the game's
@@ -235,7 +268,8 @@ ANSWERS = {
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
         remade=[], completion=[], kept=False,
         pause_solve=("behind", "Select the scoreboard corners for this recording."),
-        commands=None,
+        commands=None, stitched_alone=("refuses", 1, "AMD Program has no stitched archive sink"),
+        managed_page=None, managed_new=None, panorama_turn="keeps", restart_pair="ahead",
         camera_clock="pair", camera_stop="drains",
         camera_refused=dict(status=1, live="Recorded game sources require a recorded scoreboard camera",
                             ended="No scoreboard frame covers the requested output time")),
@@ -247,7 +281,10 @@ ANSWERS = {
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
         remade=["Destroy pipeline", "Recreate pipeline"], completion=["rink-mask"], kept=True,
         pause_solve=("at once", "Waiting for a current scoreboard frame."),
-        commands="Runtime commands:",
+        commands="Runtime commands:", stitched_alone=("plays",),
+        managed_page=("refuses", 78, "selecting the scoreboard's corners behind a calibration in a managed run"),
+        managed_new=("refuses", 78, "a managed run of a game that has no state directory"),
+        panorama_turn="retires", restart_pair="behind",
         camera_clock="grid", camera_stop="unheld",
         camera_refused=dict(status=78, live="a live scoreboard camera (rink.scoreboard.camera.uri)",
                             ended="a launch that would end at its first picture: the scoreboard camera's "
@@ -257,8 +294,10 @@ ANSWERS = {
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
 # of its own; a look at a capture; the time every picture ahead of the page has been drawn in; and how long a
 # setting is watched to stay unanswered. The most a launch may take, and the most a run takes to end once
-# its cropper has refused the operator's answer. A stand-in's test gives its own.
-Pace = namedtuple("Pace", "hold look settle wait patience ends")
+# its cropper has refused the operator's answer. And how long a page behind a calibration stands open where an
+# operator answers at a person's pace: past the sixty seconds the application's watch gives a timed run that
+# says no progress. A stand-in's test gives its own.
+Pace = namedtuple("Pace", "hold look settle wait patience ends stands", defaults=(90.0,))
 PACE = Pace(hold=32.0, look=2.0, settle=1.0, wait=5.0, patience=900, ends=30.0)
 
 # How a run's files are read, where a stand-in's test gives readers of its own: an archive's pictures, their
@@ -313,6 +352,13 @@ Run = namedtuple("Run", "code log taken left")
 
 def text_of(run):
     return "".join(line for _, line in run.log)
+
+
+# A word for a stand-in's launch alone: its case writes into its input at the launch. The AMD launcher reads its
+# input before its first picture, so on a device the request is there when the cropper first asks; a stand-in
+# in the launcher's role that finds this word waits for its input at the launch, where it would otherwise
+# take what its reader had put there by then, and a case's row of the launcher's order was decided by a pace.
+INPUT_AT_LAUNCH = "STAND_IN_INPUT_AT_LAUNCH"
 
 
 def play(args, env, steps=(), patience=900, first=None):
@@ -468,8 +514,12 @@ class Context:
     """What the cases are played with: the program and its role, the launcher beside it, the game, where to
     write, and how a run's files are read. A stand-in's test gives its own readers, rate and pace."""
 
-    def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, reads=None, launcher=None):
+    def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, reads=None, launcher=None,
+                 stand_in=False):
         self.cli, self.application, self.launcher = cli, application, launcher
+        # The program is a stand-in: a launch whose case writes into its input at the launch is told so
+        # (INPUT_AT_LAUNCH). A device's launch is told nothing.
+        self.stand_in = stand_in
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.game, self.start, self.directory = game, start, Path(directory)
@@ -698,8 +748,12 @@ class Case:
         return env
 
     def launch(self, args, steps=(), first=None, env=None, runner=True):
-        run = play(args, self.environment(env, runner), steps, self.context.pace.patience, first)
-        self.keep(text_of(run))
+        environment = self.environment(env, runner)
+        if first and self.context.stand_in:
+            environment = dict(environment, **{INPUT_AT_LAUNCH: "1"})
+        run = play(args, environment, steps, self.context.pace.patience, first)
+        # The launch's own words ahead of what it printed: a kept log says which line it is of.
+        self.keep("the line: %s\n%s" % (" ".join(args[1:]), text_of(run)))
         return run
 
     def keep(self, text):
@@ -1680,9 +1734,10 @@ def after_calibration_case(context, name):
     return dict(pages=3, frames=played)
 
 
-def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=None, archive=None):
+def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=None, archive=None, stands=0):
     """One launch that calibrates and then asks at its first picture, which the operator answers with
-    `chosen` once the restart is acknowledged. Returns the run and how many pairs it played.
+    `chosen` once the restart is acknowledged, `stands` seconds after the page opened. Returns the run and
+    how many pairs it played.
 
     The launch ends well with its one step taken, says no failed record, announces one page, says the
     restart's records as the program's role says them and the stages named, each complete. `remade` are
@@ -1709,6 +1764,11 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
         case.pages.append(found.group(0))
         code, body = ask(found, "/initial")
         assert code == 200, (name, what, "the page's draft", code, body[:200])
+        if stands:
+            # The operator answers at a person's pace, and the page is still there then.
+            time.sleep(stands)
+            code, body = ask(found, "/initial")
+            assert code == 200, (name, what, "the page did not stand", code, body[:200])
         code, body = ask(found, "/save", points=chosen)
         assert code == 200, (name, what, "the page's answer", code, body[:200])
 
@@ -1741,6 +1801,11 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
     committed_for(case, run, case.generation())
     committed = next(index for index, text in enumerate(lines) if text.startswith(COMMITTED))
     assert committed > announced[0], (name, what, "the corners were committed before the page", committed, announced)
+    # While the page stood no pair was completed, however long the operator took.
+    assert not pairs_of(run.log[announced[0]:committed]), (name, what, "a pair was completed while the page stood")
+    assert run.log[committed][0] - run.log[announced[0]][0] >= stands, (
+        name, what, "the page did not stand as long as the operator took",
+        run.log[committed][0] - run.log[announced[0]][0], stands)
     if channel:
         shown = [(index, found[1]) for index, found in
                  ((index, re.match(r"HSTREAM_PREVIEW channel=(\S+) status=ready ", text))
@@ -1764,6 +1829,29 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
 
 FIRST_FRAME = "--options=stitching.rink_mask_frame_time=auto"
 COMPLETION = {"HSTREAM_CALIBRATION_PENDING": "1"}
+
+
+def page_held_archive_case(context, name):
+    """The page behind a calibration into archives alone, answered at a person's pace.
+
+    A new game, calibrated by passes, Program into its archive: the page opens behind the restart's record,
+    and the operator answers it a minute and a half later (PACE, stands): past the sixty seconds the
+    application's watch gives a timed run that says no progress, and past the thirty seconds a launch gives
+    an operation of its own. The launch waits for its operator: the page still answers then, no pair is
+    completed while it stands, and no deadline of the run ends it. Then the corners are saved, the run plays
+    its pairs, the archive holds a picture for each and is whole, and the last record counts them.
+    """
+    case = Case(context, name, bare=True)
+    work = case.directory / "output" / "held"
+    stands = context.pace.stands
+    run, played = asked_behind(case, "a new game, by passes, its page held open", SMALL,
+                               case.calibrating(sinks="ENCODE_FILE"), SOLVE + [MASK], [],
+                               env={"HM_OUTPUT_WORK_DIR": str(work)}, archive=work, stands=stands)
+    assert len(case.pages) == 1, (name, "the pages", len(case.pages))
+    announced = next(moment for moment, text in run.log if PAGE(text))
+    committed = next(moment for moment, text in run.log if text.startswith(COMMITTED))
+    case.close()
+    return dict(pages=1, frames=played, stood=round(committed - announced, 1))
 
 
 def own_graph_case(context, name):
@@ -1850,11 +1938,12 @@ def select_first_preview_case(context, name):
 
 
 # The sinks of each case of the page behind a calibration under outputs.
-UNDER = {"calibration_preview": "RENDER", "calibration_preview_archive": "RENDER,ENCODE_FILE"}
+UNDER = {"calibration_preview": "RENDER", "calibration_preview_archive": "RENDER,ENCODE_FILE",
+         "calibration_preview_paced": "RENDER", "calibration_archive": "ENCODE_FILE"}
 
 
 def under_outputs_case(context, name):
-    """The page behind a calibration under a preview, alone or beside an archive.
+    """The page behind a calibration under a preview, alone or beside an archive, and into an archive alone.
 
     Under the desktop's channels, drawn into no window, its sound played to a device that plays nothing, on
     games of the two cameras alone whose board is drawn. A new game with a rink mask of a selected time:
@@ -1874,25 +1963,51 @@ def under_outputs_case(context, name):
     on its default runner, which tracks otherwise (its last record says other track observations) and draws
     a board of another size. So the launcher is asked for its shared graph by name for the two, as it is
     for every launch of the cases that plays; the application has the one graph and is asked nothing.
+
+    Into an archive alone (`calibration_archive`) the same three launches have no channel: the line names no
+    window and no sound device, the page opens behind the restart's record all the same, and the archive is
+    the one output. A fourth launch, of a third new game, names the stitched archive alone, and what comes of
+    it is each program's own (ANSWERS, stitched_alone): the application calibrates, opens the page and writes
+    the panorama's file; the launcher refuses the line as written, calibrates nothing and opens no page.
+
+    Where the launch writes an archive, two more launches are a managed run's, under a manifest's variable,
+    by the application alone (the launcher is given no such launch). The completion's line once more, on the
+    calibrated game with its corners taken away again: no launch of the one application has played the page
+    under a manifest, and its start-up refuses that launch before it claims the game (ANSWERS,
+    managed_page): nothing is calibrated, no page is opened, nothing is written. And the line of a new game,
+    which the start-up refuses earlier, for the game's missing state directory (ANSWERS, managed_new).
     """
     sinks, reads = UNDER[name], context.reads
-    archived = "ENCODE_FILE" in sinks
+    archived, shown = "ENCODE_FILE" in sinks, "RENDER" in sinks
     remade = context.answers["remade"]
     found = {}
+    # Under a preview: the desktop's channels, and the sound played to a device that plays nothing.
+    windows = [*WINDOWS, UNHEARD] if shown else []
 
     def beneath(case, tag, env=None):
         # A launch's output goes below a directory of its own, where its archive is the one video file.
         work = case.directory / "output" / tag
-        return work, case.preview_environment(dict(env or {}, HM_OUTPUT_WORK_DIR=str(work)))
+        environment = dict(env or {}, HM_OUTPUT_WORK_DIR=str(work))
+        return work, case.preview_environment(environment) if shown else environment
 
     def launch(case, tag, what, chosen, stages, made, *more, env=None):
         work, environment = beneath(case, tag, env)
-        line = case.calibrating(*WINDOWS, UNHEARD, *more, sinks=sinks)
+        line = case.calibrating(*windows, *more, sinks=sinks)
         _, found[tag] = asked_behind(case, what, chosen, line, stages, made, env=environment,
-                                     channel="program", archive=work if archived else None)
+                                     channel="program" if shown else None, archive=work if archived else None)
         return archives_under(work)[0] if archived else None
 
     first = Case(context, name, bare=True)
+    if name == "calibration_preview_paced":
+        # The desktop's Play at normal speed (`--render-realtime`) of a new game: the passes are not paced, and
+        # the graph that then plays keeps the source's pace. One launch: the page once, behind the restart's
+        # record, and the channel's first picture once, behind the page's answer.
+        launch(first, "paced", "a new game, by passes, at the source's pace", SMALL, SOLVE + [MASK], [],
+               "--render-realtime")
+        assert len(first.pages) == 1, (name, "the pages", len(first.pages))
+        first.close()
+        return dict(pages=1, frames=found)
+    more = {}
     launch(first, "passes", "a new game, by passes", SMALL, SOLVE + [MASK], [])
     generation = first.generation()
     first.set_corners(None)
@@ -1903,7 +2018,7 @@ def under_outputs_case(context, name):
     if archived:
         def reference(tag, scoreboard):
             work, environment = beneath(first, tag, COMPLETION)
-            line = first.calibrating(*WINDOWS, UNHEARD, sinks=sinks, scoreboard=scoreboard)
+            line = first.calibrating(*windows, sinks=sinks, scoreboard=scoreboard)
             run = first.launch(line, env=environment)
             first.ended(run, 0)
             first.no_page(run, "a completion asked of a game with corners")
@@ -1915,12 +2030,71 @@ def under_outputs_case(context, name):
         assert states == ["chosen"] * found["completion"], (name, "the board behind a calibration", states)
         assert first.corners() == chosen and first.generation() == generation, (name, first.corners())
     assert len(first.pages) == 2, (name, "the pages", len(first.pages))
+    managed = context.answers["managed_page"] if archived else None
+    if managed:
+        # The page behind a calibration in a managed run: the calibrated game with its corners taken away
+        # again and a completion asked, as the launch before, under a manifest. Refused before the claim, by
+        # the page's name: nothing is calibrated, no page is opened, nothing is written.
+        held = first.corners()
+        first.set_corners(None)
+        manifest = first.directory / "run.yaml"
+        manifest.write_text("state: running\ntelemetry_only: false\n")
+        work, environment = beneath(first, "managed", dict(COMPLETION, HSTREAM_JOB_MANIFEST=str(manifest)))
+        run = first.launch(first.calibrating(*windows, sinks=sinks), env=environment, runner=False)
+        first.refused(run, managed[1], managed[2], "the page behind a calibration in a managed run")
+        first.no_page(run, "a managed run's line that is refused")
+        assert not stages_of(run) and not archives_under(work) and len(first.pages) == 2, (
+            name, "a refused managed run calibrated, wrote or asked", stages_of(run), archives_under(work))
+        assert first.corners() is None and first.generation() == generation, (
+            name, "a refused managed run changed the game", first.corners())
+        first.set_corners(held)
+        more["managed"] = "refused"
     first.close()
     second = Case(context, name + "_own", bare=True)
     launch(second, "own", "a mask of the first frame on a new game", SMALL, SOLVE + [MASK], remade, FIRST_FRAME)
     assert len(second.pages) == 1, (name, "the pages", len(second.pages))
     second.close()
-    return dict(pages=3, frames=found)
+    new = context.answers["managed_new"] if archived else None
+    if new:
+        # A managed run's line of a new game: refused before the claim for the game's missing state.
+        under = Case(context, name + "_managed", bare=True)
+        manifest = under.directory / "run.yaml"
+        manifest.write_text("state: running\ntelemetry_only: false\n")
+        work, environment = beneath(under, "managed", {"HSTREAM_JOB_MANIFEST": str(manifest)})
+        run = under.launch(under.calibrating(*windows, sinks=sinks), env=environment, runner=False)
+        under.refused(run, new[1], new[2], "a managed run of a new game")
+        under.no_page(run, "a managed run's line that is refused")
+        assert not stages_of(run) and not archives_under(work) and not under.pages, (
+            name, "a refused managed run calibrated, wrote or asked", stages_of(run), archives_under(work))
+        assert not under.state.exists(), (name, "a refused managed run left the new game a state")
+        under.close()
+        more["managed_new"] = "refused"
+    if name == "calibration_archive":
+        # Program's line with the stitched archive alone: the cropper's pictures go to a sink that drops
+        # them, the page opens at the first of them all the same, and the one file is the panorama's.
+        third = Case(context, name + "_stitched", bare=True)
+        work, environment = beneath(third, "stitched")
+        line = third.calibrating(sinks="ENCODE_STITCHED_FILE")
+        answer = context.answers["stitched_alone"]
+        if answer[0] == "refuses":
+            # The line as written, refused before anything is calibrated: no stage is said, no page is
+            # opened, no file is written and the new game has no alignment.
+            run = third.launch(line, env=environment, runner=False)
+            third.refused(run, answer[1], answer[2], "the stitched archive alone behind a calibration")
+            third.no_page(run, "a line that is refused")
+            assert not stages_of(run), (name, "a refused line calibrated", stages_of(run))
+            assert not archives_under(work), (name, "a refused line wrote an archive", archives_under(work))
+            assert not third.pages and not list(third.state.glob("*.pto")), (
+                name, "a refused line calibrated the new game", len(third.pages), sorted(third.state.glob("*.pto")))
+            third.close()
+            return dict(pages=3, frames=found, stitched="refused", **more)
+        _, found["stitched"] = asked_behind(
+            third, "a new game, by passes, into the stitched archive alone", SMALL, line, SOLVE + [MASK], [],
+            env=environment, archive=work)
+        assert len(third.pages) == 1, (name, "the pages", len(third.pages))
+        third.close()
+        return dict(pages=4, frames=found, **more)
+    return dict(pages=3, frames=found, **more)
 
 
 def layout_calibration_case(context, name):
@@ -2033,6 +2207,163 @@ def layout_calibration_case(context, name):
     assert seen["files"] == [] and not files(), (name, "a pause without the variable kept a file", seen, files())
     case.close()
     return dict(place=place, frames=[first, behind, third], pixels=found["pixels"])
+
+
+def layout_turned_case(context, name):
+    """The layout's variable on a launch that turns the saved output.
+
+    The desktop sets the variable (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) for every native launch, and its Play
+    with the Rotation control moved is a launch at another rotation than the saved output's. A game with
+    saved corners, its board hidden so that no page is owed, under the variable at a directory of the case's
+    own.
+
+    Program's line at that rotation, on three sets of sinks, each on a game of its own: into the sink that
+    discards, under a preview with the desktop's channels, as the desktop's Play is, and into the Program
+    archive. It makes the turned output's rink mask in passes of its own and then plays: it says the mask's
+    stage and no stage of a solve, the restart's records as the program's role says them, and no page; the
+    launcher's first pair may stand ahead of its restart's record, and none of the application's does
+    (ANSWERS, restart_pair). The turn retires the game's corners with the output they were chosen on, so a
+    pause of the process eight pairs into the playback keeps what the shared cropper keeps without corners:
+    a description that says the corners are to be selected, and no picture. The run is resumed and stopped
+    in order. The game then names another stitched output and holds no corners, and its maps are as they
+    were; under a preview the channel says its first picture once, and the archive holds a picture for each
+    pair the run said.
+
+    The panorama's line at that rotation, on the game as it was, makes no mask and plays the turned panorama:
+    into the sink that discards to its limit, where nothing is kept for the editor, and under the stitched
+    monitor with one pause. What it leaves of the game's corners is each program's own (ANSWERS,
+    panorama_turn): the application's configurator retires them with the output they were chosen on, and
+    the launcher's stitched playback leaves the game as it was. Either way the pause under the monitor
+    keeps no picture: the corners a game holds are of the stitched output the game names, and the shared
+    library keeps a picture only inside corners of the output the frame names, which is the turned one. It
+    keeps a description that says so (OTHER_OUTPUT), by either program.
+    """
+    reads = context.reads
+    kept = context.directory / (name + "-frame-" + context.role)
+    kept.mkdir(mode=0o700, parents=True)
+    variable = {"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)}
+
+    def files():
+        return sorted(path.name for path in kept.iterdir())
+
+    def emptied():
+        for path in kept.iterdir():
+            path.unlink()
+
+    def turned(case, what):
+        """What every launch at that rotation leaves: the maps as they were. Returns what to close the case
+        with: every path of the game that changed."""
+        after = harness.saved_state(case.root, context.game)
+        changed = sorted(path for path in set(case.before) | set(after) if case.before.get(path) != after.get(path))
+        maps = [path for path in changed if path.endswith(".pto") or path.startswith("mapping_")]
+        assert not maps, (name, what, "the launch replaced the alignment's files", maps)
+        return changed
+
+    def program(tag, sinks):
+        """Program's line at the rotation on one set of sinks. Returns the pairs it played."""
+        what = "Program's line " + tag
+        case = Case(context, name + ("" if sinks == "FAKE" else "_" + tag))
+        case.set_corners(case.wall())
+        output = case.generation()
+        shown, archived = "RENDER" in sinks, "ENCODE_FILE" in sinks
+        work = case.directory / "output" / tag
+        environment = dict(variable, HM_OUTPUT_WORK_DIR=str(work))
+        if shown:
+            environment = case.preview_environment(environment)
+        seen = {}
+
+        def answered(process, _):
+            seen["files"] = files()
+            seen["described"] = json.loads((kept / "frame.json").read_text()) if (kept / "frame.json").exists() else None
+            return "@process-resume 1"
+
+        steps = [(8, "@process-pause 1"), (prepared(1), answered), (resumed(1), None), (More(5), "q")]
+        line = case.line(sinks, "20", *([*WINDOWS, UNHEARD] if shown else []), HIDDEN, TURN)
+        run = case.launch(line, steps, env=environment, runner=False)
+        case.ended(run, 0, len(steps))
+        text = text_of(run)
+        assert "runtime process pause failed" not in text, (name, what, "the pause failed", text[-2000:])
+        last = stages_of(run)
+        assert list(last) == [MASK] and set(last.values()) == {"complete"}, (name, what, "the stages of a turn", last)
+        records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
+        assert records == context.answers["restart"], (name, what, "the restart's records", records)
+        lines = [line for _, line in run.log]
+        restarted = next(index for index, line in enumerate(lines) if line.startswith(RESTARTED))
+        assert lines.index(prepared(1)) > restarted, (name, what, "the pause came ahead of the restart's record")
+        # Where the first pair stands against the restart's record is each program's own.
+        ahead = len(pairs_of(run.log[:restarted]))
+        assert ahead <= (1 if context.answers["restart_pair"] == "ahead" else 0), (
+            name, what, "the pairs ahead of the restart's record", ahead)
+        case.no_page(run, "a turn whose board is hidden")
+        assert seen["files"] == ["frame.json"] and seen["described"].get("error") == NO_CORNERS and (
+            "source" not in seen["described"]), (name, what, "what a pause behind a turn keeps", seen)
+        played = len(pairs_of(run.log))
+        assert case.generation() != output, (name, what, "the line did not turn the saved output")
+        assert case.corners() is None, (name, what, "the corners the turn left in the game", case.corners())
+        if shown:
+            ready = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
+            assert ready == ["program"], (name, what, "the channels that said a first picture", ready)
+            assert not re.search(r"^HSTREAM_PREVIEW channel=\S+ status=failed ", text, re.M), (
+                name, what, "a channel failed", text[-3000:])
+        if archived:
+            written = archives_under(work)
+            assert len(written) == 1, (name, what, "the archives written", [str(path) for path in written])
+            frames = reads.frames(written[0])
+            assert frames == played, (name, what, "the archive's pictures and the run's pairs", frames, played)
+            reads.whole(written[0], frames)
+        changed = turned(case, what)
+        emptied()
+        case.close(artifacts=changed)
+        return played, seen["described"].get("error")
+
+    played, words = program("discarded", "FAKE")
+    under_preview, _ = program("preview", "RENDER")
+    into_archive, _ = program("archive", "ENCODE_FILE")
+
+    second = Case(context, name + "_panorama")
+    wall = second.wall()
+    second.set_corners(wall)
+    run = second.launch(second.panorama("FAKE", "0.5", TURN), env=variable, runner=False)
+    times = second.held(run)
+    assert not stages_of(run), (name, "the panorama's line at a rotation made a mask", stages_of(run))
+    second.no_page(run, "a stitched playback at a rotation")
+    assert not files(), (name, "a run that was never paused kept a file for the editor", files())
+    # What the panorama's line at a rotation leaves of the game's corners is each program's own.
+    retires = context.answers["panorama_turn"] == "retires"
+    left = None if retires else wall
+    assert second.corners() == left, (name, "the corners the panorama's line at a rotation left", second.corners())
+    changed = turned(second, "the panorama's line")
+    second.close(artifacts=changed)
+
+    # Under the stitched monitor, with one pause: a description alone, whatever corners the game holds.
+    third = Case(context, name + "_monitor")
+    third.set_corners(wall)
+    monitored = {}
+
+    def kept_under_monitor(process, _):
+        monitored["files"] = files()
+        monitored["described"] = json.loads((kept / "frame.json").read_text()) if (kept / "frame.json").exists() else None
+        return "@process-resume 1"
+
+    steps = [(8, "@process-pause 1"), (prepared(1), kept_under_monitor), (resumed(1), None), (More(5), "q")]
+    run = third.launch(third.panorama("RENDER", "20", *PANORAMA_WINDOWS, SILENT, TURN), steps,
+                       env=third.preview_environment(variable), runner=False)
+    third.ended(run, 0, len(steps))
+    text = text_of(run)
+    assert "runtime process pause failed" not in text, (name, "the pause under the monitor failed", text[-2000:])
+    assert not stages_of(run), (name, "the panorama's line under the monitor made a mask", stages_of(run))
+    third.no_page(run, "a stitched playback at a rotation under its monitor")
+    described = monitored["described"] or {}
+    assert monitored["files"] == ["frame.json"] and "source" not in described, (
+        name, "what a pause of a turned panorama keeps", monitored)
+    assert described.get("error") == OTHER_OUTPUT, (name, "the description of a turned panorama's pause", monitored)
+    assert third.corners() == left, (name, "the corners the panorama's line under the monitor left", third.corners())
+    monitor_pairs = len(pairs_of(run.log))
+    changed = turned(third, "the panorama's line under the monitor")
+    emptied()
+    third.close(artifacts=changed)
+    return dict(frames=[played, len(times)], kept=words, preview=under_preview, archive=into_archive,
+                monitor=dict(pairs=monitor_pairs, kept=sorted(monitored["files"]), error=described.get("error")))
 
 
 # The sinks of each case of the layout's picture, and whether its line is the panorama's.

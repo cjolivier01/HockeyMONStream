@@ -5404,9 +5404,10 @@ cc_test(
 # that discards and beside a preview; the generated graphic; the panorama's line with a layout in use; the
 # selector at the first picture and on request, with the operator's Save, Cancel and long look, a capture, a
 # seek, a setting, the board's place, a pause and a Stop while its page is open, a Save it refuses, a
-# detached run and one with nobody to ask; the page behind a calibration; the picture a paused run keeps for
-# the layout's editor on each set of sinks; and the board's own camera's eight. The page is answered by HTTP:
-# no display and no browser. A case can be named alone.
+# detached run and one with nobody to ask; the page behind a calibration, into the sink that discards, under
+# a preview and into archives; the picture a paused run keeps for the layout's editor on each set of sinks,
+# behind a calibration and on a launch that turns the saved output; and the board's own camera's eight. The
+# page is answered by HTTP: no display and no browser. A case can be named alone.
 py_test(
     name = "amd_scoreboard_cases_test",
     srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],

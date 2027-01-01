@@ -477,6 +477,12 @@ class Launch(prompts.Launch):
         if boxes and self.fault == "named_refused":
             return "refuse", (78, REFUSED % "drawing the players' boxes on a launch that calibrates")
         calibrates = what in ("solve", "mask")
+        if self.turns and self.fault == "turn_layout_refused" and os.environ.get(window.LAYOUT_FRAMES):
+            # The layout's variable is kept on a launch that turns the saved output. A faulty application
+            # refuses it there.
+            return "refuse", (78, REFUSED % (
+                "the picture a paused run keeps for the scoreboard's layout (%s) on a launch that turns the saved "
+                "output" % window.LAYOUT_FRAMES))
         if self.turns:
             # A launch that only turns names the keys of the two tables, as one that calibrates does. A faulty
             # application holds it to the calibration's table alone, and refuses the window's first key.

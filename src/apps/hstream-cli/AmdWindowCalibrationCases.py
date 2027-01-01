@@ -78,8 +78,9 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     window reserves for a Play that needs no calibration (a new one in the game's settings,
                     named by its word and its variable). The launch turns the saved output and calibrates
                     nothing: no prompt, no stage, the alignment as it was, the turned panorama under the
-                    stitched channel. What it leaves of the game's rink mask, stitched still and scoreboard
-                    corners is each program's own: the launcher leaves the three, the application drops them
+                    stitched channel, with the layout's variable, whose directory it leaves empty. What it
+                    leaves of the game's rink mask, stitched still and scoreboard corners is each program's
+                    own: the launcher leaves the three, the application drops them
     whole_play      THE WINDOW'S FIRST PLAY OF A NEW GAME, WHOLE, as the baseline's window writes it with no
                     export: the embedded windows, Render on, the DriveGPT database on, both dialogs on, the
                     baseline's board. One launch: a managed run for the telemetry alone, under the finalizer;
@@ -141,11 +142,14 @@ pairs have come. The window's variable of its own process names the launch's par
 requires: the case's process, or a managed run's supervisor. What both programs are held to alike is written
 once; where the answer is one program's own, the case names what each says (ANSWERS).
 
-What a case's line leaves out of the window's: the desktop's claim of the game, since no case is a desktop;
-and, on the launch of `turned_stitched` that turns, the scoreboard layout's variable, under which no launch
-has turned an output. The directory that variable names, which the window gives every launch, is one of the
-case's own, and every launch has to leave it empty: a paused run alone keeps a picture there, and no case
-pauses its launch. The failure analysis' binding is given by the cases that play the window's line whole.
+What a case's launch leaves out of the window's, and what it has that the window's has not: the desktop's
+claim of the game, since no case is a desktop; the failure analysis' binding, which the window makes for every
+launch and a case gives only where it plays the window's line whole (the `whole_` cases, the Play again of
+`whole_stop` among them) or the window's Play behind a saved view edit; and an output root of the case's own
+(HM_OUTPUT_WORK_DIR), which every launch of a case is given and the window gives a managed run alone. The
+directory the scoreboard layout's variable names, which the window gives every launch and every launch of a
+case has, is one of the case's own, and every launch has to leave it empty: a paused run alone keeps a picture
+there, and no case pauses its launch.
 
 A MANAGED RUN OF A CASE STANDS UNDER THE FINALIZER, AND A DESKTOP'S DOES NOT. The window makes the run itself:
 it creates the run and its manifest below its output root (hm::publication::CreateRun and BeginRun, with
@@ -164,8 +168,12 @@ finalizer's `--work-root` names the same directory); and an interrupt reaches it
 hands the signal to the program's group, where the window signals its guard. What differs behind the program:
 a run whose program did not end well, or that the finalizer was interrupted in, is marked failed by the
 finalizer, in the run's own manifest, the game's record of the run stays as the admission wrote it, and the
-working directory stands; the window marks its run interrupted and retires it by its own rules. A case holds
-what the finalizer leaves, and the window's own end of an interrupted run is no case's.
+working directory stands. The window decides that itself: it publishes a run it stopped only where its
+operator chose the partial outputs at the Stop, the runner ended with status 0 and the run's manifest says the
+pipeline completed (HStreamWindow::stopPipeline, hm::publication::PipelineCompleted), and of any other run
+that did not complete it publishes nothing and keeps the working files and the manifest
+(HStreamWindow::finishPipelinePublication). A case holds what the finalizer leaves, and the window's own end
+of a stopped run is no case's.
 
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for the recording the cases' games are made of,
 HSTREAM_AMD_TEST_START_SECONDS, and PyYAML. Every preview draws into no window, and the default sound device
@@ -1047,9 +1055,8 @@ def turned_stitched(line):
     had, maps = standing(case), case.maps()
     assert had["mask"] and had["corners"], (line.name, "the game the case begins from", had)
     reserved = line.reserved()
-    # A launch that turns the saved output is not given the layout's variable here: no launch has turned an
-    # output under it.
-    line.layout_variable = False
+    # The launch that turns carries the layout's variable, as every launch of the window's does: it is kept on
+    # a launch that turns, and its directory is left empty.
     play = line.play(reserved, stage=None, calibration_mode=True, rotation=TURNED)
     words = window.words(play, line.settings())
     assert "--options=stitching.post_stitch_rotate_degrees=%d" % TURNED in words, (line.name, "the rotation's word")

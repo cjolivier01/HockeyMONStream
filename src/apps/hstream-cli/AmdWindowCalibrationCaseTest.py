@@ -299,18 +299,14 @@ def main():
                         binding = env.get(window.BINDING, "")
                         expect(len(binding) == 64 and all(digit in "0123456789abcdef" for digit in binding),
                                "%s: the failure analysis' binding is 64 hexadecimal digits: %s" % (case, binding))
-                    # Every launch carries the scoreboard layout's variable as the window sets it: a directory of
-                    # the case's own, which the launch leaves empty. A launch that turns the saved output is
-                    # given none.
+                    # Every launch carries the scoreboard layout's variable as the window sets it, a launch
+                    # that turns the saved output among them: a directory of the case's own, which the launch
+                    # leaves empty.
                     frames = env.get(window.LAYOUT_FRAMES)
-                    turns = any(word.startswith("--options=stitching.post_stitch_rotate_degrees=") for word in words)
-                    if turns:
-                        expect(frames is None, "%s: a launch that turns is not given the layout's variable" % case)
-                    else:
-                        expect(bool(frames) and Path(frames).is_dir() and Path(frames).parent.name.startswith("run-")
-                               and not any(Path(frames).iterdir()),
-                               "%s: a launch carries the layout's variable, a directory of the case's own, and "
-                               "leaves it empty: %s" % (case, frames))
+                    expect(bool(frames) and Path(frames).is_dir() and Path(frames).parent.name.startswith("run-")
+                           and not any(Path(frames).iterdir()),
+                           "%s: a launch carries the layout's variable, a directory of the case's own, and "
+                           "leaves it empty: %s" % (case, frames))
                     for word in words:
                         if word in ("twin", "game") or word.endswith("ds_hockey_app_config.yaml"):
                             continue
@@ -613,6 +609,9 @@ def main():
                 ("turn_remaps", "turned_stitched", False, ("the alignment was made again",)),
                 ("stage_unmade", "turned_stitched", True, ("a stage of a calibration was made",)),
                 ("stage_unmade", "turned_stitched", False, ("a stage of a calibration was made",)),
+                # The launch that turns carries the layout's variable, and leaves its directory empty.
+                ("turn_layout_refused", "turned_stitched", True, ("the line was refused",)),
+                ("layout_frame_kept", "turned_stitched", True, ("kept a picture for the layout",)),
                 ("turn_closed_table", "turned_stitched", True, ("the line was refused",)),
                 ("play_takes_the_owner", "turned_stitched", False, ("the saved state",)),
                 ("first_pair_elsewhere", "turned_stitched", True, ("the first pair",)),

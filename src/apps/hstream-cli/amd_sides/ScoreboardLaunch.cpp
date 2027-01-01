@@ -299,10 +299,7 @@ std::optional<std::string> ReadLayoutFrameVariable() {
   return Variable(kLayoutFrameVariable);
 }
 
-std::optional<std::string> LayoutFrameNotKept(
-    const std::optional<std::string>& variable,
-    bool turns,
-    bool kept_under_outputs) {
+std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool kept_under_outputs) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -312,8 +309,6 @@ std::optional<std::string> LayoutFrameNotKept(
   std::error_code error;
   if (variable->empty() || variable->front() != '/' || !fs::is_directory(*variable, error))
     return what + ": its value is no absolute path of a directory";
-  if (turns)
-    return what + " on a launch that turns the saved output";
   if (kept_under_outputs)
     return what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview "
                   "on it";
@@ -387,8 +382,27 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
                           : DrawnAtCornersOfTheOutputLeft("a new alignment", *key, "the new alignment", game);
     if (const auto ends = FirstPictureEndsTheLaunch(*use, environment, game))
       return *ends;
-    if (line.calibrates && use->unselected &&
-        AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks) {
+    // What the first picture behind a calibration does for a board without corners; nothing where the launch
+    // calibrates nothing or its board has corners.
+    std::optional<FirstPicture> behind;
+    if (line.calibrates && use->unselected)
+      behind = AtTheFirstPicture(use->read, environment).does;
+    // What such a launch makes before that first picture, in the two sentences below that name it: a turn
+    // of the saved output makes the turned output's rink mask, and nothing else of a calibration.
+    const std::string made = line.turns ? "a turn of the saved output" : "a calibration";
+    const std::string once = line.turns ? "once the turned output's rink mask is made" : "once the game is calibrated";
+    // An exported job whose board has no corners behind a calibration, with nobody to ask: run detached it
+    // would ask nobody and save nothing, and with prompts disabled its selector would save the four zeros. A
+    // job of a game that plays has played both (unit 31j). Behind the mask's passes or a turn no launch with
+    // the job's flag has come to a first picture without corners: refused by the job's name. With both
+    // variables set the run is detached, as the cropper decides it, and the sentence names that variable.
+    if (line.job && (behind == FirstPicture::kAsksNobody || behind == FirstPicture::kSavesTheZeros))
+      return "an encode job whose scoreboard has no corners behind " + made +
+          ", with nobody to ask (--encode-job with " +
+          (behind == FirstPicture::kAsksNobody ? "HSTREAM_PROGRAM_BATCH=1" : "HM_NO_SCOREBOARD=1") +
+          "): the launch draws or reads a scoreboard, and Program of " + game +
+          " would come to its first picture without corners " + once + "; no launch has played a job there";
+    if (behind == FirstPicture::kAsks) {
       // The selector's page behind a turn of the saved output (unit 30c), under an archive or a preview: no
       // launch of the one application has played one. Into the sink that discards it is opened.
       if (line.turns_under_outputs)
@@ -399,29 +413,34 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
       // archive or a preview (unit 30m): the page would open at that graph's first picture, with the launch's
       // outputs on the graph that calibrated. No launch of the one application has played one: unit 30m's
       // launches of a kept graph under outputs draw and read no board, and the page on a kept graph was
-      // played into the sink that discards alone. Asked ahead of the archives' question, as unit 30b's
-      // question of a kept graph was, which answered these launches until unit 30m took it out.
+      // played into the sink that discards alone. Asked ahead of the managed run's question below; unit
+      // 30b's question of a kept graph answered these launches until unit 30m took it out.
       if (line.kept_under_outputs)
         return "selecting the scoreboard's corners behind a calibration made in a graph the application keeps, "
                "with an archive or a preview on the launch: the launch draws or reads a scoreboard, and Program of " +
             game +
             " would ask for its corners at the first picture of the graph that calibrated, with the launch's "
             "outputs on it";
-      // The selector's page behind a calibration, into archives alone: no launch of the one application has
-      // played one. An archive's sink waited for a picture at a change of state, and the page stood in the
-      // way of the graph's start, until unit 26d: the page into archives alone is opened with a play of it.
-      // Into the sink that discards and under a preview the page is played.
-      if (line.archives_alone)
-        return "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws "
-               "or reads a scoreboard, and Program of " +
-            game + " would ask for its corners at its first picture once the game is calibrated";
+      // The selector's page behind a calibration in a managed run. Under a manifest the page is played under
+      // a preview, alone or beside the Program archive and with a channel shown or none, behind a calibration
+      // made in passes: the window's first Play of a new game and its Play behind a saved view edit (unit
+      // 30n). No launch of the one application has played it under a manifest anywhere else: into archives
+      // alone, into the sink that discards alone, or behind a calibration made in the graph the launch asks
+      // for. Behind a calibration the page is played on every set of sinks a launch that is no managed run
+      // may have: into the sink that discards, under a preview, beside an archive and into archives alone.
+      if (line.managed && !(line.preview && line.in_passes))
+        return "selecting the scoreboard's corners behind " + made +
+            " in a managed run: the launch draws or reads a scoreboard, and Program of " + game +
+            " would ask for its corners at its first picture " + once +
+            "; no launch of the one application has played that page under a manifest but under a preview "
+            "behind a calibration made in passes";
     }
   } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
              !readings.ok()) {
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns, line.kept_under_outputs))
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.kept_under_outputs))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }
