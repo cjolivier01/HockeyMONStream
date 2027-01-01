@@ -11428,6 +11428,47 @@ void TheViewFramedAgain(const fs::path& games) {
         with(scaled, {desks, "--start-time=60"}),
         "from a minute in, the calibration under its prompts goes on under the panorama's scaled window");
     unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+    // THE WINDOW'S WHOLE LINE OF A NEW GAME (unit 30n) is none of those launches. Its rink mask is of a selected
+    // time, the baseline's, so its calibration is made in passes of their own, which discard, and the graph
+    // the line asks for is a calibrated game's, whatever the start and the pace: no output stands on a graph
+    // that calibrates. From the recording's beginning and not paced, under the leveling's and the crop's
+    // variables, with the baseline's board, whose corners Program asks for at a page behind the passes, the
+    // layout's variable and a manifest, the line goes on: under the desktop's windows as a run for the
+    // telemetry alone, with Keep timeline's word, and with the Program archive beside the preview.
+    {
+      const std::vector<std::string> whole{
+          "p",
+          "-g",
+          "saved",
+          "--enable-sources=URI-MULTIPLE",
+          "--enable-sinks=RENDER",
+          "--show",
+          desks,
+          "--start-time=00:00:00",
+          "--options=playback.realtime=false",
+          "--ui-preview-windows=stitched:1001,program:1002,source0:1003,source1:1004",
+          "--ui-preview-active=program",
+          "--options=hstream_ui.job.capture_telemetry=true",
+          "--options=pipeline.hmaudio.enable=1"};
+      const fs::path frames = games.parent_path() / "whole-line-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      unprepared();
+      opened(
+          with(whole, {"--options=rink.scoreboard.readings.record=false"}),
+          "the window's whole line of a new game from the beginning, its calibration made in passes");
+      std::vector<std::string> archived = whole;
+      archived[4] = "--enable-sinks=RENDER,ENCODE_FILE";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      unprepared();
+      opened(archived, "and with the Program archive beside the preview");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      fs::remove(manifest);
+      fs::remove_all(frames);
+    }
     unsetenv("HSTREAM_PROJECTION_CROP_FLOW");
     unsetenv("HSTREAM_CALIBRATION_PENDING");
     unsetenv("HSTREAM_CALIBRATION_START_STAGE");
