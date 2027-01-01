@@ -1642,9 +1642,10 @@ std::optional<std::string> CalibrationOfALaterPart(
     // nothing, and the outputs are the third graph's alone. With the first frame's mask it is framed in the
     // launch's own graph: where the application makes that graph again its outputs are closed and the second
     // graph's are the launch's (CalibrationRecord.h, OutputsOf). Where it keeps that graph, an output stays
-    // refused for a view framed again and for a calibration that is asked a prompt, as for any calibration
-    // (OutputsOnAGraphTheCalibrationKeeps, which the start-up asks behind this question): no launch has
-    // played either in a graph that goes on playing under an output.
+    // refused for a view framed again and for a calibration that is asked a prompt, by a question of its own
+    // (ViewEditOrPromptOnAKeptGraph, which the start-up asks behind this one; the outputs of a kept graph
+    // are otherwise that graph's own since unit 30m): no launch has played either in a graph that goes on
+    // playing under an output.
     // A view framed again on a launch that turns the saved output (unit 30c). The configurator asks its
     // rotation rule only of a launch that finds no request to frame again, and the request it stages itself
     // stands in its document by then: the turn is left to the request's passes, whose commit drops the
@@ -1727,17 +1728,7 @@ std::optional<std::string> CalibrationOfALaterPart(
   return std::nullopt;
 }
 
-namespace {
-// The calibration's reference of a launch whose line names none, as the application's configurator leaves it
-// in the document it has loaded: a document that holds `stitching.stitch_frame_time` alone, or nothing of it
-// where neither a layer nor a claim names one. Where the saved calibration's claim is bound to a reference,
-// the configurator writes that one over the layers when it loads the game, in the spelling the library's
-// checked reader gives it (Configurator::load_config, hm::stitching::checked_stitch_frame_reference); the
-// launch's own options and overlay are applied behind the game's load and still say theirs over it. So the
-// order is the launch's own leaves, then the claim, then the layers. The checked reader is asked of every
-// launch, as the load asks it, and where it refuses the game its refusal is the answer: the configurator
-// ends the launch there, for a claim's reference that does not read or the game's own key at another time
-// than the claim's.
+// The calibration's reference as the application's configurator leaves it (CalibrationLaunch.h).
 absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
   static constexpr char kKey[] = "stitching.stitch_frame_time";
   const hm::config::ProgramConfiguration& resolved = launch.Restored();
@@ -1753,15 +1744,13 @@ absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
     document["stitching"]["stitch_frame_time"] = YAML::Clone(*layered);
   return document;
 }
-} // namespace
 
-std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
+bool TheCalibrationKeepsItsGraph(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
-    const SeenCalibration& seen,
-    bool writes_or_shows) {
-  if (!seen.in_its_own_graph || !writes_or_shows)
-    return std::nullopt;
+    const SeenCalibration& seen) {
+  if (!seen.in_its_own_graph)
+    return false;
   // The pace: the line's own word, else the settings' as the application reads it. What does not read as a
   // YAML boolean is no pace.
   bool paced = line.paced;
@@ -1794,13 +1783,36 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
   }
   // The application's own rule, asked as it asks it of a stage with one pipeline that calibrates and has not
   // been made again (CalibrationRecord.cpp, RecordOf).
-  if (!hm::pipeline_internal::stitch_frame_rewind_candidates(start_ns, reference_ns, {{true, false, false}}, paced)
-           .empty())
+  return hm::pipeline_internal::stitch_frame_rewind_candidates(start_ns, reference_ns, {{true, false, false}}, paced)
+      .empty();
+}
+
+std::optional<std::string> ScaledWindowOnAKeptGraph(const ProgramLaunch& launch, bool scaled, bool kept) {
+  if (!scaled || !kept)
     return std::nullopt;
-  return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: " +
-      launch.game.filename().string() + " would be calibrated in the launch's own graph (" + seen.why +
-      "), which the application keeps where the launch is not paced, plays from the recording's beginning and has "
-      "its calibration's reference there";
+  return "the panorama's own window, scaled (--show-scaled), on a launch that calibrates in a graph the "
+         "application keeps: " +
+      launch.game.filename().string() + " would be calibrated in the launch's own graph, with the scaled window on it";
+}
+
+std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
+    const ProgramLaunch& launch,
+    const SeenCalibration& seen,
+    bool writes_or_shows,
+    bool kept) {
+  if (!kept || !writes_or_shows)
+    return std::nullopt;
+  const std::string name = launch.game.filename().string();
+  const char* outputs = ", with an archive or a preview on it: ";
+  if (seen.reframes)
+    return std::string("framing a saved alignment again in a graph the application keeps") + outputs + name +
+        " would be framed again (" + seen.why +
+        ") in the launch's own graph, which then goes on playing with its outputs";
+  if (PromptsOf(PromptsTheEnvironmentAsksFor(), ReadPromptedCalibration(launch, seen)).Any())
+    return std::string("calibrating with a prompt in a graph the application keeps") + outputs + name +
+        " would be calibrated in the launch's own graph (" + seen.why +
+        ") and asked its operator's answer there, and the graph then goes on playing with its outputs";
+  return std::nullopt;
 }
 
 std::optional<std::string> CalibrationFrameOutsideRecording(

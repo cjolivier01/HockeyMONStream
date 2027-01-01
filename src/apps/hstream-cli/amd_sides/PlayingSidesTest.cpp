@@ -35,6 +35,7 @@
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
@@ -433,6 +434,161 @@ void OfProgramsStage(HmApp& app) {
   config.tracker_config.enable = TRUE;
   config.dsplaytracker_config.enable = TRUE;
   config.hmplaycropper_config.enable = TRUE;
+}
+
+// A batch's stream as a stitcher that starts without its maps says it (unit 30m), given to a batch demux
+// whose pads take events: the stream's start, caps of 640 by 480, the mux's update-caps event for the
+// batch's first frame, and caps of 320 by 96. Returns the size the caps of the demux's pad `src_0` name
+// then: the first where the demux is left as it is, the second where later caps are handed on to it
+// (LaterCaps.h).
+std::string FrameSizeBehindTwoCaps(GstElement* demux) {
+  GstPad* in = demux ? gst_element_get_static_pad(demux, "sink") : nullptr;
+  GstPad* frame = demux ? gst_element_get_static_pad(demux, "src_0") : nullptr;
+  std::string size = "no pads";
+  if (in && frame) {
+    const auto caps = [&](int width, int height) {
+      GstCaps* said = gst_caps_new_simple(
+          "video/x-raw",
+          "format",
+          G_TYPE_STRING,
+          "RGBA",
+          "width",
+          G_TYPE_INT,
+          width,
+          "height",
+          G_TYPE_INT,
+          height,
+          "framerate",
+          GST_TYPE_FRACTION,
+          25,
+          1,
+          "batch-size",
+          G_TYPE_UINT,
+          2u,
+          nullptr);
+      gst_caps_set_features(said, 0, gst_caps_features_new("memory:NVMM", nullptr));
+      const bool taken = gst_pad_send_event(in, gst_event_new_caps(said));
+      gst_caps_unref(said);
+      return taken;
+    };
+    GstStructure* camera = gst_structure_new_empty("video/x-raw");
+    const bool taken = gst_pad_send_event(in, gst_event_new_stream_start("a-batch")) && caps(640, 480) &&
+        gst_pad_send_event(
+            in, gst_nvevent_new_update_caps(0, 640, 480, camera, const_cast<gchar*>("camera-0"), FALSE)) &&
+        caps(320, 96);
+    gst_structure_free(camera);
+    size = taken ? "no caps" : "an event was not taken";
+    if (GstCaps* has = taken ? gst_pad_get_current_caps(frame) : nullptr) {
+      int width = 0, height = 0;
+      gst_structure_get_int(gst_caps_get_structure(has, 0), "width", &width);
+      gst_structure_get_int(gst_caps_get_structure(has, 0), "height", &height);
+      gst_caps_unref(has);
+      size = std::to_string(width) + "x" + std::to_string(height);
+    }
+  }
+  if (frame)
+    gst_object_unref(frame);
+  if (in)
+    gst_object_unref(in);
+  return size;
+}
+
+// Stitched's channel as a graph that calibrates and is kept gives it its stream (unit 30m). `stitcher` is the
+// source pad of the graph's stitcher, which says 640 by 480 where it starts and 320 by 96 once its canvas
+// is sized. The caps that come to the channel are the play tracker's, which says its first size both
+// times: the channel's entry is given the stream's start, caps of 640 by 480, the mux's update-caps event
+// for the batch's one frame, and caps of 640 by 480 again. Returns the size the entry keeps then and the
+// size the caps of the channel's frame's pad name, with a space between: the stitcher's second size at the
+// entry where the channel asks the stitcher (PreviewChannel.h, PreviewChannelParts::picture_size), and at
+// the frame's pad too where later caps are handed on there (LaterCaps.h).
+std::string SizesBehindAPlayTracker(GstElement* channel, GstPad* stitcher) {
+  GstElement* demux = channel ? gst_bin_get_by_name(GST_BIN(channel), "stitched_gpu_preview_frames") : nullptr;
+  GstPad* entry = channel ? gst_element_get_static_pad(channel, "sink") : nullptr;
+  GstPad* in = demux ? gst_element_get_static_pad(demux, "sink") : nullptr;
+  GstPad* frame = demux ? gst_element_get_static_pad(demux, "src_0") : nullptr;
+  std::string sizes = "no pads";
+  // The size a pad's caps name, and their rate.
+  const auto said_at = [](GstPad* pad) {
+    std::string text;
+    if (GstCaps* has = gst_pad_get_current_caps(pad)) {
+      const GstStructure* fields = gst_caps_get_structure(has, 0);
+      int width = 0, height = 0, rate = 0, per = 0;
+      gst_structure_get_int(fields, "width", &width);
+      gst_structure_get_int(fields, "height", &height);
+      gst_structure_get_fraction(fields, "framerate", &rate, &per);
+      text = std::to_string(width) + "x" + std::to_string(height) + "@" + std::to_string(rate);
+      gst_caps_unref(has);
+    }
+    return text;
+  };
+  if (entry && in && frame && stitcher) {
+    const auto picture = [](int width, int height, int rate) {
+      GstCaps* said = gst_caps_new_simple(
+          "video/x-raw",
+          "format",
+          G_TYPE_STRING,
+          "RGBA",
+          "width",
+          G_TYPE_INT,
+          width,
+          "height",
+          G_TYPE_INT,
+          height,
+          "framerate",
+          GST_TYPE_FRACTION,
+          rate,
+          1,
+          "batch-size",
+          G_TYPE_UINT,
+          1u,
+          nullptr);
+      gst_caps_set_features(said, 0, gst_caps_features_new("memory:NVMM", nullptr));
+      return said;
+    };
+    const auto says = [&](int width, int height) {
+      GstCaps* said = picture(width, height, 25);
+      const bool kept = gst_pad_store_sticky_event(stitcher, gst_event_new_caps(said)) == GST_FLOW_OK;
+      gst_caps_unref(said);
+      return kept;
+    };
+    const auto comes = [&](int rate) {
+      GstCaps* said = picture(640, 480, rate);
+      const bool taken = gst_pad_send_event(entry, gst_event_new_caps(said));
+      gst_caps_unref(said);
+      return taken;
+    };
+    // The channel's queue hands an event on from a thread of its own: each step waits for the demux's pad.
+    const auto reaches = [&](const std::string& rate) {
+      for (int waited = 0; waited < 10000; waited += 5) {
+        const std::string has = said_at(in);
+        if (has.size() > rate.size() && has.compare(has.size() - rate.size(), rate.size(), rate) == 0)
+          return true;
+        g_usleep(5000);
+      }
+      return false;
+    };
+    GstStructure* camera = gst_structure_new_empty("video/x-raw");
+    const bool first = gst_pad_store_sticky_event(stitcher, gst_event_new_stream_start("a-stitcher")) == GST_FLOW_OK &&
+        says(640, 480) && gst_pad_send_event(entry, gst_event_new_stream_start("a-batch")) && comes(25) &&
+        gst_pad_send_event(
+            entry, gst_nvevent_new_update_caps(0, 640, 480, camera, const_cast<gchar*>("camera-0"), FALSE)) &&
+        reaches("@25");
+    gst_structure_free(camera);
+    const bool second = first && says(320, 96) && comes(24) && reaches("@24");
+    sizes = !first ? "the first caps did not pass"
+        : !second  ? "the second caps did not pass"
+                   : said_at(entry).substr(0, said_at(entry).find('@')) + " " +
+                         said_at(frame).substr(0, said_at(frame).find('@'));
+  }
+  if (frame)
+    gst_object_unref(frame);
+  if (in)
+    gst_object_unref(in);
+  if (entry)
+    gst_object_unref(entry);
+  if (demux)
+    gst_object_unref(demux);
+  return sizes;
 }
 
 // The sources' functions asked of a bin no source was made for: no, none, nothing, and nothing said.
@@ -835,6 +991,77 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
     };
     with_a_stand_in_stitcher(false);
     with_a_stand_in_stitcher(true);
+    // The application's batch demux (unit 30m). In a graph that calibrates and is kept, on a stage whose
+    // stream is the panorama, the source's first event places the hand-on of later caps at that demux
+    // (LaterCaps.h): its frame's pad is then handed the size of a stitcher's second caps. In a graph that
+    // plays, and on a stage with the cropper, whose demux stands behind it, nothing is placed: the pad keeps
+    // what the demux made of the first caps. The demux is the batch layer's own, given events alone.
+    const auto with_the_stages_demux = [&](const std::string& what, bool kept, bool cropper, bool handed) {
+      set_render_playback_realtime(FALSE, kept ? TRUE : FALSE);
+      const auto context = Context(games, "refused", chapters);
+      application.stage_contexts[0] = {context};
+      context->config.hmplaycropper_config.enable = cropper ? TRUE : FALSE;
+      GstElement* demux =
+          register_hstream_batch_demux() ? gst_element_factory_make("hstreambatchdemux", nullptr) : nullptr;
+      Expect(demux != nullptr, what + ": the batch demux is made");
+      if (demux) {
+        gst_object_ref_sink(demux);
+        GstPad* frame = gst_element_request_pad_simple(demux, "src_0");
+        // What leaves the demux is taken and let go.
+        GstPad* taker = gst_pad_new("sink", GST_PAD_SINK);
+        gst_pad_set_event_function(
+            taker, +[](GstPad*, GstObject*, GstEvent* event) -> gboolean {
+              gst_event_unref(event);
+              return TRUE;
+            });
+        gst_pad_set_active(taker, TRUE);
+        Expect(frame && gst_pad_link(frame, taker) == GST_PAD_LINK_OK, what + ": the demux's frame is taken");
+        Expect(
+            gst_element_set_state(demux, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE,
+            what + ": the demux's pads take events");
+        context->pipeline.demuxer = demux;
+        NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+        SilentButForTheMux(what, [&] {
+          Expect(
+              create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+        });
+        Expect(
+            hm::application::amd::calibration::RecordOfTheGraph() == (kept ? Record::kKept : Record::kPlays),
+            what + ": the record the sides are told");
+        // The source's first event down its pad, as its own thread sends one.
+        GstElement* source = hm::sources::Element(&bin);
+        GstPad* pad = source ? gst_element_get_static_pad(source, "src") : nullptr;
+        Expect(pad != nullptr, what + ": the source has its pad");
+        if (pad) {
+          gst_pad_set_active(pad, TRUE);
+          gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+          gst_pad_set_active(pad, FALSE);
+          gst_object_unref(pad);
+        }
+        const std::string size = FrameSizeBehindTwoCaps(demux);
+        Expect(
+            size == (handed ? "320x96" : "640x480"),
+            what +
+                (handed ? ": the demux's frame is handed the stitcher's second size: "
+                        : ": the demux's frame keeps the size the demux gave it: ") +
+                size);
+        Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+        context->pipeline.demuxer = nullptr;
+        gst_element_set_state(demux, GST_STATE_NULL);
+        if (frame) {
+          gst_pad_unlink(frame, taker);
+          gst_element_release_request_pad(demux, frame);
+          gst_object_unref(frame);
+        }
+        gst_object_unref(taker);
+        gst_object_unref(demux);
+      }
+      application.stage_contexts[0].clear();
+      set_render_playback_realtime(FALSE, FALSE);
+    };
+    with_the_stages_demux("a kept graph whose stream is the panorama", true, false, true);
+    with_the_stages_demux("a kept graph with the cropper in it", true, true, false);
+    with_the_stages_demux("a graph that plays, whose stream is the panorama", false, false, false);
     // The wiring of a graph that plays (unit 30c), with a stand-in for its stitcher that has the epoch's
     // property (TurnedTestStitcher.h): the source's first event begins the count at the stitcher's pads and,
     // behind it, the watch of the stitcher's turns, which is the run's from then on. The source's count of
@@ -4060,6 +4287,124 @@ void ThePreviewOfAGraphThatFollowsNone(const fs::path& games, const Chapters& ch
   application.stage_contexts[0].clear();
 }
 
+// The preview of a graph that calibrates and is kept (unit 30m), beside the same build of a graph that plays.
+// A kept graph is built before its calibration: what the game's saved settings name then is the output
+// whose mask the launch is about to make again, or none. So its Rink layer asks for no mask at the build and
+// says nothing of one, where a graph that plays reads the output its document names. The channel of
+// Stitched's is given its stream the way a kept graph gives it, behind a play tracker that says its first
+// size again: in either graph the channel asks the graph's stitcher for the size of its pictures, and in
+// the kept one it hands the later size on at its demux (LaterCaps.h), where a graph that plays places
+// nothing. The game's saved settings name an output that holds no size: a layer that asked for its mask
+// would say that it cannot be read.
+void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  for (const bool kept : {true, false}) {
+    const std::string what = kept ? "a graph that calibrates and is kept" : "a graph that plays";
+    const std::string name = kept ? "kept-preview" : "played-preview";
+    Application application;
+    gchar* game = g_strdup(name.c_str());
+    application.game = &game;
+    const auto preview = application.MakePreview();
+    const auto context = Context(games, name, chapters, "rink:\n  stitched_output_generation: an-output\n");
+    OfProgramsStage(*context);
+    application.stage_contexts[0] = {context};
+    const std::vector<std::shared_ptr<HmApp>> contexts{context};
+    NvDsConfig& config = context->config;
+    NvDsPipeline& pipeline = context->pipeline;
+    NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+    pipeline.pipeline = gst_pipeline_new(name.c_str());
+    config.num_sink_sub_bins = 1;
+    config.sink_bin_sub_bin_config[0].enable = TRUE;
+    config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+    ArchiveLaunch launch;
+    launch.program = {3840, 2160, 25, 1};
+    launch.render_sinks = RenderSinksChannel(config);
+    launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+    launch.pending_events = 16;
+    launch.default_keyframe_interval = 60;
+    application.windows["program"] = 41943047;
+    application.windows["stitched"] = 41943048;
+    Expect(application.routes.initialize_selection("program", 1), what + ": the launch's channel is the selection");
+    calibration::GraphBegan(kept ? calibration::Record::kKept : calibration::Record::kPlays);
+    absl::Status made;
+    Silent(what + ": the open sinks with a render sink", [&] {
+      made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+    });
+    Expect(made.ok(), what + ": the sinks are made, open: " + made.ToString());
+    // Something the tracked panorama leaves, and something that takes it: the play tracker's place. And the
+    // graph's stitcher: something whose source pad says sizes.
+    GstElement* tracked = gst_element_factory_make("identity", "the_tracked_panorama");
+    GstElement* taken = gst_element_factory_make("fakesink", "behind_the_tracked_panorama");
+    GstElement* stitcher = gst_element_factory_make("identity", "the_stitcher");
+    if (made.ok() && tracked && taken && stitcher) {
+      gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+      gst_bin_add_many(GST_BIN(pipeline.pipeline), tracked, taken, stitcher, nullptr);
+      Expect(gst_element_link(tracked, taken), what + ": something stands behind the tracked panorama");
+      pipeline.dsplaytracker_bin.bin = tracked;
+      pipeline.hmstitcher_bin.elem_hmstitcher = stitcher;
+      absl::Status built;
+      std::string printed;
+      const std::string said = Written(STDERR_FILENO, [&] {
+        printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); });
+      });
+      Expect(built.ok(), what + ": the preview of Program and Stitched is built: " + built.ToString() + said);
+      Expect(
+          printed.find("HSTREAM_PREVIEW_OVERLAY") == std::string::npos,
+          what + ": the build says nothing of a mask: " + printed);
+      const auto program = application.channels.find("program");
+      const auto stitched = application.channels.find("stitched");
+      Expect(
+          built.ok() && program != application.channels.end() && stitched != application.channels.end(),
+          what + ": with Program's channel and Stitched's");
+      if (built.ok() && program != application.channels.end() && stitched != application.channels.end()) {
+        // The Rink layer, asked for as the application asks at the build.
+        const std::string layered =
+            Written(STDOUT_FILENO, [&] { g_object_set(program->second.sink, "show-rink-mask", TRUE, nullptr); });
+        const bool reads = layered.find("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=") != std::string::npos &&
+            layered.find(" status=validation-failed ") != std::string::npos;
+        if (kept)
+          Expect(
+              layered.find("HSTREAM_PREVIEW_OVERLAY") == std::string::npos,
+              what + ": its Rink layer asks for no mask at the build, whatever the game names: " + layered);
+        else
+          Expect(reads, what + ": its Rink layer reads the mask of the output its document names: " + layered);
+        // Stitched's channel, given at its entry what comes behind a play tracker while the graph's
+        // stitcher says two sizes.
+        GstPad* says = gst_element_get_static_pad(stitcher, "src");
+        Expect(
+            says && gst_pad_set_active(says, TRUE) &&
+                gst_element_set_state(stitched->second.sink, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE,
+            what + ": the stitcher's pad says caps, and Stitched's channel takes events");
+        const std::string sizes = SizesBehindAPlayTracker(stitched->second.sink, says);
+        Expect(
+            sizes == (kept ? "320x96 320x96" : "320x96 640x480"),
+            what +
+                (kept ? ": Stitched's entry keeps the stitcher's second size and its frame is handed it: "
+                      : ": Stitched's entry keeps the size the stitcher says, and its frame the size its demux "
+                        "gave it: ") +
+                sizes);
+        gst_element_set_state(stitched->second.sink, GST_STATE_NULL);
+        if (says) {
+          gst_pad_set_active(says, FALSE);
+          gst_object_unref(says);
+        }
+      }
+      Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+    }
+    application.routes.forget_routes();
+    application.channels.clear();
+    Silent(what + ": the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    pipeline.dsplaytracker_bin.bin = nullptr;
+    pipeline.hmstitcher_bin.elem_hmstitcher = nullptr;
+    gst_object_unref(pipeline.pipeline);
+    pipeline.pipeline = nullptr;
+    application.stage_contexts[0].clear();
+    application.game = nullptr;
+    g_free(game);
+  }
+  calibration::GraphBegan(calibration::Record::kPlays);
+}
+
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
 // name before it attaches anything, in the order it asks, and that a refusal leaves no channel.
 void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
@@ -5178,14 +5523,18 @@ void WriteGame(const fs::path& game, const std::string& settings) {
 // as both option tables read it, and Program's lines. A game the application would calibrate first is
 // calibrated (unit 30a): the line goes on. Every other line is refused as a launch, and what of a
 // calibration is a later part's of that unit is refused by name.
-// The start-up's words for an archive, a preview or the stitched monitor on a graph that calibrates and that
-// the application keeps (unit 30b), of the game these rows have.
-std::string KeptGraph(const std::string& why) {
-  return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: saved "
+// The start-up's words for a view framed again, and for a calibration that is asked a prompt, with an archive
+// or a preview on a graph that calibrates and that the application keeps (unit 30m), of the game these rows
+// have.
+std::string FramedOnAKeptGraph(const std::string& why) {
+  return "framing a saved alignment again in a graph the application keeps, with an archive or a preview on it: "
+         "saved would be framed again (" +
+      why + ") in the launch's own graph, which then goes on playing with its outputs";
+}
+std::string PromptedOnAKeptGraph(const std::string& why) {
+  return "calibrating with a prompt in a graph the application keeps, with an archive or a preview on it: saved "
          "would be calibrated in the launch's own graph (" +
-      why +
-      "), which the application keeps where the launch is not paced, plays from the recording's beginning and "
-      "has its calibration's reference there";
+      why + ") and asked its operator's answer there, and the graph then goes on playing with its outputs";
 }
 
 // What a launch with a preview that goes on is given for GStreamer's GL, and the variable that says a preview
@@ -5727,15 +6076,63 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         Expect(asks_at_first_picture(), std::string("which asks at its first picture: ") + sinks);
       }
       // A mask of the first frame is made in the graph the line asks for. From the recording's beginning the
-      // application keeps that graph, and an output on it stays refused by unit 30b's name, whatever its
-      // board asks; from a second in the graph is made again, and the page is the second graph's.
+      // application keeps that graph, with the launch's outputs on it (unit 30m, which took unit 30b's
+      // question of such a graph out). No launch has played the selector's page at a kept graph's first
+      // picture under an output: it is refused by name, in the scoreboard's own sentence, under a preview,
+      // beside an archive and into archives alone. From a second in the graph is made again, and the page is
+      // the second graph's.
+      const std::string on_a_kept_graph =
+          "selecting the scoreboard's corners behind a calibration made in a graph the application keeps, with an "
+          "archive or a preview on the launch: the launch draws or reads a scoreboard, and Program of saved would "
+          "ask for its corners at the first picture of the graph that calibrated, with the launch's outputs on it";
       std::vector<std::string> first = unselected;
       first.back() = "--enable-sinks=RENDER";
       first.push_back("--options=stitching.rink_mask_frame_time=auto");
       refused_for(
-          first,
-          KeptGraph("no saved rink mask"),
-          "the page behind a mask of the first frame under a preview, from the beginning");
+          first, on_a_kept_graph, "the page behind a mask of the first frame under a preview, from the beginning");
+      for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_FILE"}) {
+        std::vector<std::string> written = first;
+        written[written.size() - 2] = std::string("--enable-sinks=") + sinks;
+        refused_for(
+            written,
+            on_a_kept_graph,
+            std::string("the page behind a mask of the first frame on a kept graph, from the beginning: ") + sinks);
+      }
+      // Into the sink that discards the kept graph's page is played (the scoreboard's case of a kept graph).
+      {
+        std::vector<std::string> discarded = first;
+        discarded[discarded.size() - 2] = "--enable-sinks=FAKE";
+        opened(discarded, "the page behind a mask of the first frame on a kept graph, into the sink that discards");
+        Expect(asks_at_first_picture(), "which asks at its first picture, in the graph that is kept");
+      }
+      // The layout's variable on the same graph, with the board switched off so that no page is asked: kept
+      // into the sink that discards, and refused by name under a preview, where the pause that keeps the
+      // picture would be a pause of the graph that calibrated with the launch's outputs on it.
+      {
+        const fs::path kept_frames = games.parent_path() / "kept-graph-layout-frames";
+        fs::create_directories(kept_frames);
+        setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", kept_frames.c_str(), 1);
+        std::vector<std::string> boardless = first;
+        boardless.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+        refused_for(
+            boardless,
+            "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+            "launch that calibrates in a graph the application keeps, with an archive or a preview on it",
+            "the layout's variable on a kept graph under a preview, its board switched off");
+        boardless[boardless.size() - 3] = "--enable-sinks=FAKE";
+        opened(boardless, "the layout's variable on a kept graph into the sink that discards");
+        boardless[boardless.size() - 3] = "--enable-sinks=RENDER";
+        boardless.push_back("--start-time=1");
+        opened(boardless, "the layout's variable under a preview on a graph that is made again");
+        // And on a launch that calibrates in passes of its own, as the main window's Play of a game it has
+        // still to calibrate does at the baseline's mask of a selected time (unit 30i's cases under the
+        // windows): no graph of that calibration is kept, and the variable is kept under a preview.
+        std::vector<std::string> in_passes = unselected;
+        in_passes.back() = "--enable-sinks=RENDER";
+        in_passes.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+        opened(in_passes, "the layout's variable under a preview on a launch that calibrates in passes");
+        unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      }
       first.push_back("--start-time=1");
       opened(first, "the page behind a mask of the first frame under a preview, from a second in");
       Expect(asks_at_first_picture(), "which asks at its first picture, in the graph that is made again");
@@ -6183,24 +6580,23 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // A calibration a desktop left pending is completed in the launch's own graph, and the start-up hands
     // the request on to what it sees of the calibration: of this game, which has its mask, the line into an
     // archive calibrates under the request alone, in the graph the line asks for (unit 30b). From the
-    // recording's beginning the application would keep that graph, and an archive on a kept graph is refused
-    // by name; from after the beginning it makes the graph again, and the line goes on. Without the request
-    // nothing is calibrated.
+    // recording's beginning the application keeps that graph, and from after the beginning it makes the
+    // graph again: the line goes on both ways, because the alignment stands and the kept graph's stitcher
+    // has its canvas where it starts (unit 30m). Without the request nothing is calibrated.
     {
       const std::vector<std::string> archive{
           "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"};
       std::vector<std::string> later = archive;
       later.push_back("--start-time=1");
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
-      refused_for(
+      opened(
           archive,
-          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
-          "a calibration left pending for Program into an archive, of a game with its mask");
+          "a calibration left pending for Program into an archive, of a game with its mask: the application keeps "
+          "the graph, whose alignment stands");
       opened(later, "the same from a second in: the graph that calibrates is made again");
-      // The reference the kept graph is decided by is the one the configurator leaves in the document it
-      // loads: the reference the saved calibration's claim is bound to, which it writes over the layers,
-      // and where the calibration has no claim what the layers say. A claim and the account's settings that
-      // say two things, both ways.
+      // Whichever reference the saved calibration's claim is bound to, and whatever the account's settings
+      // say of one: the application keeps the graph or makes it again by them, and the line goes on both
+      // ways.
       {
         const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
         fs::create_directories(account.parent_path());
@@ -6211,14 +6607,10 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               "      stitch_frame_time: '" +
                   time + "'\n");
         };
-        const std::string completion = "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)";
         claimed("00:00:00");
-        refused_for(archive, KeptGraph(completion), "a claim bound to the beginning, where no layer names a reference");
+        opened(archive, "a claim bound to the beginning, where no layer names a reference: the graph is kept");
         std::ofstream(account) << "stitching: {stitch_frame_time: '00:10:00'}\n";
-        refused_for(
-            archive,
-            KeptGraph(completion),
-            "a claim bound to the beginning under an account that names ten minutes: the application keeps the graph");
+        opened(archive, "a claim bound to the beginning under an account that names ten minutes: kept too");
         masked("");
         opened(archive, "no claim under that account: the graph is made again");
         std::error_code gone;
@@ -6869,14 +7261,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "a preview's line that names a frame count");
       // A calibration in the launch's own graph with a preview on it (unit 30b): the mask of the first frame
       // is made in the graph the line asks for, alone, with the sink that discards and with an archive. Not
-      // paced and from the recording's beginning the application would keep that graph: refused by name.
-      // Paced, or from after the beginning, it makes the graph again and the line goes on.
+      // paced and from the recording's beginning the application keeps that graph; paced, or from after the
+      // beginning, it makes the graph again. The line goes on each way: the alignment stands, so the kept
+      // graph's stitcher has its canvas where it starts (unit 30m).
       for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"}) {
-        refused_for(
+        draws(
             preview(sinks, {first_frame}),
-            KeptGraph(other_time),
-            std::string("a mask of the first frame under a preview, from the beginning: ") + sinks);
-        Expect(!hm::gpu_preview::renderer_available(), "a launch that is refused has no renderer");
+            "egl - -",
+            std::string("a mask of the first frame that is owed under a preview, from the beginning: ") + sinks);
+        unprepared();
         draws(
             preview(sinks, {first_frame, "--render-realtime"}),
             "egl - -",
@@ -7034,24 +7427,23 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(and_also(archived, and_also(tracks, {plan})), "and with a camera planned over them");
       // A managed run of a launch that calibrates (unit 30b): its mask made again, in passes of their own
       // or in the graph the line asks for, and a calibration a desktop left pending. In that graph, from
-      // the recording's beginning, the application would keep the graph with the archive on it: refused by
-      // name, under a manifest as without one; from after the beginning the run goes on. With a recording's
-      // replay such a launch is refused in the application's own sentence.
+      // the recording's beginning, the application keeps the graph with the archive on it, and from after
+      // the beginning it makes the graph again: the run goes on both ways, under a manifest as without one,
+      // because the alignment stands (unit 30m). With a recording's replay such a launch is refused in the
+      // application's own sentence.
       opened(
           and_also(archived, {"--options=stitching.rink_mask_frame_time=-2"}),
           "a managed run whose mask is made again in passes");
-      refused_for(
+      opened(
           and_also(archived, {first_frame}),
-          KeptGraph(other_time),
-          "a managed run whose mask is made again in the launch's own graph, from the beginning");
+          "a managed run whose mask is made again in the launch's own graph, from the beginning: the graph is kept");
       opened(
           and_also(archived, {first_frame, "--start-time=1"}),
           "a managed run whose mask is made again in the launch's own graph, from a second in");
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
-      refused_for(
+      opened(
           archived,
-          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
-          "a managed run that completes a calibration left pending, from the beginning");
+          "a managed run that completes a calibration left pending, from the beginning: the graph is kept");
       opened(
           and_also(archived, {"--start-time=1"}),
           "a managed run that completes a calibration left pending, from a second in");
@@ -7385,13 +7777,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         naming("stitching.projection"),
         "an archive's line with the rink map and a projection is refused for the projection");
     // A calibration in the launch's own graph with an archive on it (unit 30b): a mask of the first frame is
-    // made in the graph the line asks for, which the application keeps from the recording's beginning
-    // (refused by name) and makes again from after it (the archives are the second graph's); the passes of
-    // a mask of a selected time discard, and the archives are then a saved game's playback.
+    // made in the graph the line asks for, which the application keeps from the recording's beginning (the
+    // archives are that graph's: the alignment stands, unit 30m) and makes again from after it (the archives
+    // are the second graph's); the passes of a mask of a selected time discard, and the archives are then a
+    // saved game's playback.
     {
       std::vector<std::string> first = archived;
       first.push_back(first_frame);
-      refused_for(first, KeptGraph(other_time), "an archive's line with a mask of the first frame, from the beginning");
+      opened(first, "an archive's line with a mask of the first frame, from the beginning: the graph is kept");
       first.push_back("--start-time=1");
       opened(first, "an archive's line with a mask of the first frame, from a second in: the graph is made again");
       std::vector<std::string> timed = archived;
@@ -7649,8 +8042,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // Where the start-up sees no calibration on the line it goes on with its monitor: the mask of a game
     // that has it, a reference that is the game's own, the saved calibration's owner. A forced solve is made
     // in the launch's own graph: at the source's pace or from after the recording's beginning the
-    // application makes that graph again and the line goes on; not paced and from the beginning it would
-    // keep the graph with the monitor on it, and the line is refused by name.
+    // application makes that graph again; not paced and from the beginning it keeps the graph with the
+    // monitor on it (unit 30m). The line goes on each way.
     for (const char* option :
          {"--stitching-calibration-with-ice-mask",
           "--stitch-frame-time=00:00:00",
@@ -7664,10 +8057,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       }
     }
     for (const char* sinks : {"RENDER", "RENDER,FAKE"}) {
-      refused_for(
+      draws(
           stitched_into(sinks, {"--force-reconfigure"}),
-          KeptGraph("--force-reconfigure"),
+          "egl - -",
           std::string("a forced stitched playback under a window, from the beginning: ") + sinks);
+      unprepared();
       draws(
           stitched_into(sinks, {"--force-reconfigure", "--render-realtime"}),
           "egl - -",
@@ -7679,10 +8073,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           std::string("a forced stitched playback under a window, from a second in: ") + sinks);
       unprepared();
     }
-    refused_for(
+    draws(
         stitched_into("RENDER", {"--stitch-frame-time=00:00:00", "--force-reconfigure"}),
-        KeptGraph("--force-reconfigure"),
+        "egl - -",
         "a stitched playback under a window with two of them, from the beginning");
+    unprepared();
     draws(
         stitched_into("RENDER", {"--stitch-frame-time=00:00:00", "--force-reconfigure", "--render-realtime"}),
         "egl - -",
@@ -7693,6 +8088,39 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "egl x11 -",
         "a forced stitched playback under the desktop's channels, at the source's pace");
     unprepared();
+    // The panorama's own window, scaled (unit 31h), on a forced line. From the beginning and not paced the
+    // application keeps the graph that calibrates, and no launch has shown the scaled window on such a graph:
+    // refused by name (unit 30m), with the desktop's `--show` beside it or without, and beside the sink that
+    // discards. At the source's pace or from after the beginning the application makes the graph again, and
+    // the line goes on as unit 31h left it.
+    {
+      const std::string scaled_on_a_kept_graph =
+          "the panorama's own window, scaled (--show-scaled), on a launch that calibrates in a graph the "
+          "application keeps: saved would be calibrated in the launch's own graph, with the scaled window on it";
+      refused_for(
+          stitched_into("RENDER", {"--force-reconfigure", "--show-scaled=0.5"}),
+          scaled_on_a_kept_graph,
+          "a forced stitched playback under a scaled window, from the beginning");
+      refused_for(
+          stitched_into("RENDER", {"--force-reconfigure", "--show", "--show-scaled", "0.5"}),
+          scaled_on_a_kept_graph,
+          "the same as the desktop writes the window");
+      refused_for(
+          stitched_into("RENDER,FAKE", {"--force-reconfigure", "--show-scaled=2"}),
+          scaled_on_a_kept_graph,
+          "the same beside the sink that discards");
+      Expect(!hm::gpu_preview::renderer_available(), "a scaled window that is refused has no renderer");
+      draws(
+          stitched_into("RENDER", {"--force-reconfigure", "--show-scaled=0.5", "--render-realtime"}),
+          "egl - -",
+          "a forced stitched playback under a scaled window, at the source's pace");
+      unprepared();
+      draws(
+          stitched_into("RENDER", {"--force-reconfigure", "--show-scaled=0.5", "--start-time=1"}),
+          "egl - -",
+          "a forced stitched playback under a scaled window, from a second in");
+      unprepared();
+    }
     // The reference and the owner are each a line into the sink that discards alone, as the mask's flag and
     // the forced line are in the rows of a line that calibrates.
     for (const char* option :
@@ -7700,22 +8128,39 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(stitched_into("FAKE", {option}), std::string("a stitched playback without a window with ") + option);
     {
       // A completion a desktop asks for, and a calibration that is pending under its owner: each is made in
-      // the launch's own graph, under the monitor: at the source's pace the line goes on, and not paced from
-      // the recording's beginning it is refused by name.
+      // the launch's own graph, under the monitor. Each goes on at the source's pace and, not paced, from the
+      // recording's beginning, where the application keeps the graph (unit 30m).
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
-      refused_for(
+      draws(
           stitched_into("RENDER"),
-          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+          "egl - -",
           "a stitched playback under a window with a completion asked, from the beginning");
+      unprepared();
       draws(
           stitched_into("RENDER", {"--render-realtime"}),
           "egl - -",
           "a stitched playback under a window with a completion asked, at the source's pace");
       unprepared();
+      // The scaled window with a completion asked: refused on the graph the application keeps, and the line
+      // goes on where it makes the graph again.
+      refused_for(
+          stitched_into("RENDER", {"--show-scaled=0.5"}),
+          "the panorama's own window, scaled (--show-scaled), on a launch that calibrates in a graph the "
+          "application keeps: saved would be calibrated in the launch's own graph, with the scaled window on it",
+          "a scaled window with a completion asked, from the beginning");
+      draws(
+          stitched_into("RENDER", {"--show-scaled=0.5", "--render-realtime"}),
+          "egl - -",
+          "a scaled window with a completion asked, at the source's pace");
+      unprepared();
       // The same line with the settings the main window writes on it in Stitching Calibration mode (unit 30i).
-      // The window's table opens them, and the question above answers: at the baseline's settings the window
-      // names the recording's beginning and no pace, so the application would keep the graph with the monitor
-      // on it, and the line is refused by that name, behind the tables. From a later start the line goes on.
+      // The window's table opens them. At the baseline's settings the window names the recording's beginning
+      // and no pace, so the application keeps the graph with the monitor on it, and the line goes on (unit
+      // 30m; the calibration's case `kept_monitor` plays a completion under the monitor, without the window's
+      // settings). The window also gives every launch the scoreboard layout's variable: with it the line from
+      // the beginning is refused by name, as every kept graph under an output is, and the window's own launch
+      // of this line stays refused so. From a later start the graph is made again and the line goes on, with
+      // the variable too.
       {
         const auto by_the_window = [&](const char* start) {
           return stitched_into(
@@ -7729,19 +8174,37 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                "--options=video_out.tone.exposure=0",
                "--options=pipeline.hmaudio.enable=1"});
         };
-        refused_for(
+        draws(
             by_the_window("--start-time=00:00:00"),
-            KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+            "egl - -",
             "the window's stitched line under a window with a completion asked, from the beginning");
+        unprepared();
         draws(
             by_the_window("--start-time=00:01:00"),
             "egl - -",
             "the window's stitched line under a window with a completion asked, from a minute in");
         unprepared();
+        {
+          const fs::path frames = games.parent_path() / "kept-monitor-layout-frames";
+          fs::create_directories(frames);
+          setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+          refused_for(
+              by_the_window("--start-time=00:00:00"),
+              "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on "
+              "a launch that calibrates in a graph the application keeps, with an archive or a preview on it",
+              "the window's stitched line with a completion asked, from the beginning, under the layout's variable");
+          draws(
+              by_the_window("--start-time=00:01:00"),
+              "egl - -",
+              "the window's stitched line with a completion asked, from a minute in, under the layout's variable");
+          unprepared();
+          unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+        }
         // The panorama's own window, scaled, as the main window writes it where it embeds none (`--show
-        // --show-scaled=R`; unit 31h opens the word on the panorama's line with the render sink). A line that
-        // calibrates is asked the same with it: the kept graph's question from the beginning, and from a
-        // later start it goes on.
+        // --show-scaled=R`; unit 31h opens the word on the panorama's line with the render sink). On a line
+        // that calibrates: from the beginning the application keeps the graph, and the scaled window on a kept
+        // graph is refused by its own name (unit 30m: no launch has shown it there); from a later start the
+        // graph is made again and the line goes on.
         const auto scaled = [&](const char* start) {
           std::vector<std::string> line = by_the_window(start);
           line.push_back("--show");
@@ -7750,7 +8213,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         };
         refused_for(
             scaled("--start-time=00:00:00"),
-            KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+            "the panorama's own window, scaled (--show-scaled), on a launch that calibrates in a graph the "
+            "application keeps: saved would be calibrated in the launch's own graph, with the scaled window on it",
             "the window's stitched line under the panorama's scaled window with a completion asked, from the "
             "beginning");
         draws(
@@ -7764,10 +8228,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       std::string pending = kCompleteSettings;
       pending.replace(pending.find("status: complete"), std::strlen("status: complete"), "status: pending");
       WriteGame(game, pending);
-      refused_for(
+      draws(
           stitched_into("RENDER,FAKE"),
-          KeptGraph("the calibration is pending under its owner and its files are not yet removed (stage input)"),
+          "egl - -",
           "a stitched playback under a window of a game whose calibration is pending, from the beginning");
+      unprepared();
       draws(
           stitched_into("RENDER,FAKE", {"--render-realtime"}),
           "egl - -",
@@ -10795,15 +11260,17 @@ void TheViewFramedAgain(const fs::path& games) {
     unsetenv("HSTREAM_JOB_MANIFEST");
   }
   // ON A GRAPH THE APPLICATION KEEPS an output stays refused, of a view edit and of a calibration that is asked
-  // a prompt as of any calibration (unit 30b's question): with a mask of the first frame, or on the panorama's
-  // line, which makes none, from the recording's beginning and not paced, the view is framed, or the prompt
-  // asked, in the graph the line asks for, which then goes on playing. No launch has framed a view again or
-  // been asked a prompt in a kept graph under an output: the cases play both into the sink that discards
-  // (view_width_kept, desk_kept). From a later start the graph is made again and the launch goes on.
-  // Nothing else refuses these launches: the rows hold each way to a view edit (the request the configurator
-  // stages from the line's width, a saved request by the desktop's line, a saved request under its review) and
-  // a calibration under its prompts, under an archive, under a preview and on the panorama's line under the
-  // stitched monitor, so that a change which takes unit 30b's question away has to say what becomes of them.
+  // a prompt, each by its own name (unit 30m, ViewEditOrPromptOnAKeptGraph): with a mask of the first frame,
+  // or on the panorama's line, which makes none, from the recording's beginning and not paced, the view is
+  // framed, or the prompt asked, in the graph the line asks for, which then goes on playing. No launch has
+  // framed a view again or been asked a prompt in a kept graph under an output: the cases play both into the
+  // sink that discards (view_width_kept, desk_kept). From a later start the graph is made again and the
+  // launch goes on. Until unit 30m the refusal of every output on a kept graph answered these launches; that
+  // unit plays a kept graph's outputs and keeps these two refused. The rows hold each way to a view edit (the
+  // request the configurator stages from the line's width, a saved request by the desktop's line, a saved
+  // request under its review) and a calibration under its prompts, under an archive, under a preview, on the
+  // panorama's line under the stitched monitor and under the panorama's own window, scaled, where the view's
+  // or the prompt's sentence is said ahead of the scaled window's.
   {
     const std::string first_frame = "--options=stitching.rink_mask_frame_time=auto";
     const std::vector<std::string> archive{
@@ -10842,16 +11309,21 @@ void TheViewFramedAgain(const fs::path& games) {
     // A view edit the configurator stages from the line's width.
     refused_for(
         with(archive, {narrower, undrawn, first_frame}),
-        KeptGraph(seen),
+        FramedOnAKeptGraph(seen),
         "a view edit under an archive, in a graph the application keeps");
-    refused_for(with(preview, {narrower, undrawn, first_frame}), KeptGraph(seen), "and under a preview");
-    refused_for(with(monitor, {narrower}), KeptGraph(seen), "and on the panorama's line under the stitched monitor");
-    refused_for(with(scaled, {narrower}), KeptGraph(seen), "and under the panorama's own window, scaled");
+    refused_for(with(preview, {narrower, undrawn, first_frame}), FramedOnAKeptGraph(seen), "and under a preview");
+    refused_for(
+        with(monitor, {narrower}),
+        FramedOnAKeptGraph(seen),
+        "and on the panorama's line under the stitched monitor");
+    refused_for(with(scaled, {narrower}), FramedOnAKeptGraph(seen), "and under the panorama's own window, scaled");
     {
       std::ofstream(manifest) << "state: running\n";
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
       refused_for(
-          with(archive, {narrower, undrawn, first_frame}), KeptGraph(seen), "and in a managed run into an archive");
+          with(archive, {narrower, undrawn, first_frame}),
+          FramedOnAKeptGraph(seen),
+          "and in a managed run into an archive");
       unsetenv("HSTREAM_JOB_MANIFEST");
       fs::remove(manifest);
     }
@@ -10881,10 +11353,13 @@ void TheViewFramedAgain(const fs::path& games) {
     WriteFramedGame(game, "stitching: {max_output_width: 1536}\n", request);
     refused_for(
         with(archive, {undrawn, views, first_frame}),
-        KeptGraph(pending),
+        FramedOnAKeptGraph(pending),
         "a saved request under an archive, in a graph the application keeps");
-    refused_for(with(preview, {undrawn, views, first_frame}), KeptGraph(pending), "and under a preview");
-    refused_for(with(monitor, {views}), KeptGraph(pending), "and on the panorama's line under the stitched monitor");
+    refused_for(with(preview, {undrawn, views, first_frame}), FramedOnAKeptGraph(pending), "and under a preview");
+    refused_for(
+        with(monitor, {views}),
+        FramedOnAKeptGraph(pending),
+        "and on the panorama's line under the stitched monitor");
     opened(
         with(archive, {undrawn, views, first_frame, "--start-time=60"}),
         "from a minute in, the saved request under an archive goes on");
@@ -10897,10 +11372,13 @@ void TheViewFramedAgain(const fs::path& games) {
     WriteFramedGame(game, "stitching: {max_output_width: 1536}\n", request + "    review_pending: true\n");
     refused_for(
         with(archive, {undrawn, views, first_frame}),
-        KeptGraph(pending),
+        FramedOnAKeptGraph(pending),
         "a view under its review under an archive, in a graph the application keeps");
-    refused_for(with(preview, {undrawn, views, first_frame}), KeptGraph(pending), "and under a preview");
-    refused_for(with(monitor, {views}), KeptGraph(pending), "and on the panorama's line under the stitched monitor");
+    refused_for(with(preview, {undrawn, views, first_frame}), FramedOnAKeptGraph(pending), "and under a preview");
+    refused_for(
+        with(monitor, {views}),
+        FramedOnAKeptGraph(pending),
+        "and on the panorama's line under the stitched monitor");
     opened(
         with(archive, {undrawn, views, first_frame, "--start-time=60"}),
         "from a minute in, the view under its review goes on under an archive");
@@ -10922,16 +11400,21 @@ void TheViewFramedAgain(const fs::path& games) {
     const std::string desks = "--clean-expected-invalidation-id=desk";
     refused_for(
         with(archive, {undrawn, desks, first_frame}),
-        KeptGraph(unsolved),
+        PromptedOnAKeptGraph(unsolved),
         "a calibration under its prompts under an archive, in a graph the application keeps");
-    refused_for(with(preview, {undrawn, desks, first_frame}), KeptGraph(unsolved), "and under a preview");
-    refused_for(with(monitor, {desks}), KeptGraph(unsolved), "and on the panorama's line under the stitched monitor");
-    refused_for(with(scaled, {desks}), KeptGraph(unsolved), "and under the panorama's own window, scaled");
+    refused_for(with(preview, {undrawn, desks, first_frame}), PromptedOnAKeptGraph(unsolved), "and under a preview");
+    refused_for(
+        with(monitor, {desks}),
+        PromptedOnAKeptGraph(unsolved),
+        "and on the panorama's line under the stitched monitor");
+    refused_for(with(scaled, {desks}), PromptedOnAKeptGraph(unsolved), "and under the panorama's own window, scaled");
     {
       std::ofstream(manifest) << "state: running\n";
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
       refused_for(
-          with(archive, {undrawn, desks, first_frame}), KeptGraph(unsolved), "and in a managed run into an archive");
+          with(archive, {undrawn, desks, first_frame}),
+          PromptedOnAKeptGraph(unsolved),
+          "and in a managed run into an archive");
       unsetenv("HSTREAM_JOB_MANIFEST");
       fs::remove(manifest);
     }
@@ -10953,7 +11436,7 @@ void TheViewFramedAgain(const fs::path& games) {
     // A forced line under the leveling's variable: a new owner, and the same answers.
     refused_for(
         with(archive, {"--force-reconfigure", undrawn, first_frame}),
-        KeptGraph("--force-reconfigure"),
+        PromptedOnAKeptGraph("--force-reconfigure"),
         "a forced line under the leveling's variable with an archive, in a graph the application keeps");
     opened(
         with(archive, {"--force-reconfigure", undrawn, first_frame, "--start-time=1"}),
@@ -12605,8 +13088,10 @@ void TheExportedJob(const fs::path& games) {
   // that graph where the launch plays from the recording's beginning and is not paced, and makes it again
   // otherwise; it never takes the settings' pace for a job. No launch with the flag has played either, and
   // the job is refused by its own name whichever the application would do: from the beginning as from later,
-  // and whether the game's settings pace playback or not. The same line without the flag, of the game whose
-  // settings pace it, goes on.
+  // and whether the game's settings pace playback or not. The same line without the flag goes on both ways:
+  // of the game whose settings pace it its graph is made again, and a graph that is kept has its outputs on
+  // it since unit 30m (which graph is kept is read with the settings' pace for a line that is no job's:
+  // TheCalibrationKeepsItsGraph).
   {
     std::vector<std::string> first_frame = bare;
     first_frame.push_back("--options=stitching.rink_mask_frame_time=auto");
@@ -12615,6 +13100,10 @@ void TheExportedJob(const fs::path& games) {
         calibrates,
         plays_saved,
         "a job whose mask is made in the graph it asks for, from the beginning: a graph that is kept");
+    opened(
+        flagless(first_frame),
+        "and the same line without the flag, from the beginning: a managed run on a graph that is kept, with its "
+        "archive on that graph");
     {
       std::vector<std::string> later = first_frame;
       later.push_back("--start-time=5");
@@ -14216,6 +14705,7 @@ int main(int argc, char** argv) {
   TheSinksReadTheGraphsRecord(games, chapters);
   ThePreviewOfAGraphACalibrationRetires(games, chapters);
   ThePreviewOfAGraphThatFollowsNone(games, chapters);
+  ThePreviewOfAGraphThatIsKept(games, chapters);
   ThePreviewOfAStage(games, chapters);
   TheStitchedMonitorOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);

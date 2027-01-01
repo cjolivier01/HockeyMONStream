@@ -549,12 +549,16 @@ CALIBRATING = {
     "--stitching-calibration-with-ice-mask": (PLAYED, "unit 30a; the mask's review under its variable: unit 30f"),
     "-c": (PLAYED, "as on a line that plays"),
     "--enable-sinks=%1": (PLAYED, "unit 30a into the sink that discards; an archive, a preview and a managed run "
-                                  "where the graph is made again behind the calibration: unit 30b"),
+                                  "where the graph is made again behind the calibration: unit 30b; where the "
+                                  "application keeps the graph: unit 30m"),
     "--show": (PLAYED, "unit 30e, with the render sink among the line's sinks"),
     "--show-scaled=%1": (OPEN, "unit 31h: the panorama's own window, scaled, on the panorama's line with the "
-                               "render sink; a line that calibrates is asked with it what a calibration under a "
-                               "window is asked (units 30b and 30f), and no launch on a device has calibrated "
-                               "under it"),
+                               "render sink. On a line that calibrates: where the application keeps the graph "
+                               "(not paced, from the recording's beginning, the reference there) the start-up "
+                               "refuses the window by its name (unit 30m, ScaledWindowOnAKeptGraph); where it "
+                               "makes the graph again the line is asked what a calibration under a window is "
+                               "asked (units 30b and 30f) and goes on. Rows of amd_playing_sides_test hold both, "
+                               "and no launch on a device has calibrated under it"),
     "--options=%1": (OPEN, CLOSED_TABLE + ": the group's six at the desktop's values (unit 30e)"),
     "--options=pipeline.hmstitcher.calibration-frame-count=%1": (OPEN, CLOSED_TABLE),
     "--start-time=%1": (PLAYED, "unit 30a"),
@@ -678,8 +682,9 @@ CALIBRATING_VARIABLES = {
               "no case is a desktop, and none sets it"),
     "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": (
         PLAYED, "unit 30d: kept on a launch that calibrates, where its value is an absolute path of a directory, "
-                "as the window's is; refused on a launch that turns the saved output and on one that frames a "
-                "saved view again"),
+                "as the window's is; refused on a launch that turns the saved output, on one that frames a "
+                "saved view again, and on one that calibrates in a graph the application keeps with an archive "
+                "or a preview on it (unit 30m)"),
     "HM_NO_SCOREBOARD": (PLAYED, "the shared selector's and the cropper's own; a board in use: unit 30d"),
     "HSTREAM_UI_BACKEND_SESSION": (NEVER, "another backend's"),
     "HM_UI_INITIAL_LAUNCH": (NEVER, "another backend's"),
