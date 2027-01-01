@@ -160,6 +160,13 @@ COMPLETE_SETTINGS = ("game:\n"
 ALIGNMENT = ["hm_project.pto", "autooptimiser_out.pto", "mapping_0000.tif", "mapping_0000_x.tif",
              "mapping_0000_y.tif", "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif", "left.png",
              "right.png", "stitching_canvas_provenance", "seam_file.png"]
+# What a refusal for saved maps of another canvas width says beside it where the launch's choices of the solve
+# are not the ones the layers below its line give (unit 30g, ViewEditLaunch.h): the test's games save a
+# calibration that names no selection of its control points, which is the old one's.
+OTHER_SOLVE = (": a choice of the solve is not the one the layers below the line give (the control points' "
+               "selection: the launch's quality-coverage, the layers' legacy), so the configurator stages no view "
+               "edit and the stitcher would make the alignment again from its input, under an owner it reserves: a "
+               "solve, not a view edit")
 # How a launch that names a setting of the calibration no line may name is refused, whichever of the two
 # rules refuses it (a launch the start-up sees calibrate, or one it sees play): the key in it.
 NAMES_A_SETTING = ("The AMD application does not yet support calibrating: the launch's options or overlay name "
@@ -969,14 +976,18 @@ def main():
         expect(old in COMPLETE_SETTINGS, f"the test's settings have {old!r}")
         return COMPLETE_SETTINGS.replace(old, new)
 
-    # A calibration that says it is complete and names no owner; a view edit that is pending, which is a
-    # later part's of the unit; settings that do not read.
+    # A calibration that says it is complete and names no owner; a view edit whose request does not read, and
+    # a calibration left pending at the stage that frames with no request (unit 30g opens the request that
+    # is the launch's to play, which needs a device); settings that do not read.
     uncalibrated(complete_game(settings("    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n", "")),
                  "no owner", "no owner")
-    uncalibrated(complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"), "a view edit is pending",
-                 "a view edit that is pending")
+    unopened(complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"),
+             "calibrating a game whose view edit is pending: game saves a request to frame its alignment again "
+             "(hstream_ui.stitching_calibration.reframe), and the request does not read: Invalid or unsupported "
+             "stitching reframe intent", "a saved request to frame the alignment again that does not read")
     uncalibrated(complete_game(settings("status: complete", "status: pending") + "    stale_from: canvas\n"),
-                 "a view edit is pending", "a calibration that is pending from its canvas")
+                 "it is pending from the stage that frames, with no request to frame its alignment again",
+                 "a calibration that is pending from its canvas, with no request")
     uncalibrated(complete_game("not: [a, map"), "settings that cannot be read", "settings that are no YAML")
     uncalibrated(complete_game(COMPLETE_SETTINGS + "# " + "x" * (5 << 20) + "\n"), "settings that cannot be read",
                  "settings of five megabytes")
@@ -1118,11 +1129,12 @@ def main():
                     "Program with a mask of the first frame, from the recording's beginning", program, **unserved)
     program_refused(["--options=stitching.rink_mask_frame_time=auto", "--start-time=1"], selector,
                     "the same from a second into the recording", program, **unserved)
-    # Saved maps of another canvas width than the launch asks for: the configurator would ask for the saved
-    # alignment to be framed again, which is a later part's of the unit.
+    # Saved maps of another canvas width than the launch asks for. The game's calibration names no selection
+    # of its control points, so it was made with the old one, which is not the launch's: the configurator
+    # stages no view edit for the width, and the stitcher would make the alignment again (unit 30g).
     program_refused(["--options=stitching.max_output_width=1024"],
-                    calibrating("the saved maps are of another canvas width"), "Program at another canvas width",
-                    program)
+                    calibrating("the saved maps are of another canvas width") + OTHER_SOLVE,
+                    "Program at another canvas width, on a calibration made with another selection", program)
     # A launch the launcher would play, and the one application too from unit 30d on: here with the page
     # it could not serve.
     program_refused([], selector, "Program that needs the scoreboard's selector", program, **unserved)
@@ -1790,9 +1802,9 @@ def main():
                      superseded.format("the matcher loftr", "the matcher akaze-hamming"),
                      "another matcher than the claim's", claimed)
     # The four options of a line that calibrates (unit 30a). A reference that is no time and an owner that is
-    # not the saved calibration's are refused by name before anything is claimed; so is a calibration the
-    # line forces of a game whose view edit is pending, which is a later part's. (A line with one of the
-    # four that the start-up opens needs a device.)
+    # not the saved calibration's are refused by name before anything is claimed. (A line with one of the
+    # four that the start-up opens needs a device: a forced line of a game whose view edit is pending among
+    # them, which cancels the request; amd_playing_sides_test holds that it is opened.)
     for words in (["--stitch-frame-time", "x"], ["--stitch-frame-time=soon"]):
         playback_refused(words, "a calibration's reference that is no time (--stitch-frame-time " +
                          words[-1].split("=")[-1] + ")", "a reference that is no time: " + " ".join(words), complete)
@@ -1806,10 +1818,6 @@ def main():
     program_refused(["--clean-expected-invalidation-id=x", "--force-reconfigure"],
                     held.format("x", "has 8829c680-ca2d-4a48-90ac-4c39669a597e"),
                     "Program forced under an owner that is not the game's", switched_off)
-    playback_refused(["--force-reconfigure"],
-                     "calibrating: the saved stitching calibration of game is not complete (a view edit is pending)",
-                     "a forced calibration of a game whose view edit is pending",
-                     complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"))
     # An archive or a preview on a graph that itself calibrates (unit 30b): a forced calibration with a mask
     # of the first frame makes its alignment and its mask in the graph that writes the archives. That launch
     # needs a device; with a setting no line may name beside it, it is refused for the setting.
@@ -1966,10 +1974,10 @@ def main():
     # again for it. Refused where the maps' record reads and is of another canvas, with everything as it was.
     narrower = {"~/.hstream/hstream.yaml": "stitching:\n  max_output_width: 1024\n"}
     playback_refused([], "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama "
-                     "(the saved maps are of another canvas width)",
+                     "(the saved maps are of another canvas width)" + OTHER_SOLVE,
                      "a stitched playback at a narrower canvas by the account's settings",
                      dict(program_game(), **narrower))
-    program_refused([], calibrating("the saved maps are of another canvas width"),
+    program_refused([], calibrating("the saved maps are of another canvas width") + OTHER_SOLVE,
                     "Program at a narrower canvas by the account's settings", dict(switched_off, **narrower))
 
     # A rotation of the stitched output that the game's saved settings hold as authorized while the game
