@@ -138,7 +138,7 @@ int main() {
   archives = DiscoverArchives(directory.path(), "gse-16a");
   ok &= expect(
       archives.size() == 4 && archives.at(2).start_time_known && archives.at(2).start_time_ms == 596000 &&
-          archives.at(2).duration_ms == 172757,
+          archives.at(2).duration_ms == 172757 && archives.at(2).width == 3840 && archives.at(2).height == 2160,
       "discovery must fold a present sidecar into the entry");
   ok &= expect(
       !QFile::exists(ArchiveSidecarPath(saved.path) + ".partial"),

@@ -537,9 +537,8 @@ Three things hold for every list:
   number is the one worn in this game: one or two digits, with a zero before
   it kept (`7`, `07` and `00` are three numbers), or `u1` to `u9` for a
   sweater that shows none. On a command line that is `home:17`.
-- **No name.** No member of a list holds a person's name, and none holds a
-  note or a title somebody typed. "A game registered with the web service",
-  below, says why.
+- **No name.** A list has no member for a person's name, and none for a note
+  or a title. "A game registered with the web service", below, says why.
 - **Times are game time**, the position in the synchronized recording, in
   whole milliseconds. It is the clock of the scoreboard timeline too. It is
   not the position in an archive: an archive begins at the start its run was
@@ -562,7 +561,9 @@ hstream-shifts import GAME --name NAME FILE --format table|times|list [--player 
 `GAME` is the game directory, `NAME` the import's name and `FILE` what is
 imported, 4 MiB at most; `/dev/stdin` reads it from a pipe. The game's id,
 which its archives and databases are named for, is the directory's name;
-`--game-id ID` states it for a directory that is named otherwise.
+`--game-id ID` states it for a directory that is named otherwise. The id is
+written into the list, and a list is JSON, whose texts are UTF-8: a directory
+whose name is in another encoding needs `--game-id` too.
 
 ```
 $ hstream-shifts import ~/Videos/game-a --name scoresheet shifts.csv --format table --clock game
@@ -651,18 +652,31 @@ Where an archive begins is read from the first of these that states it:
 
 1. a completed receipt of a managed run in the game's private state that
    names the archive;
-2. the run of the telemetry database the archive's name pairs it with
-   (`GAME_telemetry-3.db` for `GAME-program_4k_output-with-audio-3.mp4`, or
-   the older `hstream_telemetry-3.db`), where that database is in the game
-   directory. What the run's own launch record states comes first: the game
-   time of the run's first sample where the run recorded it, which a run of
-   the AMD application does, else the start the run was launched with, and in
-   a database of an older desktop the launch's one `--start-time` argument
+2. for a file that is named as the game's archives are
+   (`GAME-ROUTE_output[-with-audio][--LABEL][-N].mp4`,
+   `docs/output-labels.md`), the run of the telemetry database that name
+   pairs it with (`GAME_telemetry-3.db` for
+   `GAME-program_4k_output-with-audio-3.mp4`, or the older
+   `hstream_telemetry-3.db`), where that database is in the game directory.
+   What the run's own launch record states comes first: the game time of the
+   run's first sample where the run recorded it, which a run of the AMD
+   application does, else the start the run was launched with, and in a
+   database of an older desktop the launch's one `--start-time` argument
    where it is the playback start saved with it. Then a completed receipt
    that names the database, then the sidecars of that run's archives where
    they state one start between them;
 3. the archive's own sidecar, `FILE.hstream-archive.json`;
 4. `--archive-start TIME`.
+
+A file of any other name is of no run by its name, whatever number the name
+ends in, and no database is asked for it: a Highlights reel
+`GAME-highlights-program-7-1.mp4` is not a video of run 1, and another game's
+archive or a video named for a player that ends in a run's number is not that
+run's either. A master of the older pipeline, which is named without the
+game's id (`tracking_output-with-audio-3.mp4`), is such a file too. Such a
+file begins where a receipt that names it, its own sidecar or
+`--archive-start` says. `GAME` in an archive's name is the game's id as the
+import has it: the directory's name, or `--game-id`.
 
 The import's last line says which it was, and the list records it:
 `(receipt)`, `(launch.first-sample-time-ns)`, `(launch.start-time-ns)`,
@@ -684,11 +698,20 @@ clips, because that is what such lists have been.
 
 #### What is refused, and what is not checked
 
-A file that breaks a rule is refused by the place of the fault, and the text
-at that place is never repeated, since it can be a name: `line 4: the number
-is not a player's number: one or two digits, or u1 to u9`, or for a detector's
-document `players[3].shifts[0].end is at or before its start`. Nothing is
-written then.
+A file that breaks a rule is refused by the place of the fault: `line 4: the
+number is not a player's number: one or two digits, or u1 to u9`, or for a
+detector's document `players[3].shifts[0].end is at or before its start`. A
+team's report and its members are named with the team's name
+(`teams.A.never_read[1]`), which is a name `--teams` gave a side, or `home` or
+`away`. Nothing is written then.
+
+Beside the place, a refusal repeats no text the import cannot read, since it
+can be a name. Of what the import can read it repeats three things: the name
+of a column that a table's header gives twice (`line 1 names the column side
+twice`); the side and the number of a row that is one shift more than its
+player may have (`line 258 is one shift more than a player may have (256):
+home:17`); and the `clock` of a detector's document where it is one of the two
+and not the command line's.
 
 Refused by name: a shift that ends at or before its start; a time past
 24 hours of game time; a file without any shift; a table without one of its
@@ -696,6 +719,11 @@ four columns, or with one twice; a detector's document that is not JSON, that
 lists a player twice or that names a goalie it also gives shifts; more than
 64 players a side, 256 shifts a player, 256 candidates a player, 4096 unnamed
 rows, 4096 stretches of play or 16 periods.
+
+A game's id and an archive's name are bytes of a directory and of a command
+line, and either is refused where it is not UTF-8: `game_id must be UTF-8`,
+`source.archive.name must be UTF-8`, by the names of the list's members they
+would be. No command reads a list that holds a text in another encoding.
 
 Not checked: whether a number is on a roster, since a game has no roster
 document yet; and whether two intervals of one player overlap. They are kept
@@ -855,24 +883,28 @@ first shift anyway. `--archive FILE` asks for the newest video that was cut
 from that archive. Both formats print their lines and nothing else on the
 standard output; what they read is said on the standard error.
 
-`--json` prints the default view's numbers as one JSON object, schema
-`hstream-shifts-summary-v1`: the list's name, `game_id`, `created_utc`,
-`source`, `bounds`, and for each player `side`, `number`, `role` where the
-list has one, `shifts`, `on_ice_ms` (or `clips_ms`), `in_play_ms` where the
-list carries play, `read_ms`, `inferred`, `in_video`, `uncertain`, `dropped`,
-`to_review` and `candidates`; then `unnamed` (a `side` where the row has one,
-`stretches`, `length_ms`) and `warnings`.
+`--json` prints the default view's players, the unnamed time and the warnings
+as one JSON object, schema `hstream-shifts-summary-v1`: the list's name,
+`game_id`, `created_utc`, `source`, `bounds`, and for each player `side`,
+`number`, `role` where the list has one, `shifts`, `on_ice_ms` (or
+`clips_ms`), `in_play_ms` where the list carries play, `read_ms`, `inferred`,
+`in_video`, `uncertain`, `dropped`, `to_review` and `candidates`; then
+`unnamed` (a `side` where the row has one, `stretches`, `length_ms`) and
+`warnings`. That is less than the text has: what an import was made from or
+which run a detection is of, where the archive or the run begins, how many
+statements apply, a player's video, the periods, a side's report, the numbers
+on no roster and what is to check are not in it.
 
-`list` writes nothing and takes no lock: a document is replaced whole, so a
-reader finds the one from before a save or the one after it. It reads the
-baseline's `shifts` section, since what a video holds and what is for review
-are settings, and ends with status 78 where a key of it is missing.
+`list` writes nothing into the game and takes no lock: a document is replaced
+whole, so a reader finds the one from before a save or the one after it. It
+reads the baseline's `shifts` section, since what a video holds and what is
+for review are settings, and ends with status 78 where a key of it is missing.
 
 ### The document
 
 A list is one JSON object, indented, of schema `hstream-shifts-v1`, 4 MiB at
-most. A reader refuses another schema by its name and passes over members it
-does not know.
+most, and every text in it is UTF-8. A reader refuses another schema by its
+name and passes over members it does not know.
 
 | Member | Holds |
 | --- | --- |
@@ -897,20 +929,27 @@ skaters in the roster's order, a number it found beyond the roster after
 them, then the side's goalies and its sweaters without a number. A shift runs
 from `start_ms` up to and not including `end_ms`.
 
-The only real numbers are confidences. They are written to three decimals,
-and the JSON library then prints the nearest double with seventeen digits, so
-`0.93` stands in the file as `0.93000000000000005`. A reader takes `1` and
-`1.0` alike.
+The real numbers of a list are `confidence`, `posterior`, `explained` and
+`votes`: confidences and other shares from 0 to 1, and a mean from 0 to 16.
+They are written to three decimals, and the JSON library then prints the
+nearest double with seventeen digits, so `0.93` stands in the file as
+`0.93000000000000005`. A reader takes `1` and `1.0` alike. A number in a
+detected list's `input_start_times` is not rounded: that member stands as it
+was given.
 
 ### What the commands do to a game
 
 What `import` leaves in a game is under its `_hockeymon`: the list in
-`_hockeymon/shifts/`, written whole through `_hockeymon/shifts/work/`; the
-shift lock beside it; and the game's inventory, `_hockeymon/manifest.json`,
-where the list stands as saved state of the producer `shifts`. The game's
-root gains no file. A game that had no private state gets its `_hockeymon`
-with the first list, and the desktop shows such a game as it shows a game
-without settings.
+`_hockeymon/shifts/`, written whole through `_hockeymon/shifts/work/`, a
+directory that stays; the shift lock beside the list,
+`_hockeymon/shifts/.lock`; the game's inventory, `_hockeymon/manifest.json`,
+where the list stands as saved state of the producer `shifts`, with the
+inventory's lock, `_hockeymon/.manifest.lock`; and the game's admission lock,
+`_hockeymon/.game-operation.lock`, which the look for an owner makes in a game
+that has private state, so a game that had none gets it with its second
+import. The game's root gains no file. A game that had no private state gets
+its `_hockeymon` with the first list, and the desktop shows such a game as it
+shows a game without settings.
 
 `solve` leaves the run's list, saved as an import's is. `scan` leaves the
 same and one file more, the run's evidence, published the
@@ -928,8 +967,8 @@ no claim of its own.
 Two commands that change one game's shift documents take turns through
 `_hockeymon/shifts/.lock`. The second waits and says once a second that it
 does; with `--no-wait` it ends with status 75 instead. Every command takes
-`--no-wait`; `cut` and `list` change no game and never wait, so for them it
-changes nothing.
+`--no-wait`; `cut` and `list` change no game and never wait for that lock, so
+for them it changes nothing.
 
 `import` reads one setting, `workflow.poll_interval_ms` of the baseline: for
 that long it asks again while the game's admission is busy, which a save of
@@ -944,25 +983,32 @@ first shift list is such a change, as a saved `highlights.json` is today: the
 service asks for the game to be registered again before it stages it, and the
 new registration pins the shift documents, offers them to the owning account
 for download and copies them into the workspace of each operation that copies
-the game's state. That is why a list holds numbers and no names: the tool
-cannot know whether a game is or will be registered. Of what an import leaves
-in a game, the list is the one file the service takes for new: it passes over
-the inventory, a file named `.lock` and the game's admission lock already.
+the game's state. That is why a list names a player by a side and a number and
+has no member for a person's name: the tool cannot know whether a game is or
+will be registered. Of what an import leaves in a game, the list is the one
+file the service takes for new: it passes over the inventory and its lock, a
+file named `.lock` and the game's admission lock already.
 
 ### Stopping them and what they return
 
-`import` stops as `cut` does: on Ctrl-C and SIGTERM, and under
+`import` and `list` stop as `cut` does: on Ctrl-C and SIGTERM, and under
 `--follow-stdin` on a line `q` or `quit` and at the end of the standard input.
-A stopped import has written no list. `list` does not look for a stop: it
-reads one document and prints it, takes `--follow-stdin` without reading its
-input, and ends with the status of what it did.
+A stopped import has written no list. `list` looks for a stop before it prints
+and while its output is not ready for more, as the pipe to a pager is that
+nobody scrolls: there a signal is seen at once, and a line or the end of the
+input within a tenth of a second. A stopped `list` says so, and has printed
+the beginning of its text or none of it.
+
+What `list` prints is its result, so it ends with status 0 only when all of
+it is written. Where a write fails, on a full disk or because whoever read
+the output is gone, it says what the system said and ends with status 1.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the list is written; the list is printed |
-| 1 | it failed: a file could not be read or written, or a document in the game is not JSON |
+| 1 | it failed: a file could not be read or written, `list` could not write its output, or a document in the game is not JSON |
 | 64 | the command line is not one the tool takes |
-| 65 | refused by name: a line or a member of the imported file, an archive start that is neither recorded nor given, a given start that is not the recorded one, a document of another schema, more than one list to choose from; for `list` also corrections that were made on another clock, and a player whose clips are asked for and who has none |
+| 65 | refused by name: a line or a member of the imported file, a game id or an archive name that is not UTF-8, an archive start that is neither recorded nor given, a given start that is not the recorded one, a document of another schema, more than one list to choose from; for `list` also corrections that were made on another clock, and a player whose clips are asked for and who has none |
 | 69 | the game directory, the file to import or the list asked for is not there; for `list` also a player the list does not hold, and a video whose chapters are asked for |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command. `list` writes nothing and never returns it |
 | 78 | `import`: the baseline's `workflow.poll_interval_ms` is missing or is not a whole number of milliseconds from 1 to 60000. `list`: a key of the baseline's `shifts` section is missing or malformed, said by its name |
@@ -976,11 +1022,11 @@ eight; `docs/shift-detection.md` says what each means for a scan.
 ### What was measured
 
 A detector's document of a whole game, 136 KB with 340 shifts of 32 players,
-411 candidates and 74 unnamed rows, was imported into a copy of its game on a
-local disk in 0.03 to 0.06 seconds, the start of its archive read from a
-1.8 GB telemetry database in that time, and listed in under 0.01 seconds. The
-list is 193 KB. Each of the 340 intervals stands in it at the document's
-seconds plus the archive's start, to the millisecond.
+411 candidates and 74 unnamed rows, was imported beside a copy of its run's
+telemetry database, 1.8 GB on a local disk, in 0.03 to 0.06 seconds, the start
+of its archive read from that database in that time, and listed in under
+0.01 seconds. The list is 193 KB. Each of the 340 intervals stands in it at
+the document's seconds plus the archive's start, to the millisecond.
 
 Where the import found an archive's start was held to five real runs of
 different ages: for each, the start it read from the run's database is the one
@@ -1021,14 +1067,16 @@ list imported-scoresheet, archive game-a-program_4k_output-with-audio-3.mp4, whi
 home:17: 2 of 4 shifts: 2 left out as uncertain
 HSTREAM_SHIFTS stage=video player=home:17 done=214958080 total=382644318
 HSTREAM_SHIFTS stage=video player=home:17 done=382644318 total=382644318
+HSTREAM_SHIFTS stage=publish player=home:17 done=382644318 total=382644318 seconds=0
 home:17: wrote /home/me/Videos/game-a/shifts/game-a-shifts-home-17-program_4k-3-v1.mp4: 00:01:43.749 of video in 2 ranges, 382644318 bytes; its ranges begin 1.874 s early on average and 2.286 s at most
 ```
 
 The first line says which list is read, which archive is cut and where that
 archive begins in game time, with where that was read. The second says how
 many of the player's shifts the video holds. Then comes one progress line a
-second, `done` and `total` in bytes of the video, and the file that was
-written. After the last of several players one line sums up:
+second, `done` and `total` in bytes of the video ("Progress lines of a
+video", below), and the file that was written. After the last of several
+players one line sums up:
 `2 videos written, 1 current, 0 players with nothing to cut`.
 
 `--dry-run` prints the plan and writes nothing: each clip with the stay it is
@@ -1229,13 +1277,63 @@ How a video gets there:
    refused by name, and nothing is written through it.
 3. The plan's bytes have to fit the free space of the game's disk, or nothing
    is cut.
-4. The video is cut into `GAME/_hockeymon/shifts/work/export-XXXXXX/` and
-   synchronized, then linked into `GAME/shifts` under its version without
-   replacing a file, and its sidecar after it. A cut that is stopped or fails
-   leaves nothing in `GAME/shifts`. What a killed cut leaves under `work/` is
-   removed by the next shift command that writes.
+4. The video is cut into `GAME/_hockeymon/shifts/work/export-XXXXXX/`, handed
+   to the file system while it is written, and synchronized. Then it is
+   linked into `GAME/shifts` under its version without replacing a file, its
+   sidecar after it, and `GAME/shifts` is flushed. A video that is stopped, or
+   that fails before it has its name, leaves nothing in `GAME/shifts`. What a
+   killed command leaves under `work/`, which can be as large as the video,
+   is removed by the next shift command that writes into the game.
 
 The game's root gains the directory `shifts` and no file.
+
+One kind of failure comes after a video has its name, as for a cut ("What it
+takes and what it refuses", above). The video gets its name by one call, its
+sidecar by another, and the flush of `GAME/shifts` after both is what makes
+the names themselves last through a power cut. A video that has its name is
+not taken back:
+
+- Where the sidecar cannot be written or linked, the video stays without one.
+  The command says `the video is published as FILE, but its sidecar is not`,
+  with what failed, and ends with status 1. A video without a sidecar is no
+  plan's, so the same command again cuts the next version.
+- Where both have their names and the flush fails, both stay, whole. The
+  command says so and ends with status 1, and the same command again finds
+  the video current:
+
+```
+hstream-shifts video: the video is published as GAME/shifts/NAME.mp4, and its sidecar beside it, but a step after that failed: cannot synchronize GAME/shifts: Input/output error. The two files are left as they are
+```
+
+### Progress lines of a video
+
+Once a video's copy has begun, the command says a line every second until
+that video is published or given up, whatever it is waiting for, as `cut`
+does ("Progress lines, and a cut onto a network share"). Each line names the
+player:
+
+- `HSTREAM_SHIFTS stage=video player=SIDE:NUMBER done=N total=M`: N of the
+  video's M bytes are written. The last byte is said when it is written and,
+  where that write completes a piece that is handed to the file system, when
+  the hand-over is through; while that waits, the count before the last write
+  is said after each second.
+- `HSTREAM_SHIFTS stage=publish player=SIDE:NUMBER done=M total=M seconds=S`:
+  the video is being synchronized and given its name, and its sidecar after
+  it, for S seconds so far. It is said when that begins, with `seconds=0`,
+  and after each second of it.
+- `HSTREAM_SHIFTS stage=discard player=SIDE:NUMBER done=N total=M seconds=S`:
+  the video was stopped or has failed while it was copied or synchronized,
+  and what was staged is being closed and removed, for S seconds so far. It
+  is said only when that takes a second.
+
+Before a copy begins there is no progress line: while the command waits for
+another shift command that changes the game, it says that on its standard
+error once a second.
+
+The staged file is handed to the file system while it is written, 16 MiB at
+a time, as a cut's output is. So `done` counts bytes the disk or the share
+has, to within 40 MiB; the synchronization at the end has little left to
+wait for; and a video that is stopped gives up no more than that.
 
 ### What leaves the videos alone
 
@@ -1381,16 +1479,21 @@ ranges (5.4 GB), were cut from a 13.5 GB archive of 61 minutes in 19 seconds
 on a local disk. Planning reads the archive's index and nothing else: a dry
 run of one player took 0.04 seconds.
 
-On a network share the time is the share's, and `video` does not yet write as
-`cut` does ("Progress lines, and a cut onto a network share"): a video is
-staged whole and then synchronized in one call. Its progress lines count bytes
-the system has taken, not bytes the share has, so the last one comes early and
-is followed by a silence as long as sending the video; and a `video` that is
-stopped ends when the share's client has sent what was written so far, since
-closing the staged file sends it before the file is removed. That was not
-measured for `video`. For `cut`, which wrote the same way before it handed its
-output over in pieces, 4.9 GB were 39 to 94 s of silence and a stop took 23 to
-34 s.
+On a network share the time is the share's. Measured on one, with the game a
+private copy on the share, its 13.5 GB archive too: one player's video of
+5.4 GB in 16 ranges took 131 s where its ranges had to be read from the share,
+and 39 to 41 s in three runs where the host still held them in memory. In
+each of the four the command said a line every second (the longest time
+without one was 1.00 s), and 0.11 to 0.12 s of the run were the publication.
+Stopped a third and two thirds of the way, it ended 0.17 to 0.23 s after the
+signal in four tries, with nothing in `GAME/shifts` and nothing under `work/`.
+Killed half way, it left 2.8 GB under `work/`, which the next `video` removed
+before it began. Staged whole and synchronized in one call, as `video` wrote
+before it handed its file over in pieces, the same video took 42 s with its
+ranges in memory: the last progress line came after 1.7 s and 40 s without a
+line followed it, and stopped a second into the run, the command ended 23 and
+24 s after the signal, because closing the staged file sent what was written
+so far to the share before the file was removed.
 
 ### What was measured
 
@@ -1423,12 +1526,18 @@ output over in pieces, 4.9 GB were 39 to 94 s of silence and a stop took 23 to
 
 `video` stops as `cut` and `import` do, and looks for a stop before each
 player's plan as well, in a dry run too. A cut that is stopped has published
-nothing; players cut before it keep their videos.
+nothing; players cut before it keep their videos. Within a video a stop is
+taken between two pieces of the copy, 4 MiB each, and after the video's
+synchronization where it arrives during that. What was staged is then closed
+and removed: on a local disk that takes no time, and on a network share the
+close first sends what the share does not have yet, less than 40 MiB. As for
+`cut`, the command can be started with its standard input, output or error
+closed: no file of the game gets such a descriptor's number.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | every video asked for is written or was current; with `--dry-run`, every plan is printed |
-| 1 | it failed: a file could not be read or written, a document of the game is not JSON, or the game's inventory could not be refreshed after the videos were written |
+| 1 | it failed: a file could not be read or written, a document of the game is not JSON, or the game's inventory could not be refreshed after the videos were written. The video it failed at is not in `GAME/shifts`, unless the command's line says that it is published: a step that failed after the video had its name ("Where a video is written and what it is called") |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a video larger than the free space; a player who was named and has no shift to cut |
 | 69 | not there: the game directory, the list, an archive to cut from, a player the list does not hold, a side without a shift; with `--own` the game's roster, its own side, or a dressed skater of that side |
@@ -1441,6 +1550,10 @@ not stop the others: the rest are cut, and the status is the first such
 finding's. It stays that where the inventory cannot be refreshed after the
 videos are written, which is said. With `--team` a player with nothing to cut
 is one line and no finding. Anything else ends the command at that player.
+
+The 75 for an archive that changed is `cut`'s: the archive's size is compared
+with the size its index was read at, when a video is planned and when its
+copy begins, and nothing else of a change is looked for.
 
 Every value comes from the baseline alone: no user overlay and no game setting
 is read, and none has a fallback in the program.
@@ -1459,8 +1572,10 @@ is read, and none has a fallback in the program.
 - Find shifts: a list comes from an import.
 - Tell whether a list's times are right. A video shows what the list says.
 - Remove an earlier version, or anything else it published.
-- Say a line every second, or stop within a second, while it writes onto a
-  network share: "Sizes and times to expect" says what happens there instead.
+- Clean up after being killed outright (SIGKILL, a power cut): what was
+  staged by then, as large as the video at most, stays under
+  `GAME/_hockeymon/shifts/work/` until the next shift command that writes
+  into the game removes it.
 
 ## A game's roster
 
@@ -1923,7 +2038,10 @@ model arrives").
 `src/libs/media/Mp4Splice.{h,cpp}` is the library: `ReadMp4Index` reads the
 movie box, `PlanMp4Splice` decides what each range holds and where it lands
 before a byte is written, `SpliceMp4` writes the file in one pass. It links no
-media library.
+media library. `src/libs/media/Writeback.h` hands the file that is written to
+the file system a stride at a time, from the splice's `written` callback:
+`cut` and the export of a player's video both write through it. What the two
+commands say meanwhile is the tool's, `src/apps/hstream-shifts/Progress.h`.
 
 `//src/libs/media:mp4_splice_test` holds every cut to its source twice. On an
 MP4 it writes by hand (`SyntheticMp4.h`), whose samples no encoder made, each
@@ -1986,7 +2104,13 @@ holds the same rules on every host by where each range begins and ends.
 archives without Qt: the grammar of an archive's name, the sidecar, the list
 of a game's archives and the telemetry database an archive's name pairs it
 with. The desktop's `ArchiveCatalog` and the Highlights tracking read through
-it, so the tool and the desktop cannot come to two readings of one name.
+it. So the tool takes a name for an archive of the game by the grammar the
+catalog takes it by, and looks for that archive's database under the names
+Highlights looks under, in the same order. A name that is no archive of the
+game is read in two ways, on purpose: the pairing reads the number at the end
+of any name, and Highlights puts its answer into a field the operator can
+change, while the tool asks no run's database for such a name. "Which clock
+the times are on" has that rule.
 
 The scan, the evidence file, the play detector and the solver are
 `src/libs/shifts/` too, each with its tests; `docs/shift-detection.md` has
@@ -2020,8 +2144,10 @@ have the host's ffmpeg encode them, and say `SKIPPED` where it cannot
 (`docs/shift-detection.md`, "Tests"). A local
 disk answers at once where a share makes a cut wait, so the test preloads
 `slow_file_shim.so` (`SlowFileShim.c`) into the tool for those cases: it makes
-`fsync`, `close` and `sync_file_range` of the cut's output wait, records the
-`sync_file_range` calls the cut hands its output over with, and fails one of
+`fsync`, `close` and `sync_file_range` wait on a cut's output and on a video's
+staged file, which it finds below the game's `work/`; fails a synchronization
+of such a file where a case asks for one that fails; records the
+`sync_file_range` calls such a file is handed over with; and fails one of
 them where a case asks for a write the file system did not take. The libraries
 have `shift_documents_test`, `shift_storage_test`, `shift_import_test`,
 `shift_settings_test`, `shift_corrections_test`, `shift_roster_test`,

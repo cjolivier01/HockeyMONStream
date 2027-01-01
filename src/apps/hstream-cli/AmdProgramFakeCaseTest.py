@@ -159,7 +159,8 @@ def main():
         # A case that is none.
         refused("program_fake_none", launcher, None, "no such case", "no such case")
 
-        # The launch model preparation refuses: the one application's fourth case.
+        # The launch a side would refuse, refused before the game is claimed: the one application's fourth
+        # case.
         def turned_down(cli, what, *named):
             count[0] += 1
             try:
@@ -171,8 +172,9 @@ def main():
             else:
                 expect(not named, f"{what}: the refused launch's case refuses it")
 
-        turned_down(one, "a program that refuses the launch at model preparation")
+        turned_down(one, "a program that refuses the launch before the game is claimed")
         for fault, named in (("refused_plays", ("the status", "0")),
+                             ("refused_late", ("the status", "13")),
                              ("refused_status", ("the status", "0")),
                              ("refused_silent", ("the refusal's words",)),
                              ("refused_asks_cache", ("the model cache was asked",)),
@@ -196,7 +198,7 @@ def main():
             else:
                 expect(not named, f"{what}: the stale game's case refuses it")
 
-        stale(one, "a program that invalidates the game and refuses the calibration")
+        stale(one, "a program that invalidates the game and whose calibration then ends")
         stale(program(programs, "one-stale_plays", True, "stale_plays"), "stale_plays", "the status", "0")
         stale(program(programs, "one-stale_asks_cache", True, "stale_asks_cache"), "stale_asks_cache",
               "the model cache was asked")

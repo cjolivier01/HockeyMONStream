@@ -4,6 +4,7 @@ import errno
 import io
 import os
 from pathlib import Path
+import platform
 import pty
 import re
 import select
@@ -975,6 +976,104 @@ class DecodeScriptTest(unittest.TestCase):
             status, text = ScriptRun(root).finish()
         self.assertEqual(status, 128 + signal.SIGKILL, text)
         self.assertIn('hstream-cli was ended by SIGKILL', kept(text))
+
+def amd_programs(root, body, other='raise SystemExit("the other program of the build was run")'):
+    """An AMD build's two programs where --runner looks for them: `body` is the shared application's
+    (hstream-cli-one), and the launcher beside it does `other`. Both answer the backend check with `amd`."""
+    programs = root / 'bazel-bin/src/apps/hstream-cli'
+    programs.mkdir(parents=True)
+    for name, does in (('hstream-cli-one', body), ('hstream-cli', other)):
+        (programs / name).write_text(
+            '#!/usr/bin/env python3\nimport os, sys\nif sys.argv[1:] == ["--benchmark-backend"]:\n'
+            '    print("amd")\n    raise SystemExit\n' + textwrap.dedent(does))
+        (programs / name).chmod(0o755)
+    (root / 'run.sh').touch()
+    return programs / 'hstream-cli-one'
+
+
+class SharedGraphTest(unittest.TestCase):
+    """`--shared-graph`: the decode driver runs the shared application on AMD, the same native benchmark."""
+
+    AMD_HEADER = [line.replace('NVDEC', 'VA-API') for line in HEADER]
+
+    def test_the_shared_application_is_run_and_named_in_the_header(self):
+        native = PLAYLISTS + PROGRESS + [NOTE] + RESULTS
+        said = "\n    print(' '.join(sys.argv[1:]) + ' by ' + os.path.basename(sys.argv[0]), flush=True)"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            amd_programs(root, said + COMPLETE)
+            run = subprocess.run(script(root) + ['--shared-graph'], env=environment(GPU_TYPE='amd'),
+                                 stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+            # The header names the build and its program; then the benchmark's own command line and lines.
+            self.assertEqual((run.returncode, run.stderr), (0, 'driver note on stderr\n'), run.stdout)
+            self.assertEqual(run.stdout.splitlines(),
+                             ['Benchmarking amd (hstream-cli-one) hardware decode'] + self.AMD_HEADER +
+                             ['--benchmark-decode example --frames=100 by hstream-cli-one'] + native)
+
+    def test_without_the_option_an_amd_build_runs_its_launcher(self):
+        native = PLAYLISTS + PROGRESS + [NOTE] + RESULTS
+        said = "\n    print(' '.join(sys.argv[1:]) + ' by ' + os.path.basename(sys.argv[0]), flush=True)"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            amd_programs(root, 'raise SystemExit("the shared application was run")', said + COMPLETE)
+            run = subprocess.run(script(root), env=environment(GPU_TYPE='amd'), stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual((run.returncode, run.stderr), (0, 'driver note on stderr\n'), run.stdout)
+            self.assertEqual(run.stdout.splitlines(),
+                             ['Benchmarking amd hardware decode'] + self.AMD_HEADER +
+                             ['--benchmark-decode example --frames=100 by hstream-cli'] + native)
+
+    def test_a_terminal_names_the_shared_application_in_its_title(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = amd_programs(root, COMPLETE)
+            argv = script(root)[1:] + ['--shared-graph']
+            with mock.patch.object(sys, 'argv', argv), mock.patch.dict(os.environ, {'GPU_TYPE': 'amd'}), \
+                 mock.patch.object(decode, 'terminal_display', return_value=True), \
+                 mock.patch.object(decode, 'supervise', return_value=0) as supervise:
+                decode.main()
+            command, display, _ = supervise.call_args.args
+            self.assertEqual(command, [str(cli)] + ARGUMENTS)
+            self.assertEqual(display.title,
+                             f'Hardware decode benchmark · example · amd (hstream-cli-one) · {platform.node()}')
+            # The stages are the build's: an AMD decoder, whichever program runs it.
+            self.assertEqual(display.backend, 'amd')
+
+    def test_the_option_changes_nothing_on_nvidia(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cli = fixture(root, COMPLETE)
+            (cli.parent / 'hstream-cli-one').write_text('#!/bin/sh\necho "the other program was run" >&2\nexit 97\n')
+            (cli.parent / 'hstream-cli-one').chmod(0o755)
+            runs = [subprocess.run(script(root) + option, env=environment(GPU_TYPE='nvidia'),
+                                   stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                    for option in ([], ['--shared-graph'])]
+            self.assertEqual((runs[0].returncode, runs[0].stdout.splitlines()[0]),
+                             (0, 'Benchmarking nvidia hardware decode'))
+            self.assertEqual((runs[1].returncode, runs[1].stdout, runs[1].stderr),
+                             (runs[0].returncode, runs[0].stdout, runs[0].stderr))
+            argv = script(root)[1:] + ['--shared-graph']
+            with mock.patch.object(sys, 'argv', argv), mock.patch.dict(os.environ, {'GPU_TYPE': 'nvidia'}), \
+                 mock.patch.object(decode, 'terminal_display', return_value=True), \
+                 mock.patch.object(decode, 'supervise', return_value=0) as supervise:
+                decode.main()
+            self.assertEqual(supervise.call_args.args[0], [str(cli)] + ARGUMENTS)
+            self.assertEqual(supervise.call_args.args[1].title,
+                             f'Hardware decode benchmark · example · nvidia · {platform.node()}')
+
+    def test_the_stitching_drivers_decode_records_are_this_drivers(self):
+        # The shared application's source baseline in the stitching driver is this benchmark, read by the same
+        # lines.
+        for name in ('PLAYLIST', 'PROGRESS', 'TIMING'):
+            self.assertEqual(getattr(bench, 'DECODE_' + name).pattern, getattr(decode, name).pattern, name)
+        self.assertEqual(bench.DECODE_RESULT.pattern, '^' + decode.RESULT.pattern + '$')
+        self.assertEqual(bench.DECODE_HEADLINE.pattern, '^' + decode.HEADLINE.pattern.replace('(.+)', '.+') + '$')
+        for line in PLAYLISTS:
+            self.assertTrue(bench.DECODE_PLAYLIST.fullmatch(line), line)
+        for line in PROGRESS + [WARMING, MEASURING]:
+            self.assertTrue(bench.DECODE_PROGRESS.fullmatch(line), line)
+        self.assertTrue(bench.DECODE_TIMING.fullmatch(TIMING))
+        self.assertEqual(bench.decode_rates('\n'.join(RESULTS) + '\n'), [40.0, 41.67])
 
 
 if __name__ == '__main__':

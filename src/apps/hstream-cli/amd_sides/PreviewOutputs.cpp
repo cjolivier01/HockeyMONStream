@@ -1,5 +1,5 @@
 // The outputs of an AMD launch's preview (PreviewOutputs.h).
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 #include "src/apps/hstream-cli/amd_sides/PreviewOutputs.h"
 
 #include <algorithm>
@@ -10,7 +10,9 @@
 #include "hstream/src/apps/apps-common/RinkMaskImage.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/FieldMaskArtifact.h"
+#include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 
 namespace hm::application::amd {
 namespace {
@@ -166,7 +168,17 @@ struct Masks {
 };
 
 void Read(Masks* masks) {
-  const PreviewRinkMaskSource& source = masks->source;
+  PreviewRinkMaskSource& source = masks->source;
+  // A source that names its output as the game saves it takes the size that name holds: a name that holds
+  // none leaves the canvas without a size, which is refused below.
+  if (source.generation_as_saved) {
+    source.canvas_width = source.canvas_height = 0;
+    if (const auto size = stitching::stitched_output_generation_dimensions(source.generation); size.ok()) {
+      source.canvas_width = static_cast<int>(size->first);
+      source.canvas_height = static_cast<int>(size->second);
+    }
+  }
+  masks->mask = PreviewRinkMask{};
   PreviewRinkMask& mask = masks->mask;
   mask.generation = source.generation;
   mask.authorization = source.authorization;
@@ -222,7 +234,8 @@ absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
   const int width = GST_VIDEO_INFO_WIDTH(&settings.sink.video), height = GST_VIDEO_INFO_HEIGHT(&settings.sink.video);
   if (width <= 0 || height <= 0 || settings.picture_width <= 0 || settings.picture_height <= 0)
     return absl::InvalidArgumentError("The preview of " + name + " was given no size");
-  if (sound && picture != PreviewPicture::kProgram)
+  // The render sink's output plays the sound: Program's, or the stitched monitor's (unit 29b).
+  if (sound && picture != PreviewPicture::kProgram && picture != PreviewPicture::kMonitor)
     return absl::InvalidArgumentError("The preview of " + name + " plays no sound");
   if (rink_map && (picture == PreviewPicture::kCamera || !rink_map->map))
     return absl::InvalidArgumentError(
@@ -261,6 +274,17 @@ absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
     case PreviewPicture::kCamera:
       bridge = program::VaProgramBridge::CreateCameraPreview(handoff, sink, settings.filter, output->Completed());
       break;
+    case PreviewPicture::kMonitor:
+      // The stitched monitor (unit 29b): the launcher's, with the sound and without a rink map.
+      bridge = OpenStitchedMonitor(
+          handoff,
+          sink,
+          settings.filter,
+          {settings.picture_width, settings.picture_height},
+          std::move(audio),
+          output->Completed(),
+          map.has_value());
+      break;
   }
   if (!bridge.ok())
     return bridge.status();
@@ -273,6 +297,19 @@ std::function<PreviewRinkMask()> ReadsPreviewRinkMask(PreviewRinkMaskSource sour
   masks->source = std::move(source);
   return [masks] {
     std::lock_guard<std::mutex> lock(masks->mutex);
+    if (masks->source.generation_as_saved) {
+      // The output the game names now. None: its calibration is still to come, there is no mask, and the
+      // next call looks again. One that is not the one read for: the mask of that output is read.
+      const std::string saved = masks->source.generation_as_saved();
+      if (saved.empty())
+        return PreviewRinkMask{};
+      if (!masks->read || saved != masks->source.generation) {
+        masks->read = true;
+        masks->source.generation = saved;
+        Read(masks.get());
+      }
+      return masks->mask;
+    }
     if (!masks->read) {
       masks->read = true;
       Read(masks.get());

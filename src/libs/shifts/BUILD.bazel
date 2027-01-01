@@ -253,6 +253,7 @@ cc_library(
         ":storage",
         ":time",
         "//src/libs/media:mp4_splice",
+        "//src/libs/media:writeback",
         "//src/libs/recording:published_archives",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
@@ -430,7 +431,8 @@ cc_library(
     ],
     hdrs = ["PlayStretches.h"],
     # The detector is a port of a program written with numpy and is held to that program's results: each
-    # product and each sum is one IEEE operation, as there, never a fused multiply-add.
+    # product and each sum is one IEEE operation, as there, never a fused multiply-add. play_stretches_test
+    # has four rows, two ninth deciles and two gaps, that come out otherwise where one is fused.
     copts = ["-ffp-contract=off"],
     include_prefix = "hstream/src/libs/shifts",
     visibility = ["//visibility:public"],
@@ -755,7 +757,10 @@ cc_test(
     name = "shift_work_directory_test",
     size = "small",
     srcs = ["ShiftWorkDirectoryTest.cpp"],
-    deps = [":work_directory"],
+    deps = [
+        ":json",
+        ":work_directory",
+    ],
 )
 
 # A made-up run for the scan's tests: its telemetry database, an archive's index made by hand, pictures by

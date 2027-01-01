@@ -76,7 +76,10 @@ absl::Status AttachCameraPreview(
 }
 
 GstElement* StandingPreviewChannel(GstElement* pipeline, const PreviewChannelName& channel) {
-  if (!pipeline || !GST_IS_BIN(pipeline) || channel.picture == PreviewPicture::kProgram)
+  // The render sink's channel, Program's or the stitched monitor's (unit 29b), is the sinks' branch: none
+  // is attached here, whatever stands by its name.
+  if (!pipeline || !GST_IS_BIN(pipeline) || channel.picture == PreviewPicture::kProgram ||
+      channel.picture == PreviewPicture::kMonitor)
     return nullptr;
   const std::string name = PreviewChannelText(channel) + "_gpu_preview_sink";
   GstElement* element = gst_bin_get_by_name(GST_BIN(pipeline), name.c_str());

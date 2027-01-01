@@ -2,12 +2,19 @@
 // how many shifts, how long on the ice and how much of that in play, what a video of his holds and what is
 // left to look at; one player's shifts a line each; the shifts and candidates to review first; a player's
 // clips as times a clipper takes; a video's chapters as a host's description takes them.
+#include <limits.h>
+#include <poll.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -30,12 +37,41 @@ namespace {
 namespace fs = std::filesystem;
 using shifts::json::Node;
 
+// How long a `list` whose output is not ready for more waits before it looks for a stop again. A signal ends
+// the wait at once; this is how soon a line `q`, or the end of an input that is followed, is seen.
+constexpr int kStopLookMs = 100;
+
 void Say(const std::string& text) {
   std::cerr << "hstream-shifts list: " + text + "\n";
 }
 int Fail(const absl::Status& status) {
-  Say(std::string(status.message()));
+  Say(absl::IsCancelled(status) ? std::string("stopped before the list was printed to its end")
+                                : std::string(status.message()));
   return ExitStatusOf(status);
+}
+
+// Writes what `list` prints. That text is the command's result, so the command ends well only when all of it is
+// written: a write that fails is the command's failure, said with the system's word. A stop is looked for
+// before every piece, and every tenth of a second while the output is not ready for one, as the pipe to a pager
+// is that nobody scrolls. A piece is at most PIPE_BUF bytes, which a pipe that is ready takes whole and at once:
+// behind a pipe the command waits where it sees a stop, not inside a write.
+absl::Status PrintResult(std::string_view text) {
+  while (!text.empty()) {
+    if (StopRequested())
+      return absl::CancelledError("");
+    struct pollfd output {};
+    output.fd = STDOUT_FILENO;
+    output.events = POLLOUT;
+    const int ready = ::poll(&output, 1, kStopLookMs);
+    if (ready == 0 || (ready < 0 && errno == EINTR))
+      continue;
+    const ssize_t count = ::write(STDOUT_FILENO, text.data(), std::min<size_t>(text.size(), PIPE_BUF));
+    if (count >= 0)
+      text.remove_prefix(static_cast<size_t>(count));
+    else if (errno != EINTR)
+      return absl::UnknownError(std::string("cannot write the list to the standard output: ") + std::strerror(errno));
+  }
+  return absl::OkStatus();
 }
 
 // What `list` says of the time nobody was named for: a side's, or that of numbers both sides wear.
@@ -206,7 +242,8 @@ int PrintTimes(
   std::string text;
   for (const auto& [start, end] : ranges)
     text += ClockTime(start) + " " + ClockTime(end) + "\n";
-  std::cout << text << std::flush;
+  if (const absl::Status printed = PrintResult(text); !printed.ok())
+    return Fail(printed);
   if (ranges.empty()) {
     Say(PlayerName(key) + " has no shift a video of his holds");
     return kRefused;
@@ -234,8 +271,8 @@ int PrintChapters(const fs::path& game, const shifts::PlayerKey& key, const Argu
     // shift anyway.
     text += ChapterTime(i == 0 ? 0 : clip.at_ms) + " " + clip.title + "\n";
   }
-  std::cout << text << std::flush;
-  return kDone;
+  const absl::Status printed = PrintResult(text);
+  return printed.ok() ? kDone : Fail(printed);
 }
 } // namespace
 
@@ -336,8 +373,8 @@ int List(const std::vector<std::string>& words) {
             CandidateWords(*row.candidate.candidate, list, times) + "\n";
       }
     }
-    std::cout << text + times.said + "\n" << std::flush;
-    return kDone;
+    const absl::Status printed = PrintResult(text + times.said + "\n");
+    return printed.ok() ? kDone : Fail(printed);
   }
 
   if (key) {
@@ -364,8 +401,8 @@ int List(const std::vector<std::string>& words) {
         text += video.file_name + ": " + VideoStateWord(states.Current(video, effective)) + "\n";
     for (const std::string& unchecked : states.unchecked())
       Say(unchecked);
-    std::cout << text << std::flush;
-    return kDone;
+    const absl::Status printed = PrintResult(text);
+    return printed.ok() ? kDone : Fail(printed);
   }
 
   const bool stays = list.bounds == "stay";
@@ -433,8 +470,8 @@ int List(const std::vector<std::string>& words) {
     for (const std::string& warning : list.warnings)
       warnings.Add(Node::Text(warning));
     document.Set("warnings", warnings);
-    std::cout << shifts::json::Print(document) << std::flush;
-    return kDone;
+    const absl::Status printed = PrintResult(shifts::json::Print(document));
+    return printed.ok() ? kDone : Fail(printed);
   }
 
   std::string text = name + ": game " + list.game_id + ", ";
@@ -571,7 +608,7 @@ int List(const std::vector<std::string>& words) {
     text += "warning: " + warning + "\n";
   for (const std::string& unchecked : states.unchecked())
     Say(unchecked);
-  std::cout << text << std::flush;
-  return kDone;
+  const absl::Status printed = PrintResult(text);
+  return printed.ok() ? kDone : Fail(printed);
 }
 } // namespace hm::shifts_tool

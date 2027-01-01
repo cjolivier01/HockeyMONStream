@@ -53,6 +53,7 @@ exports_files([
     "make_deb_jetson.sh",
     "make_deepstream_deb.sh",
     "make_windows_installer.sh",
+    "package_assets.sh",
     "publish_release.sh",
     "qualify_native_onnx.sh",
     "remove_deb_dependencies.py",
@@ -480,7 +481,9 @@ py_test(
 
 sh_test(
     name = "deploy_test",
-    size = "small",
+    # Its job cases start, wait for and end processes: half a minute on a
+    # desktop, forty seconds on a Jetson, more beside a busy suite.
+    size = "medium",
     srcs = ["deploy_test.sh"],
     data = [
         "deepstream_artifact.sh",
@@ -488,6 +491,7 @@ sh_test(
         "make_deb.sh",
         "make_deb_docker.sh",
         "make_deb_jetson.sh",
+        "package_assets.sh",
         "remove_deb_dependencies.py",
         # Read directly: the test pins install_deb.sh's codename table to
         # deploy.sh's, and the two package builds' ffmpeg headers to what

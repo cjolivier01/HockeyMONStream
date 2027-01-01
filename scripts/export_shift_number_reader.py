@@ -278,7 +278,7 @@ def build_model(parseq_root: Path, checkpoint: Path):
 def three_positions(model):
     """Upstream's `forward(images, max_length=2)` with nothing left for the exporter to guess.
 
-    The statements are those of strhub/models/parseq/system.py:92-147 for three steps, written as
+    The statements are those of strhub/models/parseq/system.py:95-152 for three steps, written as
     scripts/prepare_player_models.py writes them for the catalog's reader, so that the two graphs have the same
     nodes. Three things differ from upstream and change no value. The encoder runs its explicit attention form:
     TensorRT 10.3 can read the graph the fused form exports and still compute other encoder values. The token

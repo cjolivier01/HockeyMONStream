@@ -237,6 +237,16 @@ VideoExport How() {
   how.created_utc = kStamp;
   return how;
 }
+// The steps an export told its caller, in their order: `copy publish`.
+std::string Told(const std::vector<VideoStage>& stages) {
+  std::string text;
+  for (const VideoStage stage : stages)
+    text += std::string(text.empty() ? "" : " ") +
+        (stage == VideoStage::kCopy          ? "copy"
+             : stage == VideoStage::kPublish ? "publish"
+                                             : "discard");
+  return text;
+}
 const PlayerKey kPlayer{"home", "17"};
 
 // A sidecar's ranges and clips on one line each: `7000-30000@0 37000-55000@23000` and `1@0/0 4@23000/1`.
@@ -429,6 +439,8 @@ void Sidecars() {
       {"plan_sha256" + hash, [](VideoSidecar* s) { s->plan_sha256 = "abc"; }},
       {"archive.name" + file, [](VideoSidecar* s) { s->archive_name = "a/b.mp4"; }},
       {"archive.name" + file, [](VideoSidecar* s) { s->archive_name.clear(); }},
+      // A sidecar is JSON, as a list is: a name in another encoding than UTF-8 is said to be that.
+      {"archive.name must be UTF-8", [](VideoSidecar* s) { s->archive_name = "game-\xE9-program-3.mp4"; }},
       {"archive.size must be a whole number from 0 to 9007199254740992", [](VideoSidecar* s) { s->archive_size = -1; }},
       {"archive.size must be a whole number from 0 to 9007199254740992",
        [](VideoSidecar* s) { s->archive_size = (int64_t{1} << 53) + 1; }},
@@ -436,6 +448,7 @@ void Sidecars() {
       {"archive.start_time_ms" + day, [](VideoSidecar* s) { s->archive_start_time_ms = 86'400'001; }},
       {"archive.start_time_ms" + day, [](VideoSidecar* s) { s->archive_start_time_ms = -1; }},
       {"list.name" + file, [](VideoSidecar* s) { s->list_name = ".."; }},
+      {"list.name must be UTF-8", [](VideoSidecar* s) { s->list_name = "imported-\xC3.json"; }},
       {"list.sha256" + hash, [](VideoSidecar* s) { s->list_sha256 = std::string(64, 'G'); }},
       {"corrections_revision" + count, [](VideoSidecar* s) { s->corrections_revision = -1; }},
       {"ranges must hold from 1 to 4096 entries", [](VideoSidecar* s) { s->ranges.clear(); }},
@@ -467,6 +480,8 @@ void Sidecars() {
       {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title.clear(); }},
       {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title = "two\nlines"; }},
       {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title = std::string(256, 'x'); }},
+      // The middle point of a title as one byte of Latin-1, which is no UTF-8.
+      {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title = "Shift 4 of 14 \xB7 Period 1"; }},
   };
   for (const Fault& fault : faults) {
     VideoSidecar changed = sidecar;
@@ -1604,12 +1619,40 @@ void Exports() {
     if (staged.empty())
       staged = Tree(game / "_hockeymon" / "shifts" / "work") + "|" + Tree(videos);
   };
+  // The export says when the copy begins and when the publication does. The copy begins with a staged file
+  // that is there and empty, before any byte is told; the publication when the last byte has been told, with
+  // the whole video staged and GAME/shifts still empty.
+  std::vector<VideoStage> stages;
+  std::string at_copy, at_publish;
+  const auto staged_bytes = [&] {
+    uintmax_t bytes = 0;
+    size_t files = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(game / "_hockeymon" / "shifts" / "work"))
+      if (entry.is_regular_file()) {
+        bytes += entry.file_size();
+        ++files;
+      }
+    return std::to_string(files) + " file of " + std::to_string(bytes) + " bytes";
+  };
+  how.stage = [&](VideoStage stage) {
+    stages.push_back(stage);
+    const std::string seen =
+        staged_bytes() + ", " + std::to_string(progress.size()) + " told, shifts [" + Tree(videos) + "]";
+    (stage == VideoStage::kCopy ? at_copy : at_publish) = seen;
+  };
   const size_t open_before = OpenDescriptors();
   auto exported = ExportPlayerVideo(*source, *plan, how);
   expect(exported.ok(), "A video is exported: " + Said(exported.status()));
   if (!exported.ok())
     return;
   expect(OpenDescriptors() == open_before, "An export leaves no descriptor of its own open");
+  same(Told(stages), "copy publish", "the steps of an export that is written");
+  same(at_copy, "1 file of 0 bytes, 0 told, shifts []", "what is there when the copy begins");
+  same(
+      at_publish,
+      "1 file of " + std::to_string(plan->splice.bytes) + " bytes, " + std::to_string(progress.size()) +
+          " told, shifts []",
+      "what is there when the publication begins");
   expect(
       staged.size() == 39 && staged.substr(0, 7) == "export-" && staged.substr(13, 8) == "\nexport-" &&
           staged.substr(27) == "/video.mp4\n|" && staged.substr(7, 6) == staged.substr(21, 6),
@@ -1654,12 +1697,14 @@ void Exports() {
   same(plan->current, name + "-v1.mp4", "the plan knows its video is there");
   same(plan->next_name, name + "-v2.mp4", "and what a new one would be called");
   const std::string after_first = Tree(game);
-  // Even an export that is asked for all the same finds it under the lock.
-  exported = ExportPlayerVideo(*source, *plan, How());
+  // Even an export that is asked for all the same finds it under the lock, and tells no step: nothing is staged.
+  stages.clear();
+  exported = ExportPlayerVideo(*source, *plan, how);
   expect(
       exported.ok() && exported->outcome == VideoOutcome::kCurrent && exported->file == videos / (name + "-v1.mp4"),
       "A second export writes nothing: " + Said(exported.status()));
   same(Tree(game), after_first, "the game after a second export");
+  same(Told(stages), "", "the steps of an export that finds its video current");
 
   // Another plan is another version; the first stays.
   auto all = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kAll);
@@ -1846,30 +1891,48 @@ void Stops() {
   const auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
   expect(source.ok() && plan.ok(), "A game to export from");
 
-  // A stop during the cut: nothing is published, and the staging is gone.
+  // A stop during the cut: nothing is published, and the staging is gone. The export says that the copy
+  // began and that what was staged is given up, while the staged file is still there.
   VideoExport how = How();
   std::atomic<int> asked{0};
   how.waiting.cancelled = [&] { return asked++ > 0; };
+  std::vector<VideoStage> stages;
+  std::string given_up;
+  how.stage = [&](VideoStage stage) {
+    stages.push_back(stage);
+    if (stage == VideoStage::kDiscard)
+      given_up = Tree(game / "_hockeymon" / "shifts" / "work");
+  };
   auto exported = ExportPlayerVideo(*source, *plan, how);
   same(Said(exported.status()), "CANCELLED: The cut was stopped", "a stopped export says what the cut says");
   expect(fs::is_empty(videos), "A stopped export leaves the directory and no file in it");
   expect(fs::is_empty(game / "_hockeymon" / "shifts" / "work"), "Its staging is gone");
-  // A stop after the last byte, before the video has its name.
+  same(Told(stages), "copy discard", "the steps of an export that is stopped in its copy");
+  expect(
+      given_up.size() == 38 && given_up.substr(0, 7) == "export-" && given_up.substr(13, 8) == "\nexport-" &&
+          given_up.substr(27) == "/video.mp4\n",
+      "The staged file is there when it is given up: [" + given_up + "]");
+  // A stop after the last byte, before the video has its name: the publication had begun.
   how = How();
   bool done = false;
   how.progress = [&](uint64_t written, uint64_t total) { done = written == total; };
   how.waiting.cancelled = [&] { return done; };
+  stages.clear();
+  how.stage = [&](VideoStage stage) { stages.push_back(stage); };
   exported = ExportPlayerVideo(*source, *plan, how);
   expect(
       Holds(exported.status(), absl::StatusCode::kCancelled, "stopped before the video was published"),
       "A stop after the last byte: " + Said(exported.status()));
   expect(fs::is_empty(videos), "Nothing is published");
+  expect(fs::is_empty(game / "_hockeymon" / "shifts" / "work"), "And its staging is gone");
+  same(Told(stages), "copy publish discard", "the steps of an export that is stopped after its last byte");
 
   // A `shifts` that is a symbolic link, or a file: refused by name, since the staged file is linked into it.
   fs::remove(videos);
   const fs::path elsewhere = Scratch();
   fs::create_directory_symlink(elsewhere, videos);
-  exported = ExportPlayerVideo(*source, *plan, How());
+  stages.clear();
+  exported = ExportPlayerVideo(*source, *plan, how);
   expect(
       Holds(
           exported.status(),
@@ -1878,6 +1941,7 @@ void Stops() {
               " is a symbolic link or no directory: players' videos are written into a directory of "
               "the game itself"),
       "A shifts that is a symbolic link: " + Said(exported.status()));
+  same(Told(stages), "", "the steps of an export that is refused before anything is staged");
   expect(fs::is_empty(elsewhere), "Nothing is written through the link");
   expect(
       PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain)->current.empty(), "And nothing read through it");

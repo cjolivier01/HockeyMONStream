@@ -49,8 +49,8 @@ struct SeekOwner {
   // Ends every wait of the bin's sources. They deliver nothing more.
   std::function<void(NvDsSrcParentBin* sources)> interrupt;
   // Waits until the bin's new source, which has just been started, is ready to be let go: where the side
-  // holds it back, until it stands in that hold. OK: it stands, nothing holds it, or its thread has ended,
-  // which a source that failed has said itself by then, as its element's error. A status: it does not stand
+  // holds it back, until it stands in that hold. OK: it stands, nothing holds it, or its thread has ended:
+  // a failed source posts its element's error right behind the wake that ends this wait. A status: it does not stand
   // after as long as the side gives it, with what did not stand. A side that gives none is not waited for.
   std::function<absl::Status(NvDsSrcParentBin* sources)> ready;
 };

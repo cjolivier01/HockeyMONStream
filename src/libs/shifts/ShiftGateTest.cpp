@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -209,6 +210,21 @@ void Inputs() {
   GateInputs(pair, 1, inputs);
   Check(inputs[4] == -3.0 && inputs[5] == 0.0, "away from the cameras: capped at -3, and no part towards them");
   Check(inputs[7] == 0.0, "a look alone is not covered");
+  // A velocity that is an infinity is the cap of its sign, as numpy's nan_to_num and the clip after it give.
+  const float infinity = std::numeric_limits<float>::infinity();
+  pair[0].velocity_x = -infinity;
+  pair[0].velocity_y = infinity;
+  pair[0].speed_heights = infinity;
+  GateInputs(pair, 1, inputs);
+  Check(
+      inputs[2] == 6.0 && inputs[4] == 3.0 && inputs[5] == 3.0 && inputs[6] == 6.0,
+      "an infinite speed is 6, an infinite speed towards the cameras 3, an infinite speed across 6 either way");
+  pair[0].velocity_y = -infinity;
+  pair[0].speed_heights = -infinity;
+  GateInputs(pair, 1, inputs);
+  Check(
+      inputs[2] == 0.0 && inputs[4] == -3.0 && inputs[5] == 0.0,
+      "an infinite speed away from the cameras is -3, and a speed below every number none");
 
   const auto simple = ParseGateModel(Model());
   if (simple.ok()) {
@@ -240,6 +256,8 @@ void Thresholds() {
   Check(GateThreshold({7}, 0.5) == 7.0, "one look is read");
   Check(GateThreshold({2, 2, 2, 2}, 0.5) == 2.0, "looks with one score are read together");
   Check(std::isnan(GateThreshold({}, 0.5)), "no looks, no threshold");
+  // A share above 1, which the settings refuse, is every look as a share of 1 is.
+  Check(GateThreshold({1, 2, 3, 4}, 1.5) == 1.0, "a share above 1: the lowest score");
 }
 
 } // namespace

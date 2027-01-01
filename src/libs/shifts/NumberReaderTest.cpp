@@ -237,7 +237,7 @@ void Cuts() {
 // ---- The resize.
 
 // One pass as the page says it, from the coefficients: 2^21 and the weighted bytes, shifted down by 22 bits
-// with the rounding toward minus infinity, held to 0..255. `spilled` counts sums that left that range.
+// with the rounding toward minus infinity, held to 0..255. `below` and `above` count sums that left that range.
 RgbCrop PassByHand(const RgbCrop& in, bool horizontal, int out_size, int* below, int* above) {
   const ResampleAxis axis = ResampleCoefficients(horizontal ? in.width : in.height, out_size);
   RgbCrop out = Picture(horizontal ? out_size : in.width, horizontal ? in.height : out_size, {});
@@ -681,7 +681,7 @@ bool Ended(const std::set<std::string>& threads) {
   }
 }
 
-// Twenty pictures that each say another number with another confidence, and some that need the resize.
+// Twenty pictures that each say another number with another confidence.
 std::vector<RgbCrop> Pictures() {
   std::vector<RgbCrop> pictures;
   for (int index = 0; index < 20; ++index) {
