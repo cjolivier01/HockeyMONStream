@@ -561,7 +561,8 @@ Three things hold for every list:
 A list is derived: nobody edits the file. Importing again under the same name
 replaces it, and so does solving a run again. What a person corrects is kept
 apart, in the game's corrections,
-and applied whenever a list is read: by `list`, by `video` and by `correct`.
+and applied whenever a list is read: by `list`, by `video`, by `correct` and
+by `sheet`.
 
 ### Import a list
 
@@ -921,10 +922,9 @@ would hold as `HH:MM:SS HH:MM:SS` lines, positions in the archive the video
 would be cut from, or in the one `--archive FILE` names: the lines `cut`
 takes, and the owner's own clipper. A start is rounded down and an end up to
 the whole second, so a line holds its clip whole, and two lines that then
-touch are one. This is the one view that opens an archive, for where its
-pictures end, and it reads the archive as `video` does, with the same
-refusals. `--game-id ID` states the game's id for it where the directory is
-named otherwise.
+touch are one. This view opens that archive, for where its pictures end, and
+reads it as `video` does, with the same refusals. `--game-id ID` states the
+game's id for it where the directory is named otherwise.
 
 `--format chapters --player home:17` prints the index of his newest video
 that is no review file, from its sidecar, as a video host's description takes
@@ -1115,8 +1115,8 @@ launch's arguments.
 ### What they cannot do
 
 - Find shifts: `scan` reads the numbers and `solve` finds the shifts ("Find a
-  run's shifts"). An import takes a table, a player's times or a detector's
-  document that something else made.
+  run's shifts"). An import takes a table, a player's times, a detector's
+  document that something else made or the league's shift rows.
 - Change a list's file. What a person corrects stands in the game's
   corrections ("Correct a list"), and a list is replaced by importing it again.
 - Tell which of two teams of a detector's document is at home.
@@ -1482,9 +1482,9 @@ player's video is turned back into game time.
 ### A game's corrections
 
 `GAME/_hockeymon/shifts/corrections.json` holds what a person said of the
-game's shifts. `correct` writes it ("Correct a list"), and `list`, `video` and
-`correct` read every list through it. It is one JSON object, schema
-`hstream-shift-corrections-v1`, 1 MiB and 4096 statements at most:
+game's shifts. `correct` writes it ("Correct a list"), and `list`, `video`,
+`correct` and `sheet` read every list through it. It is one JSON object,
+schema `hstream-shift-corrections-v1`, 1 MiB and 4096 statements at most:
 
 ```json
 {
@@ -1570,8 +1570,10 @@ The trim to play makes these videos a fifth shorter than the stays are.
 The time is the time to read the clips and write them. Two players' videos, 15
 minutes 50 seconds in 12 ranges (3.5 GB) and 24 minutes 38 seconds in 16
 ranges (5.4 GB), were cut from a 13.5 GB archive of 61 minutes in 19 seconds
-on a local disk. Planning reads the archive's index and nothing else: a dry
-run of one player took 0.04 seconds.
+on a local disk. Planning copies and decodes nothing: of the archive it reads
+the index and a few bytes of the pictures a range may begin on or ends with. A
+dry run of one player took 0.04 seconds, measured before a dry run also looked
+at `GAME/shifts` and at the free space.
 
 On a network share the time is the share's. Measured on one, with the game a
 private copy on the share, its 13.5 GB archive too: one player's video of
@@ -1609,9 +1611,11 @@ so far to the share before the file was removed.
   gives for it, looked up in the archive, were the same picture, and the
   archive's pictures before and after it were others.
 - **Names.** In a copy of a real game that holds two players' videos, a
-  second version of one and a review file, each with its sidecar: a run
-  published into it got the number after the game's last run; the archive
-  list and camera discovery gave the same answers with `GAME/shifts` there and
+  second version of one and a review file, each with its sidecar: the
+  finalizer published a stand-in run's three archives into it under the number
+  after the game's last run, and then ended with status 1 at the stand-in's
+  telemetry database, whose game was not the publication's; the archive list
+  and camera discovery gave the same answers with `GAME/shifts` there and
   moved aside; none of the eight names reads as an archive's or a camera
   file's; and the sweep listed the export that run superseded and no file of
   `GAME/shifts`.
@@ -1707,8 +1711,8 @@ away:
   scratch is marked, not removed. The list replaces the side, in the order it
   is typed. `--set away=` types a side without players, which is allowed: its
   numbers are then taken from what was read. `--set` is given once a side.
-- `--own SIDE` says which side is the owner's. That chooses what `video --own`
-  cuts and nothing else.
+- `--own SIDE` says which side is the owner's: the side `video --own` cuts,
+  and the side `--copy-from` copies from in the other game and to in this one.
 - `--copy-from OTHER_GAME` takes the owner's players of another game's roster,
   as that roster has them, to this game's own side: the owner's team is at
   home in one game and away in the next, and the opponent is another. So the
@@ -1783,12 +1787,12 @@ most:
 | `players[].number` | the number worn in this game, the key, once on its side; the same number on the other side is another player |
 | `players[].role` | `goalie`; a skater has none |
 | `players[].dressed` | `false` for a player who did not play; left out otherwise |
-| `players[].known_as` | the number another source has the same player under, where it is not the number worn: `scoresheet` and `analyst`, each one or two digits. `roster --known-as` writes it; `roster` shows it and keeps it where a side is typed again |
+| `players[].known_as` | the number another source has the same player under, where it is not the number worn: `scoresheet` and `analyst`, each one or two digits. `roster --known-as` writes it; `roster` shows it, keeps it where a side is typed again, and copies it with its player under `--copy-from` |
 
-It holds numbers and nothing else: no name, and no note about a player. A
-sweater without a number is told from another by looking, not by a
-description. A member a later build wrote stays where a side is typed again,
-and so does what the document says of a player whose number stays.
+It holds no name and no note about a player. A sweater without a number is
+told from another by looking, not by a description. A member a later build
+wrote stays where a side is typed again, and so does what the document says
+of a player whose number stays.
 
 `roster` reads, changes and saves the roster under the game's shift lock, and
 a save is refused where the file is no longer what the edit began from
@@ -2166,7 +2170,7 @@ notation.
 The second line names the columns. Each line after it is one shift that
 stands, the players in the list's order. A shift a person dropped has no row,
 and neither has one that lies wholly outside the archive; `sheet` says how
-many those are.
+many lie outside it.
 
 | Column | Holds | Read back |
 | --- | --- | --- |
@@ -2590,8 +2594,8 @@ holds the same rules on every host by where each range begins and ends.
   sidecar's ranges or the list's archive.
 - `ShiftReview` says which shifts are for review and which candidates are
   open, orders both, sums up a player and checks a list. It is pure.
-- `EffectiveShifts` applies the statements to a list. It is the only way
-  anything reads a list's shifts, and it is a pure function.
+- `EffectiveShifts` applies the statements to a list, and is a pure function.
+  `list`, `video`, `correct` and `sheet` read a list's shifts through it.
 - `ShiftClips` plans a player's clips (`PlanClips`), also pure, and hashes a
   plan.
 - `ShiftVideos` names a video, opens what a command reads once (the list with

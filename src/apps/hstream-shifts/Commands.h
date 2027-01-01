@@ -40,14 +40,14 @@ int ExitStatusOf(const absl::Status& status);
 // command asks before every piece of long work.
 bool StopRequested();
 
-// Writes what a command prints as its result to the standard output: the text of a `list`, the plan of a dry
-// run, a synopsis that was asked for. Such a command ends well only when all of it is written: a write that
-// fails is the command's failure, Unknown, "cannot write WHAT to the standard output: " and the system's
-// word. A stop is looked for before every piece, and every tenth of a second while the output is not ready for
-// one, as the pipe to a pager is that nobody scrolls: Cancelled, "stopped before WHAT was printed to its end".
-// A piece is at most PIPE_BUF bytes, which a pipe that is ready takes whole and at once: behind a pipe the
-// command waits where it sees a stop, not inside a write. A command whose result is a file says its lines
-// without this, and goes on where nobody reads them.
+// Writes what a command prints as its result to the standard output, such as the text of a `list`, the plan of a dry
+// run, a roster that is shown or a synopsis that was asked for. Such a command ends well only when all of it is
+// written: a write that fails is the command's failure, Unknown, "cannot write WHAT to the standard output: " and the
+// system's word. A stop is looked for before every piece, and every tenth of a second while the output is not ready for
+// one, as the pipe to a pager is that nobody scrolls: Cancelled, "stopped before WHAT was printed to its end". A piece
+// is at most PIPE_BUF bytes, which a pipe that is ready takes whole and at once: behind a pipe the command waits where
+// it sees a stop, not inside a write. A command whose result is a file says its lines without this, and goes on where
+// nobody reads them.
 absl::Status PrintCommandResult(std::string_view text, const std::string& what);
 
 // Whether a signal has asked the command to stop, without a look at the standard input: for a command that
@@ -152,14 +152,14 @@ int Solve(const std::vector<std::string>& arguments);
 // game has a roster. It ends with the scan's status where that is not kDone, and with kStopped where a stop
 // is there when the scan has ended.
 int Detect(const std::vector<std::string>& arguments);
-// sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE]
+// sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE] [--game-id ID]
 int Sheet(const std::vector<std::string>& arguments);
 
-// What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of
-// the game's run shows again and again on each of two sweater colours, as a roster is typed, and with
-// `numbers_read` every number the scan read, which a scan that has just run has said itself. `command` is the
-// command that says it. The status the command ends with: done; something missing where the game holds no
-// evidence; a refusal where it holds more than one run's and no number says which.
+// What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of the game's
+// run shows again and again on each of two sweater colours, as a roster is typed, and with `numbers_read` every number
+// the scan read, which a scan that has just run has said itself. `command` is the command that says it. The status the
+// command ends with: done, or what kept it from that, such as a key of the baseline, evidence that is missing or of
+// more than one run with no number to say which, a file that cannot be read, a suggestion that cannot be printed whole.
 int PrintRosterSuggestion(
     const std::string& command,
     const std::filesystem::path& game,

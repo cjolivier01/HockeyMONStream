@@ -28,11 +28,11 @@ struct SheetFile {
 // that is larger than a sheet or is no sheet, by what it is or by the line and the column.
 absl::StatusOr<SheetFile> ReadSheetFile(const std::string& path);
 
-// What a sheet says against the list as the game shows it, as one correction: the statements, whom they
-// speak of, and what is said of them, a line a statement under a line that counts the sheet's rows. Its
-// notes, rows of one player that overlap, are said on the standard error. FailedPrecondition where the list
-// or the corrections are not the ones the sheet was written for; InvalidArgument for a row that cannot be
-// read against the game, by its line and column, with the file's path before it.
+// What a sheet says against the list as the game shows it, as one correction: the statements, whom they speak of, and
+// what is said of them, a line a statement under a line that counts the sheet's rows. Its notes (rows of one player
+// that overlap or touch, a time without seconds, a number without its zero) are said on the standard error.
+// FailedPrecondition where the list or the corrections are not the ones the sheet was written for; InvalidArgument for
+// a row that cannot be read against the game, by its line and column, with the file's path before it.
 absl::StatusOr<shifts::PlannedCorrection> PlanSheetCorrection(
     const SheetFile& file,
     const std::filesystem::path& game,

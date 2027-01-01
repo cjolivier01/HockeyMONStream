@@ -13,7 +13,7 @@
 // most looks show a body whose number cannot be read: small, sideways, covered, moving fast. The gate scores
 // every look from ten numbers that telemetry knows before any picture is decoded, and the scan reads the
 // share of the looks with the best scores. The score is a fitted model, one file beside the code
-// (models/gate-v1.json), embedded when the library is built. docs/shift-detection.md, "The gate".
+// (models/gate-v1.json), embedded when the library is built. docs/shift-detection.md, "Which looks are read".
 namespace hm::shifts {
 
 inline constexpr size_t kGateInputs = 10;

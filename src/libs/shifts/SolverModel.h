@@ -11,8 +11,8 @@
 
 // The shift solver's fitted numbers: what was measured on games whose shifts somebody had written down, for
 // all three decoders and for their vote. One JSON file under src/libs/shifts/models/, embedded when the
-// library is built; the file says where each table comes from. Every number the solver has that was set by
-// hand or by a sweep is a baseline key instead (SolverSettings.h). docs/shift-detection.md, "The solver".
+// library is built; the file says where each table comes from. A number that was tuned by hand or by a sweep is a
+// baseline key (SolverSettings.h); the method's own numbers are in the code. docs/shift-detection.md, "The solver".
 namespace hm::shifts {
 
 // The classes of number decoder P's rates are kept by, and a sighting's marks, in the model's order.

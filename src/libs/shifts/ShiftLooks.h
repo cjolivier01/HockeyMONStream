@@ -8,7 +8,7 @@
 // What a scan knows of a look before it decodes a picture: where a tracked box of the run's stitched canvas
 // lies in the Program picture, how much of it the picture shows, and how fast the body moves. Every number
 // here is computed as the scanner that was measured computed it, operation for operation, so that the same
-// run gives the same boxes, shares and speeds. docs/shift-detection.md, "What a look is".
+// run gives the same boxes, shares and speeds. docs/shift-detection.md, "What it takes of a run".
 namespace hm::shifts {
 
 // A tracked box or a camera's box on the stitched canvas, in its pixels.

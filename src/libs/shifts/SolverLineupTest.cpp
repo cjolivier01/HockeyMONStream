@@ -842,7 +842,7 @@ void TheAnswer() {
         trace.vocabulary == std::vector<std::string>({"7", "11", "12", "13", "14", "15", "21", "22", "x0", "x1"}),
         "The texts: the one-digit numbers first, each kind by value, the placeholders last");
     Expect(trace.channels.empty() && trace.events.empty(), "Nothing was read: no channel, no event");
-    // The masks 9d takes: second s is covered when start <= s + 0.5 < end.
+    // The masks the vote takes: second s is covered when start <= s + 0.5 < end.
     const std::vector<bool> mask = SecondsMask(lineup.stays[0], SolverSeconds(hand.evidence.instant_t));
     Expect(
         mask.size() == 126 && !mask[9] && mask[10] && mask[69] && !mask[70] && !mask[79] && mask[80] && mask[119] &&

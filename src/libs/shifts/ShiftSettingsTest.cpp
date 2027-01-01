@@ -87,7 +87,7 @@ void Shipped(const std::string& baseline_path) {
       "The 4K copy first");
   expect(correct->drop_share == 0.5 && correct->minimum_piece_ms == 6000, "Half a shift, six seconds");
   expect(review->below == 0.8 && review->long_shift_ms == 300000, "For review under 0.8, and five minutes are long");
-  // Every key the two blocks hold is one that is read: a key without a reader would be a value nothing uses.
+  // Every key the three blocks hold is one that is read: a key without a reader would be a value nothing uses.
   expect(baseline["shifts"]["video"].size() == 8, "The baseline's shifts.video holds the eight keys that are read");
   expect(baseline["shifts"]["correct"].size() == 2, "And shifts.correct the two");
   expect(baseline["shifts"]["review"].size() == 2, "And shifts.review its two");
