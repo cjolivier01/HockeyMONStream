@@ -732,7 +732,12 @@ saved alignment again stay refused. A board at corners the launch's own
   name, in every graph. The sinks' side (`deepstream_sinks.h`;
   `amd_sides/ArchiveSinks.cpp`) hands the stitched archive's element the
   last of the caps events that came before its first panorama. The
-  preview's Rink layer asks for no mask where a kept graph is built.
+  preview's Rink layer asks for no mask where a kept graph is built. Two
+  things of a kept graph under an output stay refused by name, by the
+  scoreboard's own question (`amd_sides/ScoreboardLaunch.*`), because no
+  launch has played them: the selector's page at its first picture and the
+  layout's variable; `TheCalibrationKeepsItsGraph`
+  (`amd_sides/CalibrationLaunch.*`) says which graph that is.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -38925,15 +38930,41 @@ archive holds: on the RX 9060 XT, with a limit of a second, 60 frames, and
 the baseline's four calibration pairs, the launcher published 60 frames and
 the one application 77.
 
-**What the start-up opens.** The start-up's question of a kept graph is
-gone (`OutputsOnAGraphTheCalibrationKeeps`, with the line's pace it was
-handed), and with it the rows that held it. What it was asked through stays:
-`ReferenceAsConfigured`, the calibration's reference as the configurator
-leaves it in the document it loads, is now a function of the header, and its
-rows hold it to that document for a line's own word, a claim's reference and
-the layers'. Every other question of a launch that calibrates is asked as
-before. Each line below is from the recording's beginning, not paced, with
-no reference named:
+**What the start-up opens.** The start-up's refusal of an output on a kept
+graph is gone (`OutputsOnAGraphTheCalibrationKeeps`). What it read stays, as
+a question that refuses nothing: `TheCalibrationKeepsItsGraph`
+(`amd_sides/CalibrationLaunch.*`) reads the launch's pace, its start and its
+calibration's reference as the application reads them, and its rows hold
+each of the three. `ReferenceAsConfigured`, the calibration's reference as
+the configurator leaves it in the document it loads, is a function of the
+header, and its rows hold it to that document for a line's own word, a
+claim's reference and the layers'. Every other question of a launch that
+calibrates is asked as before.
+
+Two things of a kept graph under an archive or a preview stay refused by
+name, because no launch has played them, each by the scoreboard's own
+question ([unit 30d](#unit-30d-the-scoreboards-selection),
+`amd_sides/ScoreboardLaunch.*`, whose line carries the answer of
+`TheCalibrationKeepsItsGraph` as `kept_under_outputs`). Until this unit the
+refusal of the kept graph answered both first. The selector's page at a kept
+graph's first picture: "selecting the scoreboard's corners behind a
+calibration made in a graph the application keeps, with an archive or a
+preview on the launch: ...". Every launch of this unit plays a line that
+draws and reads no board, and the page of a kept graph is played into the
+sink that discards alone (unit 30d's `kept_graph`). And the picture a paused
+run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`):
+"... on a launch that calibrates in a graph the application keeps, with an
+archive or a preview on it". With the variable the application pauses its
+pipeline at a pause of the process; this unit played the process's pause on
+a kept graph without the variable, under the stitched monitor. Rows of
+`amd_scoreboard_launch_test` hold both sentences and their order, behind a
+turn's and a view edit's and ahead of the archives' own, and rows of
+`amd_playing_sides_test` hold the start-up's answer under a preview, beside
+an archive, into archives alone and into the sink that discards, where both
+are opened.
+
+Each line below is from the recording's beginning, not paced, with no
+reference named, and draws and reads no board:
 
 | The line | The launcher | The one application | Shown by |
 | --- | --- | --- | --- |
@@ -38963,6 +38994,7 @@ to decide. The cases hold each program to its own answer (`ANSWERS` and
 | The stitched archive, and a channel of Stitched's or of a camera's, on Program's line | its own runner writes and shows none | written and shown |
 | The keys `p` and `r` under the stitched monitor | `runtime command failed: unsupported or malformed AMD Program command` | the pipeline waits, and plays again |
 | A camera's channel while the graph calibrates | none on its own runner | shows the pairs as they leave the sources, the ones the stitcher takes for the calibration among them |
+| A board without corners, or the layout's variable, on such a launch under an archive or a preview | calibrates in passes and then plays the line as it plays any | refused before the claim, by name: no launch has played the selector's page or the layout's pause on a kept graph under an output |
 
 **What a desktop's Play still meets.** A desktop's own Play of a game it has
 still to calibrate gives a kept graph at the baseline: the main window writes
@@ -38973,9 +39005,9 @@ refuse it: the window's keys on a line that calibrates
 under an output or in a managed run (refused by name since
 [unit 30f](#unit-30f-the-prompts); at the baseline the window sets the
 crop's variable on such a line, and the leveling's where a calibration is
-pending), and the scoreboard layout's variable on a line that calibrates
-([unit 30d](#unit-30d-the-scoreboards-selection)). So this unit by itself
-opens no Play of the desktop. It opens the lines of the table above as they
+pending), and the scoreboard layout's variable, which the window sets on
+every native launch and which stays refused on a kept graph under an output
+(above). So this unit by itself opens no Play of the desktop. It opens the lines of the table above as they
 are typed, and it takes the kept graph out of what those units still have to
 open.
 
