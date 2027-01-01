@@ -740,3 +740,14 @@ py_test(
         "no-sandbox",
     ],
 )
+
+# docs/shift-detection.md: the tables the shift number reader's tests are held to are what this script writes.
+# With the pictures of the largest bands it takes half a minute on a desktop.
+py_test(
+    name = "shift_reader_fixtures_test",
+    size = "medium",
+    srcs = ["shift_reader_fixtures.py", "shift_reader_fixtures_test.py"],
+    data = ["//src/libs/shifts:number_reader_tables"],
+    imports = ["."],
+    main = "shift_reader_fixtures_test.py",
+)
