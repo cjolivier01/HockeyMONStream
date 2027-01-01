@@ -146,6 +146,14 @@ int main(int argc, char** argv) {
       wait && wait->isVisible() && wait->geometry().center() == area.center() && video.geometry() == area &&
           wait->testAttribute(Qt::WA_TransparentForMouseEvents),
       "A stalled preview needs a centered indicator without changing its geometry or input");
+  video.raise();
+  advance(350);
+  QGuiApplication::sync();
+  auto* stack = xcb_query_tree_reply(connection, xcb_query_tree(connection, dialog.winId()), nullptr);
+  ok &= expect(
+      stack && wait && stack->children_len && xcb_query_tree_children(stack)[stack->children_len - 1] == wait->winId(),
+      "Expanding a waiting preview must keep its indicator above the video");
+  std::free(stack);
   xcb_poly_fill_rectangle(connection, target, gc, 1, &whole);
   xcb_flush(connection);
   video.wait.observe(true, 3);

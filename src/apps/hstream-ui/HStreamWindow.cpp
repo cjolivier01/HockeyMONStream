@@ -21051,16 +21051,12 @@ void HStreamWindow::setRuntimeVideoRendering(bool enabled) {
   preview_disable_attempts_ = 0;
   setPreviewRenderingLayout(true);
   for (QLabel* notice : {preview_external_notice_, stitched_external_notice_}) {
-    if (notice) {
-      notice->setText("Starting GPU preview…");
-      notice->show();
-    }
+    if (notice)
+      notice->hide();
   }
   for (QLabel* notice : camera_preview_notices_) {
-    if (notice) {
-      notice->setText("Starting GPU preview…");
-      notice->show();
-    }
+    if (notice)
+      notice->hide();
   }
   if (preview_status_)
     preview_status_->setText("Enabling GPU preview…");

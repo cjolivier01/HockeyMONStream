@@ -126,9 +126,10 @@ void PreviewWait::tick() {
   if (icon_->isHidden()) {
     backingStore(true);
     icon_->show();
-    icon_->raise();
     timer_.start(icon_->style()->styleHint(QStyle::SH_Widget_Animate) ? 32 : 250);
   }
+  // Expanding or restoring an experiment raises the video target again.
+  icon_->raise();
   icon_->update();
 }
 
