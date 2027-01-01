@@ -1793,8 +1793,11 @@ the model cache is asked with what it was asked with. On the Radeon 780M
 the first pair of Program from second 60 comes 2.1 s behind the start of
 the stage that plays where it came 3.5 s behind it, and 8.3 s from the
 launch where it came 9.4 s (the launcher's 7.3 s); the models' step is
-0.1 to 0.4 s later, the cameras being opened beside the detector's load.
-The Radeon RX 9060 XT's readings are not made yet. A stitched playback, a
+later, by 424 ms from second 60 and 36 ms from the recording's beginning,
+the cameras being opened beside the detector's load. On the Radeon RX 9060
+XT it comes 0.44 s behind that start where it came 1.66 s, and 10.2 s from
+the launch where it came 11.4 s (the launcher's 9.6 s); the models' step is
+later by 10 ms and 22 ms. A stitched playback, a
 replay of a recording's tracks and a pass of a mask's preparation open
 their cameras as they did, and gain nothing. `amd_reader_ahead_graph_test`
 holds the step on a Radeon, with two synthetic cameras and a small model,
