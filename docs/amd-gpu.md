@@ -2945,7 +2945,8 @@ or a preview, or in a managed run, is played since the second part of unit
 30g, a solve's prompts with a reframe's; on a graph the application keeps
 it is played under a preview alone, and a view framed again with it, and an
 archive, or a preview in a managed run, stays refused for both, each by its
-own name (below). A calibration under a prompt's variable that
+own name, as does a prompt on a launch that turns the saved output there
+(below). A calibration under a prompt's variable that
 has no owner is refused too, and that refusal is final (below). Two things
 of a launch that calibrates are refused by name and are no later part's as
 they stand: a recording's replay on a launch of Program that calibrates, in
@@ -3352,8 +3353,31 @@ alone of the first frame, keeps the stitched picture inside them. A prompt
 is answered while the selected channel has no picture: its first picture
 comes behind the last prompt, at the size of the canvas the answers gave.
 
-Five things of a kept graph stay refused by name before the game is
-claimed, because no launch has played them. Under an archive or a preview:
+A launch that turns the saved output is not among them. What was played
+under a preview calibrates at the rotation its game has, a new game's at
+nought. A launch the start-up sees turn (another rotation than the game's
+record of the rotation its mask was made for, or than its saved output's; a
+game without a record at any rotation but nought) and that does so in a
+graph the application keeps stays refused under a preview for two of the
+three, each in a sentence of its own: the layout's variable ("... on a
+launch that turns the saved output in a graph the application keeps, under a
+preview: no launch has paused such a graph"), and a prompt ("calibrating
+with a prompt on a launch that turns the saved output in a graph the
+application keeps, under a preview: GAME would be calibrated in the launch's
+own graph (WHY) and asked its operator's answer there; no launch has played
+one"). That is Program's line, or the panorama's with its mask, at another
+rotation where the mask is of the first frame; the panorama alone at another
+rotation with a completion asked; a forced line at another rotation; and the
+first calibration of a game at a rotation. The desktop sets the variable on
+every native launch, so its Play of such a launch is refused by the
+variable's sentence. A view framed again on a launch that turns is refused
+before either. Where the graph is made again, where the mask is made in
+passes, into the sink that discards, and with neither the variable nor a
+prompt, a turn goes on as before.
+
+Seven things of a kept graph stay refused by name before the game is
+claimed, because no launch has played them: those two, and five more. Under
+an archive or a preview:
 the scoreboard's page
 ([a scoreboard in the one application](#a-scoreboard-in-the-one-application)).
 With an archive on the line, alone or beside a preview, or under a preview
@@ -4133,8 +4157,9 @@ alignment again ("A view edit in the one application", above) and one that
 turns the saved output; one that calibrates in a graph the application keeps
 with an archive on its line or under a preview in a managed run is refused,
 where no launch has played the pause that keeps the picture (under a preview
-alone such a launch is paused and keeps what its owner has: "Outputs on a
-graph that calibrates"); and a
+alone such a launch is paused and keeps what its owner has, unless it turns
+the saved output there, which no launch has paused and which is refused
+under a preview too: "Outputs on a graph that calibrates"); and a
 benchmark's line, a player scan's and a
 materialization's with the variable are no line.
 
