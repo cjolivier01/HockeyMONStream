@@ -187,9 +187,12 @@ class Run:
         self.position = self.setting("rink.scoreboard.position") or "upper-left"
         self.exposure = float(self.setting("video_out.tone.exposure") or 0)
         self.input = queue.Queue()
+        # Set once the input holds a line or has ended.
+        self.input_seen = threading.Event()
         threading.Thread(target=self.read, daemon=True).start()
         # What the run is in the middle of.
         self.stopped = self.paused = self.attempted = self.playing = False
+        self.input_awaited = False
         # A fault: a pause with a page open whose run stands paused once the page is answered.
         self.pause_pending = self.stands = False
         # Whether the application has said that it reads its commands.
@@ -242,8 +245,13 @@ class Run:
         return wrong and asks != (self.fault == "scale_other_way")
 
     def read(self):
+        if self.fault == "slow_reader":
+            # Not a fault of the program: a reader that has its input half a second late, as a loaded host's.
+            time.sleep(0.5)
         for line in sys.stdin:
             self.input.put(line.rstrip("\n"))
+            self.input_seen.set()
+        self.input_seen.set()
 
     # The end of a launch.
 
@@ -515,6 +523,12 @@ class Run:
         """Reads what is in the input. The application reads none before its pipeline plays, and none while
         its main context waits inside the cropper."""
         early = not self.application and self.fault != "late_input"
+        # The launcher reads its input before its first picture. A launch whose case writes at the launch
+        # (AmdScoreboardCases.py, INPUT_AT_LAUNCH) waits here, once, for that input or its end: what the reader
+        # has put into the queue by now is a pace's, not the launcher's order.
+        if early and not self.input_awaited and os.environ.get("STAND_IN_INPUT_AT_LAUNCH") == "1":
+            self.input_awaited = True
+            self.input_seen.wait(30)
         while not self.blocked and (self.playing or early):
             try:
                 line = self.input.get_nowait()

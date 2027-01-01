@@ -140,7 +140,11 @@ def main():
             # A launcher beside the one application: the stand-in in the launcher's role, with no fault.
             beside = program(programs, "beside-%d" % count[0], False) if launcher else None
             context = cases.Context(cli, application, "twin", START, scratch / ("run-%d" % count[0]), rate=RATE,
-                                    pace=pace, reads=READS, launcher=beside)
+                                    pace=pace, reads=READS, launcher=beside, stand_in=True)
+            # What each launch of the play printed is kept (cases.Case.keep), for a case that fails below.
+            kept = scratch / ("logs-%d" % count[0])
+            kept.mkdir()
+            os.environ["HSTREAM_AMD_TEST_LOGS"] = str(kept)
             with contextlib.redirect_stdout(io.StringIO()):
                 return cases.play_case(context, case)
 
@@ -149,8 +153,11 @@ def main():
                 with contextlib.redirect_stderr(io.StringIO()) as printed:
                     return play(case, application, fault, **more)
             except AssertionError as refused:
-                expect(False, "%s: %s is accepted: %s\n%s" % (
-                    what, case, str(refused)[:800], printed.getvalue()[-1500:]))
+                # The runs of the play, each launch's lines: what failed is told by them.
+                runs = "".join("\n--- %s\n%s" % (path.name, path.read_text()[-6000:])
+                               for path in sorted((scratch / ("logs-%d" % count[0])).glob("*.log")))
+                expect(False, "%s: %s is accepted: %s\n%s%s" % (
+                    what, case, str(refused)[:800], printed.getvalue()[-1500:], runs))
             return {}
 
         def refused(fault, case, application, *named, **more):
@@ -184,6 +191,11 @@ def main():
         expect(accepted("request_at_launch", False, "the launcher").get("pages") == 2 and
                accepted("request_at_launch", True, "the one application").get("pages") == 1,
                "a request at the launch: the launcher's two pages, the stand-in application's one")
+        # The launcher reads its input before its first picture, so its stand-in waits for an input its case
+        # writes at the launch (cases.INPUT_AT_LAUNCH), however late its reader has it: two pages still.
+        expect(accepted("request_at_launch", False, "the launcher whose reader has its input late",
+                        fault="slow_reader").get("pages") == 2,
+               "a request at the launch that the stand-in's reader has half a second late is the launcher's first")
         refusal = accepted("reselect_setting", False, "the launcher").get("answer", "")
         taken = accepted("reselect_setting", True, "the one application").get("answer", "")
         expect(refusal.startswith("runtime command failed") and taken.startswith("runtime property"),

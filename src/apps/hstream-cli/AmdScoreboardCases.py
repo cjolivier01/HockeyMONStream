@@ -274,6 +274,13 @@ def text_of(run):
     return "".join(line for _, line in run.log)
 
 
+# A word for a stand-in's launch alone: its case writes into its input at the launch. The AMD launcher reads its
+# input before its first picture, so on a device the request is there when the cropper first asks; a stand-in
+# in the launcher's role that finds this word waits for its input at the launch, where it would otherwise
+# take what its reader had put there by then, and a case's row of the launcher's order was decided by a pace.
+INPUT_AT_LAUNCH = "STAND_IN_INPUT_AT_LAUNCH"
+
+
 def play(args, env, steps=(), patience=900, first=None):
     """One launch, read to its end.
 
@@ -427,8 +434,12 @@ class Context:
     """What the cases are played with: the program and its role, the launcher beside it, the game, where to
     write, and how a run's files are read. A stand-in's test gives its own readers, rate and pace."""
 
-    def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, reads=None, launcher=None):
+    def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, reads=None, launcher=None,
+                 stand_in=False):
         self.cli, self.application, self.launcher = cli, application, launcher
+        # The program is a stand-in: a launch whose case writes into its input at the launch is told so
+        # (INPUT_AT_LAUNCH). A device's launch is told nothing.
+        self.stand_in = stand_in
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.game, self.start, self.directory = game, start, Path(directory)
@@ -657,7 +668,10 @@ class Case:
         return env
 
     def launch(self, args, steps=(), first=None, env=None, runner=True):
-        run = play(args, self.environment(env, runner), steps, self.context.pace.patience, first)
+        environment = self.environment(env, runner)
+        if first and self.context.stand_in:
+            environment = dict(environment, **{INPUT_AT_LAUNCH: "1"})
+        run = play(args, environment, steps, self.context.pace.patience, first)
         self.keep(text_of(run))
         return run
 
