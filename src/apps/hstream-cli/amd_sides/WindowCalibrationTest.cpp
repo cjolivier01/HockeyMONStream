@@ -135,7 +135,11 @@ void TheTable() {
       Expect(!amd::WindowCalibrationMayName(key + ".below", line), "and no key below " + key);
       Expect(!amd::WindowCalibrationMayName(key.substr(0, key.rfind('.')), line), "nor the map above " + key);
     }
-    Expect(!amd::CalibrationMayName(key), "the closed table does not hold " + key);
+    // One key is a line of both tables: the sound's switch, which the closed table holds as 0 or 1 of the
+    // line's own word, the one rule asked of an exported job's line (unit 31j).
+    Expect(
+        amd::CalibrationMayName(key) == (key == "pipeline.hmaudio.enable"),
+        "the closed table holds the sound's switch and no other key of this table: " + key);
     // A playing setting is outside the calibration's settings, and a line that plays names it freely. The
     // calibration's own are another table's on such a line.
     if (setting.kind != amd::WindowSettingKind::kCalibrations)
