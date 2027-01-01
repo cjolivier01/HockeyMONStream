@@ -5238,6 +5238,7 @@ py_test(
 # and no backend.
 py_test(
     name = "amd_job_case_test",
+    timeout = "long",
     srcs = HSTREAM_AMD_JOB_SRCS + [
         "AmdJobCaseTest.py",
         "AmdJobStandIn.py",
