@@ -521,8 +521,9 @@ board drawn does, a camera chapter of a two-camera game does not.
 - **A busy machine.** The survey's job times frames out, and a Program stretch takes twice as long.
   Neither changes a board; both cost time and, for the survey, leave holes to fill.
 - **The first run of a new build.** It prepares the detector's engine for a few minutes before any
-  video, and the run can end there with "Timed run saw no video-time progress" and no reading. The
-  engine is kept: run the stretch again.
+  video. A build from before the timed run's no-progress watchdog left that time out of its minute
+  can end there with "Timed run saw no video-time progress" and no reading. The engine is kept: run
+  the stretch again.
 - **A chapter that is not the camera's own.** A lost chapter replaced by its low-resolution proxy,
   scaled up, shows the board blurred and a few pixels from its place for as long as it lasts. Leave
   it out of the measuring and count it apart: what it reads says little about the layout. At All
