@@ -1,6 +1,8 @@
 // The gate: its ten numbers and its threshold held to what the scanner that was measured computed with numpy
 // for made-up looks (testdata/shift_scan_cases.inc), the embedded model's numbers, and every refusal of a
 // model's file.
+// The table's last six quantiles (Thresholds) hold the library's -ffp-contract=off: on each of them the
+// interpolation's product fused into the sum after it gives another threshold.
 #include "hstream/src/libs/shifts/ShiftGate.h"
 
 #include <cmath>
@@ -239,6 +241,7 @@ void Inputs() {
 }
 
 void Thresholds() {
+  Check(std::size(kQuantileCases) == 46, "the table has forty quantiles and the six that were looked for");
   for (const QuantileCase& c : kQuantileCases) {
     Sequence sequence(c.seed);
     std::vector<double> scores;
