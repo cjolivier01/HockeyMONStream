@@ -39,7 +39,9 @@ Stop is each program's own (ANSWERS, camera_stop). `camera_pause` stops the proc
 deadline and holds the archive whole. `camera_seek` moves a run that reads the camera forward and back: each
 run of pairs a seek starts reads the camera at the new place, at the game's time of the program's own clock
 (ANSWERS, camera_clock). `camera_refused` launches six cameras a run cannot play: each program says why in
-its own place and with its own status (ANSWERS, camera_refused).
+its own place and with its own status (ANSWERS, camera_refused). `camera_second` is ten seconds with a camera
+of 1920 by 1080, a third decoder beside the two cameras': it holds that the run plays and reads, and says
+the run's rate and the card's memory.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR that has its rink mask and its stitched snapshot, with two seconds and more of recording
@@ -92,7 +94,8 @@ CASES = [
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration"]
 # The board's own camera, which either program plays (unit 31i). No stand-in makes a recording's colours:
 # the cases are a device's, and the cases' own test plays none of them.
-CAMERA_CASES = ["camera_drawn", "camera_read", "camera_stop", "camera_pause", "camera_seek", "camera_refused"]
+CAMERA_CASES = ["camera_drawn", "camera_read", "camera_stop", "camera_pause", "camera_seek", "camera_refused",
+                "camera_second"]
 # The stitched archive's file, and its scaling filter, which the launcher asks a launch to name.
 STITCHED_OUTPUT = "--options=pipeline.sink5.output-file="
 STITCHED_FILTER = "--options=pipeline.sink5.interpolation-method=default"
@@ -2342,6 +2345,74 @@ def camera_seek_case(context, name):
         found["seek%d" % index] = near
     case.close()
     return found
+
+
+def card_memory():
+    """The bytes of an AMD card's memory in use as the kernel says them, its own and the system's it shares:
+    the most of either over the AMD cards of the host, or nothing where the kernel says none."""
+    used = []
+    for device in Path("/sys/class/drm").glob("card[0-9]*/device"):
+        try:
+            if (device / "vendor").read_text().strip() != "0x1002":
+                continue
+            used.append(tuple(int((device / name).read_text()) for name in ("mem_info_vram_used", "mem_info_gtt_used")))
+        except (OSError, ValueError):
+            continue
+    return max(used) if used else None
+
+
+def camera_second_case(context, name):
+    """A third decoder beside the two cameras': a recorded scoreboard camera of 1920 by 1080, thirty pictures a
+    second, read with a layout of one digit, one reading a second, each said. Ten seconds of Program into the
+    sink that discards. Held: the run plays its limit's pairs, ends in order, and says a reading of the
+    digit for nine of its ten seconds or more. Said and not held: the run's rate, from the times its frame
+    records were read at, and the card's memory in use before the run and at its most, from the kernel."""
+    case = Case(context, name)
+    recording = case.directory / "scoreboard-camera-1080.mp4"
+    # The digit's two upright right segments, in the cell the layout reads, at three times the small camera's.
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x2010A0:s=1920x1080:r=30:d=13",
+         "-vf", "drawbox=x=171:y=108:w=15:h=48:c=white:t=fill,drawbox=x=171:y=177:w=15:h=48:c=white:t=fill",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(recording)], check=True, timeout=300)
+    offset = Fraction(context.start) - 1
+    assert offset >= 0, (name, "the camera needs a start of a second or more")
+    whole, fraction = divmod(offset, 1)
+    stamp = "-%02d:%02d:%02d.%04d" % (whole // 3600, whole % 3600 // 60, whole % 60, int(fraction * 10000))
+    layout = case.directory / "reader.json"
+    layout.write_text(json.dumps(LAYOUT))
+    settings = case.overlay("camera-1080", {"rink": {"scoreboard": {
+        "camera": {"enabled": True, "files": [str(recording)], "source_dimensions": [1920, 1080],
+                   "polygon": [[0, 0], [1914, 0], [1914, 957], [0, 957]], "start_offset": stamp},
+        "readings": {"layout": str(layout), "per_second": 1, "log": True}, "position": "upper-left",
+        "display": "real", "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
+        "flip_horizontal": False, "flip_vertical": False}}})
+    before = card_memory()
+    most = [before]
+    watching = threading.Event()
+
+    def watch():
+        while not watching.wait(0.2):
+            now = card_memory()
+            if now:
+                most[0] = now if most[0] is None else tuple(max(pair) for pair in zip(most[0], now))
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        run = case.launch(case.line("FAKE", "10", "--settings-overlay", str(settings), SHOWN))
+    finally:
+        watching.set()
+        watcher.join(timeout=2)
+    whole_run = math.ceil(Fraction("10") * context.rate)
+    times = case.held(run, pairs=whole_run)
+    readings = [told for _, told in readings_of(run)]
+    assert len(readings) >= 9 and all(told["fields"] == {"home_score": 1} for told in readings), (
+        name, "the readings of ten seconds", len(readings), readings[:3])
+    said = [moment for moment, line in run.log if line.startswith("HSTREAM_AMD_FRAME ")]
+    rate = round((len(said) - 1) / (said[-1] - said[0]), 2) if len(said) > 1 and said[-1] > said[0] else None
+    case.close()
+    return dict(frames=len(times), readings=len(readings), pairs_a_second=rate,
+                memory_before=before, memory_most=most[0])
 
 
 def camera_refused_case(context, name):
