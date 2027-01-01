@@ -2936,10 +2936,11 @@ or of the view, that the launch replaces. A managed run of the panorama's
 line stays no line: it writes no archive and records nothing. A scoreboard
 whose saved corners a new alignment retires is played into the sink that
 discards: the page comes behind the calibration
-([below](#a-scoreboard-in-the-one-application)), and under a preview too;
-into archives alone that page stays refused by name, on a graph the
-application keeps it is refused by name under an archive or a preview, and
-so is a scoreboard that would find no corners behind a view framed again. A launch
+([below](#a-scoreboard-in-the-one-application)), under a preview and into
+archives alone; in a managed run that page is refused by name, on a graph
+the application keeps it is refused by name under an archive or a preview,
+and so is a scoreboard that would find no corners behind a view framed again.
+A launch
 at another rotation of the stitched output than the saved mask's goes on
 from unit 30c on ([a turned output in the one
 application](#a-turned-output-in-the-one-application)), and its scoreboard
@@ -3783,9 +3784,10 @@ own layer names are not the game's, which the turn retires, and a board
 drawn or read at them is refused by name ("drawing a scoreboard at corners of
 the output a turn leaves: ..."). With the layout's
 variable
-(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) every launch that turns the saved
-output is refused by name, Program's line, which makes its mask again, as the
-panorama's line, which makes none.
+(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) a launch that turns the saved output
+is opened, Program's line, which makes its mask again, as the panorama's
+line, which makes none: until corners are chosen on the turned output a pause
+of the process keeps a description that says so, and no picture.
 
 A rotation that was authorized while the game played and neither published
 nor taken back, whose process is gone, is settled by the configurator when
@@ -3950,7 +3952,9 @@ asked for. A launch that draws or reads a board whose cropper would find no
 corners is opened where an operator can answer: the cropper asks at Program's
 first picture. With nobody to ask, the cropper saves the four zeros that
 switch the board off (`HM_NO_SCOREBOARD=1`) or asks nobody and saves nothing
-(a detached run, `HSTREAM_PROGRAM_BATCH=1`), and both are played. Two
+(a detached run, `HSTREAM_PROGRAM_BATCH=1`), and both are played, but for an
+exported job behind a calibration, which is refused by the job's name
+(below). Two
 launches would end at that picture, behind the claim, and are refused by name
 instead: a reading layout in use with either variable, in the cropper's
 sentence, and a bind host the selector turns down (`HM_SCOREBOARD_BIND_HOST`,
@@ -3976,15 +3980,25 @@ desktop asks for) the application makes that graph again once its stitcher
 says the calibration complete, and the page is the cropper's of the graph
 that replaces it; from the recording's beginning, where the launch is not
 paced, it keeps the graph and that graph's own cropper asks. Both programs
-ask once in each. Into archives alone the page behind
-a calibration stays refused by name, and behind a turn of the saved output it
+ask once in each, into the sink that discards, under a preview and into
+archives alone. In a managed run the page behind a calibration is refused by
+name, whatever the run's sinks, and behind a turn of the saved output it
 stays refused wherever the launch writes an archive or shows a preview: no
 launch has played either page. The page of a graph the application keeps is
 played into the sink that discards alone. The outputs of a kept graph are
 that graph's own ([a calibration in the one
 application](#a-calibration-in-the-one-application)), and the launches that
 showed it draw and read no board: under an archive or a preview the page of
-a kept graph is refused by name, in a sentence of its own. The
+a kept graph is refused by name, in a sentence of its own. Program's line into the stitched archive
+alone, of a game that is calibrated first, is each program's own: the
+application calibrates, asks and writes the panorama's file, and the launcher
+refuses the line as written, because its own choice of graph there has no
+stitched archive. An exported job whose board is drawn and has no corners
+behind its mask's passes or a turn, run detached or with prompts disabled, is
+refused by the job's name: no launch with the job's flag has come to a first
+picture without corners behind a calibration; one whose board is read with a
+layout is refused there as on every line, in the first picture's sentence.
+The
 start-up also reads
 what the application's configurator
 reads of the camera's settings on every line in no handler, the camera's
@@ -4048,11 +4062,11 @@ stricter one: it follows no link and wants the user's own directory with no
 bit for anybody else, so a launch whose variable names a link, another user's
 directory or one that others may enter is opened, pauses, and keeps no frame. A
 launch the start-up sees calibrate is opened with the variable, which the
-desktop sets for every native launch, and so is one that frames a saved
-alignment again ("A view edit in the one application", above); every launch
-that turns the saved output is refused, and so is one that calibrates in a
-graph the application keeps with an archive or a preview on it, where no
-launch has played the pause that keeps the picture; and a
+desktop sets for every native launch, and so are one that frames a saved
+alignment again ("A view edit in the one application", above) and one that
+turns the saved output; one that calibrates in a graph the application keeps
+with an archive or a preview on it is refused, where no launch has played
+the pause that keeps the picture; and a
 benchmark's line, a player scan's and a
 materialization's with the variable are no line.
 
@@ -4097,6 +4111,10 @@ runner's, which the scoreboard's cases do not launch.
 | A launch that would end at its first picture | plays to that picture and ends there, with status 1 | refused before the claim with status 78, in the same sentence |
 | The four zeros for the corners by an overlay or by the account's settings | handed to the cropper: the board is off and nobody is asked | the cropper is handed none and reads the game's own file: the game's board over a game with corners; a page at the first picture over a game without, or the refusal before the claim of a launch that page would end |
 | A setting the configurator's mapping refuses of every scoreboard, on a launch whose board is neither drawn nor read (a scale that is not positive; a size, a position, a flip or corners that do not read) | not asked: the launch plays | ends once the game is claimed, with the mapping's status and sentence and the claim given back; corners with a fraction or as one scalar in the canonical key differ so for a board in use too |
+| Program's line into the stitched archive alone, of a game that is calibrated first | refuses the line as written, with status 1 ("AMD Program has no stitched archive sink"): its own choice of graph there has no stitched archive | calibrates, opens the page at its first picture and writes the panorama's file |
+| The first pair and the restart's record, behind a calibration with no page | acknowledges the restart at its first pair: the first frame record stands ahead of `playback-restart status=complete` | says the restart's record first |
+| The panorama's line at another rotation than the saved output's | leaves the game its corners | retires the corners with the output they were chosen on |
+| The selector's page behind a calibration in a managed run | played, by its code | refused before the claim by name |
 | A Stop with the page open in a run that writes | drains | the pairs behind the cropper have the application's five seconds: in the case's launches the archive was whole and the last record said 0.73 s behind the Stop on the Radeon RX 9060 XT and 0.79 s behind it on the Radeon 780M |
 
 `amd_scoreboard_cases_test` plays the cases on a Radeon with the launcher
@@ -4353,10 +4371,14 @@ turns the saved output as its line does. The stitched-only job plays the
 turned panorama and leaves the game without its rink mask, its stitched still
 and its scoreboard's corners; Program's job makes the turned output's mask in
 passes and plays, and since the turn retires the game's corners it is run
-detached, with `HM_NO_SCOREBOARD=1`, or with its board hidden by its recipe
-(`pipeline.hmplaycropper.show-scoreboard=0`): with a board in use and neither
-variable it would ask at a page behind the mask's passes, which is refused
-by name.
+with its board hidden by its recipe
+(`pipeline.hmplaycropper.show-scoreboard=0`): with a board in use it would
+come to its first picture without corners. With neither variable it would
+ask at a page behind the mask's passes, which is refused by name; run
+detached or with `HM_NO_SCOREBOARD=1` it is refused by the job's name,
+because no job has come to a first picture without corners behind a
+calibration. The same holds of a job whose mask is made in passes, of a game
+whose board has no corners.
 
 Refused by name before the game is claimed (`an encode job of a game that
 would be calibrated first`): a job that would calibrate while a prompt's

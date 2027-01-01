@@ -299,15 +299,15 @@ struct ProgramLaunch;
 
 // A job's scoreboard, on Program's line; the panorama's draws and reads none. A job's scoreboard is its
 // line's: what the start-up asks of a scoreboard on every line (ScoreboardLaunch.h, unit 30d) it asks of a
-// job, in the line's own words.
+// job, in the line's own words, with one refusal that is the job's own (below: behind a calibration).
 //
 // A board that is drawn at saved corners and a board that is read with a layout are played by a job as by
 // every line into archives (unit 26): the job's archives are its managed run's, and a job that reads a
 // board keeps the readings' timeline, which its run publishes as one file more.
 //
-// Corners nobody has chosen (unit 31j). The shared cropper answers a first picture without corners by its
-// environment, and the exported script neither sets nor unsets the two variables it reads: a job runs with
-// its caller's.
+// Corners nobody has chosen, on a job of a game that plays (unit 31j). The shared cropper answers a first
+// picture without corners by its environment, and the exported script neither sets nor unsets the two
+// variables it reads: a job runs with its caller's.
 //   - A detached run (`HSTREAM_PROGRAM_BATCH=1`, which the cluster's stage that runs the exported script
 //     sets): nobody is asked and nothing is saved, and the job plays without a scoreboard.
 //   - Prompts disabled (`HM_NO_SCOREBOARD=1`): the four zeros that switch the scoreboard off are saved into
@@ -318,6 +318,16 @@ struct ProgramLaunch;
 //     as long as the page lives, thirty minutes. Under a finalizer the page's address is a line of the run's
 //     log alone. That is the shared application's answer on both backends; an unattended job is run detached.
 // Each is the answer of the same line without the flag, and nothing here refuses one.
+//
+// Behind a calibration (the mask's passes of unit 31j's second part, a turn of the saved output) no job has
+// come to a first picture without corners, and the scoreboard's question refuses such a job
+// (ScoreboardLaunch.h, ScoreboardLaunchNotOpened). With an operator to ask it is the line's own refusal, the
+// page behind a calibration in a managed run. Run detached or with prompts disabled, with a board that is
+// drawn and not read, it is the job's own ("an encode job whose scoreboard has no corners behind a
+// calibration, with nobody to ask (--encode-job with VARIABLE=1): ...", and of a job that turns "... behind
+// a turn of the saved output, with nobody to ask ..."), where the same line without the flag goes on; a
+// board that is read with a layout is refused there as on every line, in the first picture's sentence,
+// which is asked first.
 //
 // One use is not played by a job, and is refused by the job's name for a resolved launch, by the start-up's
 // reading of a launch's scoreboard (ScoreboardLaunch.h, ReadScoreboardUse); nothing for any other launch:
