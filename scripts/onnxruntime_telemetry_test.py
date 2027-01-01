@@ -48,12 +48,14 @@ SWITCHED = (
     "export_hm_yolov8_onnx.py",
     "export_rink_landmarks_onnx.py",
     "export_scoreboard_model.py",
+    "export_shift_number_reader.py",
     "prepare_player_jersey_fixture.py",
     "prepare_player_models.py",
     "prepare_player_pose_fixture.py",
     "prepare_recording_int8.py",
     "quantize_detector_onnx.py",
     "quantize_detector_onnx_test.py",
+    "shift_reader_fixtures.py",
 )
 
 # One line a Python file of another directory that imports one of them, from the repository's root. This test
