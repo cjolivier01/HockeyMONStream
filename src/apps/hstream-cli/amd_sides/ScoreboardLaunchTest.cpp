@@ -455,7 +455,7 @@ void TheVariable() {
       "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
   const std::string no_path = what + ": its value is no absolute path of a directory";
   Expect(!amd::LayoutFrameNotKept(std::nullopt, false), "no variable");
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a launch that turns and calibrates nothing");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a launch that turns the saved output");
   for (const std::string& value :
        {std::string(),
         std::string("frames"),
@@ -468,12 +468,12 @@ void TheVariable() {
     Expect(amd::LayoutFrameNotKept(value, false) == no_path, "a value that is no absolute directory: " + value);
   Expect(!amd::LayoutFrameNotKept(directory.string(), false), "a directory");
   Expect(!amd::LayoutFrameNotKept(link.string(), false), "a link to a directory");
-  // A launch that turns the saved output and calibrates nothing (unit 30c), the panorama's line alone at
-  // another rotation, keeps a refusal of its own: no launch has played that with the variable. A launch
-  // that calibrates is opened with it, which is not this question's to tell apart.
+  // A launch that turns the saved output (unit 30c) keeps a refusal of its own, whether it makes the mask
+  // again or none: no launch has played a turn with the variable. A launch that calibrates and turns
+  // nothing is opened with it.
   Expect(
       amd::LayoutFrameNotKept(directory.string(), true) == what + " on a launch that turns the saved output",
-      "a directory, on a launch that turns and calibrates nothing: " +
+      "a directory, on a launch that turns the saved output: " +
           Text(amd::LayoutFrameNotKept(directory.string(), true)));
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
   // As the variable is set.
@@ -763,7 +763,7 @@ void TheWholeQuestion() {
   // The panorama's line alone at another rotation: it makes no mask, and the configurator has retired the
   // corners all the same.
   amd::ScoreboardLine turned_panorama = panorama;
-  turned_panorama.retires_corners = turned_panorama.turns_alone = true;
+  turned_panorama.retires_corners = turned_panorama.turns = true;
   const std::string ends = "a launch that would end at its first picture: ";
   const std::string frame =
       "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
@@ -919,6 +919,19 @@ void TheWholeQuestion() {
   Expect(
       Whole({kShown}, written_solve, other) == left("a new alignment", canonical, "the new alignment"),
       "into archives alone, in the corners' sentence and not the page's");
+  // Where the first picture's refusal would be said too, the corners' is: a layout in use with nobody to ask
+  // ends a launch without corners at its first picture, and the launch is refused for its own layer's corners
+  // ahead of that.
+  Set("HM_NO_SCOREBOARD", "1");
+  said = Whole({kShown, layout_option}, solves);
+  Expect(
+      said && said->find(kUnselected) != std::string::npos,
+      "a solve with a layout and nobody to ask, no overlay: the first picture's sentence: " + Text(said));
+  Expect(
+      Whole({kShown, layout_option}, solves, other) == left("a new alignment", canonical, "the new alignment"),
+      "the same with an overlay's corners: the corners' sentence, ahead of the first picture's: " +
+          Text(Whole({kShown, layout_option}, solves, other)));
+  ClearEnvironment();
   // The reading: by the layer that names the corners, not by what they are.
   Expect(amd::CornersTheLaunchNames(Resolved({kShown}, other)) == canonical, "the canonical key by an overlay");
   Expect(!amd::CornersTheLaunchNames(Resolved({kShown})), "the game's own corners are not the line's");
@@ -981,6 +994,14 @@ void TheWholeQuestion() {
   Expect(
       said == frame + " on a launch that turns the saved output",
       "on the panorama alone at another rotation: " + Text(said));
+  // Program's line at another rotation makes the mask again for the turned output: the start-up sees it
+  // calibrate, and it turns all the same. Refused as the panorama's line is.
+  amd::ScoreboardLine turned_program = solves;
+  turned_program.turns = true;
+  said = Whole({kShown}, turned_program);
+  Expect(
+      said == frame + " on a launch that turns the saved output",
+      "on Program's line at another rotation, which makes its mask: " + Text(said));
   Set(kVariable, "frames");
   for (const amd::ScoreboardLine& line : {plays, panorama, calibrates}) {
     said = Whole({kShown}, line);

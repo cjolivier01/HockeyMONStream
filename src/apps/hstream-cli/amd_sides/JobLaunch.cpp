@@ -1,6 +1,6 @@
 // The exported job, at the start of a launch (JobLaunch.h): what a line with the job's flag may not hold,
 // and the line as the AMD launcher's parser is handed it.
-// docs/gpu-backend-one-application-plan.md, unit 31g.
+// docs/gpu-backend-one-application-plan.md, units 31g and 31j.
 #include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
 
 #include <algorithm>
@@ -181,19 +181,15 @@ std::optional<std::string> JobNotPlayedYet(
 
 std::optional<std::string> JobsScoreboardNotPlayed(const ProgramLaunch& launch) {
   const std::string flag = std::string("--") + kJobFlag;
-  // The launch's use of a scoreboard as the start-up reads it of every line: the board's own camera first,
-  // which supplies the picture and needs no corners; then whether the cropper will find corners, the
-  // launch's own or the game's own file's. A use that does not read is the line's own question's to refuse.
+  // The launch's use of a scoreboard as the start-up reads it of every line: the board's own camera, which
+  // supplies the picture and needs no corners. A use that does not read is the line's own question's to
+  // refuse, and so is what a launch without corners does at its first picture (ScoreboardLaunch.h).
   const auto use = ReadScoreboardUse(launch);
   if (!use.ok())
     return std::nullopt;
   if (use->camera)
     return "an encode job with a scoreboard from its own camera (" + flag +
         " with rink.scoreboard.camera.enabled): no launch has played a job with a scoreboard's camera";
-  if (use->unselected)
-    return "an encode job that would ask for its scoreboard's corners (" + flag +
-        "; the launch draws or reads a scoreboard and " + launch.game.filename().string() +
-        " has no saved corners): a job runs with nobody to choose them";
   return std::nullopt;
 }
 

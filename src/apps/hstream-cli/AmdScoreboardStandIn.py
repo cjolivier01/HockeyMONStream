@@ -321,6 +321,11 @@ class Run:
         elif self.application != (self.fault == "completion_other_way"):
             # Of a completion that makes nothing the application's line says the rink mask complete.
             say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
+        if completion and self.fault == "completion_new_output":
+            # A completion that makes nothing leaves the stitched output its name.
+            self.config.write_text(re.sub(r'(?m)^(  stitched_output_generation: )".*"$',
+                                          lambda found: found.group(1) + '"an output the completion made up"',
+                                          self.config.read_text()))
         self.saved = yaml.safe_load(self.config.read_text())
         if own_graph and self.fault == "page_in_retiring":
             # A selector's page in the graph that calibrated, gone again when that graph is retired.
@@ -329,7 +334,8 @@ class Run:
             sys.stderr.flush()
         say("HSTREAM_CALIBRATION stage=calibration status=complete\n")
         remakes = own_graph and (not kept or self.fault == "kept_remade")
-        if remakes and self.application != (self.fault == "remade_other_way"):
+        makes_again = remakes and self.application != (self.fault == "remade_other_way")
+        if makes_again and self.fault != "remade_late":
             # The application retires the graph that calibrated and makes it again.
             if self.fault == "retiring_shown" and "RENDER" in self.sinks:
                 # The graph that is retired shows a picture of its own.
@@ -343,13 +349,20 @@ class Run:
         if kept and self.fault != "kept_remade" and self.application != (self.fault == "kept_other_way"):
             # The application's record of its restart's time says that it kept the graph.
             say("HSTREAM_TIMING scope=calibration step=restart ms=1.2 detail=kept\n")
+        # The launcher says that its playback starts; the application says the restart's completion alone.
+        starts = (not self.application) != (self.fault == "restart_other_way")
         if self.application and self.fault != "restart_late":
             # The application's pipeline plays under the sink that discards before a picture has come.
+            if starts:
+                say("HSTREAM_CALIBRATION stage=playback-restart status=started\n")
             say(RESTARTED)
+            if makes_again and self.fault == "remade_late":
+                # The graph is made again behind the restart's record.
+                say("Destroy pipeline\n")
+                say("Recreate pipeline\n")
         else:
-            # The launcher says that its playback starts, and that it has restarted when the selector opens
-            # or its first pair is there.
-            if not self.application:
+            # The launcher says that it has restarted when the selector opens or its first pair is there.
+            if starts:
                 say("HSTREAM_CALIBRATION stage=playback-restart status=started\n")
             self.restart_owed = True
 
@@ -387,7 +400,9 @@ class Run:
         """The page's Save: refused where the snapshot is no longer the one the page opened on."""
         if self.snapshot.stat().st_mtime_ns != self.opened_on and self.fault != "save_taken_stale":
             return False
-        harness.write_scoreboard_corners(self.config, points)
+        # The corners saved are the ones the operator chose.
+        elsewhere = [[2, 2], [8, 2], [8, 6], [2, 6]]
+        harness.write_scoreboard_corners(self.config, elsewhere if self.fault == "save_elsewhere" else points)
         return True
 
     def declined(self):
@@ -416,6 +431,11 @@ class Run:
             sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
                              "  %s/?token=%s\n" % (self.page.origin, self.page.token))
         sys.stderr.flush()
+        if self.fault == "ready_under_page" and "RENDER" in self.sinks and not self.ready_said:
+            # The channel says its first picture while the page stands open, ahead of the operator's answer.
+            self.ready_said = True
+            say("HSTREAM_PREVIEW channel=program status=ready generation=%d message=First GPU frame presented "
+                "resolution=1280x720\n" % (2 if self.application else 1))
         while self.page.answer is None and not self.stopped:
             if self.fault == "pairs_while_open" and len(self.times) < 400:
                 self.emit()
@@ -647,6 +667,9 @@ class Run:
                         Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name / "program.mp4")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(dict(frames=self.pictures, width=3840, height=2160)))
+            if self.fault == "archive_twice":
+                # One launch writes one archive.
+                path.with_name("program-again.mp4").write_text(path.read_text())
         keeps = self.application != (self.fault == "timeline_other_way")
         if self.readings and keeps:
             directory = Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name
