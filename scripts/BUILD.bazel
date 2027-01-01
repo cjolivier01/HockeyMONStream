@@ -388,6 +388,14 @@ py_test(
     main = "benchmark_decode_test.py",
 )
 
+# Runs the host's own make: before 4.4 it hides -j while the makefile is read.
+py_test(
+    name = "makefile_jobs_test",
+    size = "small",
+    srcs = ["makefile_jobs_test.py"],
+    data = ["//:Makefile"],
+)
+
 # docs/calibration-wall-time.md: a calibration's phases and timed steps, from its log.
 py_test(
     name = "calibration_timeline_test",

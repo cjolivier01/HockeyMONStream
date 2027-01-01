@@ -387,6 +387,22 @@ Missing plugins
                 self.assertIn('--color=' + ('yes' if color else 'no'), argv)
                 self.assertIn('--curses=' + ('yes' if color else 'no'), argv)
 
+    def test_build_takes_its_job_count_from_the_environment(self):
+        # The Makefile's benchmark targets export BAZEL_JOBS; without one, Bazel keeps its own default.
+        for jobs, expected in (('2', ['--jobs=2']), ('auto', ['--jobs=auto']), ('', []), (None, [])):
+            with self.subTest(jobs=jobs), tempfile.TemporaryDirectory() as directory:
+                args = SimpleNamespace(build_root=Path(directory), bazel='bazelisk', gpu_type='nvidia')
+                process = SimpleNamespace(returncode=0, poll=lambda: 0)
+                with mock.patch.dict(os.environ), \
+                     mock.patch.object(bench.subprocess, 'Popen', return_value=process) as launch, \
+                     mock.patch.object(bench, 'stop_group'), mock.patch.object(bench.shutil, 'copy2'):
+                    os.environ.pop('BAZEL_JOBS', None)
+                    if jobs is not None:
+                        os.environ['BAZEL_JOBS'] = jobs
+                    bench.build_runtime(args)
+                argv = launch.call_args.args[0]
+                self.assertEqual([word for word in argv if word.startswith('--jobs')], expected)
+
     # The panel is drawn at this size, whatever terminal the test itself runs in.
     @mock.patch.dict(os.environ, {'TERM': 'xterm', 'COLUMNS': str(TERMINAL_COLUMNS), 'LINES': '40'}, clear=True)
     def test_live_progress_and_failure_restore_terminal(self):
