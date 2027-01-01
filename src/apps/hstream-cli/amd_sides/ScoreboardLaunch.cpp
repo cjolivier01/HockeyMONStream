@@ -298,10 +298,7 @@ std::optional<std::string> ReadLayoutFrameVariable() {
   return Variable(kLayoutFrameVariable);
 }
 
-std::optional<std::string> LayoutFrameNotKept(
-    const std::optional<std::string>& variable,
-    bool turns,
-    bool reframes) {
+std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool turns) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -313,8 +310,6 @@ std::optional<std::string> LayoutFrameNotKept(
     return what + ": its value is no absolute path of a directory";
   if (turns)
     return what + " on a launch that turns the saved output";
-  if (reframes)
-    return what + " on a launch that frames the saved alignment again";
   return std::nullopt;
 }
 
@@ -398,7 +393,7 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns, line.reframes))
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }

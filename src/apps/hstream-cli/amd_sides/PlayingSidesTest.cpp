@@ -10165,8 +10165,55 @@ void TheViewFramedAgain(const fs::path& games) {
     setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
     std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
     opened(with(program, {narrower, undrawn}), "a view edit in a managed run");
+    // A job (--encode-job) that frames a view again stays refused by the job's own name (unit 31g), whatever
+    // is opened for a managed run without the flag: a job plays a saved calibration.
+    refused_for(
+        with(
+            {"p",
+             "-g",
+             "saved",
+             "--enable-sources=URI-MULTIPLE",
+             "--enable-sinks=ENCODE_PROGRAM_4K_FILE",
+             "--encode-job"},
+            {narrower, undrawn}),
+        "an encode job of a game that would be calibrated first: saved (" + seen + "): a job plays a saved calibration",
+        "a job that frames a view again");
     fs::remove(manifest);
     unsetenv("HSTREAM_JOB_MANIFEST");
+  }
+  // ON A GRAPH THE APPLICATION KEEPS an output stays refused, of a view edit and of a calibration that is asked
+  // a prompt as of any calibration (unit 30b's question): with a mask of the first frame, from the recording's
+  // beginning and not paced, the view is framed, or the prompt asked, in the graph the line asks for, which
+  // then goes on playing. No launch has framed a view again or been asked a prompt in a kept graph under an
+  // output: the cases play both into the sink that discards (view_width_kept, desk_kept). From a second in,
+  // the graph is made again and the launch goes on.
+  {
+    const std::string first_frame = "--options=stitching.rink_mask_frame_time=auto";
+    const std::vector<std::string> archive{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"};
+    const std::vector<std::string> preview{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER"};
+    refused_for(
+        with(archive, {narrower, undrawn, first_frame}),
+        KeptGraph(seen),
+        "a view edit under an archive, in a graph the application keeps");
+    refused_for(with(preview, {narrower, undrawn, first_frame}), KeptGraph(seen), "and under a preview");
+    opened(
+        with(archive, {narrower, undrawn, first_frame, "--start-time=1"}),
+        "from a second in, the view edit under an archive goes on");
+    setenv("HSTREAM_RINK_LEVELING_FLOW", "1", 1);
+    setenv("HM_NONA", "/bin/true", 1);
+    setenv("HM_ENBLEND", "/bin/true", 1);
+    refused_for(
+        with(archive, {"--force-reconfigure", undrawn, first_frame}),
+        KeptGraph("--force-reconfigure"),
+        "a forced line under the leveling's variable with an archive, in a graph the application keeps");
+    opened(
+        with(archive, {"--force-reconfigure", undrawn, first_frame, "--start-time=1"}),
+        "from a second in, the prompted calibration under an archive goes on");
+    unsetenv("HSTREAM_RINK_LEVELING_FLOW");
+    unsetenv("HM_NONA");
+    unsetenv("HM_ENBLEND");
   }
   // EACH REFUSAL OF A VIEW FRAMED AGAIN, by name.
   refused_for(
@@ -10198,21 +10245,16 @@ void TheViewFramedAgain(const fs::path& games) {
         "a view edit with corners by the launch's overlay");
     fs::remove(corners);
   }
-  // The layout's variable on a launch that frames a view again (unit 30d): refused by name on both lines, in a
-  // sentence of the view edit's own: no launch has played one with the variable. The same two lines without
-  // the variable are opened above. These rows also hold the last value of the start-up's line of a
-  // scoreboard, which is filled by position: without it both launches are opened.
+  // The layout's variable on a launch that frames a view again: the desktop sets it on every launch of the
+  // native runner, and a view edit is opened with it on both lines, as without it above (unit 30g's second
+  // part, whose cases carry the variable).
   {
     const fs::path frames = games.parent_path() / "view-layout-frames";
     fs::create_directories(frames);
     setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
-    const std::string frame =
-        "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
-        "launch that frames the saved alignment again";
-    refused_for(with(program, {narrower, undrawn}), frame, "a view edit under the layout's variable");
-    refused_for(
+    opened(with(program, {narrower, undrawn}), "a view edit under the layout's variable");
+    opened(
         with(program, {narrower, "--stitching-calibration-only"}),
-        frame,
         "a view edit on the panorama's line under the layout's variable");
     unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     fs::remove_all(frames);
