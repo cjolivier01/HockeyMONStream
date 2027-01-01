@@ -3164,6 +3164,20 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       return "error: " + std::string(seen.status().message());
     return std::string(!seen->solves ? "no solve" : seen->retires_the_saved_output_first ? "retires" : "keeps");
   };
+  // Of a solve that is said to leave the document its corners: whether it is of the one form a launch has
+  // shown to (SeenCalibration::shown_to_keep_the_saved_output).
+  const auto shown = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    if (!launch.ok())
+      return "unresolved: " + launch.status().ToString();
+    const auto seen = asking::SeeCalibration(*launch, line, false);
+    if (!seen.ok())
+      return "error: " + std::string(seen.status().message());
+    if (!seen->solves)
+      return std::string("no solve");
+    return std::string(seen->retires_the_saved_output_first ? "retires" : "keeps") +
+        (seen->shown_to_keep_the_saved_output ? ", shown" : ", not shown");
+  };
   const auto write = [&](const YAML::Node& game) { std::ofstream(settings) << game << '\n'; };
   // The game with its saved state changed: `status`, `stale_from`, the mask's status and the mark that the
   // generation's files are removed (`artifacts_invalidated`), each left out where it is empty.
@@ -3311,6 +3325,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     write(stated("pending", "input", "pending"));
     owned.owner = "an-owner";
     row(first({first_frame}, owned), "retires", "a forced line that names the owner of a pending one, unmarked");
+    // The mark is a pending calibration's: the configurator reads it of no other status, so a forced line that
+    // names the owner of a calibration saved as complete is cleaned for, whatever mark its state carries.
+    write(stated("complete", "", "complete", "true"));
+    row(first({first_frame}, owned),
+        "retires",
+        "a forced line that names the owner of a complete calibration whose state carries the mark");
     write(stated("pending", "input", "pending", "true"));
   }
   write(stated("pending", "features", "pending", "true"));
@@ -3507,6 +3527,50 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(see({}, Program()),
         "error: hstream_ui.stitching_calibration.status must be text",
         "a status that is a list does not read");
+  }
+  // THE FORM A LAUNCH HAS SHOWN to keep the saved output in the configurator's document
+  // (shown_to_keep_the_saved_output): a calibration saved as complete under an owner, none of its six mapping
+  // files left, at the game's own reference and the saved maps' own canvas width, on a launch that does not
+  // turn the saved output. Every other solve that is not said to retire first is one no launch has played:
+  // on a launch that also turns, for which the configurator's rotation rule takes the saved output out by the
+  // code; on a line of another reference; of a calibration that is pending, marked or not; of one that saves
+  // no owner.
+  {
+    const std::vector<std::string> maps{
+        "mapping_0000.tif",
+        "mapping_0000_x.tif",
+        "mapping_0000_y.tif",
+        "mapping_0001.tif",
+        "mapping_0001_x.tif",
+        "mapping_0001_y.tif"};
+    write(saved);
+    row(shown({}, Program()), "no solve", "a calibrated game with all its files has no solve to show");
+    fs::rename(state / maps[0], state / (maps[0] + ".kept"));
+    row(shown({}, Program()),
+        "retires, not shown",
+        "one mapping file missing of six is retired first, and is not the form");
+    for (std::size_t index = 1; index < maps.size(); ++index)
+      fs::rename(state / maps[index], state / (maps[index] + ".kept"));
+    row(shown({}, Program()), "keeps, shown", "complete under its owner, none of the six mapping files left");
+    row(shown({first_frame}, Program()), "keeps, shown", "the same with a rink mask of the first frame");
+    row(shown({}, Panorama()), "keeps, shown", "and on the panorama's line");
+    row(shown({"stitching.post_stitch_rotate_degrees=1.5"}, Program()),
+        "keeps, not shown",
+        "the same on a launch that also turns the saved output");
+    row(shown({}, named(Program(), "00:00:05")), "keeps, not shown", "the same on a line of another reference");
+    write(unowned(YAML::Clone(saved)));
+    row(shown({}, Program()), "keeps, not shown", "the same of a calibration that saves no owner");
+    write(stated("pending", "input", "pending"));
+    row(shown({}, Program()), "keeps, not shown", "the same of a calibration pending under its owner, unmarked");
+    write(stated("pending", "input", "pending", "true"));
+    row(shown({}, Program()), "keeps, not shown", "the same of a pending calibration that carries the mark");
+    write(stated("failed", "", "complete"));
+    row(shown({}, Program()), "keeps, not shown", "the same of a status that is neither pending nor complete");
+    for (const std::string& name : maps)
+      fs::rename(state / (name + ".kept"), state / name);
+    write(saved);
+    // With every file there the other solves are none a launch has shown either.
+    row(shown({}, named(Program(), "00:00:05")), "keeps, not shown", "a line's other reference over all the files");
   }
   // A game without a saved state is calibrated by its files, as the application leaves one it calibrated
   // without an owner.
@@ -4782,6 +4846,25 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(first({"stitching.max_output_width=1024"}, Program()),
         "keeps",
         "maps of another canvas width: no launch has shown what is retired");
+    // The same width over the game without its six mapping files is none a launch has shown either: the one
+    // that was shown was launched at the saved maps' own width.
+    {
+      const std::vector<std::string> maps{
+          "mapping_0000.tif",
+          "mapping_0000_x.tif",
+          "mapping_0000_y.tif",
+          "mapping_0001.tif",
+          "mapping_0001_x.tif",
+          "mapping_0001_y.tif"};
+      for (const std::string& name : maps)
+        fs::rename(state / name, state / (name + ".kept"));
+      row(shown({}, Program()), "keeps, shown", "without its six mapping files, at the saved maps' own width");
+      row(shown({"stitching.max_output_width=1024"}, Program()),
+          "keeps, not shown",
+          "without its six mapping files, at a narrower width than the saved maps'");
+      for (const std::string& name : maps)
+        fs::rename(state / (name + ".kept"), state / name);
+    }
   }
   write(saved);
 }

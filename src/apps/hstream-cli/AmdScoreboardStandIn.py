@@ -940,6 +940,13 @@ class Run:
                     harness.write_scoreboard_corners(self.config, ZEROS)
                 self.refuse((MANAGED_TURN_PAGE if retires else MANAGED_PAGE) % (
                     self.name, MANAGED_IN_ITS_GRAPH if "RENDER" in self.sinks else MANAGED_WITHOUT_PREVIEW))
+        # A faulty launcher refuses the page behind a turn in a managed run under a preview, which either
+        # program plays.
+        if (not self.application and in_use and retires and self.environment.get("HSTREAM_JOB_MANIFEST") and
+                "RENDER" in self.sinks and self.fault == "managed_turn_refused"):
+            sys.stderr.write("hstream-cli: INVALID_ARGUMENT: AMD Program asks for no scoreboard corners behind a "
+                             "turn in a managed run\n")
+            self.leave(1)
         # A new alignment made in the launch's own graph over four real corners, ahead of which the
         # configurator takes nothing out of its document: the application refuses it by name before the claim.
         # A faulty one refuses every new alignment in the launch's own graph over corners; the launcher
@@ -952,7 +959,8 @@ class Run:
                    self.fault != "handed_played") or (not self.application and not taken_out and
                                                       self.fault == "handed_other_way")
         if over_corners and refuses:
-            self.refuse(HANDED % (self.name, reason))
+            # A faulty application gives the refusal another reason for the solve than its own.
+            self.refuse(HANDED % (self.name, "--force-reconfigure" if self.fault == "handed_other_reason" else reason))
         # A faulty application refuses the layout's variable on a launch that turns the saved output.
         if self.application and self.turns() and self.frames is not None and self.fault == "turn_refused":
             self.refuse("the picture a paused run keeps for the scoreboard's layout "

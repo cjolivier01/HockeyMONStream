@@ -263,15 +263,14 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  Under a manifest the one application plays that page under a preview behind a calibration
 #                  made in passes, and on no other managed run (the window's cases play it, unit 30n):
 #                  its start-up refuses the launch before it claims the game (`refuses`, with its status and
-#                  its words). The launcher is given no such launch here: a managed run of the launcher's is
-#                  its finalizer's, which these cases do not start (None)
+#                  its words). The launcher is given no such launch here (None): its managed line in
+#                  these cases is the one of `turn_page_managed`, which it plays under the finalizer
 #   managed_turn_page
 #                  the same page behind a turn of the saved output, on a launch with no preview: the same
 #                  refusal, in the turn's words
-#   managed_turn_preview
-#                  the page behind a turn of the saved output in a managed run under a preview beside the
-#                  Program archive, which is the desktop's Play with an export on behind a Rotation control
-#                  that was moved: each program plays it under the finalizer (`plays`)
+#                  (The page behind a turn in a managed run under a preview beside the Program archive,
+#                  which is the desktop's Play with an export on behind a Rotation control that was moved,
+#                  has no word here: each program plays it under the finalizer, `turn_page_managed`)
 #   handed         a new alignment made in the graph the launch asks for (a rink mask of the first frame)
 #                  over four real corners of the game's file, of a game under a saved owner with none of its
 #                  six mapping files left. The application's configurator takes nothing out of its document
@@ -309,7 +308,7 @@ ANSWERS = {
         remade=[], completion=[], kept=False,
         pause_solve=("behind", "Select the scoreboard corners for this recording."),
         commands=None, stitched_alone=("refuses", 1, "AMD Program has no stitched archive sink"),
-        managed_page=None, managed_turn_page=None, managed_turn_preview=("plays",), managed_new=None,
+        managed_page=None, managed_turn_page=None, managed_new=None,
         panorama_turn="keeps", restart_pair="ahead",
         handed=("asks",), camera_clock="pair", camera_stop="drains",
         camera_refused=dict(status=1, live="Recorded game sources require a recorded scoreboard camera",
@@ -326,7 +325,6 @@ ANSWERS = {
         managed_page=("refuses", 78, "selecting the scoreboard's corners behind a calibration in a managed run"),
         managed_turn_page=("refuses", 78,
                            "selecting the scoreboard's corners behind a turn of the saved output in a managed run"),
-        managed_turn_preview=("plays",),
         managed_new=("refuses", 78, "a managed run of a game that has no state directory"),
         panorama_turn="retires", restart_pair="behind",
         handed=("refuses", 78,
@@ -2652,10 +2650,9 @@ def turn_page_case(context, name):
         unpaused(what)
         return archives_under(work)[0] if archived else None
 
-    # Under a preview the page behind a turn is played in a managed run (`turn_page_managed`): the line that
-    # is refused under a manifest is the one with no preview.
-    plays_shown = context.answers["managed_turn_preview"][0] == "plays"
-    managed = context.answers["managed_turn_page"] if archived and not (shown and plays_shown) else None
+    # Under a preview the page behind a turn is played in a managed run, by either program
+    # (`turn_page_managed`): the line that is refused under a manifest is the one with no preview.
+    managed = context.answers["managed_turn_page"] if archived and not shown else None
     if managed:
         manifest = case.directory / "run.yaml"
         manifest.write_text("state: running\ntelemetry_only: false\n")
@@ -2733,11 +2730,9 @@ def turn_page_managed_case(context, name):
     telemetry on, as the baseline does. The game names another stitched output and holds the corners the
     operator chose, its maps as they were, and the directory the layout's variable names is empty.
 
-    Each program's answer is its own (ANSWERS, managed_turn_preview): a program that refused the line before
-    it claimed the game would be held to its refusal, with nothing made, nothing published and the game as it
-    was.
+    Either program plays the launch, so the table of answers has no word for it: a program that refuses the
+    line fails the case, its run ended with another status and no page opened.
     """
-    answer = context.answers["managed_turn_preview"]
     case = Case(context, name)
     wall, ice = case.wall(), case.ice()
     case.set_corners(wall)
@@ -2754,21 +2749,6 @@ def turn_page_managed_case(context, name):
     held = set(case.game.iterdir())
     receipt_of = case.state / ("hstream-job-" + run_name + ".yaml")
     work = root / case.game.name / "runs" / run_name
-    if answer[0] == "refuses":
-        run = case.launch(command, env=environment, runner=False)
-        text = text_of(run)
-        assert run.code != 0 and answer[2] in text, (name, what, "the refusal", run.code, text[-3000:])
-        case.no_page(run, "a managed run's line that is refused")
-        played = [entry.strip() for _, entry in run.log
-                  if entry.startswith(("HSTREAM_AMD_FRAME ", "HSTREAM_AMD_COMPLETE "))]
-        assert not played and not stages_of(run), (name, what, "a refused managed run played", played[:3])
-        receipt = yaml.safe_load(receipt_of.read_text()) if receipt_of.is_file() else {}
-        assert (receipt or {}).get("state") != "complete" and set(case.game.iterdir()) == held, (
-            name, what, "a refused managed run published", receipt, sorted(path.name for path in case.game.iterdir()))
-        assert case.corners() == wall and case.generation() == output, (
-            name, what, "a refused managed run changed the game", case.corners())
-        case.close()
-        return dict(managed="refused")
     drafts = []
 
     def look(page, draft):
@@ -2803,7 +2783,7 @@ def turn_page_managed_case(context, name):
         re.escape(case.game.name) + r"-program_8k_output-with-audio-\d+\.mp4", videos[0].name), (
             name, what, "the archives published", [path.name for path in videos])
     # The published file is the finalizer's remux of what the run wrote, and its sound ends a quarter of a
-    # frame ahead of its pictures (fifteen pictures of 0.25025 s, sound of 0.25 s): it is held by its
+    # millisecond ahead of its pictures (fifteen pictures of 0.25025 s, sound of 0.25 s): it is held by its
     # pictures, one for each pair, and not to picture and sound ending together, as a run's own file is.
     frames = context.reads.frames(videos[0])
     assert frames == pairs, (name, what, "the published archive's pictures and the run's pairs", frames, pairs)

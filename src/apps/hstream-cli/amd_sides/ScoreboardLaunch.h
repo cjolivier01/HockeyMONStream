@@ -51,14 +51,19 @@
 // which retires the game's corners when it publishes, and would read the launch as one that asks at its
 // first picture. The configurator hands the cropper of that graph the corners of the document it has
 // loaded, and the graph made again is built from the same document: what decides is what the configurator
-// has taken out of it by then (CalibrationLaunch.h, SeenCalibration::retires_the_saved_output_first):
+// has taken out of it by then. By its code it does so in four places, and
+// SeenCalibration::retires_the_saved_output_first (CalibrationLaunch.h) says so of three:
 //   - the clean of a forced line, made unless the line names an owner under which the calibration is
 //     pending with its files marked as removed already;
 //   - the cleanup of a calibration that is pending under its owner with its files not yet removed;
 //   - its canvas check, which asks for a new generation where a file of the alignment is missing and one
 //     of the six mapping files is left.
 // Those three are opened, and a launch of each has shown its one page, of a game under a saved owner with
-// four real corners and a rink mask of the first frame: the cropper of the graph made again asked. A new
+// four real corners and a rink mask of the first frame: the cropper of the graph made again asked. The
+// fourth is the configurator's rotation rule, which it asks of every launch that may calibrate: for a
+// launch at another rotation than the saved output's it takes the output's name and the corners out of
+// its document. Nothing is opened by that rule here: no launch has played a new alignment that also turns
+// over four real corners, and it is refused with the forms below that no launch has played. A new
 // alignment that is made in passes (a rink mask of a selected time) is opened as it was, whatever the
 // game's files: the graph that plays is configured behind the solve, and a launch of a game without its
 // six mapping files has shown its page too. The forced line is one that is typed with no owner. The desktop's
@@ -66,18 +71,24 @@
 // under, with its files marked as removed, which is the form excepted above, and it resolves no corners,
 // because the shared planner, the window and the window's cleanup each write them null before it launches
 // (corners a hand's edit left under an alias of the cropper's key survive those writes).
-// Every other new alignment in the launch's own graph over four real corners is refused. One is shown: a
-// game under a saved owner with none of its six mapping files left, where the configurator cleans for no
-// forcing word and no pending owner, the launch does not turn and its canvas check asks nothing. The
-// cropper of the line's own graph, and of the graph made again, asked nobody and drew the board at corners
-// of the output the launch replaced; with corners outside the new output the launch ended at its first
-// picture with its alignment committed. The others are refused because no launch has played them, whatever
-// the configurator's code would make of each: a game without saved cameras; a line whose reference is
-// another time than the calibration's; a calibration pending from a stage with its files marked as
-// removed, or under no owner; a saved status that is neither pending nor complete; saved maps of another
-// canvas width; and a forced line that names the owner of a calibration pending with its files marked as
-// removed. The AMD launcher removes what depends on the alignment first, solves and asks, which its
-// launch of the game without its mapping files has shown. The scoreboard's case alignment_over_corners
+// Every other new alignment in the launch's own graph over four real corners is refused. One is shown
+// (ScoreboardLine::shown_to_keep_the_saved_output): a game whose calibration is saved as complete under an
+// owner with none of its six mapping files left, launched at the game's own reference and the saved maps'
+// own canvas width, where the configurator cleans for no forcing word and no pending owner, the launch
+// does not turn and its canvas check asks nothing. The cropper of the line's own graph, and of the graph
+// made again, asked nobody, and each loaded the corners of the output the launch replaced; with corners
+// outside the new output the launch ended at its first picture with its alignment committed. Of that form
+// the refusal says that the cropper "is handed" the corners. The others are refused because no launch has
+// played them, whatever the configurator's code would make of each, and of them the refusal says that the
+// cropper "may be handed" the corners and that no launch has played such an alignment: a game without saved
+// cameras; a line whose reference is another time than the calibration's; a calibration pending from a
+// stage with its files marked as removed, or under no owner; a calibration pending under its owner that
+// also lacks every mapping file; a saved status that is neither pending nor complete; saved maps of another
+// canvas width; a game that saves no state, or no owner, without its mapping files; a forced line that
+// names the owner of a calibration pending with its files marked as removed; and a new alignment on a
+// launch that also turns the saved output, which by the code is the fourth place above. The AMD launcher
+// removes what depends on the alignment first, solves and asks, which its launch of the game without its
+// mapping files has shown. The scoreboard's case alignment_over_corners
 // (AmdScoreboardCases.py) plays the four that are opened and holds the refused one, by either program.
 // The configurator's statements this goes by are listed below (kSavedOutputRetiredFirstStatements) and
 // held to its source; the library's canvas check, which asks for a new generation only while a mapping
@@ -104,9 +115,13 @@
 //     board, and the sentence of a board in use is said first; the panorama's line, which has no cropper and
 //     whose stitcher is given the corners all the same, comes to this one. An eight-bit stitch tones in the
 //     cropper, behind the reader, and goes on; a depth the start-up cannot read before the claim is asked as
-//     ten bits is. The layout's variable alone gives the stitcher nothing at the launch
+//     ten bits is, and the sentence then says that the stitcher is given the corners "where the stitch is of
+//     ten bits". The layout's variable alone gives the stitcher nothing at the launch
 //     (Configurator::stitcher_leaves_scoreboard_untoned is a reading layout in use and the flag the
 //     variable also sets).
+// Each of the three sentences says "is handed" or "is given" of the one form a launch has shown, and "may be
+// handed" or "may be given", with "no launch has played such an alignment over four real corners", of
+// every other.
 // Four real corners are read, for the board in use and for these two, by the corners' place alone
 // (ResolvesRealCorners), whatever else of the board resolves; with the board's own camera there are none.
 //
@@ -508,6 +523,11 @@ struct ScoreboardLine {
   bool retires_the_saved_output_first = false;
   // Why the launch calibrates, in the start-up's few words (SeenCalibration::why): said in that refusal.
   std::string why;
+  // The launch is of the one form a launch has shown to hand the cropper the corners of the output it
+  // replaces (SeenCalibration::shown_to_keep_the_saved_output): the refusals over such corners say "is
+  // handed" of it. Of every other form they say that the corners may be handed and that no launch has played
+  // one: for some of those the configurator's code takes the saved output out first.
+  bool shown_to_keep_the_saved_output = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a

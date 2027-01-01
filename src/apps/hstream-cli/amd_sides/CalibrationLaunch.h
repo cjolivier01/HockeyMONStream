@@ -720,19 +720,32 @@ struct SeenCalibration {
   std::string why;
   // The alignment is made and the application's configurator takes the game's saved output out of its
   // document first, the scoreboard's corners with it, before it configures the graph the launch asks for.
-  // It does so in three places, and the start-up says so where its own reason for the solve is that
-  // place's: the clean of a forced line, made unless the line names an owner under which the calibration
-  // is pending with its files marked as removed already; the cleanup of a calibration that is pending
-  // under its owner with its files not yet removed; and its canvas check, which asks for a new generation
-  // where a file of the alignment is missing and one of the six mapping files is left
+  // By its code it does so in four places, and the start-up says so of three, where its own reason for the
+  // solve is that place's: the clean of a forced line, made unless the line names an owner under which the
+  // calibration is pending with its files marked as removed already; the cleanup of a calibration that is
+  // pending under its owner with its files not yet removed; and its canvas check, which asks for a new
+  // generation where a file of the alignment is missing and one of the six mapping files is left
   // (SolveCannotReplaceTheSavedOutput has the same test). A launch of each has shown it, by the page the
-  // cropper of the graph made again then opens (ScoreboardLaunch.h). Every other solve is said to leave
-  // the document its corners: shown of a game with none of its mapping files left, whose cropper was
-  // handed them and asked nobody; and said of what no launch has played, whatever the configurator would
-  // make of it: a game without saved cameras, a line whose reference is another time, a calibration
-  // pending from a stage with its files marked as removed or under no owner, a status that is neither
-  // pending nor complete, saved maps of another canvas width.
+  // cropper of the graph made again then opens (ScoreboardLaunch.h). The fourth is its rotation rule, which
+  // it asks of every launch that may calibrate and which takes the output's name and the corners out of the
+  // document for a launch at another rotation than the saved output's: no launch has played a new
+  // alignment that also turns, and this member says nothing of that rule (`turns` leaves it as it was).
+  // Every other solve is said to leave the document its corners: shown of a game with none of its mapping
+  // files left, whose cropper was handed them and asked nobody (shown_to_keep_the_saved_output); and said
+  // of what no launch has played, whatever the configurator would make of it: a game without saved
+  // cameras, a line whose reference is another time, a calibration pending from a stage with its files
+  // marked as removed or under no owner, a status that is neither pending nor complete, saved maps of
+  // another canvas width, and a new alignment on a launch that also turns.
   bool retires_the_saved_output_first = false;
+  // The alignment is made with the saved output left in the configurator's document, in the one form of such
+  // a launch that a launch has shown: a calibration saved as complete under an owner, a file of its
+  // alignment missing and none of the six mapping files left, at the game's own reference and the saved
+  // maps' own canvas width, on a launch that does not turn the saved output. Launched so with a rink mask
+  // of the first frame, the application handed the cropper of each graph the corners of the output it
+  // replaced and asked nobody. Of every other solve that is said to leave the document its corners no
+  // launch has been made, and the configurator's code takes the saved output out first for some of them: a
+  // refusal over such corners says which of the two its launch is.
+  bool shown_to_keep_the_saved_output = false;
   // The line names a reference that is another time than the game's: the application's configurator then
   // saves a pending calibration under a new owner, whatever else the launch is (CountIsNotTheSavedGames).
   bool another_reference = false;

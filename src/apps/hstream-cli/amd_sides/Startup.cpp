@@ -420,7 +420,9 @@
 //    launch that makes its alignment (unit 30d): without the corners, which the turn retires with the
 //    output they were chosen on, so that the cropper asks for them at its first picture, behind the
 //    turned output's rink mask: into the sink that discards, under a preview, beside an archive and into
-//    archives alone; in a managed run that page is refused by name, as behind any calibration. The
+//    archives alone; in a managed run that page is played and refused as behind any calibration: played
+//    under a preview where the turned output's rink mask is made in passes, and refused by name with no
+//    preview and where the mask is made in the graph the line asks for. The
 //    picture a paused run keeps for the layout's editor is kept on a launch that turns, Program's line
 //    that makes its mask again and the panorama's line that makes none: until corners are chosen on the
 //    turned output a pause keeps a description that says so, and no picture. Where the turn is made in a
@@ -1729,7 +1731,8 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
   // picture behind the claim, an exported job whose board has no corners behind a calibration with nobody
   // to ask, the selector's page on a graph the application keeps under an archive or a preview (unit 30m)
-  // and behind a calibration in a managed run, the picture a paused run keeps for the layout's editor on a
+  // and behind a calibration in a managed run that has no preview or calibrates in the graph it asks for,
+  // the picture a paused run keeps for the layout's editor on a
   // launch that calibrates in a kept graph with an archive on the line or in a managed run, a value of that
   // variable that is no directory, and the directory of the readings' timeline. A
   // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
@@ -1753,11 +1756,13 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // view edit, which are such runs, and unit 30d's fourth part a turn whose rink mask is of a selected time,
   // which is made in passes too); and whether the line holds the job's flag, by which a job with nobody to
   // ask is.
-  // Three are a new alignment's in the launch's own graph: whether the start-up sees one, whether the
-  // configurator takes the saved output out of its document ahead of it, and why the launch calibrates, for
-  // the sentences that refuse one over four real corners of the output the launch replaces.
-  // The line is filled by name, member by member: all but one of its members are truth values, and a value
-  // given by position can land in another member unseen.
+  // Four are a new alignment's in the launch's own graph: whether the start-up sees one, whether the
+  // configurator takes the saved output out of its document ahead of it, why the launch calibrates, and
+  // whether the launch is of the one form a launch has shown to keep that output's corners, for the
+  // sentences that refuse one over four real corners of the output the launch replaces.
+  // The line is filled by name, member by member: all but two of its members are truth values (where the
+  // line plays from and why the launch calibrates are not), and a value given by position can land in
+  // another member unseen.
   hm::application::amd::ScoreboardLine board;
   board.calibration_only = launch.calibration_only || scans;
   board.calibrates = seen->Calibrates();
@@ -1776,6 +1781,7 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   board.solves_in_its_own_graph = seen->solves && seen->in_its_own_graph;
   board.retires_the_saved_output_first = seen->retires_the_saved_output_first;
   board.why = seen->why;
+  board.shown_to_keep_the_saved_output = seen->shown_to_keep_the_saved_output;
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the

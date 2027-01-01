@@ -4286,21 +4286,32 @@ has loaded, so that cropper asks only where the configurator took the saved
 output out of its document first: for a forced line that is typed with no
 owner; for a calibration pending under its owner with its files not yet
 removed; and where a file of the alignment is missing while a mapping file is
-left. Those launches are opened and ask. The desktop's Restart Stage is none
+left. Those launches are opened and ask. By the code there is a fourth such
+place, the configurator's rotation rule, which takes the saved output out
+for a launch at another rotation than the saved output's: a new alignment
+that also turns. Nothing is opened by that rule, because no launch has played
+one over four real corners. The desktop's Restart Stage is none
 of them: its forced line names the owner the window has just published the
 game pending under, with the files marked as removed, which is the one forced
 line the configurator makes no clean of its own for, and it resolves no
 corners, because the shared planner, the window and the window's cleanup each
 write them null before it launches. Every other such launch over four
 real corners is refused by name ("selecting the scoreboard's corners behind a
-new alignment made in the launch's own graph: ..."): the forms no launch has
-played (the plan's section for unit 30d lists them), and a game under a saved
-owner with none of its six mapping files left. Master's application
-(`3bc83483b`), launched on such a game on the Radeon RX 9060 XT, asks at no
-page: with corners inside the new output it plays the board at them, and with
+new alignment made in the launch's own graph: ..."), in a sentence with two
+endings. One form is shown, and of it the sentence says that the cropper "is
+handed" the corners: a calibration saved as complete under an owner with none
+of its six mapping files left, launched at the game's own reference and the
+saved maps' own width with no turn. Master's application
+(`3bc83483b`), launched on such a game on the Radeon RX 9060 XT into the sink
+that discards, asks at no
+page: with corners inside the new output the cropper of each of its two
+graphs says that it loaded them and the run plays its pairs, and with
 corners beyond it it ends at its first picture with status 13, the alignment
-committed. The launcher removes what depends on the alignment first, solves
-and asks. Two more readers take those corners, whatever the board's use, and
+committed. Of the forms no launch has played (the plan's section for unit 30d
+lists them, a new alignment that also turns among them) the sentence says
+that the cropper "may be handed" the corners and that no launch has played
+such an alignment. The launcher removes what depends on the alignment first,
+solves and asks. Two more readers take those corners, whatever the board's use, and
 each is refused by name under the same rule, in the words the same two have
 behind a view framed again in the launch's own graph but for what is made.
 On Program's line, with the
@@ -4319,9 +4330,11 @@ output the corners were chosen on ("leaving the corners of the output a launch
 replaces untoned on the output it makes: ...", by the code, no launch has shown
 the region): on Program's line such a board is read and the sentence before is
 said, and the panorama's line, which has no cropper, comes to this one. An
-eight-bit stitch goes on, and the layout's variable alone gives the stitcher
+eight-bit stitch goes on, a depth the start-up has not read before the claim
+is said as the condition it is ("where the stitch is of ten bits"), and the
+layout's variable alone gives the stitcher
 nothing at the
-launch. Four real corners are read for all three sentences by the corners'
+launch. Each of these two sentences has the two endings of the first. Four real corners are read for all three sentences by the corners'
 place alone (`ResolvesRealCorners`), whatever else of the board resolves. On a
 graph the application keeps, under a preview, the layout's variable and a
 prompt stay refused for every new alignment over four real corners, the ones
@@ -4468,7 +4481,7 @@ runner's, which the scoreboard's cases do not launch.
 | A seek while a selection is pending | `HSTREAM_SEEK status=failed ... reason=scoreboard-selection` | `status=rejected ... reason=nonlocal-output-active`, and its line |
 | A seek between an accepted request and its page | refused, as above | taken: it meets the page |
 | A setting of the cropper while the page is open (`@set-property`, `@set-player-drawing`, the Pipeline tab) | refused: `the scoreboard selector is open`; the players' drawing is held | the application's main thread waits in the cropper for the operator: no command and no Stop is read until the page is answered |
-| An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opens on the turned output, behind the mask. At the start of a game without corners the mask is made ahead of the first picture and no page opens: the run plays turned with its board off, and the footer's request then gets its page on the turned output, where corners chosen are kept. A row of unit 32's gate |
+| An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opened on the turned output, behind the mask, in the two plays of that case, which holds neither output. At the start of a game without corners the mask is made ahead of the first picture and no page opens: the run plays turned with its board off, and the footer's request then gets its page on the turned output, where corners chosen are kept. A row of unit 32's gate |
 | A Save at a page under which the output was turned (an epoch set while the page stood open) | cannot come about: the epoch is refused by name while the corners are being chosen, and the run plays on | the selector refuses the Save ("The game scoreboard changed. Reopen the selector to review the current layout and corners.": the rotation's commit retired the corners the page opened on), and the cropper's error ends the run with status 13 and no last record; on its way out the run makes and publishes the turned output's mask. The game is left turned, without corners, and the same line launched again makes that mask again and asks at its first picture. The way around: Cancel the page, or choose the corners before turning. The application's handler asks no side before it sets an epoch: a shared line, on the owner's list. A row of unit 32's gate |
 | Corners chosen on a turned output in the run that turned it, at the next launch | kept: the launcher plays the turned output's mask whatever the record says | dropped with the saved output: a rotation during Play writes no record of the rotation its mask was made for, the shared configurator goes by that record first (`invalidate_rotation_dependent_cache_if_needed`), makes the mask again and retires the corners. The way around: choose the corners again at the next Play's first picture, or Play once before choosing. On the owner's list. A row of unit 32's gate |
 | The run's two lines for corners it hands its stitcher (`hmstitcher: scoreboard corners to leave untoned: ...`, `... given as its output epoch's own: ...`) | the corners first, then the epoch | the epoch first, then the corners |

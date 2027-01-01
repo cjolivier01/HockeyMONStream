@@ -672,7 +672,8 @@ hand.
   alignment made in the graph the launch asks for, over four real corners
   that graph's cropper would be handed, is refused by name since the fourth
   part unless the configurator takes the saved output out of its document
-  first; where it does, the launch asks at its page.
+  first in one of the three places the start-up says so of; there the launch
+  asks at its page.
 
 - **Unit 30e** ([the solves Stitching Experiments asks
   for](#unit-30e-the-solves-stitching-experiments-asks-for)) is built. On AMD
@@ -2260,7 +2261,7 @@ third a rink mask made in passes of its own.
 | 30a. Calibration: the stages | The application's passes and its restart on AMD: a game that is new, pending or stale is calibrated, into the sink that discards, and into archives or a preview where the mask is of a selected time; a stop in a calibration | The same | The calibration lifecycle by role on both Radeons; the launcher's timelines kept as the floor | 30b |
 | 30b. Outputs on a graph a calibration retires | A preview, archives and the stitched monitor on a graph that calibrates and is made again, every output closed in the graph that is retired; a managed run of Program's line that calibrates; a recording's replay over a game that is still to be calibrated refused by name, and an output on a graph the application keeps refused by name until unit 30m | The same | The calibration's cases under outputs by role; the clip test's managed runs of a game that is calibrated first | 30c |
 | 30c. A turned output | The rotation at the launch and by settings, a rotation left authorized, the epoch during Play | The same | The saved rotation's test and the rotation cases, by role | 30d |
-| 30d. The scoreboard's selection | The selector at the first picture and on request; the layout's frame; a scoreboard in use on every line the application plays | The same | The lists' `scoreboard_saved`, `scoreboard_select`, `scoreboard_reselect` and `scoreboard_faults` by role, and of `scoreboard_readings`, at saved corners, that a board read with a layout says readings of the run's own pairs and the generated graphic beside the board; the forms, the panorama's line with a layout, the page behind a calibration and the layout's frame in cases of the unit's own. The board's own camera (`scoreboard_camera`, and `scoreboard_readings` as the lists play it, with what a reading says and the displays `generated` and `none`) is unit 31i's behind this one, its two cases written by role here. The rotation's seven that need the selector follow with unit 30c | 31 |
+| 30d. The scoreboard's selection | The selector at the first picture and on request; the layout's frame; a scoreboard in use on every line the application plays | The same | The lists' `scoreboard_saved`, `scoreboard_select`, `scoreboard_reselect` and `scoreboard_faults` by role, and of `scoreboard_readings`, at saved corners, that a board read with a layout says readings of the run's own pairs and the generated graphic beside the board; the forms, the panorama's line with a layout, the page behind a calibration and the layout's frame in cases of the unit's own. The board's own camera (`scoreboard_camera`, and `scoreboard_readings` as the lists play it, with what a reading says and the displays `generated` and `none`) is unit 31i's behind this one, its two cases written by role here. The rotation's seven that need the selector joined the rotation's cases by role with this unit's fourth part | 31 |
 | 30e. The solves Stitching Experiments asks for | The start-up alone: the dialog's solve and preview lines for a candidate (its keys; `--show` with the render sink); a solve from a saved frame plan with its retained frames and from manual control points; a calibration made again on a forced line with another choice and canvas width | The same | The calibration's cases by role on a Radeon: the dialog's two lines on a candidate, a forced line and a line of another reference with another choice and width, a solve from an edited match set; the dialog's own solves through a runner by line | 30f |
 | 30f. The prompts | Leveling, crop and the ice mask's paint on a calibration that has an owner; the review of an unmarked saved mask; a game edited while its playback restarts | The same | The prompts' cases by role | 30g |
 | 30g. The view edit | A saved request to frame the alignment again; the view edit the configurator stages for a launch whose view is not its layers' or whose saved maps' record names other limits (the whole canvas among them); the review of a view; a stop and a failing tool in a reframe; each into the sink that discards, into archives, under a preview and in a managed run; a calibration under its prompts under outputs and in a managed run | The same | The view edit's cases and the prompts' cases by role | 30h |
@@ -35614,17 +35615,21 @@ The seven cases that open or answer the scoreboard's selector were the
 launcher's own tests' when this unit was made, and joined these by role with
 [unit 30d](#unit-30d-the-scoreboards-selection)'s fourth part; the three
 launches with the overlay on and the case of the launcher's default runner
-stay the launcher's own tests'. On the Radeon 780M the launcher's
-thirty-one cases pass and the application's thirty, and the three by the
-application on a game the launcher calibrated; the measure below says from
-which commit each was played.
+stay the launcher's own tests'. When this unit was made the cases were
+thirty-one: on the Radeon 780M the launcher's thirty-one passed and the
+application's thirty, and the three by the application on a game the
+launcher calibrated; the measure below says from which commit each was
+played. With the seven that joined they are thirty-eight, all of them the
+launcher's and thirty-seven the application's, and unit 30d's measure says
+where the seven were played.
 
 `amd_rotation_case_test` holds the cases to a stand-in program and a stand-in
 desk, which both roles' cases accept, and the three cases of a saved state
 in a third role, the application's on a game the stand-in's launcher
-calibrated; and to the same stand-in doing one thing wrong, seventy-four
-faults by role, each refused by the case named beside it for the words
-named: it needs no device and runs on either backend.
+calibrated; and to the same stand-in doing one thing wrong, a hundred and
+twenty-two faults by role since unit 30d's fourth part, each refused by the
+case named beside it for the words named: it needs no device and runs on
+either backend.
 
 **The tests.** Each is AMD-only but the cases' twin, which runs on either
 backend; none needs a device but the three rules of the cases.
@@ -35902,7 +35907,7 @@ each a function that writes nothing of a game):
 | `GameHoldsCorners` | Whether the game's own file holds corners as the cropper reads them there, which it does where it is handed none: a sequence of four, the four zeros among them | |
 | `ReadScoreboardUseWithoutCorners` | The same of the launch without the corners it has, as a new alignment or a turn of the stitched output leaves it: the configurator retires `rink.scoreboard.perspective_polygon` and the cropper's own key with the output they were chosen on | the same |
 | `CornersTheLaunchNames` | Whether the launch's own layer, its options or its overlay, names four points that are not all nought, by the layer that names the key and not by what it holds, the cropper's own key ahead of the canonical one. Asked of a launch that makes a new alignment or turns the saved output with a board in use: such corners are of no output the launch makes | by name, in one wording for whatever makes the new output (`DrawnAtCornersOfTheOutputLeft`) |
-| `ResolvesRealCorners`, with `SeenCalibration::retires_the_saved_output_first` | Whether the launch's settings resolve four real points, the game's own or a layer's, read by the corners' place alone, whatever the board's use and whatever else of the board resolves ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps)'s second part has the reader; until this unit's fourth part met it the sentence of a board in use went by a member of the use, which needed the launcher's resolver's answer); and whether the configurator takes the saved output out of its document ahead of the alignment, the corners with it: the clean of a forced line that names no owner of an invalidation whose files are marked as removed, the cleanup of a calibration pending under its owner, its canvas check while a mapping file is left. Asked of a launch that makes its alignment in the graph it asks for: where nothing is retired first, the cropper of that graph would be handed the corners of the output the launch replaces and ask nobody, with a board in use; and two more readers take them with the board off or on the panorama's line (`CornersOfTheOutputReplaced`) | by name, with the start-up's word for the solve |
+| `ResolvesRealCorners`, with `SeenCalibration::retires_the_saved_output_first` and `shown_to_keep_the_saved_output` | Whether the launch's settings resolve four real points, the game's own or a layer's, read by the corners' place alone, whatever the board's use and whatever else of the board resolves ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps)'s second part has the reader; until this unit's fourth part met it the sentence of a board in use went by a member of the use, which needed the launcher's resolver's answer); and whether the configurator takes the saved output out of its document ahead of the alignment, the corners with it: the clean of a forced line that names no owner of an invalidation whose files are marked as removed, the cleanup of a calibration pending under its owner, its canvas check while a mapping file is left; and whether the launch is of the one form a launch has shown to keep that output (complete under an owner, none of the six mapping files left, the game's own reference and the maps' own width, no turn). Asked of a launch that makes its alignment in the graph it asks for: where nothing is said to be retired first, the cropper of that graph is handed the corners of the output the launch replaces and asks nobody, in the shown form, and may be in every other, with a board in use; and two more readers take them with the board off or on the panorama's line (`CornersOfTheOutputReplaced`) | by name, with the start-up's word for the solve, in the ending of its launch: "is handed" of the shown form, "may be handed ...: no launch has played such an alignment over four real corners" of every other |
 | `AtTheFirstPicture`, `FirstPictureEndsTheLaunch` | What a run does at the first picture of a launch without corners: the page opens; the four zeros are saved (`HM_NO_SCOREBOARD=1`); nobody is asked (`HSTREAM_PROGRAM_BATCH=1`); or the run ends: a layout in use with either variable, and a bind host the selector turns down | the cropper's sentence, and the selector's three |
 | `LayoutFrameNotKept` | The layout's variable: kept where its value is an absolute path of a directory, on a line the start-up sees play, calibrate or turn the saved output; refused by name on a launch that calibrates in a graph the application keeps with an archive on its line or under a preview in a managed run, on one that turns the saved output in such a graph under a preview, and on one that makes its alignment there under a preview where its settings resolve four real corners of its scoreboard ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps), whose second part pauses a kept graph that does not turn, of a game without corners, under a preview alone). A launch it sees frame a saved alignment again was refused by name until the second part of [unit 30g](#unit-30g-the-view-edit), which played one with the variable: it is a line that calibrates. Since unit 30m's second part one such launch is refused again, ahead of this question (`CornersOfTheViewReplaced`): Program's line that frames the view in the graph it asks for, kept or made again, where its settings resolve four real corners, whose cropper would keep the picture inside the corners of the view the launch replaces. A launch it sees turn the saved output, whether that launch makes its mask again or none, was refused in a sentence of its own until this unit's third change, which played both | the start-up's |
 | `TimelineDirectoryNotResolved` | The directory the readings' timeline is written to, for a launch that reads a board and for one the layout's editor may give a layout, with the configurator's own two functions. It is asked to resolve, not to be one the run can write: a directory that cannot be written ends the run at its end with a status, on either backend | the functions' |
@@ -36118,9 +36123,10 @@ telemetry alone, which writes no archive, meets
 that sentence by the code; the launches' rows are of runs with an archive.
 The desktop's Play with an export on is such a run. Until unit 30n no launch
 of the one application had played the page behind a calibration under a
-manifest: the scoreboard's cases start no finalizer, and the page
-[unit 31j](#unit-31j-the-jobs-that-are-not-played-yet) played under one was
-of a game that plays. The second change had opened the page under a preview
+manifest: the scoreboard's cases started no finalizer then (the first of
+them that does is `turn_page_managed`, this unit's fourth part's), and the
+page [unit 31j](#unit-31j-the-jobs-that-are-not-played-yet) played under one
+was of a game that plays. The second change had opened the page under a preview
 beside an archive for every launch, a managed run's among them; the third
 took that opening back for a managed run until one played it, which unit
 30n's did. The refusal is asked of a game that has its state: a managed
@@ -36169,7 +36175,15 @@ wrote an archive or showed a preview, in a sentence of the turn's own
 an archive or a preview on the launch: ..."), because no launch had played
 it; that sentence and the line's member for it are gone, and the page is
 asked as behind any calibration: into the sink that discards, under a
-preview, beside an archive and into archives alone. In a managed run it is
+preview, beside an archive and into archives alone. One turn's page stays
+refused there, as behind any calibration: where the turned output's mask is
+of the first frame and the launch is not paced and plays from the
+recording's beginning, the application keeps the graph that makes the mask,
+and under an archive or a preview the page of a kept graph is refused in the
+kept graph's sentence ("selecting the scoreboard's corners behind a
+calibration made in a graph the application keeps, with an archive or a
+preview on the launch: ..."), where the turn's own sentence answered it
+before. In a managed run it is
 asked as the page behind a calibration is there. Under a preview, behind the
 turned output's mask of a selected time, which is made in passes, it is
 played: that is the desktop's Play with an export on, of a game whose board
@@ -36178,10 +36192,9 @@ is in use, once its Rotation control was moved and saved, and the case
 the turned output's mask, one page behind the restart's record, answered over
 HTTP, the run's pairs, and then the publication, the run's receipt complete,
 its working directory gone and the Program archive in the game under its
-published name with a picture for each pair. The merge of unit 30n had left
-that page refused under a manifest, in an ending of its own, until this case
-played it. With no preview, and where the turned output's mask is of the
-first frame, it is the managed run's refusal, which says a turn's words
+published name with a picture for each pair. With no preview, and where the
+turned output's mask is of the first frame, it is the managed run's refusal,
+which says a turn's words
 ("selecting the scoreboard's corners behind a turn of the saved output in a
 managed run: ..."). A job that turns with a board to ask for is a managed run
 with no preview, and is refused in that sentence. Under a preview alone in a
@@ -36273,8 +36286,9 @@ is built from the same document; a graph that plays behind passes of their own
 is configured from the layers read again, behind the solve. So where the
 alignment is made in the launch's own graph (a rink mask of the first frame),
 the cropper asks only where the configurator has taken the saved output out of
-its document before it configures that graph, the corners with it. It does so
-in three places of `configurator.cpp`: the clean of a forced line, which it
+its document before it configures that graph, the corners with it. By its
+code it does so in four places of `configurator.cpp`. Three are opened here:
+the clean of a forced line, which it
 makes unless the line names an owner under which the calibration is pending
 with its files marked as removed already; the cleanup of a calibration that is
 pending under its owner with its files not yet removed; and its canvas check,
@@ -36282,7 +36296,16 @@ which drops the saved output for a generation it cannot use while one of the
 six mapping files is left. `SeenCalibration::retires_the_saved_output_first`
 (`amd_sides/CalibrationLaunch.h`) says so where the start-up's own reason for
 the solve is that place's, and those launches are opened: each asks at its
-page, once, in the graph the application makes again. The forced line is one
+page, once, in the graph the application makes again. The fourth place is the
+configurator's rotation rule, which it asks of every launch that may
+calibrate: for a launch at another rotation than the saved output's it takes
+the output's name and the corners out of its document
+(`invalidate_rotation_dependent_cache_if_needed`). So a new alignment on a
+launch that also turns is retired first, by the code. Nothing is opened by
+that rule here: no launch has played a new alignment that also turns over
+four real corners, the start-up's word says nothing of the rule, and such a
+launch stays refused, with the forms below that no launch has played. The
+forced line is one
 that is typed with no owner. The desktop's Restart Stage is another line:
 forced under the owner the window has just published the game pending under,
 with its files marked as removed, which is the form the first place excepts,
@@ -36293,20 +36316,34 @@ alignment made in passes is opened as it was.
 Every other new alignment in the launch's own graph, over four real corners
 the cropper would be handed (the game's own or a lower layer's;
 `ResolvesRealCorners`), is refused before the claim where the board is drawn
-or read, in the scoreboard's question: "selecting the scoreboard's corners
+or read, in the scoreboard's question. The sentence has two endings, and each
+is true of the launch it is said to. Of the one form a launch has shown it
+says what that launch did: "selecting the scoreboard's corners
 behind a new alignment made in the launch's own graph: GAME's alignment would
 be made in the graph the launch asks for (WHY), and the cropper of that graph
 is handed, at the launch, the corners the launch's settings hold for the
 output it replaces: it would ask nobody, and draw or read the scoreboard at
 them; make the alignment with a rink mask of a selected time, which is made in
-passes, or from settings that hold no corners". WHY is the start-up's word for
-the solve. One such launch is shown: a game under a saved owner with none of
-its six mapping files left ("a file of the alignment is missing"), where the
+passes, or from settings that hold no corners". Of every other form it says
+that the cropper "may be handed, at the launch, the corners the launch's
+settings hold for the output it replaces, and would then ask nobody and draw
+or read the scoreboard at them: no launch has played such an alignment over
+four real corners", with the same advice. WHY is the start-up's word for
+the solve. The form that is shown
+(`SeenCalibration::shown_to_keep_the_saved_output`) is a calibration saved as
+complete under an owner with none of
+its six mapping files left ("a file of the alignment is missing"), launched
+at the game's own reference and the saved maps' own canvas width, on a launch
+that does not turn: there the
 configurator cleans for no forcing word and no pending owner and its canvas
 check asks nothing. Master's application (`3bc83483b`), launched so on the
-Radeon RX 9060 XT for a second and a half, asks at no page. With corners
-inside the new output its cropper loads them at the launch, the graph is made
-again, and the run plays its 90 pairs with the board at them. With corners
+Radeon RX 9060 XT for a second and a half into the sink that discards, asks
+at no page. With corners
+inside the new output the cropper of each of its two graphs says that it
+loaded them (the line's own graph at the launch, and the graph made again),
+and the run plays its 90 pairs; the launch wrote no picture, so that the
+board was drawn at them is the cropper's code's to say and not a picture's.
+With corners
 beyond the new canvas it ends at its first picture with status 13 ("ERROR from
 playcropper0: Video preparation failed: INVALID_ARGUMENT: Scoreboard exceeds
 source or destination dimensions"), the alignment committed and no pair said.
@@ -36321,7 +36358,9 @@ the mark that says the files are removed already, the two cleans and the keys
 they take out, the canvas check and what it asks the stitching library, the
 hand-over) are `kSavedOutputRetiredFirstStatements` of
 `amd_sides/ScoreboardLaunch.h`, and `amd_scoreboard_launch_test` holds each to
-standing once in `configurator.cpp`. The library's own rule, that a new
+standing once in `configurator.cpp`. The rotation rule's statements are not
+among them: nothing here is opened by that rule. The library's own rule, that
+a new
 generation is asked for only while a mapping file is left, is held by no test,
 as for `SolveCannotReplaceTheSavedOutput`. The scoreboard's case
 `alignment_over_corners` plays the four launches that ask and holds the
@@ -36348,7 +36387,11 @@ in the graph the launch asks for (WHY), and the cropper of that graph is
 handed, at the launch, the corners the launch's settings hold for the output
 it replaces: a pause would keep the picture inside them, of the output the
 launch makes; make the alignment with a rink mask of a selected time, which is
-made in passes, or from settings that hold no corners". Master's application
+made in passes, or from settings that hold no corners". That is the ending
+of the form a launch has shown; of every other form the sentence says that the
+cropper "may be handed" the corners, "and a pause would then keep the picture
+inside them, of the output the launch makes: no launch has played such an
+alignment over four real corners". Master's application
 (`29bd3e391`) shows it, launched so once on the Radeon 780M: a game under a
 saved owner with four real corners and none of its six mapping files, a rink
 mask of the first frame, the board off by the line's own word, under the
@@ -36378,12 +36421,17 @@ graph is given, at the launch, the corners the launch's settings hold for the
 output it replaces, to leave untoned for the reader of its scoreboard: their
 region of the new output would stay untoned; make the alignment with a rink
 mask of a selected time, which is made in passes, or from settings that hold
-no corners". On Program's line a launch with a reading layout reads its board,
+no corners". Of a form no launch has played it says "may be given" and "and
+their region of the new output would then stay untoned: no launch has played
+such an alignment over four real corners". On Program's line a launch with a
+reading layout reads its board,
 and the sentence of a board in use is said first; the panorama's line, which
 has no cropper and whose stitcher is given the corners all the same, is the
 one that comes to this sentence. An eight-bit stitch tones in the cropper,
 behind the reader, and goes on; a depth the start-up cannot read before the
-claim is asked as ten bits is. The layout's variable alone gives the stitcher
+claim is asked as ten bits is, and the sentence then says the condition: the
+stitcher is given the corners "at the launch and where the stitch is of ten
+bits". The layout's variable alone gives the stitcher
 nothing at the launch: the configurator's test is a reading layout in use
 (`stitcher_leaves_scoreboard_untoned()` of `configurator.h`), and the variable
 sets only the flag beside it. The statements are
@@ -36492,11 +36540,12 @@ frame names. Each run keeps a description that says so ("Select the
 scoreboard corners for the current stitched output."). Opened by rows alone,
 each with
 whose play it is: a pause inside the turn's mask passes (the pause sent
-during a solve, `layout_calibration`, is the nearest play); the page behind
-a turn into the sink that discards under the variable, and the variable on a
-turn beside a preview and an archive together (the change behind this one,
-whose cases of the page behind a turn carry the variable); the stitched archive
-and the two copies on a turn under the variable (the cutover's gate).
+during a solve, `layout_calibration`, is the nearest play); the stitched
+archive and the two copies on a turn under the variable (the cutover's gate).
+The page behind a turn under the variable is played since the unit's fourth
+part, into the sink that discards and beside a preview and an archive
+together among its sinks: the cases of the page behind a turn carry the
+variable on every launch, and none of them pauses.
 A launch the start-up sees frame a saved alignment again ([unit
 30g](#unit-30g-the-view-edit)) was refused it too, on either line, in a
 sentence of its own, until the second part of that unit played a view edit
@@ -36528,7 +36577,8 @@ taken, a first picture's page owed), and a request while the output is being
 turned. The application's handler of runtime properties, which is the shared
 application's and asks no side, sets both. The rotation's seven cases of the
 selector (`AmdRotationCases.py`, by either program in its role) play what
-then happens, and in three places an operator can lose a run or a page. Each
+then happens, and in four places an operator can lose a run, a page or a
+board. Each
 is the shared application's own, so by the same lines NVIDIA's; each is a row
 of the listed differences below, marked for [unit 32](#unit-32-cutover)'s
 gate; and each is on the owner's list.
@@ -36545,7 +36595,11 @@ gate; and each is on the owner's list.
    publishes the turned output's mask. The game is left turned, without
    corners, with nothing pending, and the desktop's claim as it was. The same
    line launched again makes that output's mask again, by the record the
-   second place tells of, and asks at its first picture.
+   second place tells of, and asks at its first picture. The case plays this
+   place into the sink that discards. No launch has played it with an
+   archive: the third place's run ends the same way, by the cropper's error
+   behind a refused Save, while it writes one, and its file is left
+   unfinished and does not read.
 2. *Corners chosen on a turned output, at the next launch*
    (`selected_after_turn`). Corners chosen in the run that turned the output
    are kept and drawn in that run. The application's next launch drops them: a
@@ -36563,24 +36617,44 @@ gate; and each is on the owner's list.
    game's state hold nothing more than before, and a later launch of the game
    plays. A Cancel at that page costs nothing, and a second request gets its
    page on the turned output.
+4. *An epoch at the start of a game without corners* (`unselected_at_start`).
+   The launcher asks at the first picture and refuses an epoch until that
+   page is answered. The application takes an epoch sent there: it makes the
+   turned output's mask ahead of its first picture, its cropper says
+   "Scoreboard overlay disabled by configured sentinel", and no page opens at
+   the first picture; the run plays turned, its board off, and nothing is
+   saved. The footer's request then gets its page, on the turned output, and
+   the corners chosen there are kept.
 
-Where a request and an epoch are written one behind the other, the order
-decides which output the page is on (`selection_and_epoch`, and the third
-place): a request written just ahead of an epoch gets its page on the turned
-output, behind the mask, and a request written just behind one gets its page
-on the output the run is leaving. One command that holds both is refused
+The desktop keeps an operator from none of these by a state of its own: the
+enabling of its Select scoreboard button has no term for a rotation, its
+Rotation tabs are disabled for a seek alone, and neither the completion of a
+rotation's authorization nor its flush asks whether a selection is pending
+(`HStreamWindow.cpp`). What stands in the way is that the selection's dialog
+is application modal. So with the application an operator at the desktop
+reaches two of the four by plain actions. The third: move Rotation during
+Play, then press Select scoreboard while the turned output's mask is made; a
+Save at the page that opens ends the run and leaves an archive it was writing
+unreadable. The second: turn during Play, choose corners on the turned
+output, stop, and Play again; the corners are gone and the page opens once
+more. The first and the fourth are reached only where a rotation is already
+scheduled or being authorized when the dialog appears: Rotation released just
+before Select scoreboard is pressed, or between the press and the dialog, for
+the first; and Rotation moved at the start of a game without corners, before
+the first picture's dialog, for the fourth.
+
+Where a request and an epoch are written one behind the other, which output
+the page is on goes by which the run comes to first (`selection_and_epoch`,
+and the third place). A request written just behind an epoch gets its page
+on the output the run is leaving, which the third place's case holds. A
+request written just ahead of an epoch got its page on the turned output,
+behind the mask, in both plays of the case by the application; the case
+holds neither output there, and says which it found, so that is what two
+plays of a race showed and no rule. One command that holds both is refused
 whole by the shared handler, which applies nothing ("runtime command failed:
 property has no rollback snapshot: playcropper0.scoreboard-reselect"): a
 command of several assignments takes each property's value first, for its
 rollback, and the request is write-only.
-
-At the start of a game without corners (`unselected_at_start`) the launcher
-asks at the first picture and refuses an epoch until that page is answered.
-The application takes an epoch sent there: it makes the turned output's mask
-ahead of its first picture, its cropper says "Scoreboard overlay disabled by
-configured sentinel", and no page opens; the run plays turned, its board off.
-The footer's request then gets its page, on the turned output, and the
-corners chosen there are kept.
 
 The three cases that read the board through a layout (`read_through_turn`,
 `untoned_after_turn`, `selected_then_turned`) pass by both programs: readings
@@ -36613,8 +36687,11 @@ fourth part's, the epoch while the corners are being chosen, the Save under a
 turned output, the corners at the next launch, the request while an output is
 turned, the one command that holds a request and an epoch, and the order of
 the run's two lines for the corners it hands its stitcher. The
-launcher's answer for the page behind a calibration in a managed run is its
-code's, shown by no launch: the cases give the launcher no managed line. The
+launcher's answer for the page behind a calibration in a managed run that the
+application refuses, with no preview or where the launch calibrates in the
+graph it asks for, is its code's, shown by no launch: the cases give the
+launcher one managed line, the turn's page under a preview beside an archive
+(`turn_page_managed`), which both programs play. The
 application's answer
 is the code's, shown by no
 launch, for: the request's window; the zeros over a game without corners,
@@ -36632,7 +36709,7 @@ launches ask for the shared graph.
 | A seek while a selection is pending | `HSTREAM_SEEK status=failed generation=N reason=scoreboard-selection` | `status=rejected generation=N reason=nonlocal-output-active`, and the side's line |
 | A seek in the request's window | refused, as above | taken: it meets the page |
 | A setting of the cropper while the page is open (`@set-property`, `@set-properties`, `@set-player-drawing`, the Pipeline tab's edit) | `runtime command failed: playcropper0 NAME: the scoreboard selector is open`; the players' drawing is held | the application sets the property on the element, and the cropper takes its lock for every setting but the position, the request and the cancellation: the main context waits there for the operator, no command and no Stop is read meanwhile, and an interrupt is not acted on |
-| An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opens on the turned output, behind the mask. At the start of a game without corners the mask is made ahead of the first picture and no page opens: the run plays turned with its board off, and the footer's request then gets its page on the turned output, where corners chosen are kept. A row of unit 32's gate |
+| An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opened on the turned output, behind the mask, in the two plays of that case, which holds neither output. At the start of a game without corners the mask is made ahead of the first picture and no page opens: the run plays turned with its board off, and the footer's request then gets its page on the turned output, where corners chosen are kept. A row of unit 32's gate |
 | `playback-restart status=complete` and the page behind a calibration | said when the page opens | said when the pipeline plays: into the sink that discards before the page |
 | The graph the line asks for where it calibrates (a rink mask of the first frame; a completion the desktop asks for), with a board without corners | the launcher calibrates in passes, whatever the mask's time and the start, and then plays: one page | the application retires the graph that calibrated and makes it again ("Destroy pipeline", "Recreate pipeline", behind `calibration=complete` and ahead of the restart's record): the page, the preview's first picture and the archive are the second graph's. From the recording's beginning, not paced, it keeps the graph (`HSTREAM_TIMING scope=calibration step=restart ... detail=kept`): the calibrating graph's own cropper asks, and the run's records count more pairs than a limit names ([unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)). One page in each |
 | A pause of the process sent while a launch's solve runs | no command is read while the launcher calibrates: the pause is prepared behind `calibration=complete`, ahead of the restart's record and of the first pair. With the layout's variable it keeps a description alone, the cropper's: "Select the scoreboard corners for this recording." where the board has none | the application reads its commands while a pass runs: the pause is prepared at once, ahead of `calibration status=complete`, and the solve goes on at the resume. With the layout's variable the pass's pipeline is paused first, which it is in its time, and a description alone is kept, the pass's: "Waiting for a current scoreboard frame." |
@@ -37038,7 +37115,7 @@ is not seen among its rows, and a pipeline made while the cropper of the one
 before is asked. `amd_scoreboard_case_test` holds the cases to a stand-in
 (`AmdScoreboardStandIn.py`) that answers as each program does, and to the
 same stand-in doing one thing wrong, in 199 plays at the unit's merge, 293
-at its second change's, 345 at its third's and 415 at its fourth part's, where
+at its second change's, 345 at its third's and 425 at its fourth part's, where
 its finalizer is the prompts' cases' stand-in; a row that expects no end
 waits eight seconds for one, which no play without a fault comes near.
 `amd_playing_sides_test`, `amd_program_launch_test`,
@@ -37394,8 +37471,9 @@ build has 1,275 and leaves out 361 as NVIDIA-only; no problem.
 
 The device-free tests at `97886331f`, under ROCm, by the build tool with no
 GPU's device file in reach, on an x86-64 host that has no Radeon and another
-build of the ROCm SDK than the two cards' hosts have: every test rule of
-`//src/apps/hstream-cli` that is not manual, 133 of them, all pass; 46 more
+build of the ROCm SDK than the two cards' hosts have: every test rule that is
+not manual of `//src/apps/hstream-cli`, 132 of them, and the one of its
+benchmark package, all pass; 46 more
 are NVIDIA-only, which a ROCm build leaves out. On the Radeon 780M's host,
 with that host's SDK, the tests of what the change changes ran once more at
 that commit, each as the build tool runs it but by hand, with no GPU's device
@@ -37496,7 +37574,7 @@ named the line's member for a turn under outputs, which this part had taken
 out, in lines git merged without a mark and that did not compile. Its two
 refusals of a new alignment over four real corners on a kept graph under a
 preview stand as it has them (above). Its rows of such an alignment are now
-of the line the start-up fills, with this part's three members beside that
+of the line the start-up fills, with this part's four members beside that
 part's: on Program's line the sentence of the cropper's picture behind a new
 alignment answers first wherever nothing is cleaned first, and that part's
 word is said for the alignments the configurator cleans for and on the
@@ -37591,11 +37669,14 @@ the admission said the launcher's resolver's refusal.
   launch has played an overlay's corners on a launch that calibrates.
 - A new alignment made in the launch's own graph over four real corners the
   cropper would be handed, in the forms no launch has played. Each is refused
-  before the claim in the one sentence ("selecting the scoreboard's corners
+  before the claim in the one sentence's second ending ("selecting the
+  scoreboard's corners
   behind a new alignment made in the launch's own graph: GAME's alignment
   would be made in the graph the launch asks for (WHY), and the cropper of
-  that graph is handed, at the launch, the corners the launch's settings hold
-  for the output it replaces: ..."), with the start-up's word for the solve as
+  that graph may be handed, at the launch, the corners the launch's settings
+  hold for the output it replaces, and would then ask nobody and draw or read
+  the scoreboard at them: no launch has played such an alignment over four
+  real corners; ..."), with the start-up's word for the solve as
   WHY. What the configurator would make of each is its code's, and a launch
   that plays one opens it, with its line of `SeeCalibration` and its row:
   - a game without its saved cameras: "(no saved cameras)".
@@ -37622,11 +37703,25 @@ the admission said the launcher's resolver's refusal.
   - a calibration pending under its owner that also lacks every mapping file.
     The start-up's reasons are asked in order, and the missing file answers
     first: "(a file of the alignment is missing)", where the configurator
-    would clean for the owner and the page would come.
+    would clean for the owner and the page would come. A row holds the
+    refusal, in the second ending;
+  - a new alignment on a launch that also turns the saved output, for one the
+    shown game without its six mapping files launched at another rotation:
+    "(a file of the alignment is missing)". By the code the configurator's
+    rotation rule, which it asks of every launch that may calibrate, takes the
+    output's name and the corners out of its document, and the page would
+    come: the fourth place where it retires the saved output first. A row
+    holds the refusal;
+  - the same game without its six mapping files where it saves no owner or no
+    state, on a line of another reference, or at another canvas width than
+    the saved maps': the shown launch was none of these, and rows of
+    `amd_calibration_launch_test` hold each to not being the shown form.
 - What the application does with the game's corners in the one form of that
-  refusal that is shown, a game under a saved owner with none of its six
-  mapping files left and a rink mask of the first frame: the start-up refuses
-  that launch, so no case launches it by the application. Master's application
+  refusal that is shown, a calibration saved as complete under an owner with
+  none of its six mapping files left and a rink mask of the first frame, at
+  the game's own reference and the saved maps' own width, with no turn: the
+  start-up refuses that launch, in the sentence's first ending ("is handed"),
+  so no case launches it by the application. Master's application
   (`3bc83483b`) was launched so once, on the Radeon RX 9060 XT, with corners
   inside the new output and with corners beyond it (above); the case holds the
   refusal, and the launcher's page for the same game. That the library's
@@ -37651,6 +37746,31 @@ the admission said the launcher's resolver's refusal.
   the Program archive by its name and its pictures and says the rest, the
   play tracker's database among it, which both programs record there under
   the baseline's switch.
+- Corners under another spelling of the cropper's key. The shared
+  configurator, the window and the planner write the canonical key null and
+  remove the cropper's hyphenated key, and nothing else: corners that a
+  hand's edit or a lower layer left under the underscored spelling, or under
+  either spelling among the cropper's `properties` or `private-properties`,
+  are retired by nothing, on master as here, and the cropper and the stitcher
+  are given them. No code of the product writes one into a game. The
+  start-up's reading of a launch without its corners takes out the same two
+  keys, so it reads such a board as one that has corners and opens the
+  launch, behind any new alignment, in passes too, and behind a turn: neither
+  the page this part opens nor its sentence of a board in use reaches such a
+  game, whose cropper would draw the board at the corners that stayed. The
+  two other readers' sentences, and unit 30m's second part's two, are said of
+  it (`ResolvesRealCorners` reads all six places), and rows hold the window's
+  Restart Stage of such a game refused. No launch has played one.
+- Three launches that make a new alignment in the line's own graph and that
+  the start-up does not see for what they are, whose cropper therefore keeps
+  the document's corners: the stitcher solving again behind a canvas check
+  that accepted the game's files, where its own load refuses them; a mask of
+  a selected time where a layer below the line sets the stitcher's own
+  `calibrate-field-mask` to 0, which the start-up sees as passes and the
+  application makes in the line's graph; and a forced line with no owner, of
+  a game with none, whose clean fails on a lock or on the file system, which
+  the configurator answers with a warning. Neither this part's refusals nor
+  its page reach them; none is opened or closed here.
 - The page behind a calibration under a preview at the source's pace
   (`--render-realtime`, which the desktop's Play at normal speed sends). The
   start-up opens it, and rows hold that: a paced launch is never a kept
@@ -37678,11 +37798,12 @@ the admission said the launcher's resolver's refusal.
   picture, as a stitched snapshot it cannot read: the start-up reads the
   launch's settings and environment for that picture, not the game's files.
 - The length of the cases' own test. `amd_scoreboard_case_test` plays every
-  case in both roles and each fault's row in one process, 415 plays: its rows
+  case in both roles and each fault's row in one process, 425 plays: its rows
   share one scratch game and one count of plays, every play starts the
   stand-in as a program of its own and answers a real page over HTTP, and the
   rows of a program that stops answering wait out a patience of seconds each.
-  That is about ten minutes on a desktop and more on a Jetson, past what a
+  That is seven to ten minutes on a desktop and thirteen to fifteen on a
+  Jetson, past what a
   long test is given with any margin, so since the unit's fourth part its rule
   has the longest timeout (`eternal`). A test of that length in `//...` is too
   long to stay one; its split is not made here.
@@ -37716,9 +37837,13 @@ one, on this unit's files; its two cases are written by role here. The page
 behind a calibration into archives alone is played since the unit's third
 change: [unit 26d](#unit-26d-the-archives-sinks-wait-for-no-picture) took
 what stood in its way, an archive's sink that waited for a picture. In a
-managed run the page behind a calibration is refused until a managed run has
-played it: into archives alone it stays so, and under a preview beside an
-archive it is refused again, where the second change had opened it; the
+managed run the page behind a calibration was refused until a managed run
+played it: the third change refused it under a preview beside an archive
+again, where the second had opened it. [Unit
+30n](#unit-30n-the-windows-lines-whole) has played it since, under a preview
+behind a calibration made in passes, and this unit's fourth part behind a
+turn's mask there; into archives alone, and where the launch calibrates in
+the graph it asks for, it stays refused. The
 calibration under those outputs is [unit
 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s. The board under a
 turn is the unit's fourth part: the page behind a turn's mask on each set of
@@ -41490,7 +41615,9 @@ lines:
   picture asks for them. [Unit 30d](#unit-30d-the-scoreboards-selection)
   keeps the variable on a launch that calibrates, and plays the page behind
   a calibration into the sink that discards, under a preview and into
-  archives alone; in a managed run the page is refused by name. The cases'
+  archives alone; in a managed run the page was refused by name when this
+  unit was made, and is played under a preview behind a calibration made in
+  passes since [unit 30n](#unit-30n-the-windows-lines-whole). The cases'
   lines carry the
   variable, at a directory of the case's own that every launch has to leave
   empty. Their games have the scoreboard switched off, as a game whose
@@ -52178,10 +52305,12 @@ frame it again, calibrate in the graph it asks for, make its mask again for a
 kept frame of another precision, or owe a mask the stitcher's own switch
 would not make is refused before the game is claimed.
 
-**The cases.** Six more cases of `AmdJobCases.py`, twenty-two in all
-(twenty-four since [unit 30d](#unit-30d-the-scoreboards-selection)'s fourth
-part, which adds two jobs the start-up refuses for a board that would have no
-corners behind a calibration). The
+**The cases.** Six more cases of `AmdJobCases.py`, twenty-two in all when
+this unit was made. They are twenty-six since: [unit
+30n](#unit-30n-the-windows-lines-whole) added the desktop's own two exported
+jobs, and [unit 30d](#unit-30d-the-scoreboards-selection)'s fourth part two
+jobs the start-up refuses for a board that would have no
+corners behind a calibration. The
 three `corners_` cases play a private copy of the game whose corners' key is
 null. Both programs are run in the same environment, the control and the job
 each on a game without corners: between the two the case takes out what the

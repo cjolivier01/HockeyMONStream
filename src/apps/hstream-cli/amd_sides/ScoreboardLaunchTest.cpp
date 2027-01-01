@@ -1066,8 +1066,15 @@ void TheWholeQuestion() {
   // corners of the output the launch replaces. Refused by name, the board drawn or read, with somebody to
   // ask or nobody. A board that is off is asked nothing, and a game whose file holds no real corners (none,
   // or the four zeros) is asked as any solve is: the page behind it.
+  //
+  // THE SENTENCE HAS TWO ENDINGS, each true of its launch. Of the one form a launch has shown
+  // (ScoreboardLine::shown_to_keep_the_saved_output: complete under an owner, none of the six mapping files
+  // left, the game's own reference and the maps' own width, no turn) it says that the cropper "is handed" the
+  // corners. Of every other form, for some of which the configurator's code takes the saved output out
+  // first, it says that the cropper "may be handed" them and that no launch has played such an alignment.
   amd::ScoreboardLine own_graph = solves;
   own_graph.solves_in_its_own_graph = true;
+  own_graph.shown_to_keep_the_saved_output = true;
   own_graph.why = "a file of the alignment is missing";
   const std::string handed =
       "selecting the scoreboard's corners behind a new alignment made in the launch's own graph: game's alignment "
@@ -1082,6 +1089,22 @@ void TheWholeQuestion() {
   Set("HM_NO_SCOREBOARD", "1");
   Expect(Whole({kShown}, own_graph) == handed, "and with nobody to ask: the board would be drawn at them all the same");
   ClearEnvironment();
+  // A form no launch has played: the second ending, with the start-up's own word for the solve.
+  amd::ScoreboardLine unplayed = own_graph;
+  unplayed.shown_to_keep_the_saved_output = false;
+  unplayed.why = "status failed";
+  const std::string may_be_handed =
+      "selecting the scoreboard's corners behind a new alignment made in the launch's own graph: game's alignment "
+      "would be made in the graph the launch asks for (status failed), and the cropper of that graph may be "
+      "handed, at the launch, the corners the launch's settings hold for the output it replaces, and would then "
+      "ask nobody and draw or read the scoreboard at them: no launch has played such an alignment over four real "
+      "corners; make the alignment with a rink mask of a selected time, which is made in passes, or from settings "
+      "that hold no corners";
+  Expect(
+      Whole({kShown}, unplayed) == may_be_handed,
+      "a solve in the launch's own graph of a form no launch has played: " + Text(Whole({kShown}, unplayed)));
+  Expect(Whole({kHidden, layout_option}, unplayed) == may_be_handed, "the same for a board that is read");
+  Expect(!Whole({kHidden}, unplayed), "and of a launch without a board: nothing is asked");
   // The corners are read by their place alone (ResolvesRealCorners), not by what the launcher's resolver
   // makes of the launch as launched: four real corners of a game that names no saved output are corners the
   // configurator hands the cropper all the same, though that resolver refuses them. The question by itself
@@ -1108,6 +1131,7 @@ void TheWholeQuestion() {
   // solve.
   amd::ScoreboardLine retired = own_graph;
   retired.retires_the_saved_output_first = true;
+  retired.shown_to_keep_the_saved_output = false;
   retired.why = "--force-reconfigure";
   Expect(!Whole({kShown}, retired), "a solve in its own graph behind the configurator's clean: the page");
   Expect(!Whole({kHidden, layout_option}, retired), "the same for a board that is read");
@@ -1124,17 +1148,33 @@ void TheWholeQuestion() {
   // of the output the launch replaces. On Program's line such a launch reads its board, and the sentence
   // above is said (the row of a board that is read), whatever the stitch's depth. The panorama's line, which
   // has no cropper, is refused in a sentence of its own.
+  //
+  // The sentence says what is so of its launch, as the board's does: "is given" of the form a launch has
+  // shown to keep the document's corners and "may be given" of every other; and, of a depth the start-up has
+  // not read before the claim (this fixture's cameras are files that hold nothing, so `auto` reads none),
+  // "where the stitch is of ten bits".
   amd::ScoreboardLine panorama_solves = panorama;
   panorama_solves.calibrates = panorama_solves.retires_corners = true;
   panorama_solves.solves_in_its_own_graph = true;
+  panorama_solves.shown_to_keep_the_saved_output = true;
   panorama_solves.why = "a file of the alignment is missing";
-  const std::string untoned =
-      "leaving the corners of the output a launch replaces untoned on the output it makes: game's alignment would "
-      "be made in the graph the launch asks for (a file of the alignment is missing), and the stitcher of that "
-      "graph is given, at the launch, the corners the launch's settings hold for the output it replaces, to leave "
-      "untoned for the reader of its scoreboard: their region of the new output would stay untoned; make the "
-      "alignment with a rink mask of a selected time, which is made in passes, or from settings that hold no "
-      "corners";
+  const auto untoned_as = [](bool shown, bool depth_read) {
+    return std::string(
+               "leaving the corners of the output a launch replaces untoned on the output it makes: game's "
+               "alignment would be made in the graph the launch asks for (a file of the alignment is missing), and "
+               "the stitcher of that graph ") +
+        (shown ? "is given" : "may be given") + ", at the launch" +
+        (depth_read ? "" : " and where the stitch is of ten bits") +
+        ", the corners the launch's settings hold for the output it replaces, to leave untoned for the reader of "
+        "its scoreboard" +
+        (shown ? ": their region of the new output would stay untoned"
+               : ", and their region of the new output would then stay untoned: no launch has played such an "
+                 "alignment over four real corners") +
+        "; make the alignment with a rink mask of a selected time, which is made in passes, or from settings that "
+        "hold no corners";
+  };
+  // The depth this fixture's launches resolve is none the start-up reads.
+  const std::string untoned = untoned_as(true, false);
   const std::string depth = "pipeline.hmstitcher.properties.high-bit-depth=";
   Expect(
       Whole({kHidden, layout_option}, panorama_solves) == untoned,
@@ -1153,8 +1193,23 @@ void TheWholeQuestion() {
       "and of a game that names no saved output: " + Text(Whole({kHidden, layout_option}, panorama_solves)));
   SaveCorners(kCorners);
   Expect(
-      Whole({kHidden, layout_option, depth + "1"}, panorama_solves) == untoned,
-      "and at ten bits by the launch's own word");
+      Whole({kHidden, layout_option, depth + "1"}, panorama_solves) == untoned_as(true, true),
+      "and at ten bits by the launch's own word, which the sentence then does not say as a condition: " +
+          Text(Whole({kHidden, layout_option, depth + "1"}, panorama_solves)));
+  {
+    // A form no launch has played: "may be given", at a depth that is read and at one that is not.
+    amd::ScoreboardLine panorama_unplayed = panorama_solves;
+    panorama_unplayed.shown_to_keep_the_saved_output = false;
+    Expect(
+        Whole({kHidden, layout_option}, panorama_unplayed) == untoned_as(false, false),
+        "the panorama's line of a form no launch has played, its depth not read: " +
+            Text(Whole({kHidden, layout_option}, panorama_unplayed)));
+    Expect(
+        Whole({kHidden, layout_option, depth + "1"}, panorama_unplayed) == untoned_as(false, true),
+        "and at ten bits by the launch's own word: " +
+            Text(Whole({kHidden, layout_option, depth + "1"}, panorama_unplayed)));
+    Expect(!Whole({kHidden, layout_option, depth + "0"}, panorama_unplayed), "and at eight bits it goes on");
+  }
   // An eight-bit stitch tones in the cropper, behind the reader: the stitcher is given no corners.
   Expect(!Whole({kHidden, layout_option, depth + "0"}, panorama_solves), "at eight bits the launch goes on");
   Expect(
@@ -1171,6 +1226,7 @@ void TheWholeQuestion() {
   // and a solve in passes is no solve in the line's own graph.
   amd::ScoreboardLine panorama_retired = panorama_solves;
   panorama_retired.retires_the_saved_output_first = true;
+  panorama_retired.shown_to_keep_the_saved_output = false;
   Expect(!Whole({kHidden, layout_option}, panorama_retired), "behind the configurator's clean");
   amd::ScoreboardLine panorama_in_passes = panorama_solves;
   panorama_in_passes.solves_in_its_own_graph = false;
@@ -1202,6 +1258,17 @@ void TheWholeQuestion() {
           Text(Whole({kHidden}, own_graph)));
   Expect(Whole({kShown}, own_graph) == handed, "with the board drawn the board's own sentence is said first");
   Expect(Whole({kHidden, layout_option}, own_graph) == handed, "and with the board read");
+  // A form no launch has played: the second ending.
+  Expect(
+      Whole({kHidden}, unplayed) ==
+          "the picture a paused run keeps for the scoreboard's layout behind a new alignment made in the launch's "
+          "own graph: game's alignment would be made in the graph the launch asks for (status failed), and the "
+          "cropper of that graph may be handed, at the launch, the corners the launch's settings hold for the "
+          "output it replaces, and a pause would then keep the picture inside them, of the output the launch "
+          "makes: no launch has played such an alignment over four real corners; make the alignment with a rink "
+          "mask of a selected time, which is made in passes, or from settings that hold no corners",
+      "the board off under the variable, of a form no launch has played: " + Text(Whole({kHidden}, unplayed)));
+  Expect(Whole({kShown}, unplayed) == may_be_handed, "with the board drawn the board's own sentence, in its ending");
   Expect(!Whole({kHidden}, retired), "the board off behind the configurator's clean, under the variable");
   Expect(!Whole({kHidden}, solves), "the board off behind a solve in passes, under the variable");
   SaveCorners("~");
@@ -1322,9 +1389,11 @@ void TheWholeQuestion() {
       "a detached job that turns the saved output: " + Text(Whole({kShown}, job_turns)));
   ClearEnvironment();
   // Behind a turn of the saved output (unit 30c) the page is played as behind any calibration, whatever the
-  // launch's sinks: the line of a scoreboard has no word for the sinks of a turn. In a managed run it is the
-  // managed run's refusal, in the turn's words, whatever the run's sinks, a run for the telemetry alone among
-  // them: a turn makes its rink mask, and the page would come behind it under a manifest.
+  // launch's sinks: the line of a scoreboard has no word for the sinks of a turn. In a managed run it is
+  // played under a preview where the turned output's rink mask is made in passes, as behind a calibration
+  // made in passes (the rows below), and on every other managed run it is the managed run's refusal, in the
+  // turn's words: with no preview, a run for the telemetry alone among them, and where the mask is made in
+  // the graph the line asks for.
   amd::ScoreboardLine turned = solves, turned_managed = solves;
   turned.turns = turned_managed.turns = turned_managed.managed = true;
   const std::string turned_in_a_run =
@@ -1608,11 +1677,15 @@ void TheWholeQuestion() {
   amd::ScoreboardLine aligned = solves, aligned_panorama = panorama;
   aligned.solves = aligned.kept_under_outputs = aligned.solves_in_its_own_graph = true;
   aligned.why = own_graph.why;
+  // The form a launch has shown, as `own_graph` is: what the cropper is handed at the launch does not go by
+  // whether the application keeps the graph.
+  aligned.shown_to_keep_the_saved_output = true;
   aligned_panorama.calibrates = aligned_panorama.retires_corners = aligned_panorama.solves =
       aligned_panorama.kept_under_outputs = aligned_panorama.solves_in_its_own_graph = true;
   aligned_panorama.why = own_graph.why;
   amd::ScoreboardLine aligned_cleaned = aligned, aligned_panorama_cleaned = aligned_panorama;
   aligned_cleaned.retires_the_saved_output_first = aligned_panorama_cleaned.retires_the_saved_output_first = true;
+  aligned_cleaned.shown_to_keep_the_saved_output = false;
   aligned_cleaned.why = aligned_panorama_cleaned.why = "--force-reconfigure";
   const std::string over_corners = frame +
       " on a launch that makes its alignment in a graph the application keeps, under a preview, where the "

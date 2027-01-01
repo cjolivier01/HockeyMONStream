@@ -293,18 +293,19 @@ def main():
                              lambda snapshot: [[40, 40], [340, 40], [340, 190], [40, 190]], levels)
         count = [0]
 
-        def invocation(role, fault=None, quiet=None, marks=True, **more):
+        def invocation(role, fault=None, quiet=None, marks=True, patience=120, **more):
             """An invocation's run with the stand-in in `role`, and that stand-in doing `fault` wrong. In the
             role `saved` the stand-in is the application's and the launcher's calibrates the game. The cases
-            are told that a stand-in plays (`marks`); without that the invocation is as a program's."""
+            are told that a stand-in plays (`marks`); without that the invocation is as a program's.
+            `patience` is the seconds a launch nobody talks to is given."""
             count[0] += 1
             plays = "one" if role == "saved" else role
             good = program(programs, "%s-%d" % (role, count[0]), plays, **more)
             faulty = program(programs, "%s-%s-%d" % (role, fault, count[0]), plays, fault) if fault else good
             launcher = program(programs, "calibrates-%d" % count[0], "launcher") if role == "saved" else None
             run = module.Run(good, plays == "one", desk, source, START, scratch / ("run-%d" % count[0]),
-                             str(snapshot), reads=reads, patience=120, quiet=quiet, launcher=launcher, marks=marks,
-                             stand=1.0)
+                             str(snapshot), reads=reads, patience=patience, quiet=quiet, launcher=launcher,
+                             marks=marks, stand=1.0)
             return run, faulty
 
         def quietly(function):
@@ -370,8 +371,8 @@ def main():
 
         # The stand-in doing one thing wrong: the invocation's game is calibrated by the stand-in that does
         # nothing wrong, and the case is then played by the one that does.
-        for fault, case, role, named, quiet in FAULTS:
-            run, faulty = invocation(role, fault, quiet or 30)
+        def refused(fault, case, role, named, quiet, **more):
+            run, faulty = invocation(role, fault, quiet or 30, **more)
             what = "%s in the %s's role" % (fault, role)
             if case == "calibrate":
                 run.cli = faulty
@@ -384,7 +385,7 @@ def main():
                     expect(error is None, "%s: the game is settled first: %s" % (what, (error or "")[:600]))
                 if error is not None:
                     quietly(run.release)
-                    continue
+                    return
                 run.cli = faulty
                 _, error = quietly(lambda: module.play_case(run, case))
             quietly(run.release)
@@ -393,6 +394,16 @@ def main():
             else:
                 expect(all(word in error for word in named),
                        "%s: %s refuses it for %s: %s" % (what, case, named, error[:600]))
+
+        for fault, case, role, named, quiet in FAULTS:
+            refused(fault, case, role, named, quiet)
+        # A launch nobody talks to that asks an operator does not end: its invocation gives each such launch
+        # twenty seconds here, and the case refuses the one that runs them out. A launcher that goes by the
+        # record of the rotation a mask was made for, as the application's configurator does, where the
+        # launcher goes by the saved output's name and keeps the corners chosen on a turned output: its next
+        # launch, the case's reference, drops them with the mask it makes again, and asks.
+        refused("record_other_way", "selected_after_turn", "launcher",
+                ("selected-after-turn-reference.mp4", "timed out after 20 seconds"), None, patience=20)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         for fault, case, role in (("stop_uncounted", "unchanged", "launcher"), ("panorama_masks", "superseded", "one"),

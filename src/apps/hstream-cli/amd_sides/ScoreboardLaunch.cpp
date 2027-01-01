@@ -415,6 +415,11 @@ std::optional<std::string> TimelineDirectoryNotResolved(const ProgramLaunch& lau
 
 namespace {
 
+// What every refusal over the corners of the output a new alignment replaces ends with: what to do instead.
+constexpr char kMadeInPassesOrWithoutCorners[] =
+    "; make the alignment with a rink mask of a selected time, which is made in passes, or from settings that "
+    "hold no corners";
+
 // THE CORNERS OF THE OUTPUT A NEW ALIGNMENT REPLACES, read behind it where the board is neither drawn nor
 // read, or on the panorama's line: a new alignment that is made in the graph the launch asks for, ahead of
 // which the configurator does not take the saved output out of its document, over four real corners of the
@@ -444,30 +449,52 @@ namespace {
 // order is the view's: there the board in use is answered in the calibration's question, and the two other
 // readers behind it; here all three are the scoreboard's question's, in that order. The corners are read by
 // the one reader both have (ResolvesRealCorners), and a layout in use by ReadsWithALayout.
+//
+// EACH SENTENCE SAYS OF ITS LAUNCH WHAT IS SO OF IT. A launch has shown the hand-over for one form of such an
+// alignment (ScoreboardLine::shown_to_keep_the_saved_output: a calibration saved as complete under an owner,
+// none of its six mapping files left, at the game's own reference and the saved maps' own canvas width, on a
+// launch that does not turn the saved output): of it the sentences say that the cropper is handed the
+// corners, and the stitcher given them. Of every other form they say that it may be, and that no launch has
+// played one. For some of those the configurator's code takes the saved output out first, and the page would
+// come: a line's other reference, for which it publishes the calibration as pending under a new owner and
+// cleans; a calibration pending under its owner that also lacks its mapping files; maps of another canvas
+// width while a mapping file is left; and a new alignment on a launch that also turns, by its rotation rule.
+// And the stitcher's sentence says "where the stitch is of ten bits" of a depth the start-up has not read
+// before the claim.
 std::optional<std::string> CornersOfTheOutputReplaced(const ProgramLaunch& launch, const ScoreboardLine& line) {
   if (!line.solves_in_its_own_graph || line.retires_the_saved_output_first || !ResolvesRealCorners(launch))
     return std::nullopt;
+  const bool shown = line.shown_to_keep_the_saved_output;
   const std::string made = launch.game.filename().string() +
       "'s alignment would be made in the graph the launch asks for (" + line.why + "), and the ";
   if (!line.calibration_only && hm::scoreboard::PausedLayoutFrame::Requested())
     return "the picture a paused run keeps for the scoreboard's layout behind a new alignment made in the "
            "launch's own graph: " +
         made +
-        "cropper of that graph is handed, at the launch, the corners the launch's settings hold for the output "
-        "it replaces: a pause would keep the picture inside them, of the output the launch makes; make the "
-        "alignment with a rink mask of a selected time, which is made in passes, or from settings that hold no "
-        "corners";
+        (shown ? "cropper of that graph is handed, at the launch, the corners the launch's settings hold for the "
+                 "output it replaces: a pause would keep the picture inside them, of the output the launch makes"
+               : "cropper of that graph may be handed, at the launch, the corners the launch's settings hold for "
+                 "the output it replaces, and a pause would then keep the picture inside them, of the output the "
+                 "launch makes: no launch has played such an alignment over four real corners") +
+        kMadeInPassesOrWithoutCorners;
   // The depth is asked last: under `auto` it reads the cameras' headers.
   if (!ReadsWithALayout(launch))
     return std::nullopt;
   const auto precision = PrecisionOfTheLaunch(launch);
   if (precision.ok() && precision->ten_bits && !*precision->ten_bits)
     return std::nullopt;
+  // A depth that is read is ten bits here; one that is not is said as the condition it is.
+  const bool ten_bits = precision.ok() && precision->ten_bits;
+  const std::string given = std::string(shown ? "is given" : "may be given") + ", at the launch" +
+      (ten_bits ? "" : " and where the stitch is of ten bits") +
+      ", the corners the launch's settings hold for the output it replaces, to leave untoned for the reader of its "
+      "scoreboard";
   return "leaving the corners of the output a launch replaces untoned on the output it makes: " + made +
-      "stitcher of that graph is given, at the launch, the corners the launch's settings hold for the output it "
-      "replaces, to leave untoned for the reader of its scoreboard: their region of the new output would stay "
-      "untoned; make the alignment with a rink mask of a selected time, which is made in passes, or from "
-      "settings that hold no corners";
+      "stitcher of that graph " + given +
+      (shown ? ": their region of the new output would stay untoned"
+             : ", and their region of the new output would then stay untoned: no launch has played such an "
+               "alignment over four real corners") +
+      kMadeInPassesOrWithoutCorners;
 }
 
 } // namespace
@@ -522,10 +549,14 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
         ResolvesRealCorners(launch))
       return "selecting the scoreboard's corners behind a new alignment made in the launch's own graph: " + game +
           "'s alignment would be made in the graph the launch asks for (" + line.why +
-          "), and the cropper of that graph is handed, at the launch, the corners the launch's settings hold "
-          "for the output it replaces: it would ask nobody, and draw or read the scoreboard at them; make the "
-          "alignment with a rink mask of a selected time, which is made in passes, or from settings that hold "
-          "no corners";
+          "), and the cropper of that graph " +
+          (line.shown_to_keep_the_saved_output
+               ? "is handed, at the launch, the corners the launch's settings hold for the output it replaces: it "
+                 "would ask nobody, and draw or read the scoreboard at them"
+               : "may be handed, at the launch, the corners the launch's settings hold for the output it replaces, "
+                 "and would then ask nobody and draw or read the scoreboard at them: no launch has played such an "
+                 "alignment over four real corners") +
+          kMadeInPassesOrWithoutCorners;
     // What else reads those corners behind such an alignment, with the board neither drawn nor read: the
     // cropper's picture for the layout's editor, and the stitcher's untoned region.
     if (const auto read = CornersOfTheOutputReplaced(launch, line))

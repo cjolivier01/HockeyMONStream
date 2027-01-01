@@ -429,8 +429,9 @@ class Launch:
         saved_angle = rotation_of(rink.get("stitched_output_generation"))
         record = stitching.get("generated_field_mask_post_stitch_rotate_degrees")
         makes_mask = not self.panorama
-        # The launcher goes by the saved output's name; the application's configurator by its record first.
-        if self.application:
+        # The launcher goes by the saved output's name; the application's configurator by its record first. A
+        # faulty program goes by the other's rule.
+        if self.application != (self.fault == "record_other_way"):
             turns = not new and (record != angle if record is not None else angle != 0) or (
                 saved_angle is not None and saved_angle != angle)
         else:
@@ -884,8 +885,7 @@ class Playback:
         # the cropper drops its corners at that output's first picture.
         if (angle, authorization) != (self.angle, self.authorization) and authorization:
             self.drop_owed = self.reads or self.overlay
-            if self.fault != "untoned_kept":
-                self.untoned = None
+            self.untoned = None
         if self.fault == "rotation_saved":
             game.setdefault("stitching", {})["post_stitch_rotate_degrees"] = angle
         self.saved.write(game)

@@ -1119,6 +1119,11 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
         // The configurator's canvas check drops the saved output for a generation it cannot use while a
         // mapping file is left, and asks nothing of a game that has none.
         seen.retires_the_saved_output_first = AMappingFileIsLeft(launch.game);
+        // With none left, of a calibration saved as complete under an owner, at the game's own reference and
+        // the saved maps' own canvas width: the form a launch has shown to keep the saved output in the
+        // configurator's document. A turn takes that back, below.
+        seen.shown_to_keep_the_saved_output = !seen.retires_the_saved_output_first && *status == "complete" &&
+            !owner->empty() && !another_reference && !seen.other_canvas;
       } else if (another_reference) {
         solve("the line's reference is another time than the calibration's (--stitch-frame-time)");
       } else if (*status == "pending" && !owner->empty() && !cleaned) {
@@ -1170,6 +1175,13 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
       return turn.status();
     seen.turn = *turn;
     seen.turns = turn->Drops();
+    // A new alignment on a launch that also turns is none a launch has shown. By the code it is a fourth place
+    // where the configurator takes the saved output out of its document first: its rotation rule, which it
+    // asks of every launch that may calibrate, drops the output's name and the corners. No launch has played
+    // one, so nothing is opened for it: what the start-up says the configurator retires first is left as it
+    // was, and such a launch stays refused over four real corners, as one no launch has played.
+    if (seen.turns)
+      seen.shown_to_keep_the_saved_output = false;
     if (seen.turns) {
       const std::string why = WhyItTurns(*turn);
       if (makes_mask && !seen.solves && !seen.masks)

@@ -248,21 +248,29 @@ def main():
                    told.get("frames") == {"turned": 15, "again": 15} and told.get("proposed") == [False, False],
                    "%s by the one application: two pages, 15 pairs a launch, no suggestion, and a managed run's "
                    "line refused where it writes an archive and has no preview: %s" % (case, told))
-        # The page behind a turn in a managed run under a preview beside an archive, through the finalizer:
-        # played by either program, one page, and the archive published with a picture for each pair.
-        for application in (False, True):
-            told = accepted("turn_page_managed", application, "a turn's page in a managed run")
-            expect(told.get("managed") == "played" and told.get("pages") == 1 and told.get("frames") == 15 and
-                   told.get("published") == ["twin-program_8k_output-with-audio-1.mp4",
-                                             "twin-program_8k_output-with-audio-1.mp4.hstream-archive.json"],
-                   "turn_page_managed by %s: one page, 15 pairs, the archive and its sidecar published: %s" % (
-                       "the one application" if application else "the launcher", told))
             # A selector that has its model proposes corners on the turned picture: each page's draft is its
             # suggestion, and what is saved is the operator's.
             for application in (False, True):
                 told = accepted(case, application, "a program whose selector proposes", proposes=True)
                 expect(told.get("proposed") == [True, True],
-                       "%s with a selector that proposes: both drafts are suggestions: %s" % (case, told))
+                       "%s with a selector that proposes, by %s: both drafts are suggestions: %s" % (
+                           case, "the one application" if application else "the launcher", told))
+        # The page behind a turn in a managed run under a preview beside an archive, through the finalizer:
+        # played by either program, one page, and the archive published with a picture for each pair; and with
+        # a selector that proposes, the page's draft is its suggestion.
+        for application in (False, True):
+            role = "the one application" if application else "the launcher"
+            told = accepted("turn_page_managed", application, "a turn's page in a managed run")
+            expect(told.get("managed") == "played" and told.get("pages") == 1 and told.get("frames") == 15 and
+                   told.get("proposed") == [False] and
+                   told.get("published") == ["twin-program_8k_output-with-audio-1.mp4",
+                                             "twin-program_8k_output-with-audio-1.mp4.hstream-archive.json"],
+                   "turn_page_managed by %s: one page, 15 pairs, no suggestion, the archive and its sidecar "
+                   "published: %s" % (role, told))
+            told = accepted("turn_page_managed", application, "a managed run whose selector proposes", proposes=True)
+            expect(told.get("proposed") == [True],
+                   "turn_page_managed with a selector that proposes, by %s: the draft is a suggestion: %s" % (
+                       role, told))
         # A new alignment over four real corners: five launches that ask by the launcher; by the one
         # application four that ask and the one its start-up refuses, of a game with none of its mapping files
         # left whose alignment the line's own graph would make. Its games are the launcher's calibrations.
@@ -521,9 +529,10 @@ def main():
                 ("turn_page_refused", "turn_page_preview_archive", True, ("the status",)),
                 ("turn_page_refused", "turn_page_archive", True, ("the words",)),
                 # The page behind a turn in a managed run under a preview beside an archive, through the
-                # finalizer: an application that refuses the line, a page on the output the game had before,
-                # and a finalizer that does not publish the run as the case reads one.
+                # finalizer: a program that refuses the line, in either role, a page on the output the game
+                # had before, and a finalizer that does not publish the run as the case reads one.
                 ("managed_turn_refused", "turn_page_managed", True, ("the status",)),
+                ("managed_turn_refused", "turn_page_managed", False, ("the status",)),
                 ("turn_old_picture", "turn_page_managed", True,
                  ("the page shows the picture of the output the game had before",)),
                 ("turn_old_picture", "turn_page_managed", False,
@@ -570,12 +579,14 @@ def main():
             refused(fault, case, application, *named)
         # A new alignment over four real corners, the one application's role with the launcher beside it. An
         # application that plays the launch its start-up refuses (its cropper handed the corners of the output
-        # it replaces, nobody asked), one that refuses the three its configurator cleans for, and one that
+        # it replaces, nobody asked), one that refuses it for another reason than its own, one that refuses
+        # the three its configurator cleans for, and one that
         # writes the game before it refuses; a solve that keeps the corners or the output's name; a game that
         # lacks a mapping file, or whose calibration is pending, played as it stands; and a launcher that
         # refuses as the application does.
         for fault, application, named in (
                 ("handed_played", True, ("the status",)),
+                ("handed_other_reason", True, ("the refusal's reason for the solve",)),
                 ("retiring_refused", True, ("the status",)),
                 ("refused_writes", True, ("a refused launch changed the game",)),
                 ("corners_kept_forced", True, (stopped,)),
@@ -587,6 +598,11 @@ def main():
                 ("pending_played", False, (stopped,)),
                 ("handed_other_way", False, ("the status",))):
             refused(fault, "alignment_over_corners", application, *named, launcher=application)
+        # A selector that proposes corners and does not say so in the page's word for its draft: the case
+        # holds the draft and that word together, behind a turn as at any page without saved corners.
+        refused("suggestion_unsaid", "turn_page", True, "the draft and the page's word for it", proposes=True)
+        refused("suggestion_unsaid", "turn_page_managed", False, "the draft and the page's word for it",
+                proposes=True)
         # A program that has stopped answering, or that asks an operator nobody stands in for, does not end:
         # the case gives it its patience, here eight seconds, and refuses it.
         stalled = (

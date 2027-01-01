@@ -5490,8 +5490,8 @@ py_test(
     ],
     main = "AmdScoreboardCaseTest.py",
     imports = ["."],
-    # Every case in both roles and each fault's play, some four hundred plays: about ten minutes on a desktop
-    # and more on a Jetson, which is past what a long test is given.
+    # Every case in both roles and each fault's play, some four hundred plays: seven to ten minutes on a
+    # desktop and thirteen to fifteen on a Jetson, which is past what a long test is given with any margin.
     timeout = "eternal",
 )
 

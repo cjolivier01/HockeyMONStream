@@ -245,7 +245,8 @@ JOB_NOBODY_BEHIND_A_TURN = ("an encode job whose scoreboard has no corners behin
                             "nobody to ask (--encode-job with %s=1): the launch draws or reads a scoreboard, and "
                             "Program of game would come to its first picture without corners once the turned output's "
                             "rink mask is made; no launch has played a job there")
-# The page behind a turn in a managed run, which a job's run is: the managed run's refusal, in the turn's words.
+# The page behind a turn in a managed run with no preview, which a job's run is: the managed run's refusal, in
+# the turn's words.
 TURNS_TO_A_PAGE_IN_A_RUN = (
     "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws or "
     "reads a scoreboard, and Program of game would ask for its corners at its first picture once the turned "
@@ -1607,10 +1608,11 @@ def main():
     playback_refused([],
                      "leaving the corners of the output a launch replaces untoned on the output it makes: game's "
                      "alignment would be made in the graph the launch asks for (a file of the alignment is "
-                     "missing), and the stitcher of that graph is given, at the launch, the corners the launch's "
-                     "settings hold for the output it replaces, to leave untoned for the reader of its scoreboard: "
-                     "their region of the new output would stay untoned; make the alignment with a rink mask of a "
-                     "selected time, which is made in passes, or from settings that hold no corners",
+                     "missing), and the stitcher of that graph is given, at the launch and where the stitch is of "
+                     "ten bits, the corners the launch's settings hold for the output it replaces, to leave untoned "
+                     "for the reader of its scoreboard: their region of the new output would stay untoned; make the "
+                     "alignment with a rink mask of a selected time, which is made in passes, or from settings that "
+                     "hold no corners",
                      "the panorama's line of a game without its mapping files, a layout in use, over its corners",
                      program_game(read_and_cornered, without=gone), **TOOLS)
     program_refused(first_frame,
@@ -1881,9 +1883,10 @@ def main():
     # switches off by its corners would be drawn once the turn has retired them, and its corners asked for
     # behind the mask (unit 30d). That page is played on every set of sinks, so the launch goes on and needs
     # a device: what is made here is what such a turn is refused for behind the scoreboard's question, a key
-    # outside the calibration's tables. In a managed run the page is refused by name before the game is
-    # claimed, in the managed run's sentence: a turn makes its rink mask, and no launch has played the page
-    # behind a calibration under a manifest.
+    # outside the calibration's tables. In a managed run with no preview, as into archives alone, the page is
+    # refused by name before the game is claimed, in the managed run's sentence: a turn makes its rink mask,
+    # and no launch has played the page under a manifest without a preview. Under a preview it is played
+    # where that mask is made in passes (below).
     behind_the_page = ("calibrating: the launch's options or overlay name stitching.use_cuda_pano_n, and a launch "
                        "that calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
                        "kWindowCalibrationSettings)")
