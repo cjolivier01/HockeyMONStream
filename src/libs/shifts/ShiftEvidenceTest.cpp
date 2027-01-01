@@ -1963,17 +1963,30 @@ void Corners() {
         "A file is published under a name without a directory: " + status.ToString());
   }
   if (::geteuid() != 0) {
-    // A directory that takes files and cannot be read: the file is in, and the status says that its directory
-    // could not be opened to be synced.
+    // A directory that takes files and cannot be read: the file is in, and the status says that it is, and
+    // that its directory could not be opened to be synced. That answer alone carries the mark of a file that
+    // is published all the same.
     const fs::path sealed = directory / "sealed";
     fs::create_directory(sealed);
     fs::permissions(sealed, fs::perms::owner_write | fs::perms::owner_exec);
     const absl::Status status = PublishEvidence(big, sealed / "part", sealed / "published.evidence");
     fs::permissions(sealed, fs::perms::owner_all);
     Expect(
-        publishes(status, absl::StatusCode::kPermissionDenied, "Cannot open " + sealed.string() + ": ") &&
-            Listing(sealed) == std::set<std::string>{"published.evidence"},
-        "A directory that cannot be synced is said: " + status.ToString());
+        status.code() == absl::StatusCode::kPermissionDenied &&
+            status.message() ==
+                (sealed / "published.evidence").string() +
+                    " holds the whole evidence and has its name, but a step after that failed: cannot open " +
+                    sealed.string() + ": Permission denied. The file is left as it is" &&
+            Listing(sealed) == std::set<std::string>{"published.evidence"} &&
+            Bytes(sealed / "published.evidence") == Bytes(big),
+        "A directory that cannot be synced is said, after the file that stands in it: " + status.ToString());
+    const absl::Status absent = PublishEvidence(directory / "absent", directory / "a.part", directory / "a.evidence");
+    const absl::Status missing = PublishEvidence(big, directory / "missing" / "part", directory / "a.evidence");
+    Expect(
+        PublishedUnflushed(status) && !PublishedUnflushed(absl::OkStatus()) && !PublishedUnflushed(absent) &&
+            !PublishedUnflushed(missing) &&
+            !PublishedUnflushed(absl::PermissionDeniedError(std::string(status.message()))),
+        "The answer of a file that is published all the same is told from every other, and not by its words");
   }
   {
     // A complete file SQLite cannot read is not published and not read, in SQLite's words each time.

@@ -16,7 +16,8 @@ document describes what exists of that so far, as seven commands of one tool:
   not, or whose it is, one command a word, and takes a word back.
 - `hstream-shifts scan` reads the sweater numbers of a finished run into the
   run's evidence file, which is what shifts will be found from.
-  `docs/shift-detection.md` describes it.
+  `docs/shift-detection.md` describes it. The tool starts a program of its
+  own for it, `hstream-shifts-scan`, which stands beside the tool.
 
 Making shifts of a run's evidence is a later command of the same tool and is
 not built yet.
@@ -1839,8 +1840,16 @@ make hstream-shifts
 bazel-bin/src/apps/hstream-shifts/hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt
 ```
 
+The tool is two programs. `hstream-shifts` is every command, and links no
+media library and no model runtime. `hstream-shifts-scan` is the scan, which
+needs both; `hstream-shifts scan` starts it from beside the tool's own file
+and ends with its status (`docs/shift-detection.md`, "A program of its own").
+`make hstream-shifts` builds the two into one directory, and whoever copies
+the tool elsewhere copies both: without the second, `scan` ends with status
+69 and names the file that is missing, and the other commands work.
+
 It is not in the packages yet. On an AMD host, for which no package is made,
-`make perf-rocm` builds it with the rest. `import`, `video`, `correct`, `scan`,
+`make perf-rocm` builds both with the rest. `import`, `video`, `correct`, `scan`,
 a `roster` that changes something and `list`, but for its chapters, read the
 bundled `configs/baseline.yaml`, which a build in a checkout finds by itself.
 `scan` also needs the number reader's model, a file of 96 MB that the first

@@ -55,6 +55,11 @@ struct WorkDirectory {
 // is somebody else's.
 absl::StatusOr<WorkDirectory> ChooseWorkDirectory(const WorkDirectoryRequest& request);
 
+// Whether a directory a person names can be taken: FailedPrecondition, in ChooseWorkDirectory's words, where
+// it is not the full path of a directory that is there. It makes nothing and asks no file system for room: a
+// command asks it before its long work, so that a mistyped directory is named at once.
+absl::Status CheckNamedWorkDirectory(const std::filesystem::path& place);
+
 // `$HOME/.hstream`, the product's own home, then `/var/tmp`.
 std::vector<std::filesystem::path> DefaultWorkCandidates();
 
