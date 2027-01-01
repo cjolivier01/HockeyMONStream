@@ -10957,9 +10957,9 @@ void TheExportedJob(const fs::path& games) {
           no_filter("none-such"),
           "the stitched-only job that turns with a filter that is none");
       refused_for(
-          flagless(with_value("pipeline.sink5.interpolation-method=7")),
+          with_value("pipeline.sink5.interpolation-method=7"),
           no_filter("7"),
-          "the same line without the flag, with a filter's number past the last");
+          "the stitched-only job that turns with a filter's number past the last");
       for (const char* bits : {"fast", "0", "-5", "3000000000", "1.5"})
         refused_for(
             with_value(std::string("pipeline.sink5.bitrate=") + bits),
