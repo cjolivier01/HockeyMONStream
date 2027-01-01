@@ -33938,8 +33938,9 @@ keeps (line 755) and asks `set_src_pad_caps` for every pad (764), which
 returns at once for video (584 to 585); a source pad's caps event is made
 where the mux's `update-caps` event comes (771 to 800), once a stream. That
 is so for the application's own demux before an instance's sinks and for
-the one in the branch of the panorama's copy. On NVIDIA the same graph
-plays into its outputs. The launcher's output holds a surface to its caps
+the one in the branch of the panorama's copy. What NVIDIA's own outputs make
+of the later caps is not known here: no launch of NVIDIA's runner was made
+for it. The launcher's output holds a surface to its caps
 (`program/VaProgramBridge.cpp`, 198 to 204: `Program surface disagrees with
 its negotiated caps`), so the stitched monitor and the stitched archive end
 such a launch at their first picture, with status 13, behind the
@@ -33975,9 +33976,11 @@ these, all four together:
   the saved calibration's claim is bound to, which the application's
   configurator writes over the settings when it loads the game
   (`Configurator::load_config`, `checked_stitch_frame_reference`); else the
-  settings'. `ReferenceAsConfigured` reads it in that order, for this
-  question and for two of unit 30a's: where a calibration's frames are, and
-  what the saved calibration binds a launch to
+  settings'. `ReferenceAsConfigured` reads it in that order, for the
+  question of which graph is kept (this unit's refusal, and since unit 30m
+  `TheCalibrationKeepsItsGraph`, which refuses nothing) and for two of unit
+  30a's: where a calibration's frames are, and what the saved calibration
+  binds a launch to
   (`SavedCalibrationBindsAnother`), so that a calibration pending under its
   claim is resumed at the claim's reference whatever a layer below the game
   names. The library's checked reader refuses a game whose own reference is
@@ -33998,16 +34001,18 @@ claim's is refused by the application on every line, before the claim,
 where the launcher plays a line that reserves nothing and refuses one that
 reserves. Both are in `docs/amd-gpu.md`'s list of what differs and is kept.
 
-So an unpaced Play or a managed run from time zero of a game that is still
-to be calibrated in the launch's own graph, with an archive, a preview or
-the monitor. The managed run is Program's line under a manifest, as the clip
-test launches it. An exported job's own word, `--encode-job`, is a word of
-that line since [unit 31g](#unit-31g-the-exported-job), for a game that
-plays: a job the start-up sees calibrate is refused by the job's name before
-this question is asked. Paced, from a
-later start or with another reference the application makes the graph
-again, and the line goes on. The three facts are read as the application
-reads them, and one that does not read opens nothing. The AMD launcher
+So this unit refused an unpaced Play or a managed run from time zero of a
+game that is still to be calibrated in the launch's own graph, with an
+archive, a preview or the monitor. The managed run is Program's line under a
+manifest, as the clip test launches it. An exported job's own word,
+`--encode-job`, is a word of that line since
+[unit 31g](#unit-31g-the-exported-job), for a game that plays: a job the
+start-up sees calibrate is refused by the job's name ahead of every question
+of a kept graph. Paced, from a later start or with another reference the
+application makes the graph again, and the line goes on. The three facts are
+read as the application reads them. In this unit's refusal one that did not
+read opened nothing; in unit 30m's question, which refuses nothing, one that
+does not read takes no graph out of the kept kind. The AMD launcher
 calibrates such a line in passes of its own and plays it.
 
 **What the start-up opens, and what it refuses.** Each line is Program's or
@@ -34160,10 +34165,13 @@ keeps no mute across a graph it makes again on NVIDIA either.
 
 - A game that only the configurator finds stale reaches the sides on a
   graph the start-up could not see calibrate. Where the application keeps
-  that graph, its outputs open behind the calibration: the calibration is
-  made, and the stitched monitor or the stitched archive then ends the
-  launch at its first picture. The game is left calibrated. Program's own
-  outputs on such a graph no launch has reached.
+  that graph, its outputs open behind the calibration. As this unit had it,
+  the calibration was made and the stitched monitor or the stitched archive
+  then ended the launch at its first picture, with the game left calibrated.
+  Since [unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) the
+  sides hand a kept graph's later caps on by the graph's own record, whatever
+  the start-up saw, and the outputs are that graph's. No launch has played a
+  stale game on a kept graph under an output.
 - One more game comes to the sides so, by unit 30a's sight, which this unit
   does not change: the start-up takes Program's line to make its mask in
   passes by the mask's time alone, and the application also reads the
@@ -44479,10 +44487,13 @@ either of a job's lines:
   of another time, a forced calibration, and a calibration under a prompt's
   variable, which a job exported with `--calibration-prompts` can meet.
 
-The second refusal stands before the question of an output on a graph the
-calibration keeps, which reads the settings' pace for a line that is no
-job's: a job whose mask would be made again in the graph it asks for is
-refused whether the game's or the account's settings pace playback or not.
+The second refusal stands ahead of every question of a graph the calibration
+keeps. Which graph is kept is read with the settings' pace for a line that
+is no job's (`TheCalibrationKeepsItsGraph`; until
+[unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) the refusal of
+an output on such a graph read it): a job whose mask would be made again in
+the graph it asks for is refused whether the game's or the account's
+settings pace playback or not.
 
 A job under the variable of the layout's editor
 (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`), which the exported script does not
