@@ -8,14 +8,24 @@ cc_binary(
     srcs = [
         "Commands.h",
         "Cut.cpp",
+        "Import.cpp",
+        "List.cpp",
         "main.cpp",
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//src/libs/common:baseline_config",
         "//src/libs/media:mp4_splice",
         "//src/libs/program:file_output",
+        "//src/libs/recording:published_archives",
+        "//src/libs/shifts:documents",
+        "//src/libs/shifts:import",
+        "//src/libs/shifts:json",
+        "//src/libs/shifts:storage",
+        "//src/libs/shifts:time",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
     ],
 )
 
@@ -29,8 +39,8 @@ cc_binary(
     linkshared = True,
 )
 
-# The built tool on MP4s written by hand, so on every host: a cut end to end, each exit status the
-# command can give, and what stops it.
+# The built tool on MP4s written by hand and on made-up games, so on every host: a cut end to end, a list
+# imported and printed, each exit status the commands can give, what stops them and what they leave.
 py_test(
     name = "shifts_tool_test",
     # Seconds of it are waits the shim makes, and every cut synchronizes a file on the host's disk.
@@ -39,11 +49,15 @@ py_test(
     args = [
         "$(location :hstream-shifts)",
         "$(location //src/libs/media:synthetic_mp4_file)",
+        "$(location //configs:baseline.yaml)",
+        "$(location //src/libs/recording:schema.sql)",
     ],
     data = [
         ":hstream-shifts",
         ":slow_file_shim.so",
+        "//configs:baseline.yaml",
         "//src/libs/media:synthetic_mp4_file",
+        "//src/libs/recording:schema.sql",
     ],
     main = "ShiftsToolTest.py",
 )

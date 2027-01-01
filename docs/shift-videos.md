@@ -1,10 +1,16 @@
 # Shift videos
 
 A shift video shows one player's shifts of a game, one after the other. This
-document describes what exists of that so far: `hstream-shifts cut`, which
-copies time ranges out of a published archive into one new MP4. Finding the
-shifts, listing them and correcting them are later commands of the same tool
-and are not built yet.
+document describes what exists of that so far, as three commands of one tool:
+
+- `hstream-shifts cut` copies time ranges out of a published archive into one
+  new MP4.
+- `hstream-shifts import` makes a game's shift list from a table of shifts,
+  from one player's list of times or from the document a detector writes.
+- `hstream-shifts list` prints what one of a game's lists holds.
+
+Finding the shifts in a run, correcting them and cutting a video for each
+player from a list are later commands of the same tool and are not built yet.
 
 ## Cut ranges out of a video
 
@@ -370,6 +376,7 @@ cut into that directory is running: `rm` the file, `rmdir` the directory.
 | 64 | the command line is not one the tool takes |
 | 65 | an input was refused by name: a source of the list above, a line of the list of ranges, a range without a picture, an `OUT.mp4` that exists |
 | 69 | `SOURCE.mp4` or `RANGES.txt` is not there |
+| 75 | try again: `SOURCE.mp4` changed its size after the cut had read its index; no file was written |
 | 130 | it was stopped; no file was written |
 
 ### What it cannot do
@@ -394,7 +401,421 @@ cut into that directory is running: `rm` the file, `rmdir` the directory.
   directory stay beside `OUT.mp4` until somebody removes them. "Stopping it
   and what it returns" says how.
 
-### Building it
+## A game's shift lists
+
+A shift list says which player was on the ice from when to when. A game keeps
+its lists in its private state, one JSON document a list:
+
+```
+GAME/_hockeymon/shifts/
+  imported-scoresheet.json     a list somebody imported under the name "scoresheet"
+  shifts-3.json                the list detected in the run of GAME_telemetry-3.db
+  shifts--frame135-8.json      the same for a run with a label, GAME_telemetry--frame135-8.db
+  .lock, work/                 the commands' own
+```
+
+Detection is not built yet, so the lists a game has today are imports. `list`
+already reads a detected list, and the names are fixed: a detection's list is
+`shifts` and then what its run's database has between `_telemetry` and its
+extension, which is also what an older `hstream_telemetry-3.db` gives. An
+import's is `imported-NAME`, where NAME is typed by the person who imports: a
+small letter or a digit, then up to 31 small letters, digits, underscores and
+hyphens. The name is never taken from the imported file's name, since such
+files are often named for a player. One more thing is refused: a name by
+which the game's inventory would take the list for another kind of file. The
+inventory tells what a file is by parts of its name, and today a file whose
+name holds `journal`, `recovery` or `hstream-finalize-` is listed as recovery
+state. `import` asks the inventory about the name before it reads anything,
+says which part of the name it was, and ends with status 64.
+
+Three things hold for every list:
+
+- **A player is a side and a number.** The side is `home` or `away`. The
+  number is the one worn in this game: one or two digits, with a zero before
+  it kept (`7`, `07` and `00` are three numbers), or `u1` to `u9` for a
+  sweater that shows none. On a command line that is `home:17`.
+- **No name.** A list has no member for a person's name, and none for a note
+  or a title. "A game registered with the web service", below, says why.
+- **Times are game time**, the position in the synchronized recording, in
+  whole milliseconds. It is the clock of the scoreboard timeline too. It is
+  not the position in an archive: an archive begins at the start its run was
+  launched with, and a run launched at `00:02:51` puts game time `00:12:10`
+  at `00:09:19` of its video.
+
+A list is derived: nobody edits the file. Importing again under the same name
+replaces it.
+
+### Import a list
+
+```
+hstream-shifts import GAME --name NAME FILE --format table|times|list [--player SIDE:NUMBER]
+    (--clock game | --clock archive --archive FILE [--archive-start TIME]) [--bounds stay|clip]
+    [--teams TEAM=SIDE,TEAM=SIDE] [--game-id ID] [--no-wait] [--follow-stdin]
+```
+
+`GAME` is the game directory, `NAME` the import's name and `FILE` what is
+imported, 4 MiB at most; `/dev/stdin` reads it from a pipe. The game's id,
+which its archives and databases are named for, is the directory's name;
+`--game-id ID` states it for a directory that is named otherwise. The id is
+written into the list, and a list is JSON, whose texts are UTF-8: a directory
+whose name is in another encoding needs `--game-id` too.
+
+```
+$ hstream-shifts import ~/Videos/game-a --name scoresheet shifts.csv --format table --clock game
+imported 4 shifts of 3 players as imported-scoresheet: /home/me/Videos/game-a/_hockeymon/shifts/imported-scoresheet.json
+```
+
+#### The three formats
+
+**`--format table`** is a table of shifts of any number of players. Its first
+line names the columns:
+
+```
+side,number,start,end,confidence
+home,17,00:12:10,00:12:55,0.93
+home,17,00:15:02,00:15:41,
+home,4,00:12:31,00:13:20,1
+away,9,00:12:10,00:13:02.5,0.8
+```
+
+| Column | Holds |
+| --- | --- |
+| `side` | `home` or `away` |
+| `number` | the number worn, as above |
+| `start`, `end` | a time, `[[H:]MM:]SS[.mmm]`, as in a list of ranges for `cut` |
+| `confidence` (optional) | how sure the shift is, from 0 to 1; an empty cell is 1 |
+| `inferred` (optional) | `true` or `1` where no read of the number supports the shift; an empty cell is `false` |
+| `reads` (optional) | how many reads of the number support it |
+
+The header's names are taken in small or capital letters and in any order. A
+column of another name is not read and nothing of it is stored, which is how a
+table with a column of players' names is imported without them. Cells are
+separated by tabs where the header line holds a tab and by commas otherwise. A
+cell can stand in double quotes, with two quotes for one inside it. A line of
+blanks and a line that begins with `#` are passed over, and so is a byte
+order mark before the header. A row with more cells than the header has
+columns is refused; a row with fewer is read with empty cells at its end.
+
+**`--format times`** is one player's list: a start and an end a line, the
+format of a list of ranges for `cut`. `--player SIDE:NUMBER` says whose it is.
+
+```
+$ cat times.txt
+00:09:19 00:10:04
+00:12:11 00:12:50
+# a line that begins with # is passed over
+00:15:39.5 00:16:13
+$ hstream-shifts import ~/Videos/game-a --name seventeen times.txt --format times --player home:17 \
+      --clock archive --archive game-a-program_4k_output-with-audio-3.mp4
+imported 3 shifts of 1 player as imported-seventeen: /home/me/Videos/game-a/_hockeymon/shifts/imported-seventeen.json
+its times were positions in game-a-program_4k_output-with-audio-3.mp4, which begins at 00:02:51.000 of the game (sidecar)
+```
+
+**`--format list`** is the JSON document a shift detector writes. Its `clock`
+member is `archive_seconds` or `game_seconds` and has to be the clock the
+command line states. It names its players by a team and a number, and where
+its teams are not called `home` and `away` the command line says which is
+which: `--teams A=home,B=away`. Nothing guesses that. A team the command line
+gives no side is refused where a player or a row names it.
+
+What is taken from such a document: for each player the shifts (`start`,
+`end`, `confidence`, `inferred`, `reads`, and the detector's `votes` and
+`posterior`) and the `candidates`, which are intervals one of the detector's
+decoders shows and its vote drops; the `unnamed` rows, time on the ice nobody
+could be named for, with how many of a side's places stood empty (`slots`);
+the stretches of `play` and the `periods`; and from `teams` what told the
+sweaters apart, the numbers that were found and are on no roster, the listed
+numbers a found one replaced, the listed numbers that were never read, and the
+goalies, who are listed as players without a shift. A player without a shift
+is listed too. Other members are not read.
+
+A time in such a document is a number of seconds. It is taken where it is a
+whole number of milliseconds (`604`, `611.5`, `58.125`) and refused otherwise,
+so nothing is rounded.
+
+#### Which clock the times are on
+
+No start is assumed. The command line says what the file's times are:
+
+- `--clock game`: they are game time already.
+- `--clock archive --archive FILE`: they are positions in that archive of the
+  game, as a player shows them. The archive is named by its file name in the
+  game directory. The import adds the game time at which the archive begins
+  and says where it read that.
+
+Where an archive begins is read from the first of these that states it:
+
+1. a completed receipt of a managed run in the game's private state that
+   names the archive;
+2. for a file that is named as the game's archives are
+   (`GAME-ROUTE_output[-with-audio][--LABEL][-N].mp4`,
+   `docs/output-labels.md`), the run of the telemetry database that name
+   pairs it with (`GAME_telemetry-3.db` for
+   `GAME-program_4k_output-with-audio-3.mp4`, or the older
+   `hstream_telemetry-3.db`), where that database is in the game directory.
+   What the run's own launch record states comes first: the game time of the
+   run's first sample where the run recorded it, which a run of the AMD
+   application does, else the start the run was launched with, and in a
+   database of an older desktop the launch's one `--start-time` argument
+   where it is the playback start saved with it. Then a completed receipt
+   that names the database, then the sidecars of that run's archives where
+   they state one start between them;
+3. the archive's own sidecar, `FILE.hstream-archive.json`;
+4. `--archive-start TIME`.
+
+A file of any other name is of no run by its name, whatever number the name
+ends in, and no database is asked for it: a Highlights reel
+`GAME-highlights-program-7-1.mp4` is not a video of run 1, and another game's
+archive or a video named for a player that ends in a run's number is not that
+run's either. A master of the older pipeline, which is named without the
+game's id (`tracking_output-with-audio-3.mp4`), is such a file too. Such a
+file begins where a receipt that names it, its own sidecar or
+`--archive-start` says. `GAME` in an archive's name is the game's id as the
+import has it: the directory's name, or `--game-id`.
+
+The import's last line says which it was, and the list records it:
+`(receipt)`, `(launch.first-sample-time-ns)`, `(launch.start-time-ns)`,
+`(launch-arguments)`, `(sidecar)` or `(person)`. Where none of the four states
+a start the import is refused and says that no start is assumed. A start given
+with `--archive-start` that is not the recorded one is refused with both, and
+one that agrees changes nothing. A start is a game time within 24 hours: what
+a source states past that is not used, and the import says so. The archive
+need not be in the game directory any more: the list then names it and its
+start, and the import says that it is not there.
+
+#### What an interval is
+
+`--bounds stay` says that an interval is a player's stay on the ice, from
+coming on to leaving, stoppages included. `--bounds clip` says that an
+interval is what a video should show, as it stands. A table and a detector's
+document are stays unless the command line says otherwise; a list of times is
+clips, because that is what such lists have been.
+
+#### What is refused, and what is not checked
+
+A file that breaks a rule is refused by the place of the fault: `line 4: the
+number is not a player's number: one or two digits, or u1 to u9`, or for a
+detector's document `players[3].shifts[0].end is at or before its start`. A
+team's report and its members are named with the team's name
+(`teams.A.never_read[1]`), which is a name `--teams` gave a side, or `home` or
+`away`. Nothing is written then.
+
+Beside the place, a refusal repeats no text the import cannot read, since it
+can be a name. Of what the import can read it repeats three things: the name
+of a column that a table's header gives twice (`line 1 names the column side
+twice`); the side and the number of a row that is one shift more than its
+player may have (`line 258 is one shift more than a player may have (256):
+home:17`); and the `clock` of a detector's document where it is one of the two
+and not the command line's.
+
+Refused by name: a shift that ends at or before its start; a time past
+24 hours of game time; a file without any shift; a table without one of its
+four columns, or with one twice; a detector's document that is not JSON, that
+lists a player twice or that names a goalie it also gives shifts; more than
+64 players a side, 256 shifts a player, 256 candidates a player, 4096 unnamed
+rows, 4096 stretches of play or 16 periods.
+
+A game's id and an archive's name are bytes of a directory and of a command
+line, and either is refused where it is not UTF-8: `game_id must be UTF-8`,
+`source.archive.name must be UTF-8`, by the names of the list's members they
+would be. No command reads a list that holds a text in another encoding.
+
+Not checked: whether a number is on a roster, since a game has no roster
+document yet; and whether two intervals of one player overlap. They are kept
+as they are, and `list` counts the time they share once.
+
+### Look at a list
+
+```
+hstream-shifts list GAME [--shifts NAME | --run N] [--json]
+```
+
+```
+$ hstream-shifts list ~/Videos/game-a --shifts imported-detected
+imported-detected: game game-a, imported from a detector's list, made 2026-12-29T15:00:35Z
+an interval is a stay on the ice
+the archive game-a-program_4k_output-with-audio-3.mp4 begins at 00:02:51.000 of the game (sidecar)
+home
+  17  1 shift, on ice 00:00:45.000, in play 00:00:45.000, 1 candidate
+  30  goalie, no shifts
+away
+  9   1 shift, on ice 00:00:52.500, in play 00:00:52.500, 1 without a read
+unnamed, home: 1 stretch over 00:00:12.000
+periods estimated from the play (imported): 1 from 00:11:51.250 to 00:14:31.000
+home, found and not on the roster: 71
+home, on the roster and replaced: 77
+home, on the roster and never read: 22
+```
+
+`on ice` is the length of a player's intervals with whatever two of them share
+counted once. `in play` is how much of that lies in the list's stretches of
+play, and is printed for a list that carries them; the two are different
+lengths, because a stay holds the stoppages inside it. For a list of clips the
+first length is called `clips`. `without a read` counts the shifts no read of
+the number supports. A period is an estimate from the play and never a game
+clock, which the line that prints periods says. After the players come the
+time nobody was named for, a side's report, the numbers read often that no
+roster holds, and the list's warnings, each where the list has any.
+
+Which list is read:
+
+- `--shifts NAME` reads the list of that name (`imported-scoresheet`,
+  `shifts-3`);
+- `--run N` reads the detection of the run with that number;
+- with neither, the detection of the highest run number, and an import only
+  where it is the game's only list. A game with more than one list to choose
+  from is answered with their names.
+
+`--json` prints the players, the unnamed time and the warnings as one JSON
+object, schema `hstream-shifts-summary-v1`: the list's name, `game_id`,
+`created_utc`, `source`, `bounds`, and for each player `side`, `number`,
+`role` where the list has one, `shifts`, `on_ice_ms` (or `clips_ms`),
+`in_play_ms` where the list carries play, `inferred` and `candidates`; then
+`unnamed` (a `side` where the row has one, `stretches`, `length_ms`) and
+`warnings`. That is less than the text has: what an import was made from or
+which run a detection is of, where the archive or the run begins, the periods,
+a side's report and the numbers on no roster are not in it.
+
+`list` writes nothing into the game and takes no lock: a list is replaced
+whole, so a reader finds the list from before a save or the one after it.
+
+### The document
+
+A list is one JSON object, indented, of schema `hstream-shifts-v1`, 4 MiB at
+most, and every text in it is UTF-8. A reader refuses another schema by its
+name and passes over members it does not know.
+
+| Member | Holds |
+| --- | --- |
+| `schema` | `hstream-shifts-v1` |
+| `created_utc` | when the list was made, `YYYY-MM-DDTHH:MM:SSZ` |
+| `game_id` | the game's id |
+| `bounds` | `stay` or `clip` |
+| `clock` | what ties the list's times to a video: `origin_ns`, the game time of the first picture of the list's archive (for a detected list, of the run's first sample), and `origin_source`, where that was read. A detected list also keeps the run's synchronization here (`frame_rate`, `left_offset_ns`, `right_offset_ns`, `input_start_times`, `first_chapters`). A list imported on game time without an archive has no `clock` |
+| `source` | `kind`, `imported` or `detected`. An import: `format` and the `sha256` of the imported file's bytes. A detection: `database`, `run_id`, `started_utc`, `sample_count`, and what made it (`evidence`, `generator`). Either: `archive`, the list's archive by `name` with its `route`, `size` and `start_time_ms` where they were known |
+| `teams` | for `home` and `away`, what a detector reports of a side: `decided_by` (what told its sweaters from the other side's), `matched_numbers`, `sweater_rgb`, `discovered` (numbers found that the roster lacks, each with `number`, `looks`, `segments`, `explained`), `replaced` (listed numbers a found one took the place of) and `never_read` (listed numbers no read shows) |
+| `play_source`, `play`, `periods` | where the play came from; the stretches of play as `[start_ms, end_ms]`; the periods as `number`, `start_ms`, `end_ms` |
+| `players` | for each player `side`, `number`, `role` (`goalie`; a skater has none), `shifts` and `candidates` |
+| `players[].shifts[]` | `start_ms`, `end_ms`, `confidence`, `inferred`, and where a source gives them `reads`, `votes`, `posterior` and `best_look`, the surest read inside the shift |
+| `players[].candidates[]` | `start_ms`, `end_ms`, `decoder`, `confidence`, `reads`, `posterior`; at most 256 a player |
+| `unnamed` | time on the ice nobody was named for: a `side`, or a `number` both sides wear, with `start_ms`, `end_ms`, `reads` and `slots` |
+| `off_roster` | numbers read often that no roster holds: `number`, `side`, `reads` |
+| `warnings` | at most 64 lines a program wrote, 256 characters each |
+
+Players stand home before away and by number within a side, and a player's
+shifts by their start. A shift runs from `start_ms` up to and not including
+`end_ms`.
+
+The real numbers of a list are `confidence`, `posterior`, `explained` and
+`votes`: confidences and other shares from 0 to 1, and a mean from 0 to 16.
+They are written to three decimals, and the JSON library then prints the
+nearest double with seventeen digits, so `0.93` stands in the file as
+`0.93000000000000005`. A reader takes `1` and `1.0` alike. A number in a
+detected list's `input_start_times` is not rounded: that member stands as it
+was given.
+
+### What the commands do to a game
+
+What `import` leaves in a game is under its `_hockeymon`: the list in
+`_hockeymon/shifts/`, written whole through `_hockeymon/shifts/work/`, a
+directory that stays; the shift lock beside the list,
+`_hockeymon/shifts/.lock`; the game's inventory, `_hockeymon/manifest.json`,
+where the list stands as saved state of the producer `shifts`, with the
+inventory's lock, `_hockeymon/.manifest.lock`; and the game's admission lock,
+`_hockeymon/.game-operation.lock`, which the look for an owner makes in a game
+that has private state, so a game that had none gets it with its second
+import. The game's root gains no file. A game that had no private state gets
+its `_hockeymon` with the first list, and the desktop shows such a game as it
+shows a game without settings.
+
+Before it writes, `import` looks whether an operation owns the game: a Play, a
+calibration, an export. If one does, nothing is written and the import ends
+with status 75 and the owner's record. An owner's record outlives a run that
+died; the desktop's **Review ownership** releases such a game. The look takes
+no claim of its own.
+
+Two commands that change one game's shift documents take turns through
+`_hockeymon/shifts/.lock`. The second waits and says once a second that it
+does; with `--no-wait` it ends with status 75 instead. Every command takes
+`--no-wait`; `cut` and `list` change no game and never wait for that lock, so
+for them it changes nothing.
+
+`import` reads one setting, `workflow.poll_interval_ms` of the baseline: for
+that long it asks again while the game's admission is busy, which a save of
+the game's settings makes it for a moment.
+
+### A game registered with the web service
+
+The web service keeps the set of files under a registered game's `_hockeymon`
+and asks for a new registration when that set changes. Until the service's
+change that passes over `_hockeymon/shifts/` is deployed, a registered game's
+first shift list is such a change, as a saved `highlights.json` is today: the
+service asks for the game to be registered again before it stages it, and the
+new registration pins the shift documents, offers them to the owning account
+for download and copies them into the workspace of each operation that copies
+the game's state. That is why a list names a player by a side and a number and
+has no member for a person's name: the tool cannot know whether a game is or
+will be registered. Of what an import leaves in a game, the list is the one
+file the service takes for new: it passes over the inventory and its lock, a
+file named `.lock` and the game's admission lock already.
+
+### Stopping them and what they return
+
+`import` and `list` stop as `cut` does: on Ctrl-C and SIGTERM, and under
+`--follow-stdin` on a line `q` or `quit` and at the end of the standard input.
+A stopped import has written no list. `list` looks for a stop before it prints
+and while its output is not ready for more, as the pipe to a pager is that
+nobody scrolls: there a signal is seen at once, and a line or the end of the
+input within a tenth of a second. A stopped `list` says so, and has printed
+the beginning of its text or none of it.
+
+What `list` prints is its result, so it ends with status 0 only when all of
+it is written. Where a write fails, on a full disk or because whoever read
+the output is gone, it says what the system said and ends with status 1.
+
+| Exit status | Meaning |
+| --- | --- |
+| 0 | the list is written; the list is printed |
+| 1 | it failed: a file could not be read or written, `list` could not write its output, or a list in the game is not JSON |
+| 64 | the command line is not one the tool takes |
+| 65 | refused by name: a line or a member of the imported file, a game id or an archive name that is not UTF-8, an archive start that is neither recorded nor given, a given start that is not the recorded one, a list of another schema, more than one list to choose from |
+| 69 | the game directory, the file to import or the list asked for is not there |
+| 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command |
+| 78 | the baseline's `workflow.poll_interval_ms` is missing or is not a whole number of milliseconds from 1 to 60000 |
+| 130 | it was stopped |
+
+`cut` writes into no game and reads no baseline: it never returns 78, and its
+one 75 is its own, a source that changed after its index was read.
+
+### What was measured
+
+A detector's document of a whole game, 136 KB with 340 shifts of 32 players,
+411 candidates and 74 unnamed rows, was imported beside a copy of its run's
+telemetry database, 1.8 GB on a local disk, in 0.03 to 0.06 seconds, the start
+of its archive read from that database in that time, and listed in under
+0.01 seconds. The list is 193 KB. Each of the 340 intervals stands in it at
+the document's seconds plus the archive's start, to the millisecond.
+
+Where the import found an archive's start was held to five real runs of
+different ages: for each, the start it read from the run's database is the one
+the archive's sidecar states where the archive has one, and the one the run's
+own launch record states. Two of the five are runs of an older desktop, whose
+database is named `hstream_telemetry-N.db` and whose start is read from the
+launch's arguments.
+
+### What they cannot do
+
+- Find shifts. A list comes from a table, from a player's times or from a
+  detector's document that something else made.
+- Change a list. A correction is a later command; until then a list is
+  changed by importing it again.
+- Make a video. `cut` takes a list of ranges as positions in a video, and a
+  list of shifts is game time; the command that cuts a player's video from a
+  list is not built yet.
+- Check a number against a roster.
+- Tell which of two teams of a detector's document is at home.
+
+## Building it
 
 The tool needs neither a GPU nor Qt. It builds for both GPU backends and on
 the Jetson:
@@ -405,7 +826,8 @@ bazel-bin/src/apps/hstream-shifts/hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.t
 ```
 
 It is not in the packages yet. On an AMD host, for which no package is made,
-`make perf-rocm` builds it with the rest.
+`make perf-rocm` builds it with the rest. `import` reads the bundled
+`configs/baseline.yaml`, which a build in a checkout finds by itself.
 
 ## For developers
 
@@ -430,11 +852,42 @@ them, as the older masters have it. A host with FFmpeg 8, such as Ubuntu
 26.04, runs them against the decoder that drops pictures; the hand-made half
 holds the same rules on every host by where each range begins and ends.
 
+`src/libs/shifts/` holds the documents, without Qt and without a GPU:
+
+- `ShiftJson` is a small layer over JSON-GLib: it answers with a status, takes
+  a number written as an integer or as a real, keeps a tree that can be
+  edited, and writes indented. A text has to be JSON by
+  `common/JsonSyntax.h` before the library reads it, because JSON-GLib takes
+  texts that are not JSON and its versions differ in which.
+- `ShiftTime` reads a time to the millisecond and takes a number of seconds
+  only where it is a whole number of milliseconds.
+- `ShiftList` is the list: its structures, its rules (`ValidateShiftList`),
+  its reader and its writer.
+- `ShiftStorage` is the directory: the names, which list a command reads, the
+  lock, the save through `work/`, the look for an owner, where a run and an
+  archive begin, and what ties a list to a run and to an archive.
+- `ShiftImport` turns the three formats into a list.
+
+`src/libs/recording/PublishedArchives.{h,cpp}` reads a game's published
+archives without Qt: the grammar of an archive's name, the sidecar, the list
+of a game's archives and the telemetry database an archive's name pairs it
+with. The desktop's `ArchiveCatalog` and the Highlights tracking read through
+it. So the tool takes a name for an archive of the game by the grammar the
+catalog takes it by, and looks for that archive's database under the names
+Highlights looks under, in the same order. A name that is no archive of the
+game is read in two ways, on purpose: the pairing reads the number at the end
+of any name, and Highlights puts its answer into a field the operator can
+change, while the tool asks no run's database for such a name. "Which clock
+the times are on" has that rule.
+
 `src/apps/hstream-shifts/` is the tool, one source a command.
-`//src/apps/hstream-shifts:shifts_tool_test` runs it on hand-written MP4s and
+`//src/apps/hstream-shifts:shifts_tool_test` runs the built tool: `cut` on
+hand-written MP4s, `import` and `list` on games it makes in a temporary
+directory, with telemetry databases written from the recording schema. It
 needs no ffmpeg. A local disk answers at once where a share makes a cut wait,
 so the test preloads `slow_file_shim.so` (`SlowFileShim.c`) into the tool for
 those cases: it makes `fsync`, `close` and `sync_file_range` of the cut's
 output wait, records the `sync_file_range` calls the cut hands its output over
 with, and fails one of them where a case asks for a write the file system did
-not take.
+not take. The libraries have `shift_documents_test`, `shift_storage_test`,
+`shift_import_test` and `published_archives_test`.

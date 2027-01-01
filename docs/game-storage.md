@@ -27,6 +27,7 @@ game/
     calibration-frame-inspection/, player-frame-inspection/
     stitching-experiments/
     .stitching-experiments-unusable-<UTC>/
+    shifts/
     hstream-ui/, hstream-runtime/
     hstream-job-<run-id>.yaml
     transaction journals, locks, temporary work and publication staging
@@ -374,6 +375,65 @@ requirements.
 Native archive runs require the current managed publication protocol. A runner
 that exits without the completed run manifest is rejected and its work is
 retained; it cannot fall back to the older game-root finalizer layout.
+
+## Shift documents
+
+`_hockeymon/shifts/` holds what the shift-video commands keep of a game
+(`docs/shift-videos.md`). `shifts/ShiftStorage.*` owns it.
+
+```text
+_hockeymon/shifts/
+  shifts-3.json             the list detected in the run of <game-id>_telemetry-3.db
+  shifts--<label>-3.json    the same for a run with a label
+  imported-<name>.json      a list somebody imported under that name
+  .lock                     the one lock of the directory
+  work/                     where a document is written before it gets its name
+```
+
+A document is one JSON object that a command replaces whole: written into a
+temporary under `work/`, synchronized, renamed into place, and the directory
+synchronized. So a reader takes no lock and finds the document from before a
+save or the one after it. A document names files by their names in the game
+directory, never by a path. It has no member for a person's name either
+(`docs/shift-videos.md`, "A game registered with the web service").
+
+Every change of a document is made under `.lock`, an exclusive `flock` on a
+descriptor that is open for writing, which a lock over NFS needs. A command
+writes its temporary under `work/` while it holds that lock, so a file that
+stands there when a command takes the lock is what a process that died left,
+and the command removes the files and links it finds there before it writes.
+It removes no directory: a directory under `work/` is nothing a command made
+and stays, and one that has the name of a document's temporary
+(`work/imported-a.json.tmp`) makes the save of that document fail until it is
+taken away. The directory, the lock and `work/` are created with the first
+document, for their owner alone (0700, a file 0600), as `_hockeymon` itself
+is.
+
+The inventory lists a document as `saved-state`, the lock as `recovery` and
+what stands under `work/` as `temporary`, by the rules it has for every path;
+`game_storage_test` holds the three. A command refreshes the inventory once,
+after it has written, with the producer `shifts`, and outside the shift lock,
+because a refresh scans all of the game's private state.
+
+Those rules go by parts of a name, so a document's own name counts: a list
+imported under a name that holds `journal`, `recovery` or `hstream-finalize-`
+would be listed as `recovery`. `import` refuses such a name before it reads
+anything. It keeps no words of its own: `game_storage::InventoryRole` says
+what a refresh will list a path as, and `shifts::FindImportNameConflict` asks
+it about the name and about its parts, to say which part it was.
+`game_storage_test` holds the first to what a refresh writes, and
+`shift_storage_test` the second.
+
+A game's first shift document can be the first file of its private state. Such
+a game has `_hockeymon` with the inventory and `shifts/` and no `config.yaml`,
+and the desktop shows it as it shows a game without settings; `hstream_ui_test`
+has the case.
+
+A shift command takes no claim on the game. Before its first write it looks
+once whether an operation owns the game (`game_operation::Inspect`) and writes
+nothing where one does. While the game's admission is busy, which a save of
+the game's settings makes it for a moment, it asks again for
+`workflow.poll_interval_ms`.
 
 ## A staged game's input links and a calibration's own record
 
