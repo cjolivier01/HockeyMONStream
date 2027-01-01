@@ -254,15 +254,14 @@ std::optional<std::string> ReadLayoutFrameVariable();
 // and it is refused. A launch that frames a saved alignment again (unit 30g) is asked nothing more.
 // `kept_archived_or_managed`: the start-up sees the launch calibrate in a graph the application keeps, with
 // an archive on the line or in a managed run (unit 30m, ScoreboardLine::kept_archived_or_managed): refused in
-// a sentence of its own, which says why. Under the variable a pause of the process asks each pipeline that
-// plays to wait before the process is stopped (PipelineApp.cpp). A kept graph under a preview plays before
-// its first picture, because no sink of a bin with a render sink waits for one, and the pause is the
-// pipeline's while the graph still calibrates: the second part of unit 30m plays that pause and the one in
-// the playback behind it, under the stitched monitor and under Program's preview. Under an archive alone the
-// archive's sink waits for its first picture, the pipeline has not come to play while the graph calibrates
-// and the application passes it over; no launch has paused such a graph, nor one in a managed run. Where the
-// line's own graph calibrates and is made again, and behind a calibration's passes, the variable is kept, as
-// into the sink that discards.
+// a sentence of its own. Under the variable a pause of the process asks each pipeline that plays to wait
+// before the process is stopped (PipelineApp.cpp). A kept graph plays before its first picture, because no
+// sink of the sinks' bin waits for one (ArchiveSinks.h), and the pause is the pipeline's while the graph
+// still calibrates: the second part of unit 30m plays that pause and the one in the playback behind it,
+// under the stitched monitor and under Program's preview. With an archive on the line, or in a managed run,
+// the pause would be the pipeline's the same way, and no launch has paused such a graph: the variable stays
+// refused there until one has. Where the line's own graph calibrates and is made again, and behind a
+// calibration's passes, the variable is kept, as into the sink that discards.
 std::optional<std::string> LayoutFrameNotKept(
     const std::optional<std::string>& variable,
     bool turns,

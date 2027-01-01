@@ -316,8 +316,7 @@ std::optional<std::string> LayoutFrameNotKept(
   if (kept_archived_or_managed)
     return what +
         " on a launch that calibrates in a graph the application keeps, with an archive on it or in a "
-        "managed run: under an archive alone the pipeline does not play before its first picture, so a "
-        "pause of the process there is not the pipeline's, and no launch has paused such a graph";
+        "managed run: no launch has paused such a graph";
   return std::nullopt;
 }
 

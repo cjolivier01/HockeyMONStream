@@ -6086,8 +6086,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               boardless,
               "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on "
               "a launch that calibrates in a graph the application keeps, with an archive on it or in a managed "
-              "run: under an archive alone the pipeline does not play before its first picture, so a pause of the "
-              "process there is not the pipeline's, and no launch has paused such a graph",
+              "run: no launch has paused such a graph",
               std::string("the layout's variable on a kept graph with an archive, its board switched off: ") + sinks);
         }
         boardless[boardless.size() - 3] = "--enable-sinks=FAKE";
@@ -11482,7 +11481,7 @@ void TheViewFramedAgain(const fs::path& games) {
     // graph the line asks for. Kept under a preview alone, since that unit's second part, whose cases pause
     // such a launch while it calibrates and while it plays (the window's kept_stitched and kept_program) and
     // keep a picture of one (kept_layout_picture); refused with an archive on the line and in a managed run,
-    // in the variable's own sentence, which says why.
+    // in the variable's own sentence.
     {
       const fs::path frames = games.parent_path() / "kept-graph-layout-frames";
       fs::create_directories(frames);
@@ -11491,8 +11490,7 @@ void TheViewFramedAgain(const fs::path& games) {
       const std::string layout =
           "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
           "launch that calibrates in a graph the application keeps, with an archive on it or in a managed run: "
-          "under an archive alone the pipeline does not play before its first picture, so a pause of the process "
-          "there is not the pipeline's, and no launch has paused such a graph";
+          "no launch has paused such a graph";
       refused_for(with(archive, {undrawn}), layout, "the layout's variable on a kept graph under an archive");
       refused_for(with(preview_archive, {undrawn}), layout, "and under a preview beside an archive");
       unprepared();
