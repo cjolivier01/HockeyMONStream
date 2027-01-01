@@ -35953,8 +35953,10 @@ one.
 
 *The page into archives alone, a managed run and the variable on a turn,
 December 31, 2026 and January 1, 2027.* The third change of this unit holds
-master `923499d30` by merges made by hand. What follows was made once at
-`50c88d8ac`; the commits behind it change documents alone.
+master `923499d30` by merges made by hand. The device-free tests, the
+portable tests under CUDA and on the Jetson, the target kinds and the
+launcher's pair were made at `1c6e8111d`; the commits behind it change
+documents alone. Each case was played at the commit named with it.
 
 For NVIDIA, on x86-64: nothing that is compiled changes. Seven rules that are
 not AMD-only name a file the change changes: the scoreboard's twin by its
@@ -35962,53 +35964,82 @@ three scripts; the window line's twin, the window's calibrating twin, its
 list's and its records' tests by `amd_sides/WindowLine.py`; the statements'
 test by that file and by the start-up's source, which it reads as text; and
 the sessions' test by its glob of the package's Python files. By the build
-tool under CUDA on x86-64, at `50c88d8ac`: `amd_scoreboard_case_test` passed
-in 439 s at `e18944332`, and the build tool had nothing of it to run again,
-the test's files being the same, `amd_window_line_case_test` passed in 51 s,
-`amd_window_calibration_case_test` in 24 s, and the four others passed. On
-the Jetson, by `python3` from the files of `50c88d8ac`, with no build, no
+tool under CUDA on x86-64, at `1c6e8111d`: `amd_scoreboard_case_test` passed
+in 458 s, `amd_window_line_case_test` in 52 s,
+`amd_window_calibration_case_test` in 25 s, and the four others passed. On
+the Jetson, by `python3` from the files of `1c6e8111d`, with no build, no
 display and no GPU in reach: the same seven, none failed; the scoreboard's
-twin played 325 cases there. The target kinds under CUDA: of 1,632 rules a
+twin played 345 cases there. The target kinds under CUDA: of 1,632 rules a
 CUDA build has 1,324 and leaves out 307 as AMD-only and 1 by a constraint of
 its own; no problem. No pair by hash was made: the change has no file that a
-rule of a CUDA build compiles or runs but those scripts.
+rule of a CUDA build compiles, and what one runs or reads of it are those
+scripts and the start-up's source.
 
-Not made yet: the launcher's two programs and the eight objects of their own
-sources under ROCm at master `923499d30` and at `50c88d8ac`, by hash, and the
-target kinds under ROCm. The change has no file the launcher compiles: its
-sources are the start-up's of `hstream-cli-one` alone, beside rows, Python
-and documents. Both numbers are added here when they are made.
+The launcher's two programs and the eight objects of their own sources, built
+under ROCm at master `923499d30` and at `1c6e8111d` on the Radeon 780M's
+host: the same bytes, ten of ten. The target kinds under ROCm, there: of
+1,632 rules a ROCm build has 1,271 and leaves out 361 as NVIDIA-only; no
+problem.
 
-The device-free tests at `50c88d8ac`, on the Radeon RX 9060 XT's host, each
-run as the build tool runs it but by hand, with no GPU's device file in
-reach: every test rule of the package that is not manual and takes the sides
-or the one application's two programs, with the tests that read sources as
-text, the sessions' test and the twins, 72 of them, all pass. Among them
-`amd_scoreboard_launch_test` 313 checks, `amd_playing_sides_test` 8,445,
-`amd_scoreboard_camera_launch_test` 100, `amd_job_launch_test` 220,
-`amd_window_line_test` 147, `one_application_launch_test` 965 launches with
-no failed expectation, and the scoreboard's twin 325 plays.
+The device-free tests at `1c6e8111d`, under ROCm, by the build tool with no
+GPU's device file in reach, on an x86-64 host that has no Radeon and another
+build of the ROCm SDK than the two cards' hosts have: every test rule of
+`//src/apps/hstream-cli` that is not manual, 132 of them, all pass; 46 more
+are NVIDIA-only, which a ROCm build leaves out. On the Radeon 780M's host,
+with that host's SDK, the tests of what the change changes ran once more at
+that commit, each as the build tool runs it but by hand, with no GPU's device
+file in reach: `amd_scoreboard_launch_test` 315 checks,
+`amd_playing_sides_test` 8,449, `amd_job_launch_test` 220 and
+`one_application_launch_test` 966 launches with no failed expectation; and
+the scoreboard's twin, 345 plays, none failed.
 
-On a Radeon, each rule by the build tool, every launch inside a container
-that has that Radeon's device files and no display. On the Radeon RX 9060 XT,
-by the application at `e18944332`: `calibration_archive` passed in 261.5 s:
-four pages, 15 pairs a launch (behind passes, behind a completion asked,
-where the line's own graph calibrates, and into the stitched archive alone),
-the completion's archive with the chosen board on all 15 pictures, and both
-lines of a managed run refused before the claim;
-`calibration_preview_archive` in 228.3 s: three pages, 15 pairs a launch,
-both managed lines refused; `layout_turned` in 53.4 s: a pause keeps the
-shared cropper's description ("Select the four scoreboard corners first.")
-and no picture, 21 pairs to the Stop, and 30 pairs of the panorama's line. By
-the launcher: `layout_turned` at `e18944332` in 52.6 s, the same description,
-25 pairs and 30; `calibration_archive` at `e95385508` in 213.9 s: three
-pages, 15 pairs a launch, and the stitched archive alone refused with status
-1, its own answer; no launch of that case changed for the launcher behind
-that commit. The application had played `calibration_archive` at `4409987bd`
-too, before the managed lines were written: four pages, 15 pairs a launch, in
-311.1 s. On the Radeon 780M, at `b78e7b880`: `calibration_preview_paced` by
-the launcher in 43.9 s and by the application in 48.8 s: one page and 15
-pairs each, `--render-realtime` on the launch's kept line.
+The cases by role, on a Radeon, each rule by the build tool and with no
+display: on the Radeon RX 9060 XT every launch inside a container that has
+that Radeon's device files, and on the Radeon 780M in a memory scope of its
+own and in no container. On the Radeon 780M, at `1c6e8111d`, by the launcher:
+`layout_turned` passed in 100.9 s: Program's line at the turn into the sink
+that discards, under a preview and into its archive, 23, 23 and 23 pairs, the
+panorama's to its limit, 30 pairs, and under the stitched monitor 21 pairs;
+each pause of Program's line keeps the shared cropper's description ("Select
+the four scoreboard corners first.") and no picture, and the pause under the
+monitor keeps a description alone ("Select the scoreboard corners for the
+current stitched output."); `calibration_archive` in 128.2 s: three pages, 15
+pairs a launch, and the stitched archive alone refused with status 1, its own
+answer; `page_held_archive` in 135.9 s: one page that stood 90.0 s with no
+pair meanwhile, then 15 pairs and the archive whole. By the application,
+there and at that commit: `layout_turned` in 101.9 s: Program's line at the
+turn into the sink that discards, under a preview and into its archive, 18,
+19 and 19 pairs, the panorama's to its limit, 30 pairs, and under the
+stitched monitor 17 pairs, with the same two descriptions;
+`page_held_archive` in 135.1 s: one page that stood 90.0 s with no pair
+meanwhile, then 15 pairs and the archive whole. On the Radeon RX 9060 XT, by
+the application at `e18944332`: `calibration_archive` passed in 261.5 s: four
+pages, 15 pairs a launch (behind passes, behind a completion asked, where the
+line's own graph calibrates, and into the stitched archive alone), the
+completion's archive with the chosen board on all 15 pictures, and both lines
+of a managed run refused before the claim; `calibration_preview_archive` in
+228.3 s: three pages, 15 pairs a launch, both managed lines refused. On the
+Radeon 780M, at `b78e7b880`: `calibration_preview_paced` by the launcher in
+43.9 s and by the application in 48.8 s: one page and 15 pairs each,
+`--render-realtime` on the launch's kept line.
+
+Not played again at `1c6e8111d`: `calibration_archive` and
+`calibration_preview_archive` by the application, at `e18944332`, which
+stands ahead of the merge of master with unit 30m, and
+`calibration_preview_paced` by either program, at `b78e7b880`, ahead of all
+five merges (unit 30i, unit 31j's second part, unit 30g's second part, unit
+31i and unit 30m). What the start-up answers for their launches is held at
+`1c6e8111d` by rows and by launches of the built program: the questions those
+merges add are of a kept graph, a camera, a prompt or a job, and each launch
+of these cases plays from a later start than the recording's beginning, with
+no camera, no prompt and no job's flag. What no row holds is the sides' code
+that unit 30m's merge changes under such launches at run time: the archives'
+element is handed the last of the early caps events where it was handed the
+first (`amd_sides/ArchiveSinks.cpp`), beside changes of the preview's and the
+sources' sides; by reading, a graph that starts with its maps says one caps
+event and is handed it as before. The application's plays at `1c6e8111d` run
+that code into an archive: `page_held_archive` behind a mask's passes, and
+`layout_turned` behind a turn's.
 
 **What other units meet.** `ProgramNotPlayedWhateverItsCalibration` and
 `ProgramLaunchNotPlayed` have one parameter: `into_archives` is gone, since
