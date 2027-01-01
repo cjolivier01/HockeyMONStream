@@ -228,6 +228,14 @@ std::optional<std::string> CalibrationOfALaterPart(
     return amd::CalibrationOfALaterPart(launch, line, seen, writes_or_shows, managed);
   });
 }
+bool TheCalibrationKeepsItsGraph(
+    const amd::ProgramLaunch& launch,
+    const amd::CalibratingLine& line,
+    const amd::SeenCalibration& seen) {
+  return OfALaunch(launch, "TheCalibrationKeepsItsGraph", [&] {
+    return amd::TheCalibrationKeepsItsGraph(launch, line, seen);
+  });
+}
 std::optional<std::string> FrameCountReadTwoWays(const amd::ProgramLaunch& launch) {
   return OfALaunch(launch, "FrameCountReadTwoWays", [&] { return amd::FrameCountReadTwoWays(launch); });
 }
@@ -3354,6 +3362,72 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(later({first_frame, "telemetry.reuse.mode=tracks"}, Program({"RENDER"}), true),
         replays + other_time + ")",
         "a replay on a launch that calibrates in its own graph under a preview");
+  }
+  // Whether the application keeps the graph a launch calibrates in (unit 30m, TheCalibrationKeepsItsGraph): a
+  // launch that calibrates in the graph it asks for, is not paced, plays from the recording's beginning and has
+  // its calibration's reference there. Each of the three, read as the application reads it, takes the graph
+  // out of that kind; a line that calibrates nothing or in passes keeps none. The sinks decide nothing of it:
+  // what is asked of a kept graph under an output is the asker's to add (ScoreboardLaunch.h).
+  {
+    const auto keeps = [&](const std::vector<std::string>& options,
+                           const amd::CalibratingLine& line,
+                           bool asked = false) -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      if (!launch.ok())
+        return "unresolved: " + launch.status().ToString();
+      const auto seen = asking::SeeCalibration(*launch, line, asked);
+      if (!seen.ok())
+        return "unseen: " + std::string(seen.status().message());
+      return asking::TheCalibrationKeepsItsGraph(*launch, line, *seen) ? "kept" : "not kept";
+    };
+    const auto from = [](amd::CalibratingLine line, uint64_t start_ns) {
+      line.start_ns = start_ns;
+      return line;
+    };
+    const auto paced = [](amd::CalibratingLine line) {
+      line.paced = true;
+      return line;
+    };
+    const amd::CalibratingLine archive = Program({"ENCODE_FILE"});
+    row(keeps({first_frame}, archive), "kept", "a mask of the first frame, into an archive");
+    row(keeps({first_frame}, Program({"RENDER"})), "kept", "the same under a preview");
+    row(keeps({first_frame}, Program()), "kept", "the same into the sink that discards: the sinks decide nothing");
+    row(keeps({}, archive), "not kept", "a calibrated game, which calibrates nothing");
+    row(keeps({"stitching.rink_mask_frame_time=-2"}, archive), "not kept", "a mask made again in passes");
+    row(keeps({undrawn}, forced(archive)), "not kept", "a forced launch in passes");
+    row(keeps({undrawn, first_frame}, forced(archive)), "kept", "a forced launch with a mask of the first frame");
+    row(keeps({}, archive, true), "kept", "a completion asked of a calibrated game");
+    // The start: the line's, else the settings'.
+    row(keeps({first_frame}, from(archive, 0)), "kept", "a start the line names, the beginning");
+    row(keeps({first_frame}, from(archive, 1)), "not kept", "a start one nanosecond after the beginning");
+    row(keeps({first_frame, "playback.start_seconds=2"}, archive), "not kept", "a start the settings name");
+    row(keeps({first_frame, "playback.start_seconds=2"}, from(archive, 0)),
+        "kept",
+        "the line's start, the beginning, over the settings'");
+    // The pace: the line's word, else the settings' where it reads as a YAML boolean.
+    row(keeps({first_frame}, paced(Program({"RENDER"}))), "not kept", "a paced launch");
+    row(keeps({first_frame, "playback.realtime=true"}, archive), "not kept", "a pace the settings name");
+    row(keeps({first_frame, "playback.realtime=false"}, archive), "kept", "no pace by the settings");
+    row(keeps({first_frame, "playback.realtime=1"}, archive), "kept", "a pace the application does not read as one");
+    // The reference: the line's, else the settings'. A reference the line names that is another time than
+    // the game's makes the alignment again, in the launch's own graph.
+    row(keeps({undrawn, first_frame}, named(archive, "00:00:05")), "not kept", "a reference after the beginning");
+    row(keeps({undrawn, first_frame}, named(archive, "-00:00:05")), "not kept", "a reference from the end");
+    row(keeps({first_frame}, named(archive, "00:00:00")), "kept", "the line's reference, the beginning");
+    row(keeps({first_frame, "stitching.stitch_frame_time=00:00:05"}, archive),
+        "not kept",
+        "a reference the settings name");
+    row(keeps({first_frame, "stitching.stitch_frame_time=00:00:05"}, named(archive, "00:00:00")),
+        "kept",
+        "the line's reference, the beginning, over the settings'");
+    // The panorama's line.
+    {
+      amd::CalibratingLine monitor = forced(Panorama());
+      monitor.sinks = {"RENDER"};
+      row(keeps({undrawn}, monitor), "kept", "a forced panorama under the monitor");
+      row(keeps({undrawn}, paced(monitor)), "not kept", "the same at the source's pace");
+      row(keeps({undrawn}, from(monitor, 1000000000)), "not kept", "the same from a second in");
+    }
   }
   // A view edit (unit 30g). A saved request that does not read is refused by name, and a forced line plays
   // no request: the configurator cancels it, and the launch is a forced solve's. A calibration pending from

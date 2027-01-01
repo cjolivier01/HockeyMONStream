@@ -1609,11 +1609,18 @@ std::optional<std::string> CalibrationOfALaterPart(
     // refuse, in its words, of the same launch without its corners.
     if (seen.reframes && !line.calibration_only) {
       const auto use = ReadScoreboardUseWithoutCorners(launch);
-      if (use.ok() && !use->camera && use->unselected)
+      if (use.ok() && !use->camera && use->unselected) {
+        // Corners the launch's own layer names (unit 30d, CornersTheLaunchNames) are not the game's, which
+        // the view edit's commit retires: the playing graph would be handed the line's, nobody would be
+        // asked, and the board would be drawn at corners of the view the launch leaves. Refused in that
+        // unit's one wording, for good.
+        if (const auto key = CornersTheLaunchNames(launch))
+          return DrawnAtCornersOfTheOutputLeft("a view edit", *key, "the view framed again", name, seen.why);
         return "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a "
                "scoreboard, and Program of " +
             name + " would find no corners for it at its first picture once its view is framed again (" + seen.why +
             "); no launch of the one application has played a scoreboard without corners behind a view edit";
+      }
     }
   } catch (const std::exception& error) {
     return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
@@ -1636,6 +1643,48 @@ absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
   if (const auto layered = get_node(resolved.values, kKey))
     document["stitching"]["stitch_frame_time"] = YAML::Clone(*layered);
   return document;
+}
+
+bool TheCalibrationKeepsItsGraph(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen) {
+  if (!seen.in_its_own_graph)
+    return false;
+  // The pace: the line's own word, else the settings' as the application reads it. What does not read as a
+  // YAML boolean is no pace.
+  bool paced = line.paced;
+  if (!paced) {
+    try {
+      const auto realtime = get_node(launch.configuration.values, "playback.realtime");
+      paced = realtime && realtime->as<bool>();
+    } catch (const std::exception&) {
+    }
+  }
+  // The start: the line's, else the settings'. One that does not resolve is not known to be after the
+  // recording's beginning.
+  uint64_t start_ns = 0;
+  if (line.start_ns) {
+    start_ns = *line.start_ns;
+  } else if (const auto start = hm::program::ResolveProgramPlaybackStart(launch.configuration); start.ok()) {
+    start_ns = *start;
+  }
+  // The reference: the line's, else the one the configurator leaves in the document it loads, which is the
+  // saved claim's where the calibration has one and the layers' where it has none (ReferenceAsConfigured).
+  int64_t reference_ns = 0;
+  try {
+    if (line.reference) {
+      reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
+    } else if (const auto configured = ReferenceAsConfigured(launch); configured.ok()) {
+      if (const auto reference = calibration::ReferenceTime(*configured); reference.ok())
+        reference_ns = *reference;
+    }
+  } catch (const std::exception&) {
+  }
+  // The application's own rule, asked as it asks it of a stage with one pipeline that calibrates and has not
+  // been made again (CalibrationRecord.cpp, RecordOf).
+  return hm::pipeline_internal::stitch_frame_rewind_candidates(start_ns, reference_ns, {{true, false, false}}, paced)
+      .empty();
 }
 
 std::optional<std::string> CalibrationFrameOutsideRecording(

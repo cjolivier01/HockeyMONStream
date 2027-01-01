@@ -265,6 +265,8 @@ struct CalibratingLine {
   // the launch solve: retaining them is what the line is for, and the stitcher's own preconditions are asked
   // before, with the plan's clock: the plan is a wrapped scan's (scan::MaterializationNotRun).
   bool materializes = false;
+  // The line asks for the source's pace (`--render-realtime`).
+  bool paced = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -847,8 +849,11 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //   - a scoreboard that would find no corners behind a view framed again (a later part of unit 30d's, the
 //     corners' page behind a calibration): a view framed again is a new stitched output, the commit of its
 //     passes retires the corners the game has saved, and the launch's cropper would ask for them at its
-//     first picture. Unit 30d plays that behind a new alignment; behind a view edit no launch has. Asked
-//     last, behind the replay's question;
+//     first picture. Unit 30d plays that behind a new alignment; behind a view edit no launch has. Where
+//     the launch's own layer names corners, which are not the game's and would be drawn at on the view the
+//     launch leaves, the refusal is that unit's for such corners, in its wording for a view edit ("drawing
+//     a scoreboard at corners of the output a view edit leaves: ..."), and is final. Asked last, behind the
+//     replay's question;
 //   - saved maps that do not fit the launch's limits on a launch that makes its alignment again for another
 //     reason than a forced line's word: a pending calibration, a missing file, and a launch one of whose
 //     choices of the solve is not the layers' own, for which the configurator stages no view edit and the
@@ -1023,8 +1028,42 @@ std::optional<std::string> ViewEditInputsNotRetained(const ProgramLaunch& launch
 // ends the launch there, for a claim's reference that does not read or the game's own key at another time
 // than the claim's. Two questions read the reference so: where a calibration's frames are in the recording
 // (CalibrationFrameOutsideRecording), and what the saved calibration binds a launch to
-// (SavedCalibrationBindsAnother).
+// (SavedCalibrationBindsAnother), and whether the application keeps the graph a launch calibrates in
+// (TheCalibrationKeepsItsGraph).
 absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch);
+
+// Whether the application keeps the graph a launch calibrates in, and goes on playing in it: a launch the
+// start-up sees calibrate in the graph it asks for (SeenCalibration::in_its_own_graph) that is not paced,
+// plays from the recording's beginning and has its calibration's reference there
+// (hm::pipeline_internal::stitch_frame_rewind_candidates, which the application asks with its start, its
+// reference and its pace). Any other graph that calibrates is made again once its calibration is complete.
+//
+// The outputs of a kept graph are that graph's own since unit 30m, and nothing is refused for them here: the
+// question unit 30b asked of them (OutputsOnAGraphTheCalibrationKeeps) is gone. Two things of a kept graph
+// under an output are still refused by name, each by the question that owns it, because no launch has
+// played them: the scoreboard's page at such a graph's first picture, and the layout's variable on it
+// (ScoreboardLaunch.h, ScoreboardLine::kept_under_outputs). This says which graph they are asked of.
+//
+// The three facts are read as the application reads them (PipelineApp.cpp):
+//   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
+//     reads as a YAML boolean. An opened line that calibrates is no exported job's (a job the start-up
+//     sees calibrate is refused by the job's name before this is asked: JobLaunch.h, unit 31g), has no
+//     headless render and is no benchmark's, which is what else the application asks there;
+//   - the start: the line's `--start-time`, else `playback.start_seconds` of the launch's settings
+//     (hm::program::ResolveProgramPlaybackStart, whose arithmetic is the application's);
+//   - the reference: the line's `--stitch-frame-time`, else `stitching.stitch_frame_time` as the
+//     configurator leaves it in the document it loads (ReferenceAsConfigured).
+// A fact that does not read takes no graph out of the kept kind: only a pace, a start or a reference that
+// is read, and is one for which the application makes the graph again, says that the graph is not kept.
+//
+// What the start-up does not see calibrate is not a kept graph here: a game only the configurator finds
+// stale reaches the sides on a kept graph (CalibrationRecord.h), and so does a launch that the start-up
+// sees calibrate in passes and the application calibrates in the line's graph: a mask of a selected time
+// that is owed, where a layer below the line sets the stitcher's own `calibrate-field-mask` to 0.
+bool TheCalibrationKeepsItsGraph(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known
