@@ -643,6 +643,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/TurnedLaunch.h",
     "amd_sides/PreviewRinkMasks.h",
     "amd_sides/TurnedOutput.h",
+    "amd_sides/LentReader.h",
     "amd_sides/PromptLaunch.h",
     "amd_sides/GatedPairs.h",
     "amd_sides/ScanGraph.h",
@@ -3992,8 +3993,8 @@ cc_test(
 # The nine steps on the device: the stereo source element plays synthetic chapters into a sink that
 # discards and is replaced through the steps while its graph plays, in the application's order. What the
 # sources feed sees the flush's two events under one number around no pair, the first new pair is the place
-# asked for from time and count zero, and the old reader and its pools are gone before the new source is
-# made. It needs an AMD GPU.
+# asked for from time and count zero, the old source's pools are gone before the new source is made, and its
+# reader goes to the new source, which plays from it (unit 29d). It needs an AMD GPU.
 cc_test(
     name = "amd_seek_steps_graph_test",
     srcs = ["amd_sides/SeekStepsGraphTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
@@ -5367,4 +5368,22 @@ py_test(
     main = "AmdEightBitCases.py",
     tags = ["manual", "local", "gpu", "amd-only"],
     target_compatible_with = AMD_ONLY,
+)
+
+# The reader lent across a seek and a restart, in the one application for AMD
+# (docs/gpu-backend-one-application-plan.md, unit 29d). Its source is a side like the others, taken by the
+# glob of HSTREAM_AMD_SIDES_SRCS.
+
+# The slot of a lent reader (amd_sides/LentReader.h), with things in the place of readers: what is put stays
+# until it is taken, replaced or let go; what leaves without being handed on ends on the thread that made it
+# leave, with the slot's lock free; four threads at once, every thing told by its name; and the process's
+# slot. No device and no reader.
+cc_test(
+    name = "amd_lent_reader_test",
+    size = "small",
+    srcs = ["amd_sides/LentReaderTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )

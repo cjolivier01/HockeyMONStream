@@ -2084,8 +2084,18 @@ refuses a seek, as the launcher's does, in the application's words.
 
 The application's seek replaces its sources. The stereo source element that
 stands is flushed behind, stopped and removed, and a new one is made at the
-place asked, with a reader of its own (`amd_sides/SeekSteps.h`); the
-launcher seeks its readers in place. The new source is held until the
+place asked (`amd_sides/SeekSteps.h`); the launcher seeks its readers in
+place. From
+[unit 29d](gpu-backend-one-application-plan.md#unit-29d-the-reader-lent-across-a-seek-and-a-restart)
+the new element is given the cameras the old one had open and seeks them to
+the place, as the launcher does, where it made a reader of its own before
+(`amd_sides/LentReader.h`); a calibration's restart, which makes the
+pipeline again, hands them on the same way. It takes them only where every
+chapter's file is still what it was when they were opened, asked by one
+stat a chapter; where one was touched, linked or replaced since, it opens
+the cameras anew, as every seek did, and plays the chapter as it is. The
+launcher's one reader keeps a chapter as it was at the launch, and ends the
+run where it next opens one that changed. The new source is held until the
 application has published the replacement, so that its first pair is the
 picture the seek completes on. The run's outputs retire their work on the
 old place when the flush begins (`amd_sides/RunSeek.h`), and none is paused
@@ -2110,15 +2120,22 @@ A seek that is asked once the stream's end has reached an output is
 `rejected ... nonlocal-output-active`, with a line that says why: an AMD
 output shows its run once, and the run ends as it was ending.
 
-On the Radeon RX 9060 XT the one application's seek takes longer than the
-launcher's in every kind of launch. At the median its first pair comes
-after 1.4 to 1.5 s and its answer after 1.4 to 1.6 s, where the launcher's
-first pair comes after 1.1 to 1.2 s and its answer after 1.0 to 1.1 s, and
-single seeks of the application took up to 4.6 s to the answer, the
-launcher's longest 1.4 s. On the Radeon 780M the two programs' ranges
-overlap: 1.9 to 2.0 s to the first pair against the launcher's 1.8 to
-2.3 s. The plan's section has the readings and their parts. No check holds
-a seek's time.
+On the Radeon RX 9060 XT a seek's first pair comes, at the median, after
+1,126 ms by the one application in Program into the sink that discards,
+after 1,122 ms under a window and after 1,140 ms in a stitched playback,
+where the launcher's comes after 1,204 ms into the sink that discards and
+after 1,086 ms in a stitched playback. Its answer comes after 1,164, 1,148
+and 1,194 ms, the launcher's after 1,121 and 1,039 ms in those two kinds;
+the launcher has no counted reading under a window. No single seek of the
+application took more than 1.4 s to its answer. That is the reading of
+[unit 29d](gpu-backend-one-application-plan.md#unit-29d-the-reader-lent-across-a-seek-and-a-restart),
+which hands the cameras on to a seek's new source: before it the
+application's first pair came about 0.2 s later in each kind. On the Radeon
+780M, read once and not as a timed reading, the application's first pair
+comes after 1.6 to 1.8 s and the launcher's after 1.8 to 2.3 s. The plan's
+sections of [unit 29](gpu-backend-one-application-plan.md#unit-29-seek) and
+of unit 29d have the readings and their parts. No check holds a seek's
+time.
 
 Two answers that are no seek's are the stereo source element's from this
 unit on. A launch started where the recording has no pair, at its length or
@@ -3912,10 +3929,31 @@ rink has a layout (`rink.scoreboard.readings.layout: "@rink"`). A job plays
 both, as every line into archives does: the board is in the job's archives
 of Program's picture, and a job that reads a board publishes the readings'
 timeline with them, `GAME_scoreboard-N.jsonl`, which the launcher's managed
-run does not keep. A job has nobody to choose a board's corners: where the
-launch draws or reads a board and the game has saved none, the job is
-refused by name before the game is claimed, and so is a job whose
-scoreboard has its own camera.
+run does not keep. A job whose scoreboard has its own camera is refused by
+name before the game is claimed.
+
+Where the launch draws or reads a board and the game has saved no corners
+for it, the shared cropper answers at the job's first picture by the
+environment the job runs in, as on the same line without the flag
+([unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)).
+The exported script neither sets nor unsets the two variables it reads: a
+job runs with its caller's.
+
+| The job's environment | At its first picture |
+| --- | --- |
+| `HSTREAM_PROGRAM_BATCH=1`, a detached run, which the cluster's stage sets for the script it runs | Nobody is asked and nothing is saved: the job plays without a scoreboard |
+| `HM_NO_SCOREBOARD=1` | The four zeros that switch the scoreboard off are saved into the game, and the job plays without one |
+| Either, with a reading layout in use | The run would end there, so the launch is refused before the game is claimed, in the cropper's sentence |
+| Neither | The selector's page opens, and the job waits for its operator for as long as the page lives, thirty minutes. Under the finalizer the page's address is a line of the run's log, `pipeline.log`, whose path the finalizer prints. When the page expires the selector answers the cropper with an error (`Scoreboard selector capability expired`) and the run ends by it; by the code, not run: no launch waited thirty minutes |
+
+So an unattended job is run detached, as the cluster runs it:
+
+```sh
+HSTREAM_PROGRAM_BATCH=1 bash GAMES/GAME/hstream-job.sh < /dev/null
+```
+
+With neither variable a job waits for its operator for as long as the page
+lives, thirty minutes: the shared application's answer on both backends.
 
 A job is played of a game that plays. Without the flag a managed run of
 Program's line goes on where its game is calibrated first, and where the
