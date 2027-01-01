@@ -29,8 +29,10 @@
 // from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Three
 // pages stay refused by name, because no launch has played any of them: where the launch writes an archive
 // or shows a preview, the page behind a turn of the saved output (unit 30c); the page behind a calibration
-// in a managed run, whatever its sinks: the desktop's Play into archives is one, and no case of the
-// scoreboard's plays a launch under a manifest (two launch one, and are refused before the claim); and,
+// in a managed run, but under a preview behind a calibration made in passes, which the window's first Play
+// of a new game is and unit 30n's launches of the window's line play: the desktop's Play into archives
+// alone is a managed run too, and no case of the scoreboard's plays a launch under a manifest (two launch
+// one, and are refused before the claim); and,
 // where the launch writes an archive or shows a preview, the
 // page of a graph the application keeps (unit 30m), which is played into the sink that discards alone. A kept
 // graph's outputs are that graph's own since unit 30m, and until then unit 30b's question of such a graph
@@ -116,6 +118,10 @@ struct ScoreboardUse {
   // all nought and the game's own file holds none: a null by a layer over a game with corners asks nobody,
   // and the zeros by a layer over a game without corners ask.
   bool unselected = false;
+  // The launch resolves four points that are not all nought, the game's or a layer's: the configurator hands
+  // them to the cropper of every graph it configures from the launch's document as it stands at the launch
+  // (unit 30n asks it of a view framed again in the launch's own graph, whose cropper keeps them).
+  bool handed = false;
 };
 
 // The use of a resolved launch; an error, in the launcher's words, where a resolver refuses its settings:
@@ -312,9 +318,16 @@ struct ScoreboardLine {
   // (unit 30c): the corners the game has saved are retired with the output they were chosen on, and the
   // launch is asked as one without them.
   bool retires_corners = false;
-  // The launch is a managed run's: its environment names a manifest. No launch of the one application has
-  // played the selector's page behind a calibration under a manifest.
+  // The launch is a managed run's: its environment names a manifest. Under a manifest the selector's page
+  // behind a calibration is played under a preview, behind a calibration made in passes (unit 30n), and on
+  // no other launch.
   bool managed = false;
+  // The line has the render sink: a preview, with a channel shown or none.
+  bool preview = false;
+  // The start-up sees the launch calibrate in passes of their own (a rink mask of a selected time: the
+  // alignment, or a view framed again, in passes ahead of the mask's), and not in the graph the line asks
+  // for.
+  bool in_passes = false;
   // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
   // a preview.
   bool turns_under_outputs = false;
@@ -368,8 +381,10 @@ struct ScoreboardLine {
 // preview ("selecting the scoreboard's corners behind a calibration made in a graph the application keeps,
 // with an archive or a preview on the launch: ..."), which no launch has played (unit 30m); the selector's
 // page behind a calibration in a managed run ("selecting the scoreboard's corners behind a calibration in a
-// managed run: ..."), which no launch has played either: behind a calibration the page is played on every
-// set of sinks of a launch that is no managed run, where the graph that calibrated is made again or the
+// managed run: ..."), but where the line has the render sink and the calibration is made in passes, which
+// unit 30n's launches play; the sentence ends with which of the two it refuses, a launch with no preview or
+// one that calibrates in the graph it asks for: behind a calibration the page is played on every set of
+// sinks of a launch that is no managed run, where the graph that calibrated is made again or the
 // calibration is made in passes; the layout's variable; and the
 // timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and the
 // configurator reads its reading settings all the same: reading settings that do not resolve ("a launch the

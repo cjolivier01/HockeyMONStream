@@ -95,11 +95,19 @@ std::string Use(const std::vector<std::string>& options, bool without = false, c
   return use.ok() ? Said(*use) : "refused: " + std::string(use.status().message());
 }
 
+// Whether the launch hands its cropper four real corners at its start (ScoreboardUse::handed): the launch as it
+// resolves, its corners among it.
+bool Handed(const std::vector<std::string>& options, const fs::path& overlay = {}) {
+  const auto use = amd::ReadScoreboardUse(Resolved(options, overlay));
+  return use.ok() && use->handed;
+}
+
 void TheUse() {
   const std::string camera = "rink.scoreboard.camera.enabled=true";
   // Four zeros and no layout, as the fixture is saved: no scoreboard at all.
   SaveCorners(kZeros);
   Expect(Use({kShown}) == "", "the four zeros switch the board off: " + Use({kShown}));
+  Expect(!Handed({kShown}), "and the cropper is handed none for the four zeros");
   Expect(
       Use({kShown, layout_option}) == "read ",
       "a layout read with the board switched off: " + Use({kShown, layout_option}));
@@ -107,6 +115,11 @@ void TheUse() {
   SaveCorners(kCorners);
   Expect(Use({kShown}) == "", "the board drawn at saved corners: " + Use({kShown}));
   Expect(Use({kShown, layout_option}) == "read ", "drawn and read: " + Use({kShown, layout_option}));
+  // Four real points are handed to the cropper at the launch, drawn or read; a board that is neither has
+  // no cropper's corners to hand.
+  Expect(Handed({kShown}), "four real corners are handed to the cropper at the launch");
+  Expect(Handed({kHidden, layout_option}), "and where the board is read there");
+  Expect(!Handed({kHidden}), "a board that is neither drawn nor read is handed none");
   Expect(Use({kHidden}) == "", "the board hidden, with no layout: " + Use({kHidden}));
   Expect(Use({kHidden, layout_option}) == "read ", "the board hidden and read: " + Use({kHidden, layout_option}));
   // No corners: the cropper asks where the board is drawn or read, and not where it is neither.
@@ -179,7 +192,9 @@ void TheUse() {
   const fs::path native = tree.root / "native-corners.yaml";
   Write(native, YAML::Load("pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '1,1,9,1,9,5,1,5'}}"));
   SaveCorners("~");
+  Expect(!Handed({kShown}), "no corners in the game's file: none are handed");
   Expect(Use({kShown}, false, native) == "", "corners by the cropper's own key: " + Use({kShown}, false, native));
+  Expect(Handed({kShown}, native), "corners by the cropper's own key are handed too");
   Expect(Use({kShown}, true, native) == "unselected", "and without them: " + Use({kShown}, true, native));
   // The launch's own document is left as it was.
   SaveCorners(kCorners);
@@ -866,18 +881,44 @@ void TheWholeQuestion() {
   Expect(!Whole({kShown}, plays), "no corners, on a line that plays: the page at the first picture");
   Expect(!Whole({kShown}, calibrates), "no corners, behind a mask alone: the page behind the mask");
   SaveCorners(kCorners);
-  // In a managed run no launch has played the page behind a calibration: refused by name, whatever the sinks.
-  // A managed run that plays asks at its first picture as any launch, and one that asks nobody owes no page.
+  // In a managed run the page behind a calibration is played under a preview behind a calibration made in
+  // passes (unit 30n), and refused by name on every other managed run. A managed run that plays asks at its
+  // first picture as any launch, and one that asks nobody owes no page.
   amd::ScoreboardLine managed = plays, managed_mask = calibrates, managed_solve = solves;
   managed.managed = managed_mask.managed = managed_solve.managed = true;
-  const std::string under_manifest =
+  const std::string page_in_a_run =
       "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
       "scoreboard, and Program of game would ask for its corners at its first picture once the game is "
-      "calibrated; no launch of the one application has played that page under a manifest";
+      "calibrated; ";
+  // The sentence says which launch it refuses: one with no preview, or one that calibrates in its own graph.
+  const std::string under_manifest = page_in_a_run +
+      "the launch has no preview, and no launch of the one application has played that page under a manifest "
+      "without one";
+  const std::string in_its_own_graph = page_in_a_run +
+      "the launch calibrates in the graph it asks for, and no launch of the one application has played that page "
+      "under a manifest behind such a calibration";
   Expect(
       Whole({kShown}, managed_solve) == under_manifest,
       "a solve in a managed run retires the corners: " + Text(Whole({kShown}, managed_solve)));
   Expect(Whole({kHidden, layout_option}, managed_solve) == under_manifest, "the same for a board that is read");
+  // The two members together open the page under a manifest, and neither alone: the render sink over a
+  // calibration made in the graph the launch asks for, and passes with no render sink (archives alone, the
+  // sink that discards alone), stay refused.
+  amd::ScoreboardLine managed_shown = managed_solve, managed_passes = managed_solve, managed_played = managed_solve;
+  managed_shown.preview = true;
+  managed_passes.in_passes = true;
+  managed_played.preview = managed_played.in_passes = true;
+  Expect(
+      Whole({kShown}, managed_shown) == in_its_own_graph,
+      "a managed run under a preview whose calibration is made in the graph the launch asks for: " +
+          Text(Whole({kShown}, managed_shown)));
+  Expect(
+      Whole({kShown}, managed_passes) == under_manifest,
+      "a managed run with no preview whose calibration is made in passes");
+  Expect(
+      !Whole({kShown}, managed_played),
+      "a managed run under a preview behind a calibration made in passes: " + Text(Whole({kShown}, managed_played)));
+  Expect(!Whole({kHidden, layout_option}, managed_played), "the same for a board that is read");
   Expect(!Whole({kHidden}, managed_solve), "a solve in a managed run, of a launch without a board");
   Expect(!Whole({kShown, layout_option}, managed_mask), "a mask alone in a managed run keeps the saved corners");
   Expect(!Whole({kShown}, managed), "a managed run that plays, with saved corners");
@@ -890,6 +931,11 @@ void TheWholeQuestion() {
   SaveCorners("~");
   Expect(!Whole({kShown}, managed), "no corners, in a managed run that plays: the page at the first picture");
   Expect(Whole({kShown}, managed_mask) == under_manifest, "no corners, behind a mask alone, in a managed run");
+  amd::ScoreboardLine managed_mask_played = managed_mask;
+  managed_mask_played.preview = managed_mask_played.in_passes = true;
+  Expect(
+      !Whole({kShown}, managed_mask_played),
+      "no corners, behind a mask alone made in passes, in a managed run under a preview: the page is played");
   // An exported job is a managed run with the job's flag. Its page behind a calibration is the managed run's
   // refusal. With nobody to ask it would come to its first picture without corners, which a job of a game
   // that plays has played (unit 31j) and no job behind a calibration: refused by the job's name, detached and
@@ -945,7 +991,8 @@ void TheWholeQuestion() {
       Whole({kShown}, managed_turn) ==
           "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws "
           "or reads a scoreboard, and Program of game would ask for its corners at its first picture once the "
-          "turned output's rink mask is made; no launch of the one application has played that page under a manifest",
+          "turned output's rink mask is made; the launch has no preview, and no launch of the one application has "
+          "played that page under a manifest without one",
       "a managed run that turns into no output: " + Text(Whole({kShown}, managed_turn)));
   // Behind a turn of the saved output (unit 30c) no launch has played the page: where the launch writes an
   // archive or shows a preview it is refused by name, in the turn's own sentence, whichever the sinks. Into

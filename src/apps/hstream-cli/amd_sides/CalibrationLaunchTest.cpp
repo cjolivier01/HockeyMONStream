@@ -609,15 +609,32 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
   Expect(
       !named({"pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"}, true),
       "a turn names the rotation by the option's second setting");
-  // Which of the two stitchers a launch builds: a setting a line that plays may name, and none of the table.
+  // Which of the two stitchers a launch builds: a setting a line that plays may name, and none of either
+  // table. A launch that only turns has the window's table beside the closed one (unit 30n), and the refusal
+  // names both.
   const std::string built = "stitching.use_cuda_pano_n=true";
   Expect(
       named({turn, built}, true) ==
           std::string(
               "turning the stitched output: the launch's options or overlay name stitching.use_cuda_pano_n, and a "
-              "launch that turns the saved output of game names only the settings the calibration's table opens "
-              "(kOpenCalibrationSettings)"),
-      "a turn that names a setting outside the table: " + Said(named({turn, built}, true)));
+              "launch that turns the saved output of game names only the settings its two tables open "
+              "(kOpenCalibrationSettings, kWindowCalibrationSettings)"),
+      "a turn that names a setting outside the tables: " + Said(named({turn, built}, true)));
+  // The window's settings on a launch that only turns: Stitching Calibration mode with the Rotation control
+  // moved names the label, the pace, the tone and the sound's switch beside the rotation.
+  Expect(
+      !named(
+          {turn,
+           "output.label=",
+           "playback.realtime=false",
+           "video_out.tone.exposure=0",
+           "stitching.sync_method=audio",
+           "pipeline.hmstitcher.properties.high-bit-depth=auto",
+           "stitching.canvas_renderer=native",
+           "pipeline.hmaudio.enable=1"},
+          true),
+      "a turn that names the window's settings of both lines: " +
+          Said(named({turn, "output.label=", "playback.realtime=false", "pipeline.hmaudio.enable=1"}, true)));
   Expect(
       named({"stitching.stitch_rotate_degrees=1.5"}, false) ==
           std::string(
@@ -632,6 +649,21 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
                        : std::optional<std::string>("unresolved: " + launch.status().ToString());
   };
   Expect(!valued({turn}), "a rotation that is a number reads: " + Said(valued({turn})));
+  // The sound's switch on a launch that only turns is this table's to read, 0 or 1 of the line's own word
+  // (unit 31j): the window's constant is not asked of a turn (WindowCalibration.h), so these are the
+  // values such a launch may name, and a word that is no switch is refused in this reader's sentence.
+  for (const char* value : {"0", "1"}) {
+    const auto sound = valued({turn, std::string("pipeline.hmaudio.enable=") + value});
+    Expect(!sound, std::string("a turn with the sound's switch at ") + value + " reads: " + Said(sound));
+    Expect(
+        !named({turn, std::string("pipeline.hmaudio.enable=") + value}, true),
+        std::string("and names a key of its tables, at ") + value);
+  }
+  Expect(
+      Said(valued({turn, "pipeline.hmaudio.enable=true"})) ==
+          "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+          "sound: it reads as 0 or 1",
+      "a turn with the sound's switch by a word that is none: " + Said(valued({turn, "pipeline.hmaudio.enable=true"})));
   for (const char* unread :
        {"stitching.post_stitch_rotate_degrees=sideways",
         "pipeline.hmstitcher.post-stitch-rotate-degrees=sideways",
@@ -2246,8 +2278,9 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       // The sound's switch stands in both tables, and each rule is asked where its table is. The closed
       // table's reader takes 0 and 1 of the line's own word. The window's table holds it as its one constant
       // (unit 30i), which a launch that calibrates is asked behind the closed table's values where its line
-      // is not an exported job's: switched off there it is that constant at another value. A job's line is
-      // asked the closed table alone for it, and goes on at 0.
+      // is not an exported job's: switched off there it is that constant at another value. A job's line may
+      // name the window's table's other keys (unit 30n) and is still asked the closed table's rule alone for
+      // this one key (unit 31j): it goes on at 0, with the window's settings beside it too.
       if (const auto launch = with("pipeline.hmaudio.enable=0")) {
         Expect(
             !amd::CalibrationValueDoesNotRead(*launch, Program()),
@@ -2265,9 +2298,22 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             !calibrating({"pipeline.hmaudio.enable=0"}, a_job),
             "a job's line with the sound switched off goes on: " +
                 Said(calibrating({"pipeline.hmaudio.enable=0"}, a_job)));
+        const std::vector<std::string> windows_and_off = {
+            "video_out.tone.exposure=0", "playback.realtime=false", "pipeline.hmaudio.enable=0"};
+        Expect(
+            !calibrating(windows_and_off, a_job),
+            "a job's line with the window's settings and the sound switched off goes on: " +
+                Said(calibrating(windows_and_off, a_job)));
+        Expect(
+            Said(calibrating(windows_and_off, Program())) ==
+                "a constant of the desktop's lines at another value: the launch's options or overlay name "
+                "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+            "and the same line without the flag is held to the window's constant: " +
+                Said(calibrating(windows_and_off, Program())));
       }
-      // The window's table is opened by name for a line that calibrates and not for a job's line: a job names
-      // the closed table's keys alone, and the refusal names the one table.
+      // The window's table is opened by name for a line that calibrates, and for a job's line too (unit 30n):
+      // the recipe the desktop's main window saves for a job names the window's settings. A key of neither
+      // table on a job's line is refused with both tables' names.
       {
         amd::CalibratingLine a_job = Program();
         a_job.job = true;
@@ -2277,11 +2323,18 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "a line that calibrates names a setting of the window's table: " +
                 Said(calibrating({key + "=0"}, Program())));
         Expect(
-            Said(calibrating({key + "=0"}, a_job)) ==
-                "calibrating: the launch's options or overlay name " + key +
-                    ", and a launch that calibrates game names only the settings its table opens "
-                    "(kOpenCalibrationSettings)",
-            "a job's line that names it: " + Said(calibrating({key + "=0"}, a_job)));
+            !calibrating({key + "=0"}, a_job), "a job's line that names it: " + Said(calibrating({key + "=0"}, a_job)));
+        Expect(
+            Said(calibrating({key + "=1.31"}, a_job)) ==
+                "calibrating with a setting that does not read: " + key + " must be from 0 through 1.3",
+            "a job's line with a tone that does not read: " + Said(calibrating({key + "=1.31"}, a_job)));
+        const std::string neither = "rink.camera.fixed_edge_rotation_angle";
+        Expect(
+            Said(calibrating({neither + "=1"}, a_job)) ==
+                "calibrating: the launch's options or overlay name " + neither +
+                    ", and a launch that calibrates game names only the settings its two tables open "
+                    "(kOpenCalibrationSettings, kWindowCalibrationSettings)",
+            "a job's line that names a key of neither table: " + Said(calibrating({neither + "=1"}, a_job)));
         Expect(
             !calibrating({"pipeline.hmaudio.enable=1"}, a_job),
             "a job's line with the sound's switch at 1: " + Said(calibrating({"pipeline.hmaudio.enable=1"}, a_job)));
@@ -3941,13 +3994,21 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(later({}, Panorama()), "nothing", "and on the panorama's line");
     // A view framed again is a new stitched output, as a new alignment is: the corners the game has saved are
     // retired, the four at nought among them, and a launch that draws or reads the board would find none at
-    // its first picture. Unit 30d plays that behind a new alignment; behind a view edit it is not played yet.
-    row(later({}, Program()),
-        "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
-        "Program of game would find no corners for it at its first picture once its view is framed again (a view "
-        "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
-        "application has played a scoreboard without corners behind a view edit",
-        "a view edit of Program's line on a game whose board is switched off by its corners");
+    // its first picture. Unit 30d plays that behind a new alignment, and unit 30n the selector's page behind a
+    // view edit: a launch that asks its operator goes on to the scoreboard's own question. With nobody to ask,
+    // prompts disabled or a detached run, it stays refused by name behind a view edit.
+    row(later({}, Program()), "nothing", "a view edit of Program's line on a game whose board asks for its corners");
+    for (const char* variable : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(variable, "1", 1);
+      row(later({}, Program()),
+          "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or reads a "
+          "scoreboard, and Program of game would find no corners for it at its first picture once its view is "
+          "framed again (a view edit the configurator stages: the saved maps are of other limits than the "
+          "launch's); no launch of the one application has played that with prompts disabled or in a detached run",
+          std::string("a view edit of that game with nobody to ask: ") + variable);
+      row(later({undrawn}, Program()), "nothing", std::string("and with the board hidden: ") + variable);
+      unsetenv(variable);
+    }
     // A view edit on a launch that turns the saved output (unit 30c): the configurator leaves the turn to the
     // request's passes, whose commit drops the saved output, and no launch of the one application has framed
     // a view at another rotation than its saved output's.
@@ -3978,12 +4039,15 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     }
     // Under outputs and under a manifest a view edit is played (the unit's second part), in passes and in the
     // launch's own graph: an output on a graph the calibration keeps is the next question's. The board is
-    // asked there as into the sink that discards.
+    // asked there as into the sink that discards. The rows below are asked with prompts disabled, where a
+    // board that would be asked for is refused by that name (unit 30n): a launch that asks its operator goes
+    // on, as a launch that draws no board does, and would not tell the two apart.
     const std::string no_corners =
-        "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
-        "Program of game would find no corners for it at its first picture once its view is framed again (a view "
-        "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
-        "application has played a scoreboard without corners behind a view edit";
+        "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or reads a "
+        "scoreboard, and Program of game would find no corners for it at its first picture once its view is framed "
+        "again (a view edit the configurator stages: the saved maps are of other limits than the launch's); no "
+        "launch of the one application has played that with prompts disabled or in a detached run";
+    setenv("HM_NO_SCOREBOARD", "1", 1);
     row(later({undrawn}, Program({"ENCODE_FILE"})), "nothing", "a view edit in passes, into an archive");
     row(later({undrawn}, Program({"RENDER", "ENCODE_FILE"})), "nothing", "and under a preview beside it");
     row(later({undrawn}, Program(), false, true), "nothing", "a view edit in a managed run");
@@ -4119,6 +4183,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       write(claimed);
       std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
     }
+    unsetenv("HM_NO_SCOREBOARD");
     row(later({first_frame, undrawn}, Program()),
         "nothing",
         "a view edit in the launch's own graph, into the sink that discards");

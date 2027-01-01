@@ -243,25 +243,25 @@ std::optional<std::string> CalibrationNamesOutsideItsTable(
     const CalibratingLine& line,
     bool turns_alone) {
   // The desktop's main window's settings that are no calibration's stand in a table of their own
-  // (WindowCalibration.h), for the lines that window writes where they calibrate: Program's and the
-  // panorama's. A launch that only turns the saved output names the closed table's keys alone, and so does
-  // an exported job's line (unit 31j): no launch with the job's flag has calibrated with one of them named.
-  const bool windows = !line.materializes && !turns_alone && !line.job;
+  // (WindowCalibration.h), for the lines that window writes: Program's and the panorama's where they
+  // calibrate, the same where they only turn the saved output (Stitching Calibration mode with the Rotation
+  // control moved; unit 30n), and the recipe the window saves for an exported job (units 31j and 30n). A line
+  // that only retains a frame plan's frames is no line of the window's, and names the closed table's keys
+  // alone.
+  const bool windows = !line.materializes;
+  // A line of the window's has two tables, and the refusal names both.
+  const char* tables = windows ? " names only the settings its two tables open (kOpenCalibrationSettings, "
+                                 "kWindowCalibrationSettings)"
+                               : " names only the settings its table opens (kOpenCalibrationSettings)";
   for (const auto& [path, rank] : launch.configuration.ranks) {
     if (rank < kLaunchRank || CalibrationMayName(path) ||
         (windows && WindowCalibrationMayName(path, !line.calibration_only)))
       continue;
     if (turns_alone)
       return "turning the stitched output: the launch's options or overlay name " + path +
-          ", and a launch that turns the saved output of " + launch.game.filename().string() +
-          " names only the settings the calibration's table opens (kOpenCalibrationSettings)";
-    // A line of the window's has two tables, and the refusal names both; a line that only retains a frame
-    // plan's frames, and a job's, has the closed one alone.
+          ", and a launch that turns the saved output of " + launch.game.filename().string() + tables;
     return "calibrating: the launch's options or overlay name " + path + ", and a launch that calibrates " +
-        launch.game.filename().string() +
-        (windows ? " names only the settings its two tables open (kOpenCalibrationSettings, "
-                   "kWindowCalibrationSettings)"
-                 : " names only the settings its table opens (kOpenCalibrationSettings)");
+        launch.game.filename().string() + tables;
   }
   return std::nullopt;
 }
@@ -1691,12 +1691,16 @@ std::optional<std::string> CalibrationOfALaterPart(
         return std::string("a launch the application refuses once the game is claimed: ") + kReplayNeedsCalibration +
             " (" + name + " would be calibrated first: " + seen.why + ")";
     }
-    // A view framed again is a new stitched output: the commit of its passes retires the corners the game
-    // has saved, and a Program that draws or reads a board then finds none at its first picture, whatever
-    // the game's file held: the commit sets the game's corners to null, the four zeros that switch a board
-    // off among them (hm::stitching::reframe_stitching). Unit 30d plays a board without corners behind a new
-    // alignment, into the sink that discards: the selector's page, the four zeros saved, and the run that
-    // asks nobody. Behind a view edit no launch of the one application has played it. Asked with that unit's
+    // A view framed again is a new stitched output: its commit retires the corners the game has saved, in
+    // the game's file (it sets them to null, the four zeros that switch a board off among them:
+    // hm::stitching::reframe_stitching). WHERE THE VIEW IS FRAMED IN PASSES the graph that plays is configured
+    // behind that commit, and a Program that draws or reads a board finds none at its first picture, whatever
+    // the game's file held. Unit 30d plays a board without corners behind a new alignment, into the sink that
+    // discards: the selector's page, the four zeros saved, and the run that asks nobody. Behind a view edit
+    // unit 30n plays the selector's page, by the desktop's main window's line of a saved request, which is
+    // framed in passes: such a launch goes on to the scoreboard's own question, which asks it as a launch
+    // that retires its corners. A launch with nobody to ask, prompts disabled or a detached run, was played
+    // behind a new alignment alone: behind a view edit it stays refused by name. Asked with that unit's
     // reading of the launch without its corners (ScoreboardLaunch.h); settings a resolver refuses are that
     // unit's to refuse, in its words, of the same launch without its corners, and the board's own camera
     // behind a view edit is unit 31i's, in a sentence of its own (ScoreboardCameraLaunch.h).
@@ -1711,15 +1715,43 @@ std::optional<std::string> CalibrationOfALaterPart(
     // where the commit writes none: such a board is asked for like the game's own. A board that the
     // cropper's own switch turns off, with no reading layout in use, is drawn nowhere, and this question
     // says nothing of it.
+    //
+    // WHERE THE VIEW IS FRAMED IN THE GRAPH THE LAUNCH ASKS FOR (a rink mask of the first frame, or none: no
+    // pass of its own) the corners the launch resolves at its start are not retired for that graph's
+    // cropper: the configurator hands the cropper the corners of the launch's document
+    // (Configurator::apply_scoreboard_perspective), the two places that take a stale output's corners out of
+    // that document are passed over for a request to frame a view again, a graph made again is built from
+    // the same document, and no frame of a view framed again carries corners. Four real points there, the
+    // game's own or a lower layer's, are of the view the launch replaces: the cropper asks nobody and draws
+    // or reads the board at them on the new view, and where they lie outside it the launch ends at its first
+    // picture, its view edit committed (a launch of each has shown it, by a kept graph and by a graph made
+    // again: no page). Refused by name. In passes of their own the graph that plays is configured from the
+    // layers read again, behind the commit that retired the corners, and asks. Where the launch resolves no
+    // four real points (a null, nothing, or the four zeros, whichever layer) the cropper of the launch's own
+    // graph is handed none and asks at its first picture, in the graph the application keeps as in the one it
+    // makes again: the view edit's cases play both.
     if (seen.reframes && !line.calibration_only) {
       const auto use = ReadScoreboardUseWithoutCorners(launch);
       if (use.ok() && !use->camera && use->unselected) {
         if (const auto key = CornersTheLaunchNames(launch))
           return DrawnAtCornersOfTheOutputLeft("a view edit", *key, "the view framed again", name, seen.why);
-        return "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a "
-               "scoreboard, and Program of " +
-            name + " would find no corners for it at its first picture once its view is framed again (" + seen.why +
-            "); no launch of the one application has played a scoreboard without corners behind a view edit";
+        if (seen.in_its_own_graph) {
+          const auto as_launched = ReadScoreboardUse(launch);
+          if (as_launched.ok() && as_launched->handed)
+            return "selecting the scoreboard's corners behind a view framed again in the launch's own graph: " + name +
+                " would be framed again in the graph the launch asks for (" + seen.why +
+                "), and the cropper of that graph is handed, at the launch, the corners the launch's settings "
+                "hold for the view it replaces: it would ask nobody, and draw or read the scoreboard at them; "
+                "frame the view with a rink mask of a selected time, which is made in passes, or from settings "
+                "that hold no corners";
+        }
+        const FirstPicture at_the_picture = AtTheFirstPicture(use->read, ReadSelectorEnvironment()).does;
+        if (at_the_picture == FirstPicture::kSavesTheZeros || at_the_picture == FirstPicture::kAsksNobody)
+          return "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or "
+                 "reads a scoreboard, and Program of " +
+              name + " would find no corners for it at its first picture once its view is framed again (" +
+              seen.why +
+              "); no launch of the one application has played that with prompts disabled or in a detached run";
       }
     }
   } catch (const std::exception& error) {
@@ -2361,19 +2393,25 @@ std::optional<std::string> CalibratingLaunchNotOpened(
     if (const auto unread = CalibrationValueDoesNotRead(launch, line))
       return unread;
   // The main window's settings of a launch that calibrates that are no calibration's: its constants at
-  // their one value, and each playing setting as the application reads it (WindowCalibration.h).
-  if (calibrates) {
+  // their one value, and each playing setting as the application reads it (WindowCalibration.h). A launch
+  // that only turns the saved output is asked the readers too (unit 30n): the configurator drops the saved
+  // mask, the still and the corners of such a launch before it reads the second group of its settings, the
+  // tone among them, so a value there that does not read would end the launch with the game written. It is
+  // not asked the constant: the sound's switch on a turn is the closed table's, 0 or 1, read above.
+  const bool turns_a_playback = turns_alone && !line.benchmark && !line.scan && !line.materializes;
+  if (calibrates || turns_a_playback) {
     if (const auto window = WindowCalibrationNotOpened(
             launch,
             !line.calibration_only,
             line.forced,
             /*stitched_archive=*/line.sinks.count("ENCODE_STITCHED_FILE") != 0,
             config_directory,
-            line.job))
+            line.job,
+            /*turns=*/!calibrates))
       return window;
   } else if (!line.benchmark && !line.scan && !line.materializes) {
     // Two of those settings are refused by the application's own parsers whatever the launch does, behind the
-    // claim: asked of a line that plays, and of one that only turns the saved output, too.
+    // claim: asked of a line that plays too.
     if (const auto parsers = ParsersRefuse(launch, !line.calibration_only, config_directory))
       return "a setting the application's parser refuses: " + *parsers;
   }
