@@ -811,7 +811,7 @@ void TheWholeQuestion() {
 
   // The page behind a calibration is played into the sink that discards and under a preview, alone or beside
   // an archive: those are one line here, whatever the sinks. Where the launch writes archives
-  // alone it is refused by name, until an archive's sink waits for no picture at a change of state.
+  // alone it is refused by name: no launch has played that page.
   amd::ScoreboardLine written = plays, written_mask = calibrates, written_solve = solves;
   written.archives_alone = written_mask.archives_alone = written_solve.archives_alone = true;
   const std::string behind =

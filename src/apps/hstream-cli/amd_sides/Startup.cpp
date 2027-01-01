@@ -113,10 +113,9 @@
 //    would be asked, and the board would be drawn at corners nothing holds to the output the launch made
 //    (ScoreboardLaunch.h, CornersTheLaunchNames, has what the graph the line asks for would do). The page
 //    behind a calibration is played into the sink that discards, under a preview and under a preview
-//    beside an archive; where such a launch writes archives alone it is refused by name until
-//    the archives' sinks wait for no picture at a change of state, and behind a turn of the
-//    saved output (item 16) it is refused by name under an archive or a preview: no launch has played
-//    that page. None of that is opened for a job (item 17): a job has no preview, and one of a game that
+//    beside an archive; where such a launch writes archives alone it is refused by name, and behind a turn
+//    of the saved output (item 16) it is refused by name under an archive or a preview: no launch has
+//    played either page. None of that is opened for a job (item 17): a job has no preview, and one of a game that
 //    would be calibrated or turned first is refused by the job's name ahead of this question. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
 //    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an

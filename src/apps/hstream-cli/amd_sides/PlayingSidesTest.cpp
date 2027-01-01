@@ -5517,8 +5517,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // either and the launch draws the board: the shared cropper asks for them at Program's first picture,
   // behind the mask, and the launch goes on (unit 30d). The record keeps that it asks, for the selection's
   // watch. Under a preview, alone or beside an archive or the sink that discards, the page behind a
-  // calibration is played too. Where the launch writes archives alone it is refused by name,
-  // until the unit that makes an archive's sink wait for no picture at a change of state.
+  // calibration is played too. Where the launch writes archives alone it is refused by name: no launch
+  // has played that page.
   const std::string selecting =
       "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads a "
       "scoreboard, and Program of saved would ask for its corners at its first picture once the game is calibrated";

@@ -379,10 +379,10 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
         return "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
                "preview on the launch: the launch draws or reads a scoreboard, and Program of " +
             game + " would ask for its corners at its first picture once the turned output's rink mask is made";
-      // The selector's page behind a calibration, into archives alone: an archive's sink waits for a
-      // picture at a change of state, and the page would stand in the way of the graph's start, until the
-      // unit that makes the archives' sinks wait for no picture. Into the sink that discards and under a
-      // preview the page is played.
+      // The selector's page behind a calibration, into archives alone: no launch of the one application has
+      // played one. An archive's sink waited for a picture at a change of state, and the page stood in the
+      // way of the graph's start, until unit 26d: the page into archives alone is opened with a play of it.
+      // Into the sink that discards and under a preview the page is played.
       if (line.archives_alone)
         return "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws "
                "or reads a scoreboard, and Program of " +

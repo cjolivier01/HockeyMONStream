@@ -25,10 +25,10 @@
 // made in passes of their own the page is the playing graph's, and where the line's own graph calibrates
 // the application makes that graph again and the page is the cropper's of the graph that replaces it, or,
 // from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Two
-// pages stay refused by name: the page behind a calibration of a launch that writes archives alone, whose
-// sinks wait for a picture at a change of state until the unit that mends them; and, where the launch writes
-// an archive or shows a preview, the page behind a turn of the saved output (unit 30c), which no launch has
-// played.
+// pages stay refused by name, because no launch has played either: the page behind a calibration of a
+// launch that writes archives alone (an archive's sink waits for no picture since unit 26d, which was what
+// stood in that page's way); and, where the launch writes an archive or shows a preview, the page behind a
+// turn of the saved output (unit 30c).
 //
 // One state the start-up does not read as the application does: a game under a saved owner whose settings
 // name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the
@@ -286,7 +286,7 @@ struct ScoreboardLine {
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
 // which no launch has played; the selector's page behind
 // a calibration where the launch writes archives alone ("selecting the scoreboard's corners behind a
-// calibration, into archives alone: ..."), which waits for the archives' sinks' mend: behind a calibration
+// calibration, into archives alone: ..."), which no launch has played either: behind a calibration
 // the page is played into the sink that discards and under a preview; the layout's variable; and
 // the timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and
 // the configurator reads its reading settings all the same: reading settings that do not resolve ("a launch
