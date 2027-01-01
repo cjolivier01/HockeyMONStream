@@ -12249,6 +12249,48 @@ void TheLinesRemainingForms(const fs::path& games) {
         "the same reference where the game's record keeps its cameras");
     fs::remove_all(cams);
   }
+  // A PENDING VIEW EDIT (unit 30g) under the lines that read saved cameras and prepare none. None of them is
+  // a launch that frames a view again by the time the cameras' question is asked: a detection benchmark and
+  // a player scan of such a game are told first that their game would be calibrated first, and a
+  // materialization is the stitcher's own to refuse, which needs a pending one-pass selection
+  // (ThePlayerScansLines has that row).
+  {
+    const std::string hash(64, 'b');
+    WriteFramedGame(
+        game,
+        "stitching: {max_output_width: 1536}\n",
+        "    status: pending\n"
+        "    stale_from: canvas\n"
+        "    invalidation_id: view\n"
+        "    reframe: {version: 1, source_generation: generation, source_owner: solve, desired_owner: view, "
+        "source_diagnostics: '', source_solver: {control_point_selection: quality-coverage}, source_view: "
+        "{projection: general-panini, max_output_width: 0}, source_backend_generation: {invalidation_id: solve}, "
+        "desired_view: {projection: general-panini, max_output_width: 1536}, source_image_sha256: [" +
+            hash + ", " + hash + "]}\n");
+    const std::string pending = "saved (a view edit is pending: the saved request to frame the alignment again)";
+    refused_for(
+        with(
+            program,
+            {"--stitching-player-scan-output=" + (games.parent_path() / "framed-scan.yaml").string(),
+             "--stitching-player-scan-interval-ms=500",
+             "--stitching-player-scan-frame-count=2",
+             "-t=4",
+             "--start-time=60"}),
+        "a player scan of a game that would be calibrated first: " + pending +
+            ": Player frame scanning requires a completed baseline calibration",
+        "a player scan of a game whose view edit is pending");
+    refused_for(
+        {"p",
+         "--benchmark-detection",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=FAKE",
+         "--time-limit=86400"},
+        "the detection benchmark of a game that would be calibrated first: " + pending +
+            ": the benchmark plays a saved calibration",
+        "a detection benchmark of a game whose view edit is pending");
+  }
   WriteMaskedGame(game);
 }
 
