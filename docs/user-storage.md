@@ -187,11 +187,15 @@ from a file, each in a process started with `ORT_DISABLE_TELEMETRY=0`, a home
 and a `TMPDIR` of its own and a loopback listener named as the proxy, and
 fails on anything left in either directory and on anything that asks the
 listener within twelve seconds. `//scripts:onnxruntime_telemetry_test` reads
-the Python and shell files directly under `scripts/` and that one file of
+the `.py` and `.sh` files directly under `scripts/` and that one file of
 `src/libs/stitching/`. It keeps the list of those packages, and fails for a
-script that imports one of them and does not set the variable first, and for a
-one-line Python command of a shell script that imports one without the
-variable on it.
+script that imports one of them and does not set the variable first. In a
+shell script it goes by the line: it fails for a line, comments apart, that
+names `python` and holds, after that, an import statement of one of them,
+`import NAME` or `from NAME import`, and does not begin with
+`ORT_DISABLE_TELEMETRY=1`. It does not look for Python text on another line
+than its interpreter, for an interpreter under a name without `python`, for a
+module run with `-m`, or for an import made without an import statement.
 
 ## Moving existing files
 

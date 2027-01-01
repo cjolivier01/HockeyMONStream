@@ -60,7 +60,10 @@ SWITCHED = (
 # does not look for such files: it holds the ones named here.
 SWITCHED_ELSEWHERE = ("src/libs/stitching/CalibrationParityReference.py",)
 
-# One line a command of a shell script that runs Python with an import of one of them.
+# One line for each line of a shell script that command_loads_runtime takes: a line that names python and
+# holds, after that, an import statement of one of them. So the rule sees a command whose interpreter and
+# Python text stand on one line, the interpreter first and under a name that holds "python". It does not look
+# for Python text on another line, a module run with -m, or an import made without an import statement.
 SWITCHED_COMMANDS = (
     "create_player_model_export_env.sh",
     "create_player_model_export_env.sh",
@@ -85,11 +88,15 @@ def loads_runtime(tree):
 
 
 def command_loads_runtime(line):
-    """Whether a line of a shell script runs Python with an import statement that names one of them."""
+    """Whether a line of a shell script, a comment apart, names python and holds after that an import statement
+    of one of them, in either form: the word import with the package's name before the next semicolon, or the
+    word from, the package or a module of it right after, and then the word import."""
     if line.lstrip().startswith("#"):
         return False
     names = "|".join(re.escape(name) for name in LOADS_RUNTIME)
-    return bool(re.search(r"python.*\bimport\b[^;\n]*\b(?:%s)\b" % names, line))
+    plain = r"\bimport\b[^;\n]*\b(?:%s)\b" % names
+    named_from = r"\bfrom\s+(?:%s)(?:\s*\.\s*\w+)*\s+import\b" % names
+    return bool(re.search(r"python.*(?:%s|%s)" % (plain, named_from), line))
 
 
 def is_switch(node):
@@ -216,6 +223,31 @@ class SwitchTest(unittest.TestCase):
         self.assertFalse(command_loads_runtime("python3 -c 'import torch; print(\"kornia\")'"))
         self.assertFalse(command_loads_runtime("# python3 -c 'import onnxruntime'"))
         self.assertFalse(command_loads_runtime("pip install onnxruntime"))
+
+    def test_a_command_that_imports_from_the_package_counts(self):
+        self.assertTrue(command_loads_runtime("python3 -c 'from onnxruntime import InferenceSession'"))
+        self.assertTrue(command_loads_runtime('"$base_python" -c \'from mmdet.apis import init_detector; print(1)\''))
+        self.assertTrue(command_loads_runtime("python3 -c 'import torch; from strhub.data.module import Module'"))
+        self.assertTrue(command_loads_runtime('python3 -c "from kornia . feature import LightGlue"'))
+        self.assertFalse(command_loads_runtime("python3 -c 'from yaml import safe_load'"))
+        self.assertFalse(command_loads_runtime("python3 -c 'from mmdet_extra import tool'"))
+        self.assertFalse(command_loads_runtime("python3 -c 'from .mmdet import tool'"))
+        self.assertFalse(command_loads_runtime("python3 -c 'print(\"a word from kornia on import\")'"))
+        self.assertFalse(command_loads_runtime("# python3 -c 'from onnxruntime import InferenceSession'"))
+
+    def test_a_command_counts_for_each_package_in_each_form_of_the_statement(self):
+        forms = (
+            "import %s",
+            "import os, %s",
+            "import %s.part as part",
+            "from %s import part",
+            "from %s.part import piece",
+        )
+        for name in LOADS_RUNTIME:
+            for form in forms:
+                command = "python3 -c '%s; print(1)'" % (form % name)
+                with self.subTest(command=command):
+                    self.assertTrue(command_loads_runtime(command))
 
 
 if __name__ == "__main__":
