@@ -1795,8 +1795,9 @@ a save is refused where the file is no longer what the edit began from
 ("Another editor saved this roster. Reopen before saving."), the rule the
 corrections have. Before it takes the lock, which makes a game's private
 state, it tries the edit once on the roster as it stands: a command that is
-refused, as a copy into a game that says no own side is, leaves a game without
-private state as it was.
+refused, as a copy into a game that says no own side is, or a `--known-as`
+for a player the roster does not hold, leaves a game without private state as
+it was.
 
 A roster that has its name is saved, also where a step after that fails: the
 flush of its directory ("What the commands do to a game"), or the refresh of
@@ -2104,10 +2105,10 @@ takes back the command before.
 
 | Exit status | Meaning |
 | --- | --- |
-| 0 | the statements are written, or the list said that already |
-| 1 | it failed: a file could not be read or written, a document is not JSON, or a step failed after the save, where the line says that the corrections are saved: their directory could not be flushed, or the inventory could not be refreshed |
+| 0 | the statements are written, or the list said that already; for `--sheet` without `--apply`, what the sheet says is printed |
+| 1 | it failed: a file could not be read or written, a document is not JSON, what a sheet says could not be written to the standard output, or a step failed after the save, where the line says that the corrections are saved: their directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes |
-| 65 | refused by name: a number the video or the player does not have, with what it has; a number that is another span in the newest video; a time that is no position, or lies over a join; a list without an archive that is given no `--clock game`; a shift given to the player who has it; a line-mate with no shift a video holds; a list on another clock; a document of another schema; for `--sheet`, a file that is no sheet, a row of it by its line and column, and a sheet whose list or corrections are no longer the ones it was written for |
+| 65 | refused by name: a number the video or the player does not have, with what it has; a number that is another span in the newest video; a time that is no position, or lies over a join; a list without an archive that is given no `--clock game`; a shift given to the player who has it; a line-mate with no shift a video holds; a list on another clock; a document of another schema; for `--sheet`, a file that is no sheet, a row of it by its line and column, a sheet whose list or corrections are no longer the ones it was written for, and statements the game's corrections cannot hold |
 | 69 | not there: the game directory, a list, the video's sidecar, a player the list does not hold, anything to undo or to redo, the sheet |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command |
 | 78 | a key of the baseline's `shifts` section is missing or malformed, said by its name; or `workflow.poll_interval_ms` is |
@@ -2326,6 +2327,18 @@ and without. `--sheet` goes with `--shifts` and `--run` and with no other
 word of `correct`: it names every player and every time itself. Where
 neither is given, the list is the one the sheet names.
 
+What the command prints where it writes nothing is its result, as what `list`
+prints is: it ends with 0 only when all of it is written. A write that fails
+is status 1 (`cannot write what the sheet says to the standard output: ...`),
+and a stop while nobody takes a line is 130. The command has given the game's
+shift lock back before it prints, so a reader that takes its time holds no
+other command that changes the game.
+
+Without `--apply` the command says what `--apply` would do, and refuses what
+`--apply` would refuse before it writes. A game's corrections hold 4096
+statements and 1 MiB at most ("A game's corrections"): statements that do not
+fit are refused with status 65 either way, and nothing is printed of them.
+
 ### Where a sheet is written
 
 ```
@@ -2340,7 +2353,10 @@ a video's is ("Where a video is written and what it is called"), the list's
 name, and a version that is one more than the highest any entry of
 `GAME/shifts` has under that name. A sheet is never replaced: writing one
 again writes the next version. It is written whole into a temporary and given
-its name only then, so a stopped `sheet` leaves no sheet.
+its name only then, so a `sheet` that is stopped before that leaves no sheet.
+A sheet that has its name stays: where a step after that fails, the flush of
+its directory, the command says that the file holds the whole sheet and is
+left as it is, and ends with status 1.
 
 `--out FILE` writes the sheet there instead, where no file is replaced
 either. Two places are refused: directly in the game directory, and anywhere
@@ -2361,13 +2377,13 @@ for a sheet that goes elsewhere it does not.
 | Exit status | Meaning, for `sheet` |
 | --- | --- |
 | 0 | the sheet is written, and the command said where |
-| 1 | it failed: a file could not be read or written; or the sheet is written and what the command prints of it could not be, which its last line then says |
+| 1 | it failed: a file could not be read or written; a step failed after the sheet had its name, and the line says that the file is left as it is; or the sheet is written and what the command prints of it could not be, which its last line then says |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: an `--out` directly in the game directory or under its `_hockeymon`, an `--out` that exists, a `GAME/shifts` that is a link or no directory, more than one list to choose from, corrections that were made on another clock than the list's |
 | 69 | not there: the game directory, a list, an archive of the kind or of the name asked for, the directory of `--out` |
 | 75 | try again later: an operation owns the game, or its admission stayed busy; only for a sheet that is written into the game |
 | 78 | a key of the baseline's `shifts` section is missing or malformed, said by its name; or, for a sheet that is written into the game, `workflow.poll_interval_ms` is |
-| 130 | it was stopped, and no sheet was written |
+| 130 | it was stopped: no sheet was written, unless the stop came while the command said where the sheet is, and its line then says that the sheet was written |
 
 ## What to look at first
 
