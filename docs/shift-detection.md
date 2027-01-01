@@ -23,7 +23,8 @@ A scan is one pass over what a finished run published: its telemetry database an
 the same run. It looks at the archive's key pictures, reads the number on the tracked boxes that are worth a
 read, notes the colour of the sweaters it sees, finds the run's play and periods, and writes all of it into
 the run's evidence file, `GAME/_hockeymon/shifts/shifts[--label]-N.evidence`. It decides nothing about who
-was on the ice: that is the solver's, which reads the evidence and is not built yet.
+was on the ice: that is the solver's ("The solver", below), which reads the evidence and which no command
+runs yet.
 
 `src/libs/shifts/ShiftScan.*`, target `//src/libs/shifts:scan`, with a piece in a file of its own for each
 part: `ShiftRun.*` (the pass over the telemetry), `ShiftLooks.*` (where a box lies in the picture, how fast
@@ -1190,8 +1191,8 @@ With the shipped settings that is the stock reader alone, its `torso` and `band`
 0.65.
 
 **Whose sweater a look shows.** Nothing is configured about colours. The solver learns them inside each
-game from the reads themselves: a look whose read is a two-digit number that one team lists and the other
-does not is labelled with that team. From the labelled looks' 69 colour numbers it fits a linear
+game from the reads themselves: a look whose read is a two-digit number other than 10 that one team lists
+and the other does not is labelled with that team. From the labelled looks' 69 colour numbers it fits a linear
 discriminant between the two teams, and a look whose colour is whole then gets one number, the log-odds
 that its sweater is team A's, scaled by `front.colour_temper` and kept inside `front.colour_look_cap`. A
 look read both ways by two readers labels nothing. A look whose colour is not whole labels nothing either,
@@ -1250,8 +1251,8 @@ therefore does not trust an id across a contact.
 A scoresheet is typed before the game. It can print a number nobody wears where another is worn. Decoder
 T's first result is used to repair that, before any decoder gives its answer:
 
-- **A number is discovered** when the stock reader keeps giving a two-digit number that a team does not
-  list, on bodies of that team's colour, and no listed number explains it: at least
+- **A number is discovered** when the stock reader keeps giving a two-digit number other than 10 that a team
+  does not list, on bodies of that team's colour, and no listed number explains it: at least
   `paths.discover_min_looks` looks at confidence `paths.discover_confidence` or more, on at least
   `paths.discover_min_segments` bodies with two such looks each, each body's colour at
   `paths.discover_colour` for that team; at most `paths.discover_max_explained` of the looks on bodies that
@@ -1260,10 +1261,10 @@ T's first result is used to repair that, before any decoder gives its answer:
   Numbers are added one at a time, the most read first, at most `paths.discover_rounds`; after each the
   front end and the decoder are run again, because the next candidate may have been this one misread. A
   discovered number is added at the end of the list, as a skater.
-- **A listed number is replaced** for each number discovered on a team: among that team's listed two-digit
-  skaters whose stays by decoder T last `paths.replace_max_stay_s`, 60 s, or less in all, the one seen
-  least is taken off the roster (the shortest stays first, then the fewest instants that read him, then the
-  smaller number).
+- **A listed number is replaced** for each number discovered on a team: among that team's listed skaters with
+  a two-digit number other than 10 whose stays by decoder T last `paths.replace_max_stay_s`, 60 s, or less in
+  all, the one seen least is taken off the roster (the shortest stays first, then the fewest instants that
+  read him, then the smaller number).
 
 Both are reported: the numbers discovered, with how many looks and bodies spoke for each, and the numbers
 taken off. A person should confirm them. Setting `paths.discover_min_looks` to 0 switches discovery off, and
@@ -1292,7 +1293,7 @@ exponent, no zero before another digit. The baseline says in a line or two what 
 | `paths` | `iou_cut`, `contact_merge_s` | where an id is cut |
 | `paths` | `p_stay_into`, `p_stay_out`, `p_other` | the chains, and how probably a body is nobody of the roster |
 | `paths` | `park_window_s`, `park_range_bh`, `park_play_share`, `park_penalty` | what standing still is, and what it counts against a skater |
-| `paths` | `conf_hi`, `w_segment_cap`, `conf_min_stock`, `w2_stock_min` | reads of two-digit numbers |
+| `paths` | `conf_hi`, `w_segment_cap`, `conf_min_stock`, `w2_stock_min` | reads of two-digit numbers other than 10 |
 | `paths` | `hit_rate.<reader>`, `invented_floor`, `rate_prior_looks`, `w1_scale`, `w1_cap`, `w1_hi_bonus`, `sure_body` | reads of one-digit numbers and of 10 |
 | `paths` | `colour_segment_cap` | a segment's colour |
 | `paths` | `discover_confidence`, `discover_min_looks`, `discover_min_segments`, `discover_colour`, `discover_max_explained`, `discover_digit_ratio`, `discover_other_team_share`, `discover_rounds` | numbers the roster lacks |
@@ -1307,7 +1308,7 @@ shipped list of readers is the stock reader alone.
 
 **Fitted on labelled games: the model, `src/libs/shifts/models/solver-v1.json`.** It holds, for all three
 decoders, what was measured on games whose shifts had been written down by hand: decoder T's weights of a
-two-digit read (`w2_stock`, `w2_pinned`, `w2_agree`), decoder P's table of sighting rates, decoder L's four
+read of 11 to 99 (`w2_stock`, `w2_pinned`, `w2_agree`), decoder P's table of sighting rates, decoder L's four
 tables by age, and the weights of a shift's and a candidate's confidence. Each block says where its numbers
 come from, and the file says which games by their role: three development games and three validation games,
 with two more kept apart and scored once after every number was fixed. The file is embedded when the
@@ -1353,8 +1354,10 @@ program, not to a description of it.
   `start <= s + 0.5 < end`, a stretch of play is play from its rounded start up to its rounded end, a time
   in a stoppage belongs to the stretch before it. `SolverGround.h` holds the ones that are functions, each
   with its test.
-- The targets are compiled with `-ffp-contract=off`, as the play detector is. `solver_front_test` and
-  `solver_paths_test` hold it. Each works a small case out once more in the test, a product and a sum each
+- `solver_ground`, `solver_front` and `solver_paths` are compiled with `-ffp-contract=off`, as the play
+  detector is. `solver_front_test` and `solver_paths_test` hold it for the front end and for the decoder; in
+  `solver_ground` GCC fuses nothing without it, for either processor below, so no test can tell its option.
+  Each of the two tests works a small case out once more in the test, a product and a sum each
   and in the library's order: a colour model of three numbers, a parent and its child in the chain, a body
   that stands in part of its rows. The library's values have to be those to the bit, and a product fused
   into the sum after it gives others. Without the option GCC 13.3 has 65 fused instructions in the front
