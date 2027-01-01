@@ -8,20 +8,26 @@
 // detector refuses of a file, which shows that the request's interval, component and tiling are what it
 // compiles from. What it makes on a device is amd_program_bins_graph_test's. With a model cache the
 // maker requires the launch's VA plugin first (unit 25b): asked here in a registry without that plugin
-// and with a stand-in for it.
+// and with a stand-in for it. The text streams' format state is kept over a detector's making (unit 30m's
+// second part): asked with a stand-in that leaves the three streams as the SDK's compile leaves std::cout,
+// and of the launch's maker through the one thing the launcher's detector calls back before a device.
 // No GPU is needed, and GStreamer scans no plugin: its registry is this test's own and empty.
 // docs/gpu-backend-one-application-plan.md, units 25 and 25b.
 #include <glib/gstdio.h>
 #include <gst/gst.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -35,6 +41,7 @@ using hm::application::amd::DetectorHoused;
 using hm::application::amd::DetectorMaker;
 using hm::application::amd::DetectorRequest;
 using hm::application::amd::KeepDetector;
+using hm::application::amd::MakeWithStreamFormatsKept;
 using hm::application::amd::PanoramaDetectorMaker;
 using hm::application::amd::ReleaseDetector;
 using hm::application::amd::ShareDetector;
@@ -676,6 +683,145 @@ void TestTheVaPluginBeforeTheCache(const fs::path& directory) {
 }
 } // namespace
 
+// The process's three text streams, and the format state of each: its flags and its precision.
+std::array<std::ostream*, 3> Streams() {
+  return {&std::cout, &std::cerr, &std::clog};
+}
+struct Formats {
+  std::array<std::ios_base::fmtflags, 3> flags;
+  std::array<std::streamsize, 3> precision;
+  bool operator==(const Formats& other) const {
+    return flags == other.flags && precision == other.precision;
+  }
+};
+Formats StreamFormats() {
+  Formats formats;
+  for (size_t index = 0; index < 3; ++index) {
+    formats.flags[index] = Streams()[index]->flags();
+    formats.precision[index] = Streams()[index]->precision();
+  }
+  return formats;
+}
+void PutBack(const Formats& formats) {
+  for (size_t index = 0; index < 3; ++index) {
+    Streams()[index]->flags(formats.flags[index]);
+    Streams()[index]->precision(formats.precision[index]);
+  }
+}
+// What the SDK's compile of a model leaves on std::cout, left on all three: fixed notation, two decimals.
+void LeaveFixed() {
+  for (std::ostream* stream : Streams())
+    *stream << std::fixed << std::setprecision(2);
+}
+// A half as std::cout would write it now.
+std::string AHalf() {
+  std::ostringstream text;
+  text.flags(std::cout.flags());
+  text.precision(std::cout.precision());
+  text << 0.5;
+  return text.str();
+}
+
+// The text streams' format state over a detector's making (MakeWithStreamFormatsKept): what a maker leaves
+// on std::cout, std::cerr and std::clog is put back behind it, whatever the maker returns or throws, so that
+// a launch whose detector was compiled prints what one whose detector was loaded prints.
+void TestTheStreamFormats(const fs::path& directory) {
+  const DetectorRequest request = Request("/detectors/one.yaml");
+  const Formats at_first = StreamFormats();
+  GstElement* product = nullptr;
+  int made = 0;
+  const DetectorMaker compiles = [&](const DetectorRequest&) -> absl::StatusOr<GstElement*> {
+    ++made;
+    LeaveFixed();
+    product = StandIn();
+    return product;
+  };
+  const auto let_go = [](const absl::StatusOr<GstElement*>& detector) {
+    if (detector.ok() && *detector)
+      gst_object_unref(gst_object_ref_sink(*detector));
+  };
+  Expect(AHalf() == "0.5", "a half is written 0.5 at first: " + AHalf());
+  // The stand-in alone does what the compile does: the streams stay fixed behind it.
+  {
+    const auto detector = compiles(request);
+    Expect(
+        detector.ok() && !(StreamFormats() == at_first) && AHalf() == "0.50",
+        "a maker that is asked by itself leaves the streams fixed with two decimals: " + AHalf());
+    let_go(detector);
+    PutBack(at_first);
+  }
+  // Asked through the keeper: the detector is the maker's, and the three streams are as before.
+  {
+    const auto detector = MakeWithStreamFormatsKept(compiles, request);
+    Expect(detector.ok() && *detector == product && made == 2, "the maker's detector is handed on");
+    Expect(StreamFormats() == at_first, "behind it the three streams' flags and precision are as before");
+    Expect(AHalf() == "0.5", "and a half is written as before: " + AHalf());
+    let_go(detector);
+  }
+  // A state that is not a stream's first is kept as it is, and not set to another: the stitching library's
+  // precision of 17 on std::cout, scientific notation on std::cerr, hexadecimal with its base on std::clog.
+  std::cout << std::setprecision(17);
+  std::cerr << std::scientific;
+  std::clog << std::hex << std::showbase;
+  const Formats set = StreamFormats();
+  Expect(!(set == at_first), "the three streams are in a state of the test's");
+  {
+    const auto detector = MakeWithStreamFormatsKept(compiles, request);
+    Expect(detector.ok() && StreamFormats() == set, "a state that was set before is the state behind it");
+    Expect(AHalf() == "0.5" && std::cout.precision() == 17, "with the precision it had: " + AHalf());
+    let_go(detector);
+  }
+  // A maker that fails, and one that throws: its status and its exception are the caller's, and the streams
+  // are as before all the same.
+  {
+    const DetectorMaker fails = [](const DetectorRequest&) -> absl::StatusOr<GstElement*> {
+      LeaveFixed();
+      return absl::InvalidArgumentError("Program detector preparation: no such model");
+    };
+    const auto detector = MakeWithStreamFormatsKept(fails, request);
+    Expect(
+        detector.status().code() == absl::StatusCode::kInvalidArgument &&
+            detector.status().message() == "Program detector preparation: no such model",
+        "a maker's failure is handed on: " + detector.status().ToString());
+    Expect(StreamFormats() == set, "behind a maker that failed the streams are as before");
+    const DetectorMaker throws = [](const DetectorRequest&) -> absl::StatusOr<GstElement*> {
+      LeaveFixed();
+      throw std::runtime_error("the compile threw");
+    };
+    bool thrown = false;
+    try {
+      (void)MakeWithStreamFormatsKept(throws, request);
+    } catch (const std::runtime_error& error) {
+      thrown = std::string(error.what()) == "the compile threw";
+    }
+    Expect(thrown, "a maker's exception passes");
+    Expect(StreamFormats() == set, "behind a maker that threw the streams are as before");
+  }
+  PutBack(at_first);
+  // The launch's maker keeps the state over the launcher's own detector. No device is reached here: what
+  // that detector calls back before one is the launch's question whether it was stopped, and a question
+  // that leaves the streams fixed, as a compile inside that call does, leaves nothing behind the maker.
+  {
+    int asked = 0;
+    const DetectorMaker stopped = PanoramaDetectorMaker(4096, std::nullopt, [&] {
+      ++asked;
+      LeaveFixed();
+      return true;
+    });
+    DetectorRequest readable;
+    readable.inference_file = directory / "detector.yaml";
+    readable.interval = 3;
+    const auto detector = stopped(readable);
+    Expect(
+        detector.status().code() == absl::StatusCode::kCancelled && asked > 0,
+        "the launch's maker asked its question inside the launcher's detector: " + detector.status().ToString());
+    Expect(
+        StreamFormats() == at_first && AHalf() == "0.5",
+        "behind the launch's maker the streams are as before: " + AHalf());
+  }
+  PutBack(at_first);
+}
+
 int main(int argc, char** argv) {
   // A registry of this program's own with nothing to scan.
   const char* const scratch = g_getenv("TEST_TMPDIR");
@@ -706,6 +852,7 @@ int main(int argc, char** argv) {
   TestTwoThreads();
   TestTheLaunchsMaker(directory);
   TestTheVaPluginBeforeTheCache(directory);
+  TestTheStreamFormats(directory);
   Expect(complaints == 0, "GLib and GStreamer complained of nothing: " + std::to_string(complaints));
   ReleaseDetector();
   fs::remove_all(directory);
