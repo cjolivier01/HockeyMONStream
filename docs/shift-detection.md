@@ -1319,7 +1319,15 @@ program, not to a description of it.
   `start <= s + 0.5 < end`, a stretch of play is play from its rounded start up to its rounded end, a time
   in a stoppage belongs to the stretch before it. `SolverGround.h` holds the ones that are functions, each
   with its test.
-- The targets are compiled with `-ffp-contract=off`, as the play detector is.
+- The targets are compiled with `-ffp-contract=off`, as the play detector is. `solver_front_test` and
+  `solver_paths_test` hold it. Each works a small case out once more in the test, a product and a sum each
+  and in the library's order: a colour model of three numbers, a parent and its child in the chain, a body
+  that stands in part of its rows. The library's values have to be those to the bit, and a product fused
+  into the sum after it gives others. Without the option GCC 13.3 has 65 fused instructions in the front
+  end and 22 in the decoder for x86-64 with `-mfma`, and 16 and 18 for ARM64, where it fuses on three more
+  lines of the front end (the two substitutions and a look's score). Each line's product was fused alone,
+  with `std::fma`, and the tests fail for each line but two, whose products are exact: half a box's width,
+  and the area of a box whose sides are single-precision numbers, which is how a scan stores them.
 - So the segments and each look's segment are the program's **bit for bit**. The colour values and the
   probabilities are not: the program solves the discriminant's 69 equations and multiplies through a linear
   algebra library, and has exponentials and logarithms of its own; here the equations are solved by a

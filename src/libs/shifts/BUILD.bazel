@@ -850,7 +850,8 @@ genrule(
 )
 
 # The solver is a port of a program written with numpy and is held to that program's results: each product
-# and each sum is one IEEE operation, as there, never a fused multiply-add.
+# and each sum is one IEEE operation, as there, never a fused multiply-add. The tests that work a case out
+# by hand to the bit hold it: they fail where a product of a library is fused into the sum after it.
 SOLVER_COPTS = ["-ffp-contract=off"]
 
 # The conventions of rounding and of time, the roster as numbers, the evidence as the decoders walk it.
