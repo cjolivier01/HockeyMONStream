@@ -968,9 +968,18 @@ void WhereItIsAsked(const fs::path& settings) {
   Row(turning({exposure + "=1.31"}),
       turned + exposure + " must be from 0 through 1.3",
       "a tone on the line that does not read, turning alone");
-  Row(turning({"pipeline.hmaudio.enable=0"}),
-      constant + "the launch's options or overlay name pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
-      "the sound switched off, turning alone");
+  // The window's constant is not asked of a launch that only turns: the sound's switch there is the closed
+  // table's, 0 or 1 of the line's own word, as it was before the window's table was such a launch's. A word
+  // that is no switch is the closed table's reader's to refuse, in its own sentence.
+  for (const char* value : {"0", "1"}) {
+    const std::string sound = turning({std::string("pipeline.hmaudio.enable=") + value});
+    Expect(
+        !mine(sound) && !Begins(sound, turned) && !Begins(sound, "turning the stitched output: "),
+        std::string("the sound's switch at ") + value + ", turning alone, is refused for nothing: " + sound);
+  }
+  Row(turning({"pipeline.hmaudio.enable=true"}),
+      std::string(kUnread) + "pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1",
+      "the sound's switch by a word that is none, turning alone");
   Row(turning({"runtime.gpu_memory_profile=tiny"}),
       turned + "runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny')",
       "a memory profile that is none, turning alone");

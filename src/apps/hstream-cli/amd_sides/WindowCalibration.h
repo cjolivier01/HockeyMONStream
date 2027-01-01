@@ -97,7 +97,8 @@ inline constexpr WindowSetting kWindowCalibrationSettings[] = {
      "1",
      "the launch's sound, which the window switches on for every line: a pass of a calibration writes none, and "
      "the cameras are synchronized from their own tracks; the closed table holds the key too, as 0 or 1 of an "
-     "exported job's own word, and this constant is not asked of a job's line (CalibrationLaunch.h)"},
+     "exported job's own word, and this constant is not asked of a job's line or of a launch that only turns the "
+     "saved output (CalibrationLaunch.h)"},
     {"output.label",
      WindowSettingKind::kPlaying,
      WindowLines::kBoth,
@@ -655,11 +656,13 @@ std::optional<std::string> RendererNotOpened(const ProgramLaunch& launch);
 // Stitching Calibration mode with its Rotation control moved). The application's configurator drops the
 // saved rink mask, the stitched still and the scoreboard's corners of such a launch where it finds the
 // rotation changed, and reads the second group of the launch's settings behind that: the tone's three
-// among them. So the constant, every playing setting and the memory profile are asked of it as of a launch
-// that calibrates, in the words of a turn ("turning the stitched output with a setting that does not read:
-// ..."). The method and the precision are not asked here: such a launch keeps its calibration, and what its
-// line names of the two is the question of a line that plays (WindowLine.h, WindowLineNotPlayed), which the
-// start-up asks behind this one.
+// among them. So every playing setting and the memory profile are asked of it as of a launch that
+// calibrates, in the words of a turn ("turning the stitched output with a setting that does not read:
+// ..."). That is a reason for the readers and none for the constant, which is not asked of it: the sound's
+// switch on a launch that only turns stays the closed table's, 0 or 1 of the line's own word, as it was
+// before the window's table was such a launch's. The method and the precision are not asked here either:
+// such a launch keeps its calibration, and what its line names of the two is the question of a line that
+// plays (WindowLine.h, WindowLineNotPlayed), which the start-up asks behind this one.
 std::optional<std::string> WindowCalibrationNotOpened(
     const ProgramLaunch& launch,
     bool program,

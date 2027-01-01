@@ -5821,11 +5821,17 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "settings the AMD launcher ends a launch for (Program tone controls exceed their supported range)",
         "correct the setting that sentence names",
         "a turn whose line names a tone past its bounds");
+    // The sound's switch on a launch that only turns is the closed table's, 0 or 1 of the line's own word
+    // (unit 31j), as it was before the window's table was such a launch's: the window's constant is not
+    // asked of it. A word that is no switch is refused by the closed table's reader. A launch that turns and
+    // makes its mask calibrates, and is held to the constant as every launch that calibrates is.
+    opened(with({turn, "--options=pipeline.hmaudio.enable=0"}), "a turn whose line switches the sound off");
+    opened(with({turn, "--options=pipeline.hmaudio.enable=1"}), "a turn whose line switches the sound on");
     refused_for(
-        with({turn, "--options=pipeline.hmaudio.enable=0"}),
-        "a constant of the desktop's lines at another value: the launch's options or overlay name "
-        "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
-        "a turn whose line switches the sound off");
+        with({turn, "--options=pipeline.hmaudio.enable=true"}),
+        "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+        "sound: it reads as 0 or 1",
+        "a turn whose line names the sound's switch by a word that is none");
     // The method its line names is the rule's of a line that plays: a launch that only turns keeps its
     // calibration, and another method than the game's is refused as on a line that plays.
     refused_for(

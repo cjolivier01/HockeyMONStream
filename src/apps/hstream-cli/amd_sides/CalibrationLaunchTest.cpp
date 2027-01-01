@@ -649,6 +649,21 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
                        : std::optional<std::string>("unresolved: " + launch.status().ToString());
   };
   Expect(!valued({turn}), "a rotation that is a number reads: " + Said(valued({turn})));
+  // The sound's switch on a launch that only turns is this table's to read, 0 or 1 of the line's own word
+  // (unit 31j): the window's constant is not asked of a turn (WindowCalibration.h), so these are the
+  // values such a launch may name, and a word that is no switch is refused in this reader's sentence.
+  for (const char* value : {"0", "1"}) {
+    const auto sound = valued({turn, std::string("pipeline.hmaudio.enable=") + value});
+    Expect(!sound, std::string("a turn with the sound's switch at ") + value + " reads: " + Said(sound));
+    Expect(
+        !named({turn, std::string("pipeline.hmaudio.enable=") + value}, true),
+        std::string("and names a key of its tables, at ") + value);
+  }
+  Expect(
+      Said(valued({turn, "pipeline.hmaudio.enable=true"})) ==
+          "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+          "sound: it reads as 0 or 1",
+      "a turn with the sound's switch by a word that is none: " + Said(valued({turn, "pipeline.hmaudio.enable=true"})));
   for (const char* unread :
        {"stitching.post_stitch_rotate_degrees=sideways",
         "pipeline.hmstitcher.post-stitch-rotate-degrees=sideways",

@@ -2352,9 +2352,10 @@ std::optional<std::string> CalibratingLaunchNotOpened(
       return unread;
   // The main window's settings of a launch that calibrates that are no calibration's: its constants at
   // their one value, and each playing setting as the application reads it (WindowCalibration.h). A launch
-  // that only turns the saved output is asked them too (unit 30n): the configurator drops the saved mask,
-  // the still and the corners of such a launch before it reads the second group of its settings, the tone
-  // among them, so a value there that does not read would end the launch with the game written.
+  // that only turns the saved output is asked the readers too (unit 30n): the configurator drops the saved
+  // mask, the still and the corners of such a launch before it reads the second group of its settings, the
+  // tone among them, so a value there that does not read would end the launch with the game written. It is
+  // not asked the constant: the sound's switch on a turn is the closed table's, 0 or 1, read above.
   const bool turns_a_playback = turns_alone && !line.benchmark && !line.scan && !line.materializes;
   if (calibrates || turns_a_playback) {
     if (const auto window = WindowCalibrationNotOpened(

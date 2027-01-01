@@ -167,8 +167,9 @@ inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"stitching.blend_feather_fraction", "the alpha blend's width, with the blend"},
     {"pipeline.hmaudio.enable",
      "the switch of the recorded sound, which the exported job's line names: a calibration's pass has no audio "
-     "branch whatever it says, and the graph that plays takes it as a line that plays does; on a line without "
-     "the job's flag the window's table holds the line's own word to 1 as well (WindowCalibration.h)"},
+     "branch whatever it says, and the graph that plays takes it as a line that plays does; on a line that "
+     "calibrates without the job's flag the window's table holds the line's own word to 1 as well "
+     "(WindowCalibration.h)"},
     {"pipeline.sink5.interpolation-method",
      "the stitched archive's resize filter, which a job's recipe names for the AMD launcher's sake: where that "
      "archive is among the line's sinks, CalibrationValueDoesNotRead reads its name as the application does"},

@@ -662,8 +662,10 @@ std::optional<std::string> WindowCalibrationNotOpened(
     const std::filesystem::path& structural_directory,
     bool job,
     bool turns) {
-  // The sound's switch on an exported job's line is the closed table's, 0 or 1 (unit 31j).
-  if (!job)
+  // The sound's switch on an exported job's line is the closed table's, 0 or 1 (unit 31j), and so it is on a
+  // launch that only turns the saved output: that launch passes no calibration's graph, and every value the
+  // closed table admits there reads.
+  if (!job && !turns)
     if (const auto constant = WindowConstantIsAnother(launch))
       return constant;
   if (const auto unread = WindowSettingDoesNotRead(launch, program, structural_directory))
