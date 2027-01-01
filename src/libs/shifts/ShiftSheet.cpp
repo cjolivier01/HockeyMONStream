@@ -23,6 +23,9 @@ constexpr char kRowsHashed[] = "hstream-shift-sheet-rows-v1\n";
 // of EffectiveShifts do to a statement, and a player has few of them.
 constexpr int kMaximumRounds = 8;
 constexpr size_t kMaximumNotes = 16;
+// A sheet that is written is one that is read: a list's shifts, and the one more that each statement of a
+// game's corrections can make, are no more rows than a sheet may have.
+static_assert(kMaximumSheetRows >= 2 * kMaximumPlayersASide * kMaximumShiftsAPlayer + kMaximumStatements);
 constexpr char kWriteAgain[] = ": write the sheet again with `hstream-shifts sheet`";
 constexpr char kSaveAs[] = ": save the sheet as comma-separated values in UTF-8";
 
@@ -87,7 +90,7 @@ std::optional<CellTime> CellSeconds(std::string_view cell) {
     if (half < 0)
       return std::nullopt;
     cell.remove_suffix(2);
-    if (!cell.empty() && cell.back() == ' ')
+    if (cell.back() == ' ')
       cell.remove_suffix(1);
   }
   cell = WithoutZeroFraction(cell);
@@ -118,7 +121,12 @@ std::string CellNumber(std::string_view cell) {
 // Whether a cell shows a number: the same text, or the number without the zero it begins with, which is how
 // a spreadsheet shows `07`. A cell with a zero before it shows no number that has none: nothing adds one.
 bool ShowsNumber(const std::string& cell, const std::string& number) {
-  return cell == number || (number.size() == 2 && number[0] == '0' && AllDigits(number) && cell == number.substr(1));
+  return cell == number || (number[0] == '0' && cell == number.substr(1));
+}
+
+// A number of seconds as a sentence has it.
+std::string Seconds(int64_t seconds) {
+  return std::to_string(seconds) + (seconds == 1 ? " second" : " seconds");
 }
 
 // H:MM:SS of a position in whole seconds, as a player shows it.
@@ -220,12 +228,12 @@ absl::Status CheckFirstCell(std::string_view text) {
   if (text.substr(0, 3) == "\xef\xbb\xbf")
     text.remove_prefix(3);
   const std::string_view format = kSheetFormat;
-  const bool quoted = !text.empty() && text[0] == '"';
+  const bool quoted = text.substr(0, 1) == "\"";
   size_t at = quoted ? 1 : 0;
   if (text.substr(at, format.size()) != format)
     return Refuse(std::string("is no sheet of shifts: its first line does not begin with ") + kSheetFormat);
   at += format.size();
-  if (quoted && at < text.size() && text[at] == '"')
+  if (quoted && text.substr(at, 1) == "\"")
     ++at;
   const char next = at < text.size() ? text[at] : '\n';
   if (next == ';')
@@ -242,7 +250,8 @@ absl::Status CheckFirstCell(std::string_view text) {
 // What the first line says.
 absl::Status ReadFirstLine(const csv::Record& record, Sheet* sheet) {
   const std::string where = "line " + std::to_string(record.line);
-  if (record.cells.empty() || record.cells[0] != kSheetFormat)
+  // A first cell in quotes can hold more than the name, which the look at the text's beginning does not see.
+  if (record.cells[0] != kSheetFormat)
     return Refuse(std::string("is no sheet of shifts: its first cell is not ") + kSheetFormat);
   std::optional<std::string> given[kGivens];
   for (size_t i = 1; i < record.cells.size(); ++i) {
@@ -298,15 +307,6 @@ std::vector<Span> Without(std::vector<Span> set, const std::vector<Span>& other)
     RemoveSpan(&set, span.start_ms, span.end_ms);
   return set;
 }
-bool SameSet(const std::vector<Span>& left, const std::vector<Span>& right) {
-  if (left.size() != right.size())
-    return false;
-  for (size_t i = 0; i < left.size(); ++i)
-    if (left[i].start_ms != right[i].start_ms || left[i].end_ms != right[i].end_ms)
-      return false;
-  return true;
-}
-
 // Statements in the order they are appended: by where they begin, then home before away and by number.
 void InOrder(std::vector<Statement>* statements) {
   std::stable_sort(statements->begin(), statements->end(), [](const Statement& left, const Statement& right) {
@@ -327,7 +327,7 @@ struct Target {
 // What the rows say of one player, beside what the list says of him.
 struct PlayerTime {
   std::vector<const Written*> shifts; // his shifts that stand, as the sheet was written with them
-  std::vector<Span> now, wanted; // the time they are, and the time the rows give him
+  std::vector<Span> wanted; // the time the rows give him, with the time of his shifts that have no row
   std::vector<const Target*> rows;
 };
 using PlayerName = std::pair<bool, std::string>; // away, number
@@ -363,8 +363,6 @@ absl::StatusOr<PrintedSheet> PrintSheet(
   }
   printed.rows = static_cast<size_t>(id);
   printed.players = players.size();
-  if (printed.rows > kMaximumSheetRows)
-    return Refuse("the list holds more shifts than a sheet has rows (" + std::to_string(kMaximumSheetRows) + ")");
   printed.text = csv::Line(
                      {kSheetFormat,
                       "list=" + source.list_name,
@@ -435,9 +433,7 @@ absl::StatusOr<Sheet> ParseSheet(std::string_view text) {
       const int64_t number = Whole(WithoutZeroFraction(id), 9);
       if (number < 1)
         return Refuse(
-            At(row.line, kId) +
-            "is not the number a row of the sheet was written with; a row that was added has "
-            "none");
+            At(row.line, kId) + "is not the number a row of the sheet was written with; a row that was added has none");
       row.id = number;
     }
     row.side = cell(kSide);
@@ -594,11 +590,10 @@ absl::StatusOr<SheetPlan> PlanSheet(
             std::tuple{!same_end && row.end_without_seconds, kEnd, row.end_s}})
         if (changed && ++doubtful <= kMaximumNotes)
           plan.notes.push_back(
-              At(row.line, column) + "shows hours and minutes without seconds and is read as " +
-              std::to_string(seconds) +
-              " seconds. A spreadsheet writes minutes and seconds that way where it "
-              "takes them for a time of day: if that is what was typed, the time is " +
-              std::to_string(seconds / 60) + " seconds");
+              At(row.line, column) + "shows hours and minutes without seconds and is read as " + Seconds(seconds) +
+              ". A spreadsheet writes minutes and seconds that way where it takes them for a time of day: if that "
+              "is what was typed, the time is " +
+              Seconds(seconds / 60));
       if (!from)
         ++plan.added;
       else if (!same_player)
@@ -611,8 +606,8 @@ absl::StatusOr<SheetPlan> PlanSheet(
   for (const size_t line : claimed)
     plan.removed += line == 0;
 
-  // Each player's time: what the list gives him, and what the rows do. A shift without a row, which lies
-  // outside the archive, stays his.
+  // Each player's shifts as the sheet was written with them, and the time the rows give him. A shift without
+  // a row, which lies outside the archive, stays his.
   std::map<PlayerName, PlayerTime> times;
   std::vector<PlayerKey> order;
   const auto of = [&](const PlayerKey& player) -> PlayerTime& {
@@ -624,7 +619,6 @@ absl::StatusOr<SheetPlan> PlanSheet(
   for (const Written& row : written) {
     PlayerTime& time = of(row.player);
     time.shifts.push_back(&row);
-    AddSpan(&time.now, row.start_ms, row.end_ms);
     if (!row.shown)
       AddSpan(&time.wanted, row.start_ms, row.end_ms);
   }
@@ -634,9 +628,10 @@ absl::StatusOr<SheetPlan> PlanSheet(
     AddSpan(&time.wanted, target.start_ms, target.end_ms);
   }
 
-  // What the rows take from a player before what they give one: an `on` joins whatever it touches, and would
-  // join a shift that an `off` after it then takes whole.
-  std::vector<Statement> offs, ons;
+  // What the rows take from a player comes before what they give one: an `on` joins whatever it touches, and
+  // would join a shift that an `off` after it then takes whole. A shift none of whose time he keeps is not
+  // his; of a shift he keeps part of, the time he loses is cut.
+  std::vector<Statement> offs;
   for (const PlayerKey& player : order) {
     const PlayerTime& time = times.at(NameOf(player));
     std::vector<Span> cut;
@@ -650,25 +645,18 @@ absl::StatusOr<SheetPlan> PlanSheet(
     }
     for (const Span& span : cut)
       offs.push_back(Say(StatementKind::kOffSpan, player, span, created_utc));
-    for (const Span& span : Without(time.wanted, time.now))
-      ons.push_back(Say(StatementKind::kOn, player, span, created_utc));
   }
   InOrder(&offs);
-  InOrder(&ons);
   plan.statements = std::move(offs);
-  plan.statements.insert(plan.statements.end(), ons.begin(), ons.end());
 
-  // The statements are held to what they are for: applied to the list, each player has the time his rows
-  // give him. Where the rules make something else of them, what is too much is cut and what is missing is
-  // said, until they do.
-  Corrections with = corrections;
+  // Then the statements are held to what they are for: applied to the list, each player has to have the time
+  // his rows give him. What he lacks is said, which is the time the rows give him first of all, and what the
+  // rules make of a statement beyond the rows is cut, until he has it.
   for (int round = 0;; ++round) {
-    with.statements = corrections.statements;
+    Corrections with = corrections;
     with.statements.insert(with.statements.end(), plan.statements.begin(), plan.statements.end());
     const EffectiveList shown = EffectiveShifts(list, with, settings);
-    offs.clear();
-    ons.clear();
-    const PlayerKey* wrong = nullptr;
+    std::vector<Statement> cuts, ons;
     for (const PlayerKey& player : order) {
       const PlayerTime& time = times.at(NameOf(player));
       std::vector<Span> stands;
@@ -676,26 +664,18 @@ absl::StatusOr<SheetPlan> PlanSheet(
         for (const EffectiveShift& shift : after->shifts)
           if (shift.state != ShiftState::kDropped)
             AddSpan(&stands, shift.start_ms, shift.end_ms);
-      if (SameSet(stands, time.wanted))
-        continue;
-      wrong = wrong ? wrong : &player;
       for (const Span& span : Without(stands, time.wanted))
-        offs.push_back(Say(StatementKind::kOffSpan, player, span, created_utc));
+        cuts.push_back(Say(StatementKind::kOffSpan, player, span, created_utc));
       for (const Span& span : Without(time.wanted, stands))
         ons.push_back(Say(StatementKind::kOn, player, span, created_utc));
     }
-    if (!wrong)
+    if (cuts.empty() && ons.empty())
       break;
-    if (round >= kMaximumRounds) {
-      const PlayerTime& time = times.at(NameOf(*wrong));
-      return absl::InternalError(
-          "the rows of " + wrong->side + ":" + wrong->number +
-          " cannot be said as corrections that make the list show them" +
-          (time.rows.empty() ? std::string() : ", the first of them at line " + std::to_string(time.rows[0]->line)));
-    }
-    InOrder(&offs);
+    if (round >= kMaximumRounds)
+      return absl::InternalError("the sheet's rows cannot be said as corrections that make the list show them");
+    InOrder(&cuts);
     InOrder(&ons);
-    plan.statements.insert(plan.statements.end(), offs.begin(), offs.end());
+    plan.statements.insert(plan.statements.end(), cuts.begin(), cuts.end());
     plan.statements.insert(plan.statements.end(), ons.begin(), ons.end());
   }
   if (corrections.statements.size() + plan.statements.size() > kMaximumStatements)

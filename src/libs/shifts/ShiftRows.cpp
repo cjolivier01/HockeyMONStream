@@ -104,8 +104,8 @@ absl::StatusOr<ShiftRowsRead> ReadShiftRows(std::string_view text, const ShiftRo
       if (!said)
         read.known_as.emplace_back(jersey, worn);
     }
-    if (lines.size() <= record.line)
-      lines.resize(record.line + 1);
+    // Each record lies on a later line than the one before it.
+    lines.resize(record.line + 1);
     lines[record.line] = request.side + "," + worn + "," + FormatTime(*start) + "," + FormatTime(*end);
     ++read.kept;
   }

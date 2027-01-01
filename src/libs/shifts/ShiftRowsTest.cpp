@@ -323,6 +323,10 @@ void TheRows() {
       {row("123", "512", "571"), "line 3: the jersey is not a number of one or two digits"},
       {row("u1", "512", "571"), "line 3: the jersey is not a number of one or two digits"},
       {row("7.0", "512", "571"), "line 3: the jersey is not a number of one or two digits"},
+      {row("-7", "512", "571"), "line 3: the jersey is not a number of one or two digits"},
+      {row("7-", "512", "571"), "line 3: the jersey is not a number of one or two digits"},
+      {row("+7", "512", "571"), "line 3: the jersey is not a number of one or two digits"},
+      {row("7 7", "512", "571"), "line 3: the jersey is not a number of one or two digits"},
   };
   for (const auto& [line, what] : refused) {
     const std::string said = Refused(File({row("9", "100", "161"), line}));
@@ -359,6 +363,35 @@ void TheRows() {
         "side,number,start,end\nhome,17,00:08:32.000,00:09:31.000\nhome,4,00:10:00.000,00:11:00.000\n"
         "home,4,00:11:40.000,00:12:40.000\nhome,4,00:13:20.000,00:14:20.000\n",
         "The sheet's number and the number worn");
+  }
+  // Every digit is a jersey's, zero among them.
+  read = ReadShiftRows(File({row("0", "512", "571"), row("10", "600", "660"), row("00", "700", "760")}), Home());
+  expect(read.ok(), "Jerseys with a zero: " + Said(read.status()));
+  if (read.ok())
+    same(
+        read->table,
+        "side,number,start,end\nhome,0,00:08:32.000,00:09:31.000\nhome,10,00:10:00.000,00:11:00.000\n"
+        "home,00,00:11:40.000,00:12:40.000\n",
+        "0, 10 and 00 are three numbers");
+  // What the roster knows a number of the file as is said once, whatever stands between two rows of it.
+  roster.home = {Wears("22", "52"), Wears("07", "7")};
+  read = ReadShiftRows(
+      File({row("52", "512", "571"), row("7", "600", "660"), row("52", "700", "760"), row("7", "800", "860")}),
+      Home(&roster));
+  expect(read.ok(), "A number in several rows: " + Said(read.status()));
+  if (read.ok())
+    same(Known(*read), "52 is 22, 7 is 07", "Each once, in the order the file first has them");
+  // A number one player wears and the scoresheet lists another under is the other's: what the roster says of
+  // the scoresheet is what was asked.
+  roster.home = {Wears("52"), Wears("22", "52")};
+  read = ReadShiftRows(File({row("52", "512", "571"), row("22", "600", "660")}), Home(&roster));
+  expect(read.ok(), "A number that is worn and known: " + Said(read.status()));
+  if (read.ok()) {
+    same(Known(*read), "52 is 22", "The player the scoresheet lists under it");
+    same(
+        read->table,
+        "side,number,start,end\nhome,22,00:08:32.000,00:09:31.000\nhome,22,00:10:00.000,00:11:00.000\n",
+        "Both rows are his: the sheet's 22 is whoever wears 22");
   }
   same(
       Said(ReadShiftRows(kWritten, ShiftRowsRequest{}).status()),

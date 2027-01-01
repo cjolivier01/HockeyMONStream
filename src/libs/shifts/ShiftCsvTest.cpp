@@ -22,8 +22,8 @@ void same(const std::string& got, const std::string& wanted, const std::string& 
 }
 
 // The records of a text on one line: `3: a|b|c` for each, with `/` between them; a line end in a cell as `\n`.
-std::string Read(const std::string& text, char separator = ',') {
-  const auto records = csv::Read(text, separator);
+std::string Read(const std::string& text) {
+  const auto records = csv::Read(text);
   if (!records.ok())
     return std::string(absl::StatusCodeToString(records.status().code())) + ": " +
         std::string(records.status().message());
@@ -74,6 +74,15 @@ int main() {
   same(Read("a\"b,c\n"), "1: a\"b|c", "A quote inside a cell that began without one is a character");
   same(Read("\"1\",\"2\",\"3\"\n"), "1: 1|2|3", "Every cell in quotes");
   same(Read("\"a\""), "1: a", "A quoted cell at the text's end");
+  same(Read("\"a\n\",b\nc\n"), "1: a\\n|b / 3: c", "A line end just before the closing quote");
+  same(Read("\"a\r\n\r\nb\",c\n"), "1: a\\n\\nb|c", "Two line ends in a row in quotes");
+  same(Read("\"a\n\"\"b\"\"\"\n"), "1: a\\n\"b\"", "A doubled quote after a line end");
+  same(Read("\"a\"\"\"\n"), "1: a\"", "A doubled quote just before the closing one");
+  same(Read("a,  \n"), "1: a", "Blanks alone after the last separator");
+  same(Read("a,b  "), "1: a|b", "Blanks at the text's end");
+  same(Read("a,  "), "1: a", "Blanks alone at the text's end");
+  same(Read("a\r"), "1: a", "A CR at the text's end");
+  same(Read("\"a\r"), "INVALID_ARGUMENT: line 1 has a quote that is not closed", "A CR at the end of a cell left open");
   // What is refused, by the line the record begins on.
   same(Read("a\n\"b,c\nd\n"), "INVALID_ARGUMENT: line 2 has a quote that is not closed", "A quote that is not closed");
   same(
@@ -81,9 +90,9 @@ int main() {
       "INVALID_ARGUMENT: line 3 has text between a closing quote and the next cell",
       "Text after a quote");
   same(Read("\"a\"\"\n"), "INVALID_ARGUMENT: line 1 has a quote that is not closed", "A doubled quote closes nothing");
-  // Another separator.
-  same(Read("a;b,c;d\n", ';'), "1: a|b,c|d", "Semicolons");
-  same(Read("a \t b\tc\n", '\t'), "1: a|b|c", "Tabs part the cells and are not taken from their ends");
+  // A comma parts the cells, and nothing else does.
+  same(Read("a;b,c;d\n"), "1: a;b|c;d", "Semicolons");
+  same(Read("a \t b\tc\n"), "1: a \t b\tc", "Tabs are blanks at a cell's ends and bytes inside it");
 
   // What is written.
   same(csv::Cell("plain"), "plain", "A cell as it is");
@@ -94,6 +103,9 @@ int main() {
   same(csv::Cell("one\rtwo"), "\"one\rtwo\"", "A CR");
   same(csv::Cell(" a"), "\" a\"", "A blank at the start");
   same(csv::Cell("a\t"), "\"a\t\"", "A tab at the end");
+  same(csv::Cell("\ta"), "\"\ta\"", "A tab at the start");
+  same(csv::Cell("a "), "\"a \"", "A blank at the end");
+  same(csv::Cell(" "), "\" \"", "A blank alone");
   same(csv::Cell("a b"), "a b", "A blank inside");
   same(csv::Line({"1", "a,b", "", "say \"a\""}), "1,\"a,b\",,\"say \"\"a\"\"\"\n", "A line");
   same(csv::Line({}), "\n", "A line without a cell");

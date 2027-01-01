@@ -1,5 +1,6 @@
 #include "hstream/src/libs/shifts/ShiftCsv.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace hm::shifts::csv {
@@ -9,17 +10,17 @@ bool LineEnd(char character) {
 }
 } // namespace
 
-absl::StatusOr<std::vector<Record>> Read(std::string_view text, char separator) {
+absl::StatusOr<std::vector<Record>> Read(std::string_view text) {
   if (text.substr(0, 3) == "\xef\xbb\xbf")
     text.remove_prefix(3);
-  // What a cell loses at its ends, which the separator never is.
-  const auto blank = [&](char character) { return (character == ' ' || character == '\t') && character != separator; };
-  const auto ends_cell = [&](size_t at) { return at >= text.size() || text[at] == separator || LineEnd(text[at]); };
+  // What a cell loses at its ends.
+  const auto blank = [](char character) { return character == ' ' || character == '\t'; };
+  const auto ends_cell = [&](size_t at) { return at >= text.size() || text[at] == ',' || LineEnd(text[at]); };
   std::vector<Record> records;
   size_t at = 0, line = 1;
   // Steps over one line end, which a CR and the LF after it are together.
   const auto end_line = [&] {
-    if (text[at] == '\r' && at + 1 < text.size() && text[at + 1] == '\n')
+    if (text.substr(at, 2) == "\r\n")
       ++at;
     ++at;
     ++line;
@@ -31,17 +32,16 @@ absl::StatusOr<std::vector<Record>> Read(std::string_view text, char separator) 
     // One record: cells up to a line end that no quote holds, or to the text's end.
     while (true) {
       std::string cell;
-      size_t begin = at;
-      while (begin < text.size() && blank(text[begin]))
-        ++begin;
-      if (begin < text.size() && text[begin] == '"') {
+      // Past the blanks before the cell; at the text's end where nothing else follows.
+      const size_t begin = std::min(text.find_first_not_of(" \t", at), text.size());
+      if (text.substr(begin, 1) == "\"") {
         at = begin + 1;
         while (true) {
           if (at >= text.size())
             return absl::InvalidArgumentError(
                 "line " + std::to_string(record.line) + " has a quote that is not closed");
           if (text[at] == '"') {
-            if (at + 1 < text.size() && text[at + 1] == '"') {
+            if (text.substr(at + 1, 1) == "\"") {
               cell.push_back('"');
               at += 2;
               continue;
@@ -73,13 +73,13 @@ absl::StatusOr<std::vector<Record>> Read(std::string_view text, char separator) 
       }
       holds = holds || !cell.empty();
       record.cells.push_back(std::move(cell));
-      // A separator has another cell after it, which is empty where the text ends there.
-      if (at >= text.size() || text[at] != separator)
+      // A comma has another cell after it, which is empty where the text ends there.
+      if (text.substr(at, 1) != ",")
         break;
       ++at;
     }
-    if (at < text.size())
-      end_line();
+    // The record ended at a line end or with the text: either way the next one begins past it.
+    end_line();
     while (!record.cells.empty() && record.cells.back().empty())
       record.cells.pop_back();
     if (holds)

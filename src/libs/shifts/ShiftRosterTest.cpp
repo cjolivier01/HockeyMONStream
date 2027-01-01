@@ -696,6 +696,14 @@ void KnownAs() {
   const json::Node kept = later.Member("teams").Member("home").Member("players").Element(0).Member("known_as");
   expect(kept.Names() == std::vector<std::string>({"league"}) && kept.Member("league").text() == "55", "It stays");
 
+  // A player is listed as he is worn where another player is listed under that number, too: it is said of
+  // the one, and nothing is asked of the other.
+  same(known("scoresheet", "home", "4", "8"), "OK", "4 is listed as 8, a number another player wears");
+  same(known("scoresheet", "home", "8", "8"), "OK", "And 8 as he is worn");
+  same(of("home", "8"), "/", "Which is no entry");
+  same(of("home", "4"), "8/25", "The other keeps his");
+  same(known("scoresheet", "home", "4", ""), "OK", "Taken away again");
+
   // What is refused, and changes nothing.
   const std::string unchanged = json::Print(tree);
   same(

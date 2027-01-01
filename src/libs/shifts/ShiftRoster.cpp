@@ -311,15 +311,13 @@ absl::Status SetRosterKnownAs(
   for (size_t i = 0; i < players.Size(); ++i) {
     const Node row = players.Element(i);
     const Node number = row.Member("number");
-    if (!number.IsText())
-      continue;
     if (number.text() == player.number) {
       node = row;
       continue;
     }
     // One player a number: a source that lists two players under one number says which of them nowhere.
     const Node listed = row.Member("known_as").Member(source);
-    if (!other.empty() && other != player.number && listed.IsText() && listed.text() == other)
+    if (other != player.number && listed.IsText() && listed.text() == other)
       return absl::FailedPreconditionError(
           "the roster knows " + player.side + ":" + number.text() + " by " + other + " there already, and " + who +
           " cannot be known by the same number");
@@ -327,12 +325,11 @@ absl::Status SetRosterKnownAs(
   if (!node)
     return absl::NotFoundError("the roster's " + player.side + " side holds no number " + player.number);
   if (other.empty() || other == player.number) {
+    // Taken away, and with the last of them the member that held them. Where there is none, nothing goes.
     Node known = node.Member("known_as");
-    if (known.IsObject()) {
-      known.Remove(source);
-      if (known.Names().empty())
-        node.Remove("known_as");
-    }
+    known.Remove(source);
+    if (known.Names().empty())
+      node.Remove("known_as");
     return absl::OkStatus();
   }
   ObjectMember(&node, "known_as").Set(source, Node::Text(other));

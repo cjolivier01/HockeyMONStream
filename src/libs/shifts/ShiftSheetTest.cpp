@@ -362,10 +362,51 @@ void TheSheetThatIsWritten() {
       "3,home,71,450,510,0:07:30,1,1,detected\n"
       "4,away,9,0,20,0:00:00,1,1,detected\n",
       "A sheet of an archive that holds part of the game");
+  // The rows a sheet states a hash of are the rows it has: a shift without a row is not among them.
+  expect(
+      late_text.find(
+          ",rows=" +
+          json::Sha256Hex("hstream-shift-sheet-rows-v1\nstart_ms=450000\nlength_ms=600000\n"
+                          "1,home,07,0,11\n2,home,17,362,421\n3,home,71,450,510\n4,away,9,0,20\n") +
+          "\n") != std::string::npos,
+      "The hash of the rows of a sheet that leaves shifts out");
   // An end past the archive's shows the second that holds the archive's end.
   late.source = Source(0, 450000, 450500);
   const std::string cut = late.Printed();
   expect(cut.find("3,home,71,450,451,") != std::string::npos, "An end is not past the archive's: " + cut);
+
+  // Past an hour the column a person reads says the hour, the minute and the second.
+  Fixture long_game;
+  long_game.list.players = {Of("home", "17", {{4023000, 4083500}, {7485000, 7499000}})};
+  long_game.source = Source(0, 300000, 7200000);
+  const std::string long_text = long_game.Printed();
+  same(
+      long_text.substr(long_text.find('\n') + 1),
+      "id,side,number,start,end,at,shift,period,state\n"
+      "1,home,17,3723,3784,1:02:03,1,,detected\n"
+      "2,home,17,7185,7199,1:59:45,2,,detected\n",
+      "A sheet of shifts past the first hour");
+
+  // A shift's period is the first it has time in. Before the first period, and between two, it has none.
+  Fixture gaps;
+  gaps.list.periods = {{1, 300000, 1000000}, {2, 1200000, 2700000}};
+  gaps.list.players = {Of(
+      "home", "17", {{100000, 160000}, {950000, 1250000}, {1050000, 1100000}, {2650000, 2750000}, {2700000, 2760000}})};
+  gaps.source = Source(0, 0, 3600000);
+  const std::string gaps_text = gaps.Printed();
+  same(
+      gaps.Comes(gaps.Sheet()),
+      "nothing | 5 rows: 5 unchanged, 0 moved, 0 given, 0 added; 0 removed",
+      "Shifts of the list that overlap are two rows, and nothing is said of rows that are as they were written");
+  same(
+      gaps_text.substr(gaps_text.find('\n') + 1),
+      "id,side,number,start,end,at,shift,period,state\n"
+      "1,home,17,100,160,0:01:40,1,,detected\n"
+      "2,home,17,950,1250,0:15:50,2,1,detected\n"
+      "3,home,17,1050,1100,0:17:30,3,,detected\n"
+      "4,home,17,2650,2750,0:44:10,4,2,detected\n"
+      "5,home,17,2700,2760,0:45:00,5,,detected\n",
+      "Periods with time between them");
 
   // An archive's name with a comma and a quote in it is one cell all the same.
   Fixture named;
@@ -386,6 +427,7 @@ void TheSheetThatIsWritten() {
   source.list_sha256 = "abc";
   refused(source, "a sheet states its list's SHA-256 as 64 hexadecimal digits");
   refused(Source(-1), "a sheet states the revision of the game's corrections");
+  refused(Source((int64_t{1} << 40) + 1), "a sheet states the revision of the game's corrections");
   source = Source();
   source.archive_name = "a/b.mp4";
   refused(source, "a sheet names its archive by the archive's file name, in UTF-8");
@@ -395,6 +437,13 @@ void TheSheetThatIsWritten() {
   refused(Source(0, 86400001), "a sheet's archive begins within a day of game time");
   refused(Source(0, 0, 0), "a sheet's archive has a length, of a day at most");
   refused(Source(0, 0, 86400001), "a sheet's archive has a length, of a day at most");
+  // And each bound itself is a source.
+  for (const SheetSource& bound :
+       {Source(int64_t{1} << 40), Source(0, 86400000), Source(0, 0, 86400000), Source(0, 0, 1)}) {
+    const ShiftList list = List();
+    const auto printed = PrintSheet(bound, list, EffectiveShifts(list, {}, kCorrect));
+    same(Said(printed.status()), "OK", "A source at a bound");
+  }
 }
 
 void ASheetThatComesBackAsItWas() {
@@ -536,6 +585,66 @@ void WhatTheListThenShows() {
       "off-span home:17 812500-820000; off-span home:17 860000-871000 | 6 rows: 5 unchanged, 0 moved, 0 given, 1 "
       "added; 1 removed",
       "A row deleted and a shorter one added in its place");
+  // Statements of one kind over the same time stand home before away, and a side's by number, whatever the
+  // order of the rows.
+  same(
+      made.Comes(
+          made.Sheet().Add("away", "12", "700", "730").Add("home", "4", "700", "730").Add("home", "22", "700", "730")),
+      "on home:22 1000000-1030000; on home:4 1000000-1030000; on away:12 1000000-1030000 | 9 rows: 6 unchanged, 0 "
+      "moved, 0 given, 3 added; 0 removed",
+      "Three rows added over one time");
+  // Each row is held against the row before it that reaches furthest, not against the row just before it.
+  Edited inside = made.Sheet();
+  inside.Add("home", "22", "100", "300").Add("home", "22", "150", "200").Add("home", "22", "250", "280");
+  same(
+      made.Comes(inside),
+      "on home:22 400000-600000 | 9 rows: 6 unchanged, 0 moved, 0 given, 3 added; 0 removed | lines 9 and 10 overlap "
+      "or touch: the list shows them as one shift of home:22 | lines 9 and 11 overlap or touch: the list shows them "
+      "as one shift of home:22",
+      "A long row and two short ones inside it");
+  // Statements of one kind stand by the time they begin at, whichever player the list has first.
+  same(
+      made.Comes(made.Sheet().Remove(4).Remove(6)),
+      "off-shift away:9 400000-470000; off-shift home:17 1500000-1560000 | 4 rows: 4 unchanged, 0 moved, 0 given, 0 "
+      "added; 2 removed",
+      "Two rows deleted: the earlier one first");
+  same(
+      made.Comes(made.Sheet().Set(4, "start", "1210").Set(6, "end", "160")),
+      "off-span away:9 460000-470000; off-span home:17 1500000-1510000 | 6 rows: 4 unchanged, 2 moved, 0 given, 0 "
+      "added; 0 removed",
+      "Two rows cut: the earlier one first");
+  same(
+      made.Comes(made.Sheet().Add("home", "22", "700", "730").Add("away", "12", "100", "130")),
+      "on away:12 400000-430000; on home:22 1000000-1030000 | 8 rows: 6 unchanged, 0 moved, 0 given, 2 added; 0 "
+      "removed",
+      "Two rows added: the earlier one first");
+  // The same number on both sides is two players.
+  Fixture both;
+  both.list.players.push_back(Of("home", "9", {{400000, 470000}}));
+  std::swap(both.list.players[3], both.list.players[4]);
+  const auto two = PrintSheet(both.source, both.list, EffectiveShifts(both.list, both.corrections, kCorrect));
+  expect(two.ok() && two->rows == 7 && two->players == 5, "A 9 on each side: seven rows of five players");
+  same(
+      both.Comes(both.Sheet().Remove(7)),
+      "off-shift away:9 400000-470000 | 6 rows: 6 unchanged, 0 moved, 0 given, 0 added; 1 removed",
+      "The row of away's 9 deleted");
+  same(both.Shows(both.Sheet().Remove(7), "home", "9"), "400000-470000", "Home's 9 keeps his shift");
+  same(both.Shows(both.Sheet().Remove(7), "away", "9"), "nothing", "And away's has none");
+  {
+    // Both deleted: the statements speak of two players.
+    const auto plan = both.Plan(both.Sheet().Remove(6).Remove(7).Saved());
+    expect(
+        plan.ok() && plan->players.size() == 2 && plan->players[0].side == "home" && plan->players[0].number == "9" &&
+            plan->players[1].side == "away" && plan->players[1].number == "9",
+        "Whom the statements speak of: home's 9 and away's");
+  }
+  // A row given to a player who has a row of his own at that time: the two are one shift of his, which is
+  // said though neither cell of the given row changed.
+  same(
+      both.Comes(both.Sheet().Set(7, "side", "home")),
+      "off-shift away:9 400000-470000 | 7 rows: 6 unchanged, 0 moved, 1 given, 0 added; 0 removed | lines 8 and 9 "
+      "overlap or touch: the list shows them as one shift of home:9",
+      "A row given to the other side's player of the same number");
   // Two players whose shifts are given to each other.
   same(
       made.Comes(
@@ -569,6 +678,37 @@ void WhatTheListThenShows() {
       "on home:71 905000-925000 | 6 rows: 5 unchanged, 0 moved, 0 given, 1 added; 0 removed",
       "A row added over a third of a shift that was dropped");
 
+  // The same where a row's end is moved over most of a dropped shift that follows it: what stands then begins
+  // where the row does and ends where the dropped shift did, and the time past the row's end is cut.
+  Fixture follows;
+  follows.corrections.revision = 1;
+  follows.corrections.statements = {Stated(StatementKind::kOffShift, "home", "17", 1102250, 1160750)};
+  follows.source = Source(1);
+  same(
+      follows.Comes(follows.Sheet().Set(2, "end", "840")),
+      "on home:17 871000-1140000; off-span home:17 1140000-1160750 | 5 rows: 4 unchanged, 1 moved, 0 given, 0 added; 0 "
+      "removed",
+      "An end moved over most of a shift that was dropped");
+  same(
+      follows.Shows(follows.Sheet().Set(2, "end", "840"), "home", "17"),
+      "812500-1140000 1500000-1560000",
+      "What the list shows of it");
+
+  // Two players' dropped shifts taken back at once: what is cut again stands by its time, the earlier player's
+  // first, whichever of the two the list has first.
+  Fixture pair;
+  pair.corrections.revision = 1;
+  pair.corrections.statements = {
+      Stated(StatementKind::kOffShift, "home", "17", 1102250, 1160750),
+      Stated(StatementKind::kOffShift, "home", "71", 900000, 960000)};
+  pair.source = Source(1);
+  same(
+      pair.Comes(pair.Sheet().Add("home", "17", "810", "850").Add("home", "71", "605", "655")),
+      "on home:71 905000-955000; on home:17 1110000-1150000; off-span home:71 900000-905000; off-span home:71 "
+      "955000-960000; off-span home:17 1102250-1110000; off-span home:17 1150000-1160750 | 6 rows: 4 unchanged, 0 "
+      "moved, 0 given, 2 added; 0 removed",
+      "Rows added over most of two players' dropped shifts");
+
   // Shifts that have no row, because they lie outside the archive, stay the player's whatever is done to
   // his other rows; and a cell that shows the archive's first second stands for a start before it.
   Fixture late;
@@ -595,10 +735,152 @@ void WhatTheListThenShows() {
       late.Comes(late.Sheet().Add("home", "22", "601", "610")),
       "INVALID_ARGUMENT: line 7, column start: lies past the archive's end, which is at 600 seconds",
       "A start past the archive's end");
+  // An archive that begins late in a day's game time and runs past the day: a row past the day is refused.
+  Fixture night;
+  night.list.players = {Of("home", "17", {{86000000, 86100000}})};
+  night.list.periods.clear();
+  night.source = Source(0, 85000000, 3600000);
+  same(
+      night.Comes(night.Sheet().Set(1, "end", "1400")),
+      "on home:17 86100000-86400000 | 1 rows: 0 unchanged, 1 moved, 0 given, 0 added; 0 removed",
+      "An end at the day's last millisecond");
+  same(
+      night.Comes(night.Sheet().Set(1, "end", "1401")),
+      "INVALID_ARGUMENT: line 3, column end: lies past the day a game's time is held to",
+      "An end past the day");
   same(
       late.Comes(late.Sheet().Add("home", "22", "590", "600")),
       "on home:22 1040000-1050000 | 5 rows: 4 unchanged, 0 moved, 0 given, 1 added; 0 removed",
       "A row up to the archive's last second");
+}
+
+// A row without its id is the written row whose four cells it shows, where no other row is that row; any other
+// row without an id is a new shift, whose two cells are whole seconds.
+void RowsWithoutTheirIds() {
+  const Fixture made;
+  // A copy of a row beside the row itself: the row has its id, and the copy is a row that was added.
+  same(
+      made.Comes(made.Sheet().Add("home", "17", "1200", "1260")),
+      "nothing | 7 rows: 6 unchanged, 0 moved, 0 given, 1 added; 0 removed | lines 6 and 9 overlap or touch: the list "
+      "shows them as one shift of home:17",
+      "A row copied without its id");
+  // Two shifts of one player at one time are two rows, and two rows without ids are the two.
+  Fixture twice;
+  twice.list.players = {Of("home", "17", {{1500000, 1560500}, {1500000, 1560500}})};
+  same(
+      twice.Comes(
+          twice.Sheet().Remove(1).Remove(2).Add("home", "17", "1200", "1261").Add("home", "17", "1200", "1261")),
+      "nothing | 2 rows: 2 unchanged, 0 moved, 0 given, 0 added; 0 removed",
+      "Two rows that show the same, both without their ids");
+  // A row that differs from the written one in its end, in its start, in its number: a new shift, in whole
+  // seconds, and the written row is gone.
+  same(
+      made.Comes(made.Sheet().Remove(2).Add("home", "17", "512", "600")),
+      "on home:17 812000-812500; on home:17 871000-900000 | 6 rows: 5 unchanged, 0 moved, 0 given, 1 added; 1 removed",
+      "Without its id and with another end");
+  same(
+      made.Comes(made.Sheet().Remove(2).Add("home", "17", "500", "571")),
+      "on home:17 800000-812500 | 6 rows: 5 unchanged, 0 moved, 0 given, 1 added; 1 removed",
+      "Without its id and with another start");
+  same(
+      made.Comes(made.Sheet().Remove(2).Add("home", "71", "512", "571")),
+      "off-shift home:17 812500-871000; on home:71 812000-871000 | 6 rows: 5 unchanged, 0 moved, 0 given, 1 added; 1 "
+      "removed",
+      "Without its id and with another number");
+  // And in its side: the other side's player of that number has a row of his own at that time.
+  Fixture both;
+  both.list.players.push_back(Of("home", "9", {{400000, 470000}}));
+  std::swap(both.list.players[3], both.list.players[4]);
+  same(
+      both.Comes(both.Sheet().Remove(7).Add("home", "9", "100", "170")),
+      "off-shift away:9 400000-470000 | 7 rows: 6 unchanged, 0 moved, 0 given, 1 added; 1 removed | lines 8 and 9 "
+      "overlap or touch: the list shows them as one shift of home:9",
+      "Without its id and with the other side");
+}
+
+// What is said of a sheet is said sixteen times at most for each kind, and then how many more there are.
+void ManyNotes() {
+  // One player with twenty shifts of fifty seconds, four minutes apart, in an archive of two hours.
+  Fixture many;
+  std::vector<std::pair<int64_t, int64_t>> shifts;
+  for (int64_t i = 0; i < 20; ++i)
+    shifts.push_back({300000 + i * 240000, 300000 + i * 240000 + 50000});
+  many.list.players = {Of("home", "07", shifts)};
+  many.list.periods.clear();
+  many.source = Source(0, 300000, 7200000);
+  const auto notes = [&](const Edited& edited) {
+    const auto plan = many.Plan(edited.Saved());
+    return plan.ok() ? plan->notes : std::vector<std::string>{Said(plan.status())};
+  };
+  // Every end typed as the minute after its start: H:MM:00.
+  const auto minute = [](int64_t row) {
+    const int64_t minutes = row * 4 + 1;
+    return std::to_string(minutes / 60) + ":" + std::to_string(100 + minutes % 60).substr(1) + ":00";
+  };
+  Edited minutes = many.Sheet();
+  for (int64_t i = 0; i < 20; ++i)
+    minutes.Set(i + 1, "end", minute(i));
+  auto said = notes(minutes);
+  expect(
+      said.size() == 17,
+      "Twenty times without seconds: sixteen notes and one more, not " + std::to_string(said.size()));
+  same(
+      said.empty() ? "" : said.front(),
+      "line 3, column end: shows hours and minutes without seconds and is read as 60 seconds. A spreadsheet writes "
+      "minutes and seconds that way where it takes them for a time of day: if that is what was typed, the time is 1 "
+      "second",
+      "The first of them");
+  same(said.size() < 17 ? "" : said[15].substr(0, 20), "line 18, column end:", "The sixteenth is of the sixteenth row");
+  same(said.empty() ? "" : said.back(), "and 4 more times that show hours and minutes without seconds", "The rest");
+  // Sixteen of them are sixteen notes and no more.
+  Edited sixteen = many.Sheet();
+  for (int64_t i = 0; i < 16; ++i)
+    sixteen.Set(i + 1, "end", minute(i));
+  said = notes(sixteen);
+  expect(said.size() == 16 && said.back().rfind("line 18, column end:", 0) == 0, "Sixteen times without seconds");
+
+  // Every row's end moved past the next row's start: nineteen pairs of rows that overlap.
+  Edited over = many.Sheet();
+  for (int64_t i = 0; i < 19; ++i)
+    over.Set(i + 1, "end", std::to_string((i + 1) * 240 + 10));
+  said = notes(over);
+  expect(
+      said.size() == 17, "Nineteen pairs that overlap: sixteen notes and one more, not " + std::to_string(said.size()));
+  same(
+      said.empty() ? "" : said.front(),
+      "lines 3 and 4 overlap or touch: the list shows them as one shift of home:07",
+      "The first pair");
+  same(said.empty() ? "" : said.back(), "and 3 more pairs of rows that overlap or touch", "The rest of the pairs");
+
+  // A 7 in every row, on a side that has a 7 beside the 07.
+  many.roster = Numbers({"07", "7"}, {});
+  Edited sevens = many.Sheet();
+  for (int64_t i = 0; i < 20; ++i)
+    sevens.Set(i + 1, "number", "7");
+  said = notes(sevens);
+  expect(
+      said.size() == 17,
+      "Twenty numbers of two players: sixteen notes and one more, not " + std::to_string(said.size()));
+  same(
+      said.empty() ? "" : said.back(),
+      "and 4 more numbers that two players of a side show as",
+      "The rest of the numbers");
+  const auto plan = many.Plan(sevens.Saved());
+  expect(plan.ok() && plan->statements.empty() && plan->unchanged == 20, "And every row is as it was written");
+
+  // The side that has the two numbers is the row's own: away's 7 says nothing of home's 07.
+  Fixture sides;
+  sides.list.players.push_back(Of("away", "07", {{500000, 560000}}));
+  sides.roster = Numbers({"07", "17", "71"}, {"9", "07", "7"});
+  const std::string nothing = "nothing | 7 rows: 7 unchanged, 0 moved, 0 given, 0 added; 0 removed";
+  same(sides.Comes(sides.Sheet().Set(1, "number", "7")), nothing, "Home's 07 as 7, where away has a 7");
+  same(
+      sides.Comes(sides.Sheet().Set(7, "number", "7")),
+      nothing +
+          " | line 9, column number: shows 7, which is how a spreadsheet shows the 07 the row was written with, "
+          "and is the number of away:7 too: the row stays a shift of away:07. `correct --give` gives one to "
+          "away:7",
+      "Away's 07 as 7, where away has a 7");
 }
 
 // A time a spreadsheet took for a time of day and wrote back on a twelve-hour clock, and a time that shows
@@ -638,6 +920,8 @@ void TimesOfDay() {
   same(at("12:34:00 PM"), "45240 x", "Noon and 34 minutes");
   same(at("12:45:00 AM"), "2700 x", "A quarter to one in the morning");
   same(at("1:10 PM"), "47400 x", "A time of day without its seconds");
+  same(at("12:50 AM"), "3000 x", "Fifty minutes past midnight without its seconds");
+  same(at("1:10 AM"), "4200 x", "Ten past one in the morning without its seconds");
   same(at("01:10:00"), "4200 x", "Hours and minutes on a day's clock");
   same(at("83:20:00"), "300000 x", "More hours than a day has");
   same(at("1:10:01"), "4201", "With a second it is a time like any");
@@ -659,7 +943,18 @@ void TimesOfDay() {
         "12:34:56 A",
         "12:60:00 AM",
         "1:2:3 AM",
-        "12:34:56.5 AM"})
+        "12:34:56.5 AM",
+        // Minutes alone before the mark, which would be hours if they were read as minutes and seconds.
+        "120 PM",
+        "90 AM",
+        "1PM",
+        "M",
+        "m",
+        " M",
+        // A point with nothing after it is no fraction of zeros.
+        "754.",
+        "12:34.",
+        "12:34:56. AM"})
     same(at(cell), no_time, std::string("No time of day: ") + cell);
 
   // A changed cell of that kind is read as it stands and said: it may be minutes and seconds.
@@ -675,7 +970,7 @@ void TimesOfDay() {
       hour.Comes(hour.Sheet().Set(1, "start", "12:01:00 AM")),
       "on home:07 360000-400300 | 6 rows: 5 unchanged, 1 moved, 0 given, 0 added; 0 removed | line 3, column start: "
       "shows hours and minutes without seconds and is read as 60 seconds. A spreadsheet writes minutes and seconds "
-      "that way where it takes them for a time of day: if that is what was typed, the time is 1 seconds",
+      "that way where it takes them for a time of day: if that is what was typed, the time is 1 second",
       "A start that shows a minute past midnight");
   // With its seconds, or as seconds, it is said nowhere.
   same(
@@ -753,6 +1048,24 @@ void Numbers() {
       made.Comes(made.Sheet().Add("away", "12", "700", "730")),
       "on away:12 1000000-1030000 | 7 rows: 6 unchanged, 0 moved, 0 given, 1 added; 0 removed",
       "A number the roster holds and the list does not");
+  // A 7 is the side's 07 and no other number that ends in 7: on a side with 17 and neither it is nobody's.
+  Fixture plain;
+  plain.list.players = {Of("home", "17", {{812500, 871000}}), Of("home", "22", {{900000, 960000}})};
+  plain.has_roster = false;
+  same(
+      plain.Comes(plain.Sheet().Add("home", "7", "700", "730")),
+      "INVALID_ARGUMENT: line 5, column number: is a number neither the game's roster nor the list has on that side",
+      "A 7 on a side with 17 and 22");
+  same(
+      plain.Comes(plain.Sheet().Set(2, "number", "2")),
+      "INVALID_ARGUMENT: line 4, column number: is a number neither the game's roster nor the list has on that side",
+      "A 2 on a side with 22");
+  // What is no number at all is said as that, whatever the side has.
+  for (const char* cell : {"ua", "u:", "u0", "u10", "uu", "1u", "117", "7a", "-7", "7.5", "", " "})
+    same(
+        made.Comes(made.Sheet().Set(2, "number", cell)),
+        "INVALID_ARGUMENT: line 4, column number: is not a player's number: one or two digits, or u1 to u9",
+        std::string("No number: ") + cell);
   // A sweater without a number, in either case.
   made.roster = Numbers({"07", "17", "71", "u1"}, {"9"});
   same(
@@ -843,6 +1156,31 @@ void WhatIsRefused() {
   unread(std::string("\xff\xfeh\0s\0", 6), not_text);
   unread(std::string("\xfe\xff\0h\0s", 6), not_text);
   unread(sheet + std::string(1, '\0'), not_text);
+  // The mark of either byte order says it alone, and so does a byte of zero without one.
+  unread("\xff\xfe", not_text);
+  unread("\xfe\xff", not_text);
+  unread("\xff\xfe" + sheet, not_text);
+  unread("\xfe\xff" + sheet, not_text);
+  unread(std::string("h\0s\0", 4), not_text);
+  // A quote after a first cell that began without one is no end of the cell.
+  unread(
+      "hstream-shift-sheet-v1\",list=shifts-3\n",
+      "is no sheet of shifts this build reads: its first cell is more than hstream-shift-sheet-v1, or its cells are "
+      "not separated by commas");
+  unread("\"hstream-shift-sheet-v1", "line 1 has a quote that is not closed");
+  // A first cell in quotes that holds the name and more.
+  for (const char* more :
+       {"\"hstream-shift-sheet-v1,list=shifts-3\",x\n", "\"hstream-shift-sheet-v1\nlist=shifts-3\"\n"})
+    unread(more, "is no sheet of shifts: its first cell is not hstream-shift-sheet-v1");
+  // The first cell alone is a first line that gives nothing, however the line ends.
+  for (const char* alone :
+       {"hstream-shift-sheet-v1\n",
+        "hstream-shift-sheet-v1\r\n",
+        "hstream-shift-sheet-v1\r",
+        "hstream-shift-sheet-v1",
+        "\"hstream-shift-sheet-v1\"\n",
+        "\xef\xbb\xbfhstream-shift-sheet-v1\n"})
+    unread(alone, "line 1 gives no list: it is not the first line `hstream-shifts sheet` wrote");
   unread("\"hstream-shift-sheet-v1,list=shifts-3\n", "line 1 has a quote that is not closed");
   unread("hstream-shift-sheet-v1,\"list=shifts-3\" x\n", "line 1 has text between a closing quote and the next cell");
   unread(std::string(kMaximumSheetBytes + 1, ' '), "is larger than a sheet of shifts (4194304 bytes at most)");
@@ -870,6 +1208,20 @@ void WhatIsRefused() {
   with_first(
       ",corrections=0", ",corrections", "line 1, cell 4 is not NAME=VALUE, as the cells of a sheet's first line are");
   with_first("list=shifts-3", "list=two words", "line 1" + not_first + "a sheet is of a list, by the list's name");
+  with_first(
+      "list=shifts-3",
+      "list=" + std::string(256, 'a'),
+      "line 1" + not_first + "a sheet is of a list, by the list's name");
+  {
+    // A name of 255 characters is a list's, though not this game's.
+    std::string changed = first;
+    changed.replace(changed.find("list=shifts-3"), 13, "list=" + std::string(255, 'a'));
+    same(
+        Said(made.Plan(changed + rest).status()),
+        "FAILED_PRECONDITION: the sheet was written for the list " + std::string(255, 'a') +
+            ", and the list to correct is shifts-3",
+        "A list's name of 255 characters");
+  }
   with_first(kHash, "abc", "line 1" + not_first + "a sheet states its list's SHA-256 as 64 hexadecimal digits");
   with_first(
       "corrections=0",
@@ -914,8 +1266,29 @@ void WhatIsRefused() {
   with_header("at,shift", "ID,shift", "line 2 names the column id twice");
   // The names are read in either case, and the columns the sheet is written with for reading may go.
   std::string capitals = sheet;
-  capitals.replace(capitals.find("id,side,number,start,end,at,shift,period,state"), 46, "ID,Side,NUMBER,Start,End,,,,");
+  capitals.replace(capitals.find("id,side,number,start,end,at,shift,period,state"), 46, "ID,Side,NUMBER,START,End,,,,");
   same(Planned(made.Plan(capitals)), "nothing | 6 rows: 6 unchanged, 0 moved, 0 given, 0 added; 0 removed", "Capitals");
+  // A side is read in either case too.
+  same(
+      made.Comes(made.Sheet().Set(6, "side", "AWAY").Set(1, "side", "Home")),
+      "nothing | 6 rows: 6 unchanged, 0 moved, 0 given, 0 added; 0 removed",
+      "A side in capitals");
+  // A row that holds its id and nothing else is a row with nothing in its cells, not a row that is gone; and a
+  // row that ends before its last cells is one whose last cells are empty.
+  same(
+      made.Comes(made.Sheet().Set(3, "side", "").Set(3, "number", "").Set(3, "start", "").Set(3, "end", "")),
+      "INVALID_ARGUMENT: line 5, column side: is not home or away",
+      "A row with an id alone");
+  same(
+      Planned(made.Plan(made.Printed().replace(
+          made.Printed().find("\n2,home,17,512,571,0:08:32,1,1,detected\n"), 40, "\n2,home,17,512\n"))),
+      std::string("INVALID_ARGUMENT: line 4, column end: ") + kNoTime,
+      "A row that ends after its start cell");
+  same(
+      Planned(made.Plan(
+          made.Printed().replace(made.Printed().find("\n2,home,17,512,571,0:08:32,1,1,detected\n"), 40, "\n2,home\n"))),
+      "INVALID_ARGUMENT: line 4, column number: is not a player's number: one or two digits, or u1 to u9",
+      "A row that ends after its side");
   // A row of which none of the five cells holds anything is the person's own.
   same(
       Planned(made.Plan(sheet + ",,,,,a note\n")),
@@ -1120,6 +1493,8 @@ int main() {
   ASheetThatComesBackAsItWas();
   EachKindOfChange();
   WhatTheListThenShows();
+  RowsWithoutTheirIds();
+  ManyNotes();
   TimesOfDay();
   Numbers();
   WhatIsRefused();

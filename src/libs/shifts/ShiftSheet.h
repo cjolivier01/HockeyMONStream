@@ -41,6 +41,7 @@ namespace hm::shifts {
 inline constexpr char kSheetFormat[] = "hstream-shift-sheet-v1";
 // A sheet of every shift a list may hold is under two megabytes; this bounds what is read of another file.
 inline constexpr size_t kMaximumSheetBytes = size_t{4} << 20;
+// More than a list with a game's corrections can have shifts, so that a sheet that is written can be read.
 inline constexpr size_t kMaximumSheetRows = 65536;
 
 // What a sheet is written for, which its first line says.

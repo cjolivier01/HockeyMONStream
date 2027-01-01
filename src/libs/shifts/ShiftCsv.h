@@ -22,11 +22,11 @@ struct Record {
 
 // The records of a text. A byte order mark before the first is passed over. A record ends at a line end,
 // which is LF, CR LF or a CR alone, or with the text. A cell in double quotes runs to its closing quote, over
-// separators and line ends, and two quotes inside it are one; any other cell loses the blanks and tabs at its
+// commas and line ends, and two quotes inside it are one; any other cell loses the blanks and tabs at its
 // two ends. A record without a cell that holds something is left out: a spreadsheet ends a file with such
 // rows. InvalidArgument, by the line the record begins on, for a quote that is not closed and for anything
-// but blanks between a closing quote and the next separator.
-absl::StatusOr<std::vector<Record>> Read(std::string_view text, char separator = ',');
+// but blanks between a closing quote and the next comma.
+absl::StatusOr<std::vector<Record>> Read(std::string_view text);
 
 // A cell as it is written: in double quotes, with each quote inside it doubled, where it holds a comma, a
 // quote or a line end or has a blank at one of its ends; as it is otherwise.
