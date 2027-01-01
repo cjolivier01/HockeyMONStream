@@ -465,11 +465,17 @@ def finalize(words):
             signal.signal(number, hand_on)
         status = program.wait()
         # A run the finalizer was interrupted in ends with the signal's status, whatever its program ended with.
-        # A faulty finalizer ends with its program's.
+        # A faulty finalizer ends with its program's, or with a plain failure's.
         if interrupted and fault != "interrupt_unsaid":
-            status = 128 + interrupted[0]
+            status = 1 if fault == "interrupt_plain" else 128 + interrupted[0]
     if status != 0 and fault != "publishes_failed":
         (work / "run.yaml").write_text("state: failed\nrunner_exit: %d\n" % status)
+        # A faulty finalizer writes the failure into the game's record of the run, which only a publication
+        # replaces, or takes the run's working directory away.
+        if fault == "failure_recorded":
+            receipt.write_text(json.dumps(dict(state="failed")) + "\n")
+        if fault == "failed_work_removed":
+            shutil.rmtree(work)
         return status
     artifacts = []
     for path in sorted(work.rglob("*")):
@@ -498,11 +504,11 @@ def finalize(words):
             shutil.copyfile(str(path), str(database))
             artifacts.append(dict(kind="telemetry", destination=str(database)))
     # The readings' timeline of the scoreboard, where the program kept one: published once, under the
-    # archives' number. A faulty finalizer publishes none.
+    # archives' number. A faulty finalizer publishes none, or publishes it under the next number.
     for path in sorted(work.rglob("*_scoreboard.jsonl")):
         if fault == "timeline_unpublished":
             continue
-        timeline = game / ("%s_scoreboard-1.jsonl" % game.name)
+        timeline = game / ("%s_scoreboard-%d.jsonl" % (game.name, 2 if fault == "timeline_other_number" else 1))
         say("Preparing " + timeline.name)
         shutil.copyfile(str(path), str(timeline))
         artifacts.append(dict(kind="scoreboard", destination=str(timeline)))

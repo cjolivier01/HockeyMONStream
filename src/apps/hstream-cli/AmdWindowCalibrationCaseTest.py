@@ -587,12 +587,32 @@ def main():
                 ("claim_left", "whole_stop", False, ("the window's Play again", "the status")),
                 ("no_page", "whole_stop", True, ("the page was not reached",)),
                 ("play_takes_the_owner", "whole_stop", True, ("the calibration was touched",)),
+                # What the stopped run leaves (the cases' PAGE_STOP): the finalizer's status for a run it was
+                # interrupted in, the game's record of the run as the admission wrote it, the working
+                # directory standing, and the pairs that were under way played behind the stop.
+                ("finalizer:interrupt_plain", "whole_stop", False, ("what the stopped run leaves",)),
+                ("finalizer:interrupt_plain", "whole_stop", True, ("what the stopped run leaves",)),
+                ("finalizer:failure_recorded", "whole_stop", True, ("what the stopped run leaves",)),
+                ("finalizer:failure_recorded", "whole_stop", False, ("what the stopped run leaves",)),
+                ("finalizer:failed_work_removed", "whole_stop", True, ("what the stopped run leaves",)),
+                ("finalizer:failed_work_removed", "whole_stop", False, ("what the stopped run leaves",)),
+                ("stop_plays_nothing", "whole_stop", True, ("what the stopped run leaves",)),
+                ("stop_plays_nothing", "whole_stop", False, ("what the stopped run leaves",)),
+                # No pair stands ahead of the page a stop meets, and the Play again makes nothing of a
+                # calibration.
+                ("pair_before_page", "whole_stop", True, ("a pair was played before the page",)),
+                ("stage_unmade", "whole_stop", False, ("the window's Play again", "a stage of a calibration was made")),
+                # The readings' timeline is published under its archives' number.
+                ("finalizer:timeline_other_number", "whole_archive", True,
+                 ("the timeline's number against its archives'",)),
                 # A LAUNCH THAT ONLY TURNS: nothing of a calibration is made, the alignment and the window's
                 # reserved owner stay, and what is left of the mask, the still and the corners is the role's.
                 ("turn_keeps_other", "turned_stitched", True, ("what a turn leaves",)),
                 ("turn_keeps_other", "turned_stitched", False, ("what a turn leaves",)),
                 ("turn_remaps", "turned_stitched", True, ("the alignment was made again",)),
                 ("turn_remaps", "turned_stitched", False, ("the alignment was made again",)),
+                ("stage_unmade", "turned_stitched", True, ("a stage of a calibration was made",)),
+                ("stage_unmade", "turned_stitched", False, ("a stage of a calibration was made",)),
                 ("turn_closed_table", "turned_stitched", True, ("the line was refused",)),
                 ("play_takes_the_owner", "turned_stitched", False, ("the saved state",)),
                 ("first_pair_elsewhere", "turned_stitched", True, ("the first pair",)),

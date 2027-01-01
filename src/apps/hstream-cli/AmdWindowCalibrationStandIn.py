@@ -406,6 +406,13 @@ class Launch(prompts.Launch):
                 self.setting(saved, BOARD + "display") == "none" and not self.reads_a_board(saved))
             # The application refuses a board without corners behind a view edit where nobody is asked; a
             # faulty one refuses it where its operator is, as before the page behind a view edit was opened.
+            # A board that is read with a layout would end the launch at its first picture with nobody to
+            # ask: that launch is the scoreboard's own question's to refuse, in its sentence.
+            if self.application and board and nobody and self.reads_a_board(saved):
+                return "refuse", (78, REFUSED % (
+                    "a launch that would end at its first picture: the launch draws or reads a scoreboard, %s has "
+                    "no corners for it, and the scoreboard's selection would end there (%s)" % (
+                        self.game.name, scoreboard.UNSELECTED)))
             if self.application and board and (nobody or self.fault == "view_board_refused"):
                 return "refuse", (78, REFUSED % (
                     "a scoreboard without corners behind a view framed again, with nobody to ask: the launch "
@@ -621,6 +628,12 @@ class Launch(prompts.Launch):
                 if not pairs[0]:
                     # The graph that plays.
                     first_picture()
+                    # A faulty program plays no pair behind a stop at its page.
+                    if self.stopped_at_page and self.fault == "stop_plays_nothing":
+                        return None
+                    # A faulty program says a stage of a calibration on a launch that makes none.
+                    if self.fault == "stage_unmade" and self.planned == "play":
+                        said("HSTREAM_CALIBRATION stage=rink-mask status=complete message=done")
                     self.bound(said)
                     pairs[0] = early[0]
                 pairs[0] += 1
