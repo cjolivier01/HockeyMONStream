@@ -168,15 +168,15 @@ environment (Python 3.14, kornia 0.8.3, mmcv 2.2.0, the PyPI `onnxruntime`
 1.30.0) with the client left on, an import of `kornia` loaded it, because
 kornia 0.8.3 imports it for its LightGlue ONNX module, and so did an import of
 what imports kornia there: `lightglue`, and that environment's build of
-`mmcv` with `mmdet`, `mmpose`, `mmaction` and HockeyMON's
-`hmlib.segm.ice_rink` over it. `torchmetrics` 1.9.0 was read, not run: it
-imports the package where `librosa` and `requests` are installed too, and
-`pytorch_lightning` imports torchmetrics and `strhub` imports
-pytorch_lightning. So the scripts under `scripts/` that import `onnxruntime`
-or one of those packages set the variable before their first import from
-outside the standard library, `src/libs/stitching/CalibrationParityReference.py`
-does the same, and `scripts/create_player_model_export_env.sh` sets it on its
-two import checks. That is a list of what was seen or read in one environment:
+`mmcv` with `mmdet`, `mmpose` and `mmaction` over it. `torchmetrics` 1.9.0
+was read, not run: it imports the package where `librosa` and `requests` are
+installed too, `pytorch_lightning` imports torchmetrics, and the `strhub`
+modules the scripts use import pytorch_lightning. So the scripts under
+`scripts/` that import `onnxruntime` or one of those packages set the variable
+before their first import from outside the standard library,
+`src/libs/stitching/CalibrationParityReference.py`, which imports mmdet, does
+the same, and `scripts/create_player_model_export_env.sh` sets it on its two
+import checks. That is a list of what was seen or read in one environment:
 a package that loads the runtime and is not on it is not covered, nor is one
 that loads it later, inside a call. Other projects' scripts kept in this tree,
 the exporters under `utils/` and the scripts under `skills/deepstream/`, set

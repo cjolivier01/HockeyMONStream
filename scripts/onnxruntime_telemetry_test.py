@@ -15,20 +15,19 @@ import sys
 import unittest
 from pathlib import Path
 
-# The packages an import of which can load onnxruntime where it is installed. All but torchmetrics,
-# pytorch_lightning and strhub were seen to, in a model-preparation environment (Python 3.14, kornia 0.8.3,
-# mmcv 2.2.0, the PyPI onnxruntime 1.30.0) with the client left on and no network: the import left the
-# client's store under the home.
+# The packages an import of which can load onnxruntime where it is installed. kornia, lightglue, mmcv, mmdet,
+# mmpose and mmaction were seen to, in a model-preparation environment (Python 3.14, kornia 0.8.3, mmcv 2.2.0,
+# the PyPI onnxruntime 1.30.0) with the client left on and no network: the import left the client's store
+# under the home.
 #   kornia        0.8.3 imports onnxruntime for its LightGlue ONNX module
 #   lightglue     imports kornia
-#   mmcv          that environment's build imports kornia; mmdet, mmpose, mmaction and hmlib.segm.ice_rink
-#                 import mmcv
+#   mmcv          that environment's build imports kornia; mmdet, mmpose and mmaction import mmcv
 #   torchmetrics  read, not run: 1.9.0 imports onnxruntime where librosa and requests are installed too;
-#                 pytorch_lightning 2.6.1 imports torchmetrics, and strhub imports pytorch_lightning
+#                 pytorch_lightning 2.6.1 imports torchmetrics, and the strhub modules the scripts import
+#                 import pytorch_lightning
 # A package that is found to load it joins this list, and the files that import it the lists below.
 LOADS_RUNTIME = (
     "onnxruntime",
-    "hmlib",
     "kornia",
     "lightglue",
     "mmaction",
@@ -189,12 +188,22 @@ class SwitchTest(unittest.TestCase):
         self.assertFalse(loads_runtime(ast.parse("import onnx\nfrom . import onnxruntime\nname = 'onnxruntime'\n")))
 
     def test_an_import_of_a_package_that_loads_the_runtime_counts(self):
-        for package in LOADS_RUNTIME:
-            with self.subTest(package=package):
-                self.assertTrue(loads_runtime(ast.parse("import %s\n" % package)))
-        self.assertTrue(loads_runtime(ast.parse("import kornia.feature as KF\n")))
-        self.assertTrue(loads_runtime(ast.parse("def main():\n    from mmdet.apis import init_detector\n")))
-        self.assertTrue(loads_runtime(ast.parse("def main():\n    from strhub.data.module import Module\n")))
+        statements = (
+            "import kornia.feature as KF",
+            "from lightglue import LightGlue",
+            "import mmaction",
+            "import torch, torchvision, mmcv",
+            "def main():\n    from mmdet.apis import init_detector",
+            "from mmpose.codecs import SimCCLabel",
+            "import pytorch_lightning as pl",
+            "def main():\n    from strhub.data.module import SceneTextDataModule",
+            "from torchmetrics import Metric",
+        )
+        for statement in statements:
+            with self.subTest(statement=statement):
+                self.assertTrue(loads_runtime(ast.parse(statement + "\n")))
+        # One statement a package of the list, and onnxruntime itself in the case above.
+        self.assertEqual(len(statements) + 1, len(LOADS_RUNTIME))
         quiet = "import numpy\nimport torch\nimport mmengine\nfrom transformers import AutoModel\nname = 'kornia'\n"
         self.assertFalse(loads_runtime(ast.parse(quiet)))
         self.assertFalse(loads_runtime(ast.parse("import kornia_rs\nimport mmcv_lite\nfrom . import mmdet\n")))
