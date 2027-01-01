@@ -114,8 +114,13 @@ def main(windows_header, closed_header, baseline_file, parser_source):
            and not set(both_tables["both"]) & set(both_tables["program"]),
            "the tables as the cases' stand-in is given them are the two tables")
     the_parsers_typed_words(parser_source)
-    expect(of_the_window and of_the_closed and not of_the_window & of_the_closed,
-           "the two tables are read, and no key is a line of both: %s" % sorted(of_the_window & of_the_closed))
+    # One key is a line of both tables: the sound's switch. The window's table holds it as the constant the
+    # window writes, which is what the column says of the window's line; the closed table holds it as 0 or 1 of
+    # the line's own word, the one rule asked of an exported job's line (unit 31j, JobLaunch.h).
+    in_both = {"pipeline.hmaudio.enable"}
+    expect(of_the_window and of_the_closed and of_the_window & of_the_closed == in_both,
+           "the two tables are read, and the sound's switch alone is a line of both: %s"
+           % sorted(of_the_window & of_the_closed))
     classes = (window.PLAYED, window.OPEN, window.REFUSED, window.NEVER)
 
     # Every word of the list has its place in the column, and the column has no word the list has not.
@@ -155,8 +160,10 @@ def main(windows_header, closed_header, baseline_file, parser_source):
             expect(by.startswith((window.CLOSED_TABLE, window.WINDOWS_TABLE)),
                    "an open key names its table: %s" % key)
             in_the_window = by.startswith(window.WINDOWS_TABLE)
-            expect((key in of_the_window) == in_the_window and (key in of_the_closed) == (not in_the_window),
-                   "the open key %s is a line of the table the column names, and of no other" % key)
+            expect((key in of_the_window) == in_the_window
+                   and (key in of_the_closed) == (not in_the_window or key in in_both),
+                   "the open key %s is a line of the table the column names, and of no other but for the sound's "
+                   "switch" % key)
         else:
             expect(key not in of_the_window and key not in of_the_closed,
                    "the key %s, which the column calls %s, is a line of neither table" % (key, kind))

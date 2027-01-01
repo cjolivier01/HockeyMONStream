@@ -336,7 +336,12 @@ void TheTable() {
       "pipeline.primary-gie.config-file",
       "runtime.amd.model_cache.directory",
       "pipeline.hmaudio.alsa-dest-device",
-      "hstream_ui.job.capture_telemetry"};
+      "hstream_ui.job.capture_telemetry",
+      // The switch of the recorded sound, which the exported job's line names, and the stitched archive's
+      // filter and bitrate, which a job's recipe names (unit 31j).
+      "pipeline.hmaudio.enable",
+      "pipeline.sink5.interpolation-method",
+      "pipeline.sink5.bitrate"};
   // The two settings the rotation's option writes (unit 30c): of the calibration's own settings, and open
   // on a playback's line too, which names the rotation by every spelling its table has.
   const std::set<std::string> rotations(
@@ -360,7 +365,7 @@ void TheTable() {
     Expect(std::string(open.why).size() > 10, key + " says why it is open");
     Expect(
         calibrations.count(key) + others.count(key) + rotations.count(key) + dialogs.count(key) == 1,
-        key + " is one of the twenty-five");
+        key + " is one of the twenty-eight");
     // The closed table of a launch that calibrates, and the wider rule of a line that plays.
     Expect(amd::CalibrationMayName(key), "a launch that calibrates may name " + key);
     // The table names leaves: a key below one of its keys is none of it, and neither is a key that only
@@ -376,10 +381,10 @@ void TheTable() {
         (calibrations.count(key) ? "a playback line may not name " : "a playback line may name ") + key);
   }
   Expect(
-      keys.size() == 25,
+      keys.size() == 28,
       "the table has the seven of the AMD launcher's test line, the count as the application reads it, the "
       "five others the calibration's cases name, the job's switch of a managed run's line, the two the "
-      "rotation's option writes and the nine of the dialog's line: " +
+      "rotation's option writes, the nine of the dialog's line and the three of the exported job's line: " +
           std::to_string(keys.size()));
   // The desktop's constants are lines of the table, each once, with the value the desktop's source writes.
   {
@@ -450,7 +455,7 @@ void TheTable() {
         "pipeline.application.use-nvmultiurisrcbin",
         "pipeline.source.csv-file-path",
         "pipeline.hmplaycropper.enable",
-        "pipeline.hmaudio.enable",
+        "pipeline.hmaudio.source-id",
         "telemetry.reuse.mode",
         "playback.start_seconds",
         "video_out.output_width",
@@ -1321,6 +1326,42 @@ void TheShaping(const fs::path& configs) {
       Expect(on >= 2, "both archives have a section: " + std::to_string(on));
       Expect(Switch(made[1].pipeline, "sink0") == "1", "the pass discards");
     }
+    // The pass of a line into archives whose recorded sound is on, as an exported job's is: every sink but
+    // the one that discards is off in the pass, and every section of the sound, by the application's own
+    // shaping (configure_rink_mask_preparation_pipeline, down to use_only_fake_sink).
+    const auto sounding = amd::ResolveProgramLaunch(Launch("game", {"pipeline.hmaudio.enable=1"}));
+    Expect(sounding.ok(), "the game resolves with the recorded sound on: " + sounding.status().ToString());
+    if (sounding.ok()) {
+      const auto heard = Pipelines(*sounding, Program(archives), "Program into archives with the recorded sound");
+      Expect(heard.size() == 2, "it makes a pass");
+      if (heard.size() == 2) {
+        int sinks_on = 0, sounds = 0, sounds_on = 0;
+        for (const auto& entry : heard[0].pipeline) {
+          const std::string name = entry.first.as<std::string>();
+          sinks_on += name.rfind("sink", 0) == 0 && Switch(heard[0].pipeline, name) == "1";
+          sounds_on += name.rfind("hmaudio", 0) == 0 && Switch(heard[0].pipeline, name) == "1";
+        }
+        Expect(
+            sinks_on >= 2 && sounds_on >= 1,
+            "the line's own graph has its archives and its sound on: " + std::to_string(sinks_on) + ", " +
+                std::to_string(sounds_on));
+        for (const auto& entry : heard[1].pipeline) {
+          const std::string name = entry.first.as<std::string>();
+          if (name.rfind("sink", 0) == 0 && name != "sink0")
+            Expect(
+                Switch(heard[1].pipeline, name) == "0",
+                "the pass has " + name + " off: " + Switch(heard[1].pipeline, name));
+          if (name.rfind("hmaudio", 0) == 0) {
+            ++sounds;
+            Expect(
+                Switch(heard[1].pipeline, name) == "0",
+                "the pass has " + name + " off: " + Switch(heard[1].pipeline, name));
+          }
+        }
+        Expect(Switch(heard[1].pipeline, "sink0") == "1", "and its one sink discards");
+        Expect(sounds >= 1, "the pass's pipeline has a section of the sound to hold: " + std::to_string(sounds));
+      }
+    }
   }
   // What is no line and no document.
   {
@@ -1959,6 +2000,108 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       for (const char* key :
            {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard", "hstream_ui.job.capture_telemetry"})
         value_row(std::string(key) + "=maybe", unread + key + " is no switch: it reads as 0, 1 or a boolean");
+      // The switch of the recorded sound (unit 31j): 0 or 1, which the application's parser of the audio's
+      // section and the launcher's resolver read alike; a boolean's spelling and any other number are not.
+      for (const char* value : {"true", "false", "2", "on", "maybe"})
+        value_row(
+            std::string("pipeline.hmaudio.enable=") + value,
+            unread + "pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1");
+      // The stitched archive's filter and bitrate (unit 31j), where that archive is among the line's sinks: the
+      // filter's name by the application's own function for it, and the bitrate a whole number above nought
+      // that an int holds, which is what the application's parser and its sinks' side take between them. On a
+      // line without that archive the parser reads no key of its sink, and neither value is asked.
+      {
+        const amd::CalibratingLine stitched = Program({"ENCODE_FILE", "ENCODE_STITCHED_FILE"});
+        const auto sink_row = [&](const std::string& option, const std::string& expected) {
+          const std::string said = Said(calibrating({option}, stitched));
+          Expect(said == expected, "a launch that calibrates into the stitched archive and " + option + ": " + said);
+          const std::string without = Said(calibrating({option}, Program({"ENCODE_FILE"})));
+          Expect(without.rfind(unread, 0) != 0, "which a line without the stitched archive is not asked: " + without);
+        };
+        for (const char* filter : {"none-such", "7", "-1", "Cubic2"})
+          sink_row(
+              std::string("pipeline.sink5.interpolation-method=") + filter,
+              unread + "pipeline.sink5.interpolation-method is no filter's name (" + filter +
+                  "): the application reads default, nearest, bilinear, algo1 to algo4, cubic or bicubic, super, "
+                  "lanczos, nicest, or 0 to 6");
+        for (const char* bits : {"fast", "0", "-5", "3000000000", "1.5"})
+          sink_row(
+              std::string("pipeline.sink5.bitrate=") + bits,
+              unread + "pipeline.sink5.bitrate is no bitrate of the stitched archive (" + bits +
+                  "): the application reads a whole number above nought that an int holds");
+        for (const char* good :
+             {"pipeline.sink5.interpolation-method=default",
+              "pipeline.sink5.interpolation-method=algo2",
+              "pipeline.sink5.interpolation-method=6",
+              "pipeline.sink5.bitrate=40000000"}) {
+          const std::string said = Said(calibrating({good}, stitched));
+          Expect(
+              said.rfind(unread, 0) != 0,
+              std::string("a value the application reads is not refused: ") + good + ": " + said);
+        }
+      }
+      // A lower layer's value of the exported job's three keys (unit 31j) is asked as far as the application
+      // would end a launch for it. The sound's switch: the application's parser says and passes over what is
+      // no whole number, so a launch that calibrates over an account's boolean, text, map or list goes on,
+      // as it did before the key was a line of the table; the line's own word is held to 0 or 1. The
+      // stitched archive's filter and bitrate: the parser ends the launch for a lower layer's as for the
+      // line's own, where that archive is among the line's sinks, and reads neither where it is not.
+      {
+        const fs::path account = fs::path(std::getenv("HOME")) / ".hstream" / "hstream.yaml";
+        fs::create_directories(account.parent_path());
+        const amd::CalibratingLine stitched = Program({"ENCODE_FILE", "ENCODE_STITCHED_FILE"});
+        for (const char* sound : {"true", "false", "maybe", "2", "{a: 1}", "[1]"}) {
+          std::ofstream(account) << "pipeline: {hmaudio: {enable: " << sound << "}}\n";
+          const bool boolean = std::string(sound) == "true" || std::string(sound) == "false";
+          for (const auto& line : {Program(), Program({"ENCODE_FILE"}), stitched}) {
+            const std::string said = Said(calibrating({}, line));
+            // A boolean is what the launcher's resolver takes too: the launch goes on, whole. Any other
+            // value is asked nothing by the values' reader, whatever else is asked of the launch.
+            Expect(
+                boolean ? said == "nothing" : said.rfind(unread, 0) != 0,
+                std::string("a launch that calibrates over an account's sound switch of ") + sound + ": " + said);
+          }
+          // The line's own word beside it is the launch's, and is read.
+          Expect(
+              !calibrating({"pipeline.hmaudio.enable=1"}, Program()),
+              std::string("the line's own 1 over an account's ") + sound + ": " +
+                  Said(calibrating({"pipeline.hmaudio.enable=1"}, Program())));
+          Expect(
+              Said(calibrating({"pipeline.hmaudio.enable=true"}, Program())) ==
+                  unread + "pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1",
+              std::string("the line's own boolean over an account's ") + sound);
+        }
+        const auto by_the_account = [&](const std::string& settings, const std::string& expected) {
+          std::ofstream(account) << settings;
+          const std::string said = Said(calibrating({}, stitched));
+          Expect(said == expected, "a launch into the stitched archive over an account's " + settings + ": " + said);
+          const std::string without = Said(calibrating({}, Program({"ENCODE_FILE"})));
+          Expect(
+              without.rfind(unread, 0) != 0,
+              "which a line without the stitched archive is not asked (" + settings + "): " + without);
+        };
+        by_the_account(
+            "pipeline: {sink5: {interpolation-method: none-such}}\n",
+            unread +
+                "pipeline.sink5.interpolation-method is no filter's name (none-such): the application reads default, "
+                "nearest, bilinear, algo1 to algo4, cubic or bicubic, super, lanczos, nicest, or 0 to 6");
+        by_the_account(
+            "pipeline: {sink5: {bitrate: 0}}\n",
+            unread +
+                "pipeline.sink5.bitrate is no bitrate of the stitched archive (0): the application reads a whole "
+                "number above nought that an int holds");
+        by_the_account(
+            "pipeline: {sink5: {bitrate: {a: 1}}}\n",
+            unread + "pipeline.sink5.bitrate is a map where the application reads one value");
+        by_the_account(
+            "pipeline: {sink5: {interpolation-method: [cubic]}}\n",
+            unread + "pipeline.sink5.interpolation-method is a list where the application reads one value");
+        std::ofstream(account) << "pipeline: {sink5: {interpolation-method: cubic, bitrate: 40000000}}\n";
+        Expect(
+            !calibrating({}, stitched),
+            "an account's filter and bitrate that read: " + Said(calibrating({}, stitched)));
+        fs::remove(account);
+      }
       // The blend, which the Stitching Experiments dialog names on every line it makes: a mode the live
       // stitcher does not run and an alpha blend's width outside its bounds, each in the words of the reader
       // that refuses it, which are the configurator's.
@@ -2003,6 +2146,9 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "hstream_ui.job.capture_telemetry=true",
             "pipeline.hmaudio.alsa-dest-device=1",
             "pipeline.hmaudio.alsa-dest-device=hstream_null",
+            "pipeline.hmaudio.enable=1",
+            "pipeline.sink5.interpolation-method=default",
+            "pipeline.sink5.bitrate=40000000",
             "stitching.control_point_filtering.epipolar_ransac=false",
             "stitching.calibration_frame_count=2",
             "stitching.max_output_width=2048",
@@ -2011,6 +2157,49 @@ void TheSides(const fs::path& configs, const fs::path& root) {
         Expect(
             !calibrating({option}, Program()),
             std::string("a value that reads (") + option + "): " + Said(calibrating({option}, Program())));
+      // The sound's switch stands in both tables, and each rule is asked where its table is. The closed
+      // table's reader takes 0 and 1 of the line's own word. The window's table holds it as its one constant
+      // (unit 30i), which a launch that calibrates is asked behind the closed table's values where its line
+      // is not an exported job's: switched off there it is that constant at another value. A job's line is
+      // asked the closed table alone for it, and goes on at 0.
+      if (const auto launch = with("pipeline.hmaudio.enable=0")) {
+        Expect(
+            !amd::CalibrationValueDoesNotRead(*launch, Program()),
+            "the closed table's reader takes the sound's switch at nought: " +
+                Said(amd::CalibrationValueDoesNotRead(*launch, Program())));
+        Expect(
+            Said(calibrating({"pipeline.hmaudio.enable=0"}, Program())) ==
+                "a constant of the desktop's lines at another value: the launch's options or overlay name "
+                "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+            "a launch that calibrates with the sound switched off: " +
+                Said(calibrating({"pipeline.hmaudio.enable=0"}, Program())));
+        amd::CalibratingLine a_job = Program();
+        a_job.job = true;
+        Expect(
+            !calibrating({"pipeline.hmaudio.enable=0"}, a_job),
+            "a job's line with the sound switched off goes on: " +
+                Said(calibrating({"pipeline.hmaudio.enable=0"}, a_job)));
+      }
+      // The window's table is opened by name for a line that calibrates and not for a job's line: a job names
+      // the closed table's keys alone, and the refusal names the one table.
+      {
+        amd::CalibratingLine a_job = Program();
+        a_job.job = true;
+        const std::string key = "video_out.tone.exposure";
+        Expect(
+            !calibrating({key + "=0"}, Program()),
+            "a line that calibrates names a setting of the window's table: " +
+                Said(calibrating({key + "=0"}, Program())));
+        Expect(
+            Said(calibrating({key + "=0"}, a_job)) ==
+                "calibrating: the launch's options or overlay name " + key +
+                    ", and a launch that calibrates game names only the settings its table opens "
+                    "(kOpenCalibrationSettings)",
+            "a job's line that names it: " + Said(calibrating({key + "=0"}, a_job)));
+        Expect(
+            !calibrating({"pipeline.hmaudio.enable=1"}, a_job),
+            "a job's line with the sound's switch at 1: " + Said(calibrating({"pipeline.hmaudio.enable=1"}, a_job)));
+      }
       // A mask's time that does not read is said where the launch's settings are first read, and here too.
       {
         const auto launch = with("stitching.rink_mask_frame_time=soon");

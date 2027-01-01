@@ -221,11 +221,23 @@ NO_CROP = ("a Program launch the AMD launcher refuses: AMD scoreboard requires a
            "playback")
 JOB_FILMED = ("an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): "
               "no launch has played a job with a scoreboard's camera")
-JOB_CALIBRATES = "an encode job of a game that would be calibrated first: game (%s): a job plays a saved calibration"
-JOB_UNDER_A_PROMPT = JOB_CALIBRATES % ("the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW "
-                                       "asks for its review (rink.mask_frame.manually_reviewed)")
-JOB_TURNS = ("an encode job that would turn the saved output: game (", "): a job plays the saved output at its own "
-             "rotation")
+JOB_CALIBRATES = ("an encode job of a game that would be calibrated first: game (%s): a job plays a saved alignment, "
+                  "and makes a rink mask only where it is of a selected time, in passes of its own")
+# A job that calibrates while a prompt's variable asks for its prompt is refused by the job's name (unit 31j):
+# under a finalizer nobody answers, and the stitching library waits for an answer with no deadline.
+JOB_UNDER_A_PROMPT = ("an encode job of a game that would be calibrated first: game (%s): a job has no operator to "
+                      "answer a calibration's prompt (%s)")
+JOB_MASK_UNREVIEWED = ("the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its "
+                       "review (rink.mask_frame.manually_reviewed)")
+# A job that turns the saved output is its line's launch that turns (unit 31j): Program's job, whose corners the
+# turn retires, would ask for them at a page behind the mask's passes, under its archive.
+JOB_MAKES_NO_MASK = ("an encode job of a game that would be calibrated first: game (%s): the launch's settings "
+                     "switch the stitcher's own rink mask off "
+                     "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make "
+                     "none and the job would play without one")
+JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
+                       "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
+                       "for its corners at its first picture once the turned output's rink mask is made")
 # Hugin's tools, each named by its variable as a program every host has: a launch the start-up sees solving is
 # asked for the tools a solve runs, and this test does not depend on Hugin being installed.
 TOOLS = {name: "/bin/true" for name in ("HM_PTO_GEN", "HM_AUTOOPTIMISER", "HM_PANO_MODIFY", "HM_PANO_TRAFO",
@@ -2445,29 +2457,104 @@ def main():
     job_refused(job, "a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST): Unable to open run manifest: "
                 "No such file or directory", "a job whose manifest is not there", switched_off,
                 HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
-    # A job is played of a game that plays: one the start-up sees calibrate, under a prompt's variable too,
-    # and one that turns the saved output, is refused by the job's name before every other question of the
+    # A job is played of a game that plays, of one that is short of its rink mask alone where the mask is of
+    # a selected time, which is made in passes, and at a rotation that turns the saved output (unit 31j). One
+    # that calibrates while a prompt's variable asks for its prompt, one that makes its alignment and one that
+    # calibrates in the graph it asks for is refused by the job's name before every other question of the
     # calibration.
-    job_refused(job, JOB_UNDER_A_PROMPT,
+    job_refused(job, JOB_UNDER_A_PROMPT % (JOB_MASK_UNREVIEWED, "HSTREAM_RINK_MASK_PAINT_FLOW"),
                 "a job under the variable of the mask's review, of a mask not marked reviewed", running,
                 HSTREAM_RINK_MASK_PAINT_FLOW="1", **under)
     unmasked = program_game(
         PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n",
         without=("rink_mask_0.png",))
     unmasked["~/run.yaml"] = running["~/run.yaml"]
-    job_refused(job, JOB_CALIBRATES % "no saved rink mask", "a job of a game without its rink mask", unmasked,
+    # The job of a game without its rink mask goes on and needs a device. Here it also names a key the
+    # calibration's closed table does not open, and the refusal names that key: the job's name is not what
+    # refuses it, and the exporter's own switch of the recorded sound is a line of that table.
+    job_refused([*job, "--options=pipeline.hmaudio.source-id=1"],
+                "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch that "
+                "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                "a job of a game without its rink mask, with a key outside the calibration's table", unmasked,
                 **under)
+    # The window's table (unit 30i) opens no key for a job's line: the tone's, which a line without the flag that
+    # calibrates may name, is a key outside the job's one table.
+    job_refused([*job, "--options=video_out.tone.exposure=0"],
+                "calibrating: the launch's options or overlay name video_out.tone.exposure, and a launch that "
+                "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                "a job of a game without its rink mask whose line names the tone", unmasked, **under)
+    job_refused([*job_of("ENCODE_PROGRAM_4K_FILE"), "--options=pipeline.hmaudio.enable=true"],
+                "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the "
+                "recorded sound: it reads as 0 or 1",
+                "a job of a game without its rink mask, with the sound's switch spelled as a boolean", unmasked,
+                **under)
+    # A mask of the first frame is made in the graph the job asks for, which the application keeps from the
+    # recording's beginning and makes again from later: by the job's name either way. And under a prompt's
+    # variable a job whose mask would be made in passes is refused by the job's name too, whichever of the
+    # three variables asks.
+    job_refused([*job, "--options=stitching.rink_mask_frame_time=auto"],
+                JOB_CALIBRATES % "no saved rink mask",
+                "a job whose rink mask would be made in the graph it asks for, which the application would keep",
+                unmasked, **under)
+    for variable in ("HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"):
+        job_refused(job, JOB_UNDER_A_PROMPT % ("no saved rink mask", variable),
+                    "a job of a game without its rink mask under " + variable, unmasked,
+                    **{variable: "1"}, **under)
+    job_refused([*job, "--options=stitching.rink_mask_frame_time=auto", "--start-time=5"],
+                JOB_CALIBRATES % "no saved rink mask",
+                "the same job from later in the recording, whose graph the application would make again",
+                unmasked, **under)
+    # The stitcher's own switch of the mask, by a layer below the line: the application asks it where it
+    # decides whether a mask is made, and with it off makes no pass and no mask. The job the start-up sees
+    # make its mask is refused by the job's name, under each form the configurator's reader takes for off. On
+    # it goes on and needs a device: here it also names a key outside the closed table, and the table refuses.
+    for value in ("0", "false", "off", "'0'", "maybe"):
+        switched = program_game(
+            PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+            "pipeline:\n  hmstitcher:\n    private-properties:\n      calibrate-field-mask: %s\n" % value,
+            without=("rink_mask_0.png",))
+        switched["~/run.yaml"] = running["~/run.yaml"]
+        job_refused(job, JOB_MAKES_NO_MASK % "no saved rink mask",
+                    f"a job of a game without its rink mask whose settings switch the stitcher's mask off [{value}]",
+                    switched, **under)
+    for value in ("1", "true", "'TRUE'", "~"):
+        switched = program_game(
+            PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+            "pipeline:\n  hmstitcher:\n    private-properties:\n      calibrate-field-mask: %s\n" % value,
+            without=("rink_mask_0.png",))
+        switched["~/run.yaml"] = running["~/run.yaml"]
+        job_refused([*job, "--options=pipeline.hmaudio.source-id=1"],
+                    "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch "
+                    "that calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                    f"the same job with the switch on [{value}] and a key outside the calibration's table",
+                    switched, **under)
     job_refused([*job, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
                 "a job with a forced calibration", running, **under)
     job_refused([*stitched_only, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
                 "the stitched-only job with a forced calibration", running, **under)
-    for line, name in ((job, "a job that turns the saved output"),
-                       (stitched_only, "the stitched-only job that turns the saved output")):
-        run = launch(*line, "--stitch-rotate-degrees=1.5", game=running, **under)
-        begins, ends = (refusal("hm::application::StartUp", JOB_TURNS[0] + "\0" + JOB_TURNS[1]).split("\0"))
-        expect((run.status, run.out, run.made, run.notes, run.diagnostics) == (78, "", [], [], 0) and
-               run.err.startswith(begins) and run.err.endswith(ends) and len(run.err) > len(begins) + len(ends),
-               f"{name}: {run.status} {run.err!r} {run.made}")
+    # A job that turns the saved output is its line's launch that turns. Program's job would ask for its
+    # board's corners at a page behind the mask's passes, under its archive: the scoreboard's own refusal. The
+    # stitched-only job goes on and needs a device; here it also names a key the closed table does not open.
+    job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_TURNS_TO_A_PAGE,
+                "a job that turns the saved output, whose board would be asked for at a page", running, **under)
+    job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.codec=2"],
+                "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a "
+                "launch that turns the saved output of game names only the settings the calibration's table opens "
+                "(kOpenCalibrationSettings)",
+                "the stitched-only job that turns the saved output, with a key outside the table", running, **under)
+    # The stitched archive's filter and bitrate are read before the claim as the application reads them behind
+    # it, where that archive is among the line's sinks: a turn has written its game by then.
+    job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.bitrate=0"],
+                "calibrating with a setting that does not read: pipeline.sink5.bitrate is no bitrate of the stitched "
+                "archive (0): the application reads a whole number above nought that an int holds",
+                "the stitched-only job that turns the saved output, with its archive's bitrate at nought", running,
+                **under)
+    job_refused([*stitched_only, "--stitch-rotate-degrees=1.5",
+                 "--options=pipeline.sink5.interpolation-method=none-such"],
+                "calibrating with a setting that does not read: pipeline.sink5.interpolation-method is no filter's "
+                "name (none-such): the application reads default, nearest, bilinear, algo1 to algo4, cubic or "
+                "bicubic, super, lanczos, nicest, or 0 to 6",
+                "the stitched-only job that turns the saved output, with a filter that is none", running, **under)
     # A job under the variable of the layout's editor is no line, either of them.
     refused_at_the_start(job, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)
     refused_at_the_start(stitched_only, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)
