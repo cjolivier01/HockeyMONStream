@@ -37637,8 +37637,8 @@ asks. The other units' cases by the one application were not played at the
 head's tree: the unit changes the start-up's questions of a view edit and
 nothing of a launch that plays.
 
-**The second part: measure.** The branch holds master `96958cf93`, which the
-part took in two merges by hand. The first (`940d6df7a`) took master
+**The second part: measure.** The branch holds master `b0529cb36`, which the
+part took in three merges by hand. The first (`940d6df7a`) took master
 `1233d29a2`, with [unit T1](#unit-t1-the-tests-mend) and unit 30d's page
 under a preview: the later part's question keeps that unit's one function
 for corners a launch names, and the commit behind the merge lifts the
@@ -37651,8 +37651,15 @@ tables and for the panorama's scaled window. The commit behind it
 (`737241a2f`) turns three rows that met unit 30i's second table without a
 conflict: a call of the table's question without its line, the two tables'
 sentence through the start-up, and the exported job's own line without its
-flag, which names the sound at the window's one value and goes on. The
-code's tree is that commit's; the commits behind it change documents alone.
+flag, which names the sound at the window's one value and goes on. The third
+(`1ae898c53`) took master `b0529cb36`, with [unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet)'s second part: a job that
+frames a saved alignment again, or that calibrates while a prompt's variable
+asks, is refused by the job's own name there, and that unit's two rows of a
+job that frames again stand in the place of this part's one; its row of the
+exported job's line without its flag, which still expected the refusal this
+part removes, says that the line goes on. The code's tree is that merge's;
+the commits behind it change documents alone.
 
 On the Radeon 780M the part's cases were played by each role, the launcher's
 control first, in two sets. Before the part's review, at the tree of
@@ -37660,16 +37667,23 @@ control first, in two sets. Before the part's review, at the tree of
 eleven under outputs and in a managed run (the launcher 11 cases played, 0
 failed, in 15 launches; the one application 11, 0 failed, in 15) and the
 prompts' five (5 cases, 0 failed, in 10 launches, by each). Behind it, at
-the tree of `8356de7e9` (the programs and the cases' files are the code's
-tree's, by their hashes), seven: `view_saved_managed`,
-`view_own_managed_recording`, `monitor_own_graph`, `desk_telemetry_managed`
-and `desk_managed_recording` by both roles (the launcher 5 cases played, 0
-failed, in 9 launches), and `view_saved_outputs` and `desk_managed` once
-more by the application, every launch of whose role carries the layout's
-variable by then (7 cases, 0 failed, in 12 launches). In each set no claim
-and no process was left, no line of a launch's output says that MIOpen could
-not keep its kernels, and the account's model stores were listed before and
-after and the same. The sixteen were not played again at the later tree. The
+the part's merge of master `96958cf93` (the launcher's slice at the tree of
+`8356de7e9`, the application's at `737241a2f`'s, which turns rows of two
+tests: the same programs and cases' files in both, by their hashes), seven:
+`view_saved_managed`, `view_own_managed_recording`, `monitor_own_graph`,
+`desk_telemetry_managed` and `desk_managed_recording` by both roles (the
+launcher 5 cases played, 0 failed, in 9 launches), and `view_saved_outputs`
+and `desk_managed` once more by the application, every launch of whose role
+carries the layout's variable by then (7 cases, 0 failed, in 12 launches).
+In each set no claim and no process was left, no line of a launch's output
+says that MIOpen could not keep its kernels, and the account's model stores
+were listed before and after and the same. Nothing was played again at the
+code's tree. Unit 31j's second part came to master behind the seven: it
+changes what a job's line is answered, gives the closed table three keys
+more and the calibrating line a member for a job; no line of the cases is a
+job's or names one of the three keys, and the cases' and the stand-ins'
+files are the same at the tree the seven were played at and at the code's.
+The sixteen were played before the cases carried the layout's variable: the
 two twins' cases, recorded against their stand-ins at the tree the sixteen
 were played at and at the code's tree, make the same launches: 90 cases by
 role are in both, 196 launches were compared, and the arguments and the
@@ -37699,15 +37713,15 @@ inside a container with no GPU in reach, at the code's tree: every test rule
 of the package that the build tool's query says reaches a source the part
 changes, less the manual ones (113 rules reach one; 41 are manual, each for
 a Radeon; the other 72 were built and run, exit 0 each), among them
-`amd_view_edit_launch_test` 212 checks, `amd_calibration_launch_test` 5011,
-`amd_prompt_launch_test` 258, `amd_playing_sides_test` 7908,
+`amd_view_edit_launch_test` 212 checks, `amd_calibration_launch_test` 5357,
+`amd_prompt_launch_test` 258, `amd_playing_sides_test` 8181,
 `amd_scoreboard_launch_test` 280, `amd_program_launch_test` 945,
-`amd_rink_framing_launch_test` 49, `amd_job_launch_test` 185 and
-`one_application_launch_test` 942 launches, 0 failed each; the view edit's
+`amd_rink_framing_launch_test` 49, `amd_job_launch_test` 220 and
+`one_application_launch_test` 960 launches, 0 failed each; the view edit's
 twin plays 221 cases and the prompts' 173, and the sessions' test
 (`amd_launch_sessions_test`) reads 90 files and finds 12 launches made by
 `launched_apart` and 2 sessions started, 0 failed. The launcher's pair,
-master `96958cf93` against the code's tree, built in one place: 13 files,
+master `b0529cb36` against the code's tree, built in one place: 13 files,
 the same bytes. The target kinds at that tree: under ROCm 1629 rules, of
 which a ROCm build has 1268 and leaves out 361 as NVIDIA-only, 0 problems;
 under CUDA the 1629, of which a CUDA build has 1324 and leaves out 304 as
@@ -37720,8 +37734,8 @@ Jetson by the system's Python: `amd_view_edit_case_test` (221 cases),
 checks), and with them under CUDA `amd_calibration_case_test` (249 cases),
 which the part does not change. By [unit T1](#unit-t1-the-tests-mend)'s rule
 both twins have `timeout = "long"`: with the part's cases the view edit's
-takes 136 seconds on the Jetson and 86 on the CUDA host, and the prompts'
-169 and 117. No single edit was run at this tree.
+took 136 seconds on the Jetson and 86 on the CUDA host, and the prompts' 169
+and 117, at `737241a2f`. No single edit was run at this tree.
 
 **What no check holds.**
 - Fourteen sentences of the stitching library's and one of the
@@ -47241,14 +47255,16 @@ that only makes its mask is asked no leveling and no crop, and its job is
 refused under their variables all the same. The stitching library waits for a
 prompt's answer with no deadline, and under a finalizer nobody answers; the
 same line without the flag is a managed run that is asked a prompt, which
-[unit 30f](#unit-30f-the-prompts) refuses in its own sentence. A job of a
+[unit 30f](#unit-30f-the-prompts) refused in its own sentence and the second
+part of [unit 30g](#unit-30g-the-view-edit) plays. A job of a
 game that plays calibrates nothing and is asked nothing, whatever the
 variables say.
 
 **A view framed again.** Since [unit 30g](#unit-30g-the-view-edit) the
 start-up sees a game with a pending view edit calibrate: the launch frames
 the saved alignment again, by a request the game saves or one the line
-stages. That unit opens such a launch into the sink that discards. With the
+stages. That unit opens such a launch into the sink that discards, and its
+second part under outputs and in a managed run. With the
 job's flag no launch has played one, and the job "frames no saved alignment
 again", whichever graph would frame it: asked behind a job that makes its
 alignment and before a job that calibrates in its own graph.
@@ -48091,9 +48107,9 @@ Each is a row at unit 32's gate:
 
 | The job | What the same line without the flag does | Its row at unit 32's gate |
 | --- | --- | --- |
-| That calibrates, in whatever way, while a prompt's variable asks for its prompt | A managed run that is asked a prompt is refused by name ([unit 30f](#unit-30f-the-prompts)) | The exported script of a game whose calibration asks a prompt, exported with its prompts kept, publishes once its operator has answered, as the launcher's managed run of the same line does |
+| That calibrates, in whatever way, while a prompt's variable asks for its prompt | A managed run that is asked a prompt is played since the second part of [unit 30g](#unit-30g-the-view-edit); [unit 30f](#unit-30f-the-prompts) refused it by name | The exported script of a game whose calibration asks a prompt, exported with its prompts kept, publishes once its operator has answered, as the launcher's managed run of the same line does |
 | That makes its alignment: a game that is new, pending from its input or short of a file of its alignment, and a forced line | A managed run that calibrates goes on ([unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)) | The exported script of a game that is new or pending publishes what the launcher's managed run of the same line publishes |
-| That frames a saved alignment again: a game with a pending view edit, saved or staged by the job's line | Into the sink that discards the launch frames again and plays ([unit 30g](#unit-30g-the-view-edit)) | The exported script of a game with a pending view edit publishes what the launcher's managed run of the same line publishes |
+| That frames a saved alignment again: a game with a pending view edit, saved or staged by the job's line | The launch frames again and plays, into the sink that discards and, since its second part, under outputs and in a managed run ([unit 30g](#unit-30g-the-view-edit)) | The exported script of a game with a pending view edit publishes what the launcher's managed run of the same line publishes |
 | Whose rink mask is made in the graph it asks for: a mask of the first frame, of the saved output or of one the job turns | The launch calibrates in the line's graph, which the application makes again or keeps; an output on a kept graph is refused by name ([unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)) | The exported script of a game whose mask is of the first frame publishes what the launcher's managed run of the same line publishes |
 | Whose rink mask would be made again because the game keeps its frame at another precision than the launch stitches at | The launch makes the mask again, in passes of their own, and plays ([unit 30k](#unit-30k-eight-bits)) | The exported script of a game whose kept frame is of another precision than its job stitches at publishes what the launcher's managed run of the same line publishes |
 | Whose recipe names a setting of the window's table, as every recipe the desktop's main window saves does (the synchronization method and the stitch's precision among them), of a game short of its rink mask or at a turn: refused by the first such key, with the closed table's name, and not by the job's | Where the line calibrates it goes on: the window's table is opened for it ([unit 30i](#unit-30i-the-desktops-line-that-calibrates)); a line that only turns the saved output names the closed table's keys alone, as the job does | With the later unit that holds the window's lines whole by both programs: the desktop's own exported job of a game short of its rink mask publishes what the launcher's managed run of the same line publishes, one play by each role |
