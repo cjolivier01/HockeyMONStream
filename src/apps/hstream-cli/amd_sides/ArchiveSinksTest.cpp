@@ -917,8 +917,8 @@ void TestTheBin() {
         "the branch has no encoder in the graph");
     Expect(Property<gboolean>(branch.sink, "sync") == FALSE, "a sink whose sync is 0 keeps no clock");
     Expect(
-        Property<gboolean>(branch.sink, "async") == TRUE,
-        "an archive's element of a bin without a render sink waits for its first picture, as GStreamer's sinks do");
+        Property<gboolean>(branch.sink, "async") == FALSE,
+        "an archive's element waits for no picture at a change of state, in a bin without a render sink too");
   }
   // The stitched archive's place has no branch until a panorama comes; nor has a place that is not this bin's.
   for (const guint place : {0u, kStitched, 8u, 9u})
@@ -2432,15 +2432,16 @@ void TestAnOutputThatIsNotWhole() {
 
 // An output that cannot be opened: an error on the bus, and nothing else: the pictures go on.
 void TestAnOutputThatCannotBeOpened() {
-  for (const bool prerolling : {false, true}) {
+  for (const bool waiting : {false, true}) {
     Graph graph({kProgram, kCopy, kMobile});
     if (!graph.made.ok())
       continue;
     graph.refused[kCopy] = absl::UnavailableError("no encoder takes it");
-    // A pipeline that waits for its sinks' first picture, as the application does where its device is no
-    // integrated one, or one that plays at once.
-    const auto started = gst_element_set_state(graph.pipeline, prerolling ? GST_STATE_PAUSED : GST_STATE_PLAYING);
-    Expect(started != GST_STATE_CHANGE_FAILURE, "the graph starts");
+    // A pipeline that stands in PAUSED when its first picture comes, as the application's does where its
+    // device is no integrated one and the picture is there before it plays, or one that plays at once.
+    // Either has arrived in the call: no sink of the bin waits for a picture.
+    const auto started = gst_element_set_state(graph.pipeline, waiting ? GST_STATE_PAUSED : GST_STATE_PLAYING);
+    Expect(started == GST_STATE_CHANGE_SUCCESS, "the graph starts, in the call");
     graph.Push(graph.program, 0);
     Expect(Until([&] { return !graph.Errors().empty(); }), "an output that cannot be opened is an error on the bus");
     const auto errors = graph.Errors();
@@ -2454,15 +2455,17 @@ void TestAnOutputThatCannotBeOpened() {
               graph.asked->program[1].first == kCopy,
           "the outputs after the one that failed were not asked for");
     }
-    if (prerolling) {
-      // Whoever waits for the pipeline's sinks learns of it at once: with an error on its bus a pipeline's
-      // state change has failed, and the error is there to be read.
+    if (waiting) {
+      // The failure is the error on the bus, where the application reads it. No change of state is pending:
+      // a wait for the pipeline's state answers at once, with the state it has. (A bin whose child has said
+      // an error answers such a wait with a failure; what matters to who waits is that it is answered.)
       GstState state = GST_STATE_NULL;
       const gint64 asked = g_get_monotonic_time();
       const GstStateChangeReturn reached = gst_element_get_state(graph.pipeline, &state, nullptr, 10 * GST_SECOND);
       Expect(
-          reached == GST_STATE_CHANGE_FAILURE && g_get_monotonic_time() - asked < 2 * G_USEC_PER_SEC,
-          std::string("a wait for the pipeline's sinks ends at once on the error: ") +
+          reached != GST_STATE_CHANGE_ASYNC && state == GST_STATE_PAUSED &&
+              g_get_monotonic_time() - asked < 2 * G_USEC_PER_SEC,
+          std::string("a wait for the pipeline's state answers at once behind the error: ") +
               gst_element_state_change_return_get_name(reached) + " in " + gst_element_state_get_name(state));
     }
     // More pictures change nothing: no output is opened for them, and none is given up before the stop.
@@ -2704,12 +2707,13 @@ void TestTheStitchedArchive() {
   if (!graph.made.ok() || !graph.Play())
     return;
   GstState state = GST_STATE_NULL;
-  // The Program archive's element prerolls: its first picture takes the pipeline to PLAYING.
-  graph.Push(graph.program, 0);
+  // No sink of the bin waits for a picture: the pipeline plays before Program's first picture is in.
   Expect(
-      gst_element_get_state(graph.pipeline, &state, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS &&
+      gst_element_get_state(graph.pipeline, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS &&
           state == GST_STATE_PLAYING,
-      "the graph plays once Program's first picture is in");
+      "the graph plays before a picture comes");
+  graph.Push(graph.program, 0);
+  Expect(Until([&] { return graph.asked->Opened() == 1; }), "Program's first picture opens its archive's output");
   const auto before = graph.States();
   Expect(!before.empty() && before.back() == "PAUSED>PLAYING", "the pipeline said that it plays");
   Expect(graph.asked->Opened() == 1, "Program's picture opened the Program archive's output alone");
@@ -3826,21 +3830,23 @@ void TestAPausedProcess() {
   gst_object_unref(other);
 }
 
-void TestAPipelineThatPrerolls() {
+// A pipeline that is first taken to PAUSED, as the application takes its own before it starts its main loop
+// where its device is no integrated one: it has arrived in the call, with no picture and nothing opened.
+// Pictures that come while it stands there open the outputs and are taken once it plays.
+void TestAPipelineThatStandsInPaused() {
   Graph graph({kProgram, kStitched});
   if (!graph.made.ok())
     return;
-  Expect(
-      gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_ASYNC,
-      "the graph waits for a picture");
-  graph.Push(graph.panorama, 0);
-  graph.Push(graph.program, 0);
   GstState state = GST_STATE_NULL;
   Expect(
-      gst_element_get_state(graph.pipeline, &state, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS &&
+      gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS &&
+          gst_element_get_state(graph.pipeline, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS &&
           state == GST_STATE_PAUSED,
-      "and has it once Program's first picture is in");
-  Expect(Until([&] { return graph.asked->Opened() == 2; }), "both outputs opened while it waited");
+      "the graph has arrived in PAUSED in the call, with no picture");
+  Expect(graph.asked->Opened() == 0, "and no output is opened before a picture comes");
+  graph.Push(graph.panorama, 0);
+  graph.Push(graph.program, 0);
+  Expect(Until([&] { return graph.asked->Opened() == 2; }), "both outputs opened while it stood there");
   g_usleep(100000);
   Expect(
       graph.At(kProgram).Taken() == 0 && graph.At(kStitched).Taken() == 0,
@@ -3851,6 +3857,110 @@ void TestAPipelineThatPrerolls() {
   graph.End(graph.program);
   Expect(graph.Ended(10000), "the pipeline's end comes");
   Expect(graph.Errors().empty(), "no error was said");
+}
+
+// A pipeline of archives alone that is asked to wait in PAUSED while it plays, as the application's pause key
+// asks, and as a pause of the process asks first where the scoreboard's layout is asked for. It has arrived
+// in the call: with no picture on its way, as while the scoreboard's page is open and the cropper keeps the
+// next one, and with pictures standing in the bin. It plays again in the call, and no picture is lost.
+void TestAWaitingPipelineOfArchives() {
+  Graph graph({kProgram, kCopy});
+  if (!graph.made.ok() || !graph.Play())
+    return;
+  // One change of the pipeline's state on this thread: made in the call, in under a second.
+  const auto changed = [&](GstState to) {
+    const gint64 begun = g_get_monotonic_time();
+    const GstStateChangeReturn answer = gst_element_set_state(graph.pipeline, to);
+    const gint64 took = g_get_monotonic_time() - begun;
+    GstState state = GST_STATE_NULL;
+    return answer == GST_STATE_CHANGE_SUCCESS && took < G_USEC_PER_SEC &&
+        gst_element_get_state(graph.pipeline, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS && state == to;
+  };
+  const auto times = [&](guint place) {
+    return graph.At(place).Get<std::vector<GstClockTime>>([&] { return graph.At(place).timestamps; });
+  };
+  graph.Push(graph.program, 0);
+  Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out of a pipeline of two archives");
+  Expect(
+      changed(GST_STATE_PAUSED),
+      "asked to wait with no picture on its way, a pipeline of archives alone has arrived in the call");
+  Expect(changed(GST_STATE_PLAYING), "and plays again in the call");
+  graph.Push(graph.program, kFrame);
+  Expect(Until([&] { return graph.asked->Pairs() == 2; }), "the next pair is out");
+  // Pictures stand in the bin: neither output takes one for a while, and three more come.
+  for (const guint place : {kProgram, kCopy})
+    graph.At(place).Set([&] { graph.At(place).hold_pictures = true; });
+  for (unsigned picture = 2; picture < 5; ++picture)
+    graph.Push(graph.program, picture * kFrame);
+  g_usleep(100000);
+  Expect(graph.asked->Pairs() == 2, "no pair is out while the outputs take no picture");
+  Expect(
+      changed(GST_STATE_PAUSED), "asked to wait with pictures standing in it, the pipeline has arrived in the call");
+  for (const guint place : {kProgram, kCopy})
+    graph.At(place).Set([&] { graph.At(place).hold_pictures = false; });
+  // Each output finishes the picture it had in its hands. The two behind it stand at the bin's elements,
+  // which hand none over while the pipeline waits.
+  Expect(Until([&] { return graph.asked->Pairs() == 3; }), "the picture each output had taken is out");
+  g_usleep(100000);
+  Expect(graph.asked->Pairs() == 3, "the pictures behind it stay where they stand while the pipeline waits");
+  Expect(changed(GST_STATE_PLAYING), "the pipeline plays again in the call");
+  Expect(Until([&] { return graph.asked->Pairs() == 5; }), "and every picture that stood there is out");
+  graph.End(graph.program);
+  Expect(graph.Ended(10000), "the pipeline's end comes");
+  const std::vector<GstClockTime> all{0, kFrame, 2 * kFrame, 3 * kFrame, 4 * kFrame};
+  Expect(
+      graph.asked->Ends() == 1 && graph.Errors().empty() && times(kProgram) == all && times(kCopy) == all,
+      "each archive took each picture once, in order, the end is said once and no error");
+}
+
+// A bin of one Program archive alone, which is an exported job's launch and a launch into the 4K copy alone:
+// its one element is made with `async` off too, and the pipeline's changes of state are made in the call.
+// At the start the stream can end with no picture while the pipeline stands in PAUSED: the end stands at the
+// sink and is said once when the pipeline plays. In mid-run the pipeline waits with no picture on its way
+// and plays again, each in the call.
+void TestOneProgramArchiveAlone() {
+  const auto to = [](Graph& graph, GstState state) {
+    GstState now = GST_STATE_NULL;
+    return gst_element_set_state(graph.pipeline, state) == GST_STATE_CHANGE_SUCCESS &&
+        gst_element_get_state(graph.pipeline, &now, nullptr, 0) == GST_STATE_CHANGE_SUCCESS && now == state;
+  };
+  {
+    Graph graph({kProgram});
+    if (!graph.made.ok())
+      return;
+    Expect(
+        Property<gboolean>(graph.bin->sub_bins[kProgram].sink, "async") == FALSE,
+        "the element of a bin of one Program archive alone waits for no picture");
+    Expect(to(graph, GST_STATE_PAUSED), "one archive alone has arrived in PAUSED in the call, with no picture");
+    graph.End(graph.program);
+    Expect(!graph.Ended(500), "the stream's end with no picture is no end of the pipeline while it stands in PAUSED");
+    Expect(graph.asked->Ends() == 0, "and is not said out while it stands there");
+    Expect(to(graph, GST_STATE_PLAYING), "one archive alone plays in the call");
+    Expect(graph.Ended(10000), "the pipeline's end comes once it plays");
+    Expect(
+        graph.asked->Ends() == 1 && graph.asked->Opened() == 0 && graph.Errors().empty(),
+        "the end is said out once, nothing was opened, and no error");
+    Expect(!graph.Ended(300), "and no second end comes");
+  }
+  {
+    Graph graph({kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    GstState state = GST_STATE_NULL;
+    Expect(
+        gst_element_get_state(graph.pipeline, &state, nullptr, 0) == GST_STATE_CHANGE_SUCCESS &&
+            state == GST_STATE_PLAYING,
+        "the 4K copy alone plays before a picture comes");
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out of a pipeline of the 4K copy alone");
+    Expect(to(graph, GST_STATE_PAUSED), "asked to wait with no picture on its way, it has arrived in the call");
+    Expect(to(graph, GST_STATE_PLAYING), "and plays again in the call");
+    graph.Push(graph.program, kFrame);
+    Expect(Until([&] { return graph.asked->Pairs() == 2; }), "the next pair is out");
+    graph.End(graph.program);
+    Expect(graph.Ended(10000), "the pipeline's end comes");
+    Expect(graph.asked->Ends() == 1 && graph.Errors().empty(), "the end is said once and no error");
+  }
 }
 
 void TestAClosedBin() {
@@ -4078,7 +4188,9 @@ int main(int argc, char** argv) {
   TestWhatAGraphLeaves();
   TestAFailedOpeningAndAPause();
   TestAPausedProcess();
-  TestAPipelineThatPrerolls();
+  TestAPipelineThatStandsInPaused();
+  TestAWaitingPipelineOfArchives();
+  TestOneProgramArchiveAlone();
   TestAClosedBin();
   TestWhatTheMakerAsksAsTheBinGoesUp();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
