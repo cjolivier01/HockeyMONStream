@@ -573,7 +573,8 @@ hand.
   whatever a line may hold: a launch it sees calibrate names the keys of
   one closed table (`kOpenCalibrationSettings`), each value read as the
   application reads it, and no solve is opened that a changed choice asks
-  for, but on a forced line (unit 30e).
+  for, but on a forced line (unit 30e). On the desktop's main window's two
+  lines such a launch may also name the window's own table (unit 30i).
 
 - **Unit 30b** ([outputs on a graph a calibration
   retires](#unit-30b-outputs-on-a-graph-a-calibration-retires)) is built. On AMD
@@ -648,9 +649,11 @@ saved alignment again stay refused. A board at corners the launch's own
   at the one value the desktop's source writes, and the selection's method
   is a third choice the start-up compares with the saved calibration's. A
   line of another reference with another choice or width stays refused, by
-  what its launch showed. So does a solve from a saved plan without its
-  retained frames, which is the dialog's own first solve of a Players
-  candidate.
+  what its launch showed. A solve from a saved plan without its retained
+  frames, which is the dialog's own first solve of a Players candidate,
+  stayed refused by this unit;
+  [unit 30i](#unit-30i-the-desktops-line-that-calibrates) opens it for the
+  plan a player scan writes.
 
 - **Unit 30f** ([the prompts](#unit-30f-the-prompts)) is built. On AMD
   `hstream-cli-one` plays a calibration under its operator's prompts, the
@@ -700,7 +703,37 @@ saved alignment again stay refused. A board at corners the launch's own
   their lines from it. It is no cut and has no seam.
 
 - **Unit 30i** ([the desktop's line that
-  calibrates](#unit-30i-the-desktops-line-that-calibrates)) is not built.
+  calibrates](#unit-30i-the-desktops-line-that-calibrates)) is built. On a
+  line the start-up sees calibrate (Play of a game the main window has still
+  to calibrate, Stitching Calibration mode of such a game, and Restart Stage,
+  which the window forces for a run in that mode alone), the window's
+  settings that are no calibration's are a second table beside the
+  calibration's closed one (`ApplicationStartup.h`;
+  `amd_sides/WindowCalibration.*`): the sound's switch at the one value the
+  window writes; the settings of the graph that plays, each open at every
+  value the application's own reader takes and read before the game is
+  claimed (the outputs' label, which the parser makes a key of from the
+  window's `--output-label=`, among them; two of them, which a parser of the
+  application refuses whatever the launch does, are asked of every line the
+  start-up opens); and three settings a calibration is made from, each by a
+  rule of its own: the cameras' synchronization method, the stitch's
+  precision at each mode, and the renderer of the maps.
+  A solve from a saved frame plan without its retained frames is opened
+  where the plan records the wrapped scan's clock, which is the Stitching
+  Experiments dialog's first solve of a candidate whose frames a player scan
+  selected. The list of the window's words has a second column for a line
+  that calibrates, held to the two tables; kept records of what a desktop
+  gave its runner for such launches hold the list's builder word for word;
+  and the cases play six of the window's lines that calibrate by either
+  program. A case's line is the window's less the failure analysis's binding
+  and the desktop's claim, on a game whose scoreboard is switched off: the
+  corners' page on the window's line of a new game is
+  [unit 30d](#unit-30d-the-scoreboards-selection)'s to play and is met by no
+  case here. A managed run that asks a prompt, which the window's default
+  Play of a new game is, waits for the second part of unit 30g, and
+  Stitching Calibration mode's Play of a new game from the recording's
+  beginning for the graph the application keeps there (30m). It is no cut
+  and has no seam.
 
 - **Unit 30j** ([the recording's length, as far as it
   decides](#unit-30j-the-recordings-length-as-far-as-it-decides)) is built.
@@ -32588,7 +32621,12 @@ run's line name beside them on a line that calibrates. The table names
 leaves: a key below one of
 its keys is none. Nothing else reaches the parsers or a side from such a
 line, so what they would make of a section's switch, a side's property or a
-spelling is not asked. *What a table key holds is read as the application
+spelling is not asked. (From
+[unit 30i](#unit-30i-the-desktops-line-that-calibrates) on, a line of the
+desktop's main window names the window's own table beside this one, a
+section's switch and a side's properties among its keys: each is read
+before the claim as the application reads it, or held to one value.) *What
+a table key holds is read as the application
 reads it.* A name is not a value: a filter spelled `1`, a reference that is
 no time, or one that the claim's reader takes and the application's strict
 reader does not (`5`), a map where a section's parser reads a text, each
@@ -32619,8 +32657,12 @@ start-up does not mirror the configurator for whatever a line may hold. A
 launch it sees calibrate, a forced one included, may name the keys of one
 closed table (`kOpenCalibrationSettings`) and no other: any other key
 of its options or its overlay is refused by its name before the claim
-(`CalibrationNamesOutsideItsTable`). So the table below sets every key of
-that table, and the line's own words, against every kind of saved game: what
+(`CalibrationNamesOutsideItsTable`). (From
+[unit 30i](#unit-30i-the-desktops-line-that-calibrates) on, the desktop's
+main window's settings that are no calibration's are a second table for the
+window's two lines, asked by the same function.) So the table below sets
+every key of that table, and the line's own words, against every kind of
+saved game: what
 the configurator does, and what the start-up does about it. The kinds: *new*
 (no saved cameras or no alignment); *claimed* (a calibration that is complete
 and saved under an owner whose claim records its choices: a desktop's game,
@@ -35959,7 +36001,8 @@ needs this unit, [unit 31f](#unit-31f-the-player-scan)'s scan, and one line
 that stays refused here: the dialog asks for no launch that retains a plan's
 frames, so its own first solve of a Players candidate is a solve from a saved
 plan without its retained frames.
-[Unit 30i](#unit-30i-the-desktops-line-that-calibrates) opens it.
+[Unit 30i](#unit-30i-the-desktops-line-that-calibrates) opens it, for the
+plan a player scan writes.
 
 Start-up only. The code is in `src/apps/hstream-cli/amd_sides`
 (`CalibrationLaunch.*`, `Startup.cpp`, and a few lines of `ScanLaunch.*` where
@@ -36031,7 +36074,7 @@ the game listed before and after where a launch is refused:
 | A line whose reference is another time than the game's, forced or not, with another matcher, filtering or selection's method than the saved calibration's, at the saved maps' canvas width | `calibrating again at another reference with another choice than the saved calibration's: ...` | A launch of the line that is not forced, by the one application, ended with status 10: the solve complete at the new reference, then a pass that framed the saved alignment again (`Reusing saved alignment to generate the edited view`), then the mask's pass, which made its mask (`stage=rink-mask status=complete message=Ice surface calibration is ready`), and one line later the application's count of three preparation passes ended the launch (`ABORTED: Rink mask preparation did not produce a reusable mask`). Which of the choices brings the view's pass is not found. With the saved calibration's own choices such a line solves and plays ([unit 30a](#unit-30a-calibration-the-stages)'s case `reference_edit`). A forced line of another reference lies between that launch and the forced line of the game's own reference, which ended well: no launch has played it, and by the application's steps the forcing word does not reach the pass that frames again. Whether NVIDIA's application ends the same way was not read: the configurator is shared |
 | The same line with another canvas width, forced or not | `calibrating: the AMD launcher would calibrate GAME before it plays ... (the saved maps are of another canvas width)`, as since unit 30a | The same end, shown by a launch that was not forced, with the width at 1536. The AMD launcher calibrates again on that line, for the canvas, at the line's reference: a listed difference |
 | Any other line that is not forced, with another choice or width | as since unit 30a; from unit 30g another width with the layers' own choices of the solve is a view edit, and is opened | the configurator refuses it once the game is written, or makes an alignment whose rink mask it cannot publish |
-| A saved frame plan without its retained frames, on a launch that solves | `calibrating a game that saves a frame plan without its retained frames: ...` | the stitcher would take the plan's pairs from the stream, by each frame's decoded identity or the wrapped scan's clock. The dialog's own first solve of a Players candidate is this line: the dialog asks for no launch that retains the frames. [Unit 30i](#unit-30i-the-desktops-line-that-calibrates) opens it |
+| A saved frame plan without its retained frames that names no scan's clock, on a launch that solves | `calibrating a game that saves a frame plan without its retained frames: ...` | the stitcher would take the plan's pairs from the stream, by each frame's decoded identity. Until [unit 30i](#unit-30i-the-desktops-line-that-calibrates) the line was every plan without its bundle, and the dialog's own first solve of a Players candidate among them: the dialog asks for no launch that retains the frames. A player scan's plan records the wrapped scan's clock, and for such a plan the stitcher reads the stills from the recordings where the solve wants them: that unit opens it |
 | Manual control points on a line whose reference is another time than the game's | `calibrating a game that saves manual control points at another reference: ...` | for such a line the configurator publishes the game as pending at the line's reference with the set kept (`reconcile_stitch_frame_time_override`: only a frame plan stops it) and cleans that generation, and the stitcher then refuses the set (`Edited matches belong to different camera sources, synchronization, reference time or frame count`): the game would be left pending under a new owner, with no maps. Read from the code, with the configurator's own function on a test's game; no launch |
 | A forced line that names the saved calibration's owner, with another matcher, filtering or method than that owner's claim records | the configurator's own (`Stitching backend choices were superseded for this calibration generation`), with both values | the configurator stages a new owner only where the line names none, so it reserves the line's choices under the named owner, and the library refuses them once the game is claimed, before the forced clean. Where the library does not refuse, the line is opened: a claim that records no method takes the launch's, and a saved owner without a claim has none to reserve against. No launch; rows held to the library's own reservation |
 | A saved calibration whose claim records no selection's method, on a line whose method is not the one of then | `calibrating for a selection's method the saved calibration does not record: ...`, with the line that plays a complete calibration as it is, or makes a pending one with that method | the configurator would not refuse it: the library records the launch's method in such a claim, and the calibration is made again with it, or the pending one is made with it. On a line that is not forced no launch of the one application has made a calibration again for a choice |
@@ -36352,7 +36395,10 @@ none counts a launch's threads or the time a refused launch takes to end.
 - A game that only the configurator finds stale and that saves a plan or an
   edited set: the start-up does not see its solve, so the stitcher's own
   preconditions decide behind the claim, as before this unit; a plan without
-  its retained frames is then taken from the stream.
+  its retained frames that records no scan's clock is then taken from the
+  stream, and one that records the wrapped scan's clock has its stills read
+  from the recordings
+  ([unit 30i](#unit-30i-the-plan-of-a-scan)).
 - `--show` where no section of the pipeline is of a render type: the
   application adds a render sink there. The one structural file has such a
   section, so this needs a lower layer that gives `pipeline.sink1` another
@@ -37459,7 +37505,9 @@ the start-up plays the main window's line of a calibrated game: Program with
 each export on or off, under the window's previews
 or without, at normal speed or not, and the stitched playback of Stitching
 Calibration mode. A line the start-up sees calibrate is not this unit's:
-it names neither. It is no cut and has no seam. Files, all of
+it named neither until
+[unit 30i](#unit-30i-the-desktops-line-that-calibrates). It is no cut and
+has no seam. Files, all of
 `src/apps/hstream-cli` but one statement: `amd_sides/WindowLine.h` and
 `.cpp` (the two readings);
 `amd_sides/WindowLine.py` (the list of the window's words, keys and
@@ -37569,8 +37617,10 @@ table's own rule, that a line is opened with the launch that plays it:
 eight bits by the line's own word changes nothing of a game where no frame
 is compared, and is refused all the same, because no launch of the one
 application has stitched at eight bits. A launch the start-up sees
-calibrate names neither key: its table is closed
-([unit 30a](#unit-30a-calibration-the-stages)).
+calibrate named neither key in this unit: its table was closed
+([unit 30a](#unit-30a-calibration-the-stages)), and
+[unit 30i](#unit-30i-the-desktops-line-that-calibrates) opens both on it by
+a rule of each key's own.
 
 **The synchronization method.** `GatherCalibrationPlaylists` parses the
 method for every launch with a stitcher and uses it where the cameras are
@@ -37636,11 +37686,13 @@ side takes the stitcher's ten-bit panorama. Those words come first: for a
 forced eight bits before either rule, with nothing read.
 
 *Eight bits that the game's own settings give* are not this unit's. Rule 1
-asks nothing of them, with the line's word or without, and the lines of
-units 24 to 31e ask nothing either: a game of eight-bit cameras under
-`auto`, or one saved with the box off, is opened and stitched at eight
-bits, which no launch shows. That is a unit of its own before the cutover
-(30k), which then opens the line's word at eight bits too.
+asks nothing of them, with the line's word or without. The precision is
+asked of every line by [unit 30k](#unit-30k-eight-bits): a game of
+eight-bit cameras under `auto`, or one saved with the box off, is stitched
+at eight bits and plays, the line's own word at eight bits is opened as at
+ten, and a calibration is made at eight bits too, on the window's own line
+with the box off among them
+([unit 30i](#unit-30i-the-desktops-line-that-calibrates)).
 
 The mode's five words, the selection, the decision's `>= 10` and the
 mask's comparison are the configurator's statements written a second time:
@@ -37784,9 +37836,12 @@ line. *The calibration's owner.* The window's planner makes a new owner at
 every Play and, where no calibration is required, reserves it in the game's
 settings before the process starts; the line then names it
 (`--clean-expected-invalidation-id`), and so does the environment
-(`HSTREAM_CALIBRATION_INVALIDATION_ID`). The list calls both never sent on
-a line that plays, which is not so: the two entries are
-[unit 30i](#unit-30i-the-desktops-line-that-calibrates)'s to change. No
+(`HSTREAM_CALIBRATION_INVALIDATION_ID`). The list's two entries say so, with
+what was shown of a line that plays
+([unit 30i](#unit-30i-the-desktops-line-that-calibrates)): the start-up
+takes the word where the line's owner is the saved calibration's and opens
+the line, by two launches with no device; no launch on a device has played
+a line that plays with it. No
 case's game holds the reservation, so the start-up's comparison of the
 line's owner with the game's saved one is met by no launch of these cases.
 *The failure analysis' binding* (`HSTREAM_FAILURE_BINDING`), which the
@@ -38229,9 +38284,9 @@ read.
   kept at eight, and `auto` on cameras of eight bits, are held without a
   device on kept frames and chapters made for the test; the reference
   game's cameras are ten bits deep and its mask keeps a ten-bit frame.
-- *A stitch at eight bits.* Refused where the line's own word asks for it.
-  Where the game's own settings give it, the start-up asks nothing, on this
-  line as on every line of units 24 to 31e; that is unit 30k's.
+- *A stitch at eight bits.* This unit refused it where the line's own word
+  asked for it and asked nothing where the game's own settings gave it.
+  [Unit 30k](#unit-30k-eight-bits) plays it, by the word and by the game.
 - *A window, and sound that is heard.* As in
   [unit 28](#unit-28-preview): every preview draws into no window, and the
   sound device keeps no time. The desktop's Play opens the session's
@@ -38263,7 +38318,1053 @@ the window's line for its state but for the three things told above.
 
 ### Unit 30i: the desktop's line that calibrates
 
-Not built. Its row is in [the order](#the-order).
+Built. It is not one of the plan's 34 units: its row in [the
+order](#the-order) was added on December 30, 2026, with
+[unit 30h](#unit-30h-the-desktops-line-that-plays)'s, when a reading of what
+the desktop sends found that no line of its main window was a line of the
+one application. Unit 30h opened the line of a calibrated game. This unit
+opens the line where the start-up sees it calibrate: Play of a game the
+window has still to calibrate, the same in Stitching Calibration mode, and
+Restart Stage. And it opens the one solve of the Stitching Experiments
+dialog that [unit
+30e](#unit-30e-the-solves-stitching-experiments-asks-for) left refused by
+name: the first solve of a candidate whose frames a player scan selected,
+which is a solve from a saved frame plan without its retained frames. It is
+no cut and has no seam. Files, all of `src/apps/hstream-cli`:
+`amd_sides/WindowCalibration.h` and `.cpp` (the window's table of a line
+that calibrates, and its readers) with `amd_sides/WindowCalibrationTest.cpp`;
+hunks of `amd_sides/CalibrationLaunch.h` and `.cpp` (the table's question
+asks both tables and names both in its refusal; the plan of a scan that
+wrapped; two settings the application's own parsers refuse, asked of every
+line) and comments of `amd_sides/WindowLine.h` and `amd_sides/Startup.cpp`;
+in `amd_sides/WindowLine.py` the list's second column, the words the parser
+turns into keys, and the builder's calibrating state;
+`amd_sides/WindowTables.py` and `amd_sides/WindowCalibrationListTest.py`;
+the recorder, the kept records and their two tests (`AmdWindowRecorder.py`,
+`amd_cases/window_records/`, `AmdWindowCalibrationRecordTest.py`,
+`AmdWindowCalibrationRecorded.py`); the cases, their stand-in and their twin
+(`AmdWindowCalibrationCases.py`, `AmdWindowCalibrationStandIn.py`,
+`AmdWindowCalibrationCaseTest.py`); rows of `CalibrationLaunchTest.cpp`,
+`PlayingSidesTest.cpp`, `WindowLineTest.cpp`, `OneApplicationLaunchTest.py`
+and `WindowLineStatementsTest.py`; and seven rules of the package's build
+file.
+
+**For NVIDIA nothing that is built changes.** The unit changes no line of a
+shared file, of a seam's header or of a source an NVIDIA build compiles,
+and no line of the desktop. One build file that a CUDA build reads changes,
+the package's: the header in the sides' list, which only AMD-only rules
+take, and seven rules, of which three are portable Python tests (the list's
+test of a line that calibrates, the cases' twin and the records' test) and
+four are AMD-only. And the scripts of two portable tests that a CUDA build
+had before change (`amd_sides/WindowLine.py`, which the statements' test
+and unit 30h's twin read, and the statements' test itself). So x86-64 was
+compared by hash, base `2b6b348d3` against `bac537192`: the base built
+from nothing and without a cache, the head in the same output root on top
+of it, with no disk or remote cache, where no action of the base's ran
+again. 10,070 outputs at the base and 10,100 at the head; the 10,070 are the
+same bytes, because no action of the base's has another key at the head;
+the 30 that only the head has are the files of the three new portable
+tests; 2,104 compile actions at both, every command line identical, which
+was compared apart; the 52 manual rules that are not AMD-only are one list
+at both; one rule links at neither (`configurator_scoreboard_uri_test`,
+master's own)
+(`logs/monster-pair-b2b6b-h1.txt`,
+`logs/shacmp-monster-x86-b2b6b-h1.txt`). The target kinds under CUDA exit 0
+at both (1,604 rules at the head, of which a CUDA build has 1,318 and leaves
+out 285 as AMD-only and one by a constraint of its own). The five portable
+tests pass by the build tool under the CUDA build
+(`logs/monster-tests-c1.txt`), and on the Jetson by `python3` at the same
+files, with no build and no display (`logs/jetson-portable-j1.txt`); for
+the rest the Jetson counts by a sentence: the header joins a list that only
+AMD-only rules take, and the other four rules are AMD-only. Behind
+`bac537192` the unit changes sources that only AMD-only rules compile
+(`amd_sides/WindowCalibration.*`, a hunk of `amd_sides/CalibrationLaunch.cpp`
+and comments of the sides), rows of four AMD-only tests, the Python sources
+of the cases, their stand-in, their twin, the records' two tests and the
+list with its test, one name in the list of the sessions' test, and the
+documents; in the package's build file a dependency of one AMD-only test, a
+source of the manual recorded rule and three comments; and it merges master.
+At the sources of the unit's first merge of master (`1287d9cd7`) the target
+kinds under CUDA exit 0 (1,608 rules, of which a CUDA build has 1,319 and
+leaves out 288 as AMD-only and one by a constraint of its own), and the five
+portable tests pass by the build tool under the CUDA build
+(`logs/monster-tests-m2.txt`) and by `python3` on the Jetson
+(`logs/jetson-portable-j2.txt`).
+At `bdb4a59a4`, behind the unit's last merge of master (`1cc4aa0e0`, which
+holds units 30j and 31h), the kinds under CUDA exit 0 again (1,629 rules, of
+which a CUDA build has 1,324 and leaves out 304 as AMD-only and one by a
+constraint of its own), and seven portable tests pass by the build tool
+under the CUDA build (`logs/monster-merge-z1.txt`) and by `python3` on the
+Jetson (`jetson/out-z1/results.tsv`): the five, the sessions' test, which
+reads every Python file of the package, and unit 30k's twin, of which the
+unit changes no file.
+
+**The launcher keeps its bytes.** The launcher links none of the sides and
+reads none of the unit's files. Under ROCm its two programs and the eight
+objects of its own sources are the same bytes at master's sources
+(`7e48ddfb3`) and at the unit's first merge of them
+(`logs/ripper-launcher-pair-first-merge.txt`), as they were at `2b6b348d3`
+and at `bac537192` (`logs/ripper-launcher-pair-b2b6b-h1.txt`). The kinds
+under ROCm exit 0 at that merge (1,608 rules, of which a ROCm build has
+1,247 and leaves out 361 as NVIDIA-only) (`logs/kinds-ripper-rocm-m1.log`).
+At master's `1cc4aa0e0` and at `bdb4a59a4` the ten files are the same bytes
+again, built in one output root (`logs/ripper-launcher-pair-z1.txt`), and
+the kinds under ROCm exit 0 at `bdb4a59a4` (1,629 rules, of which a ROCm
+build has 1,268 and leaves out 361 as NVIDIA-only)
+(`logs/kinds-ripper-rocm-z1.log`).
+
+**What was so.** The main window writes its settings on every line it
+makes, whether the game has still to be calibrated or not
+(`HStreamWindow::pipelineArguments`). By a desktop's own launches (the
+records, below), Play of a new game names 51 settings in Program's mode and
+18 in Stitching Calibration mode. A launch the start-up sees calibrate names
+the keys of one closed table and nothing else
+([unit 30a](#unit-30a-calibration-the-stages), `kOpenCalibrationSettings`),
+and that table holds the calibration's own settings: nine of the 51, and
+nine of the 18. So the window's line of a game it has still to calibrate
+was refused before the claim by the first of its keys that is no
+calibration's: the label of the outputs, which the window names on every
+line with `--output-label=`, and behind it the pace, the cameras'
+synchronization method, the stitch's precision, the renderer of the maps,
+the tone's three, and the sound's switch. The desktop starts the build's
+`hstream-cli`, which is the launcher until [the cutover](#unit-32-cutover),
+so no user met that; at the cutover the first Play of every new game would
+have.
+
+**The rule.** The window's settings that are no calibration's stand in a
+second table, `kWindowCalibrationSettings` (`amd_sides/WindowCalibration.h`),
+for the two lines the window writes: Program's and the panorama's (Stitching
+Calibration mode). Each line of the table has its kind.
+
+- *A constant* is written by the window's source at one value and is open
+  at that value alone: the sound's switch, `pipeline.hmaudio.enable=1`.
+- *A playing setting* is read by the graph that plays, once the calibration
+  is made: by no pass of a calibration, by no choice the configurator saves
+  and by nothing the calibration leaves in the game. It is open at every
+  value its reader takes, which is the application's own reader of it, and
+  it is read before the game is claimed. Two of them are read by a parser
+  of the application whatever the launch does, and are asked as that parser
+  reads them, below.
+- *A calibration's own setting that the window names on every line*: how
+  the cameras are synchronized, the stitch's precision, and which renderer
+  makes the maps. Each has a rule of its own, below.
+
+Why a playing setting is read at all, where nothing of the calibration
+reads its value: the application's configurator reads a launch's settings
+in two groups around the first thing it writes of a calibration
+(`Configurator::complete_configuration`). Before it the outputs' label, the
+canonical mapping, the memory profile, the detector's tiling, the rink
+framing and the play tracker's file; after it the cameras' synchronization,
+the sound, and the stitch's precision with the tone. A value of the second
+group that does not read ends the launch with the game written: published
+as pending, its files removed. So the tone's three are read of every launch
+the start-up sees calibrate, whichever layer holds them, and the others
+where the launch's own words name them or, for the label and the pace, of
+the document the configurator resolves. The tone's own properties of the
+stitcher and of the cropper change places with the stitch's precision, and
+both orders are read: a cropper's own value out of bounds refuses a launch
+whose stitcher's own, the one a ten-bit stitch reads, is in bounds. The
+window writes the canonical keys, which stand above both.
+
+One exception to the two groups is left. On a line that names another
+reference than the game's (`--stitch-frame-time`), the configurator
+publishes the game as pending where it reconciles the reference, before it
+completes the configuration: there a value of the first group that a layer
+under the line's gives and that does not read ends the launch behind that
+write. Of the first group the table reads what the line names; such a line
+is written by hand, it is
+[unit 30a](#unit-30a-calibration-the-stages)'s and
+[unit 30e](#unit-30e-the-solves-stitching-experiments-asks-for)'s line of
+another reference, and it has that end without this unit too.
+
+*Each reader is the application's own.* The pace is a YAML boolean, and a
+null is none (`playback["realtime"].as<bool>()` ends the launch on one,
+before anything is written; on the panorama's line nothing else reads the
+pace before the claim). The detector's tiling is read with the
+configurator's reader and, with the tiling on, the configurator's next
+statement is asked too: a batch's size that a layer names at another value
+than 2 is refused in its words (`Two-tile inference requires
+primary-gie.batch-size=2`). A drawing's switch is a YAML boolean where it
+is a canonical key or the cropper's own, as the configurator's mapping reads
+the canonical ones; the player analytics' own five (`draw-pose`,
+`draw-jerseys`, `draw-actions`, `draw-teams`, `pose.continuous-drawing`)
+are left as the line wrote them by that mapping and read by the analytics'
+reader, which takes 1 and 0 too, so they are read by that rule. The
+desktop's older controls of the tone are the canonical keys by the time a
+launch is resolved (the controls' normalization writes them there, the
+exposure from its hundredths), so the place the configurator's statement
+has for the control itself is reached by no resolved launch.
+
+*Three values are refused ahead of the tables since unit 31h.*
+[Unit 31h](#unit-31h-the-lines-remaining-forms) asks every playback's
+line, before the start-up looks at the calibration, what the application
+would end the launch for once it has started. Among that are a pace the
+application does not read, a memory profile that is none, and
+tiled-inference settings that do not read or two tiles over a batch size
+that is not two. On a line that calibrates such a value is refused there,
+in that unit's form of words (`does not take WHAT: WRITE`), and this
+table's readers of the three stand behind it. They read the same statements
+of the application, and the table's test holds them; a row of the
+start-up's holds a forced line under a memory profile that is none to that
+unit's sentence.
+
+*Two settings the application's own parsers refuse*
+(`ParsersRefuse`). The window's table opened two keys at values a parser of
+the application refuses once the game is written, at the first pipeline it
+configures. Both are read before the claim as their parser reads them,
+whichever layer holds the value, because a parser reads the document the
+configurator resolved:
+
+- `pipeline.primary-gie.model-engine-file`, the path of NVIDIA's compiled
+  detector, which the window names beside a changed inference file. No AMD
+  side uses it, and the detector's parser resolves it all the same wherever
+  the detector's section is on (`parse_gie_yaml`, with
+  `getAbsoluteFilePathYaml`, which the start-up asks with the structural
+  file's directory): a path that is not there resolves; one whose
+  resolution fails otherwise (a component that is no directory, a directory
+  that may not be searched, a link that loops, a name too long) ends the
+  parser. Asked where Program's graph is the launch's.
+- `pipeline.ds-playtracker.private-properties.telemetry-game-id`, the
+  game's name in the play tracker's database. The parser of the play
+  tracker's private properties reads them on every pipeline, a calibration's
+  pass among them and whether the play tracker is in the graph or not, and
+  refuses a value that holds `=`, `;` or a NUL
+  (`append_plugin_private_properties_from_yaml`). Where a recording is made
+  the launcher's resolver has held the name to a plain text before this
+  question, or, in a managed run, put the game's own name in its place, as
+  the configurator does. Where none is made nothing reads or replaces the
+  name before the parser: a launch of no kind that names no directory, a
+  desktop's launch whose own layer switches the recording off, and a managed
+  run with the recording off. There the name is read as the parser makes a
+  private property's text (a scalar's own; of a map or a list what YAML
+  writes of it) and refused in the parser's words.
+
+The two are asked of every line the start-up opens for Program or for the
+panorama, a line that plays and one that only turns the saved output too:
+the parsers end such a launch behind the claim, with nothing of the game
+written where it plays unless the configurator finds the game stale. On a
+line that calibrates the refusal is the table's (`calibrating with a
+setting that does not read: ...`); on the others it is `a setting the
+application's parser refuses: ...`. The other four keys of the table whose
+value is free text or a path were asked already as the application's own
+reader asks them: the label, the replay's database and run, and the
+database's directory, which is the recording's question's and not this
+table's (where the launcher's resolver reads no directory, model
+preparation takes the directory's keys out of the play tracker's section
+before a parser reads them). The two parsers' statements are held by no
+test: a change of either is made in `ParsersRefuse` in the same change.
+
+The table says of each key which of the window's two lines names it. The
+window writes the settings of Program's stages only where its line is
+Program's, and the panorama's line has none of those stages: ten keys are of
+both lines (the label, the sound, the pace, the tone's three, the memory
+profile and the calibration's own three), and forty of Program's line alone
+(the camera's and the tracking's nine, the detector's tiling and its other
+backend's compiled file, the rink framing's four, the player analytics'
+switches and drawings, the side's two keys, the replay's four, the play
+tracker's database and the game's name in it). A line that only retains a
+frame plan's frames ([unit 31f](#unit-31f-the-player-scan)) is none of the
+window's and names the closed table's keys alone; so does a launch that only
+turns the saved output ([unit 30c](#unit-30c-a-turned-output)).
+
+**The label.** `--output-label=` is on every line the window writes, also
+with no text, and the parser the start-up reads a line with makes an option
+of it: `output.label=TEXT`, normalized (`AmdPipelineOptions.cpp`; the
+application's own parser does the same). On a line that plays the key is
+outside the calibration's settings and nothing asks about it. On a line that
+calibrates it is a key like any other, and the table has it: a playing
+setting, read of every such launch as the configurator reads it, as text
+that the label's own normalizer takes (`hm::output_label::Normalize`), in
+its words. The key is no word the window writes, so a row that builds a
+line from its options does not show it. Three things hold the like of it,
+none with a device: the list knows the words the parser turns into keys
+(`PARSERS_KEYS`: the label's two spellings and the rotation's word) and is
+held to the parser's statements, so a word the parser gains fails the
+list's test; every key each built line and each kept record names by its
+own words, those keys among them, is held to the two tables; and the cases'
+stand-in refuses a line by the tables as the headers have them, with no
+list of its own.
+
+**The three settings a calibration is made from.**
+
+- *The synchronization method.* Where the launch synchronizes the cameras
+  (a forced line; a game that saves no offset for one of its cameras;
+  cameras' starts that are not the ones the saved offsets were made for),
+  the method is the calibration's own and each of the three is open.
+  Nothing of an AMD side is in a method: the shared configurator asks the
+  stitching library (`calculate_stitching_synchronization`), and what it
+  answers goes into the arithmetic every method shares. Where the launch
+  keeps the cameras' offsets, the method is read and not used, but for a
+  game whose generated camera roles expire, so a method the line names has
+  to be the one the launch resolves without its word:
+  [unit 30h](#unit-30h-the-desktops-line-that-plays)'s rule, compared as
+  parsed methods. The offsets are looked for where the configurator takes
+  them from: the game's own map, and the older key `stitching.frame_offsets`
+  where the game's own holds no map. A method a layer sets to null is none
+  and is refused. What was played of the three is under "On a device": the
+  sound; the automatic method, which took the sound; and the sensors alone
+  to the library's refusal, by both programs: no launch has calibrated by
+  the sensors. Whether two recordings' sensors give an offset cannot be
+  asked before the claim, and a launch that names the sensors alone ends in
+  the library's words where they give none, once the game is written. On a
+  forced line of a calibrated game that end stands behind the forced clean,
+  by the shared configurator's order, NVIDIA's too: such a game has lost its
+  calibration by then, and its next launch calibrates it. The window's own
+  Restart Stage has cleaned before it launches.
+- *The stitch's precision.* The application makes a calibration at the
+  precision its mode gives: the stills of a solve and the frame a rink mask
+  keeps are of the sources' format. The AMD launcher calibrates at ten bits
+  whatever the key says. A calibration at eight bits plays by the one
+  application ([unit 30k](#unit-30k-eight-bits): a mask made again at
+  eight bits, and an alignment of eight-bit cameras; this unit: an
+  alignment at eight bits by the window's box, the case `eight_bits`), and
+  unit 30k's question of every line stands before this table's and has
+  refused what it refuses of any launch. So the window's table opens the
+  key at each mode and asks nothing of a launch for being at eight bits.
+  One launch is left to it, which unit 30k lists as left behind the claim:
+  the stitched archive on a launch that calibrates a game that saves no
+  cameras yet, under the automatic mode. Unit 30k's question reads the
+  cameras a game saves; such a game's chapters are found by the
+  configurator once the game is claimed, and the sinks' side then refuses an
+  eight-bit panorama behind the calibration, with the game written. So the
+  chapters are found before the claim as the configurator will find them
+  (`hm::stitching::get_available_videos`, which reads the game's directory
+  and writes nothing), and a chapter whose header says fewer than ten bits
+  refuses the launch in the sinks' side's sentence with the chapter's name
+  (`a stitched archive from a panorama that is not the stitcher's ten-bit
+  one (... stitches at the cameras' eight bits: FILE has 8 bits a sample,
+  and GAME saves no cameras yet)`). A header is read with the reader the
+  configurator asks (`hm::stitching::ReadCameraTrackFormat`), which
+  remembers each chapter's for the process, so the configurator's own ask of
+  the same chapters opens none a second time. Without the stitched archive
+  nothing is asked, no chapter is looked for and none is opened; a chapter
+  whose header states no depth is the configurator's to settle with a
+  decoder, and cameras that then decode at eight bits still end that launch
+  at the archive's first panorama. The AMD launcher stitches such a game at
+  ten bits and writes the archive.
+- *The renderer of the maps.* `native` and `hugin` are both open, each
+  with a launch.
+
+A camera framed by the rink map on a line that calibrates is
+[unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s rule and
+no question of this table: a reviewed rink map is the map of the alignment
+it was made on, so a launch that makes its mask again is played framed and
+one that makes its alignment is refused by the game's name
+(`RinkFramingOverANewAlignment`). The table opens the framing's four keys
+and two rows hold the rule for the line's own word. The player analytics'
+models, the replay's settings and the planned camera are read by the
+questions every Program line is asked before this one.
+
+**The memory profile.** The window names `runtime.gpu_memory_profile` only
+where its operator chose a profile for the session. The key is a playing
+setting: the profile sizes the graph's buffers and the stitcher's workspace
+and no map. It is read as `Configurator::apply_gpu_memory_profile` reads the
+launch's word, and each of `auto`, `low` and `standard` is open; any other
+word is refused in that function's words. No device is asked before the
+claim. On the RX 9060 XT, which reports 8,144 MiB, `auto` is `low`; a
+launch that names `low` and one that names `standard` each calibrate and
+play there ("On a device").
+
+**Where the start-up asks.** `CalibrationNamesOutsideItsTable` is given the
+line, and passes a key that either table holds on that line.
+`WindowCalibrationNotOpened` then asks the window's table's questions of a
+launch the start-up sees calibrate, behind the closed table's own reader of
+its values and before the desktop's constants: the constant, the playing
+settings' readers, the profile, the method, the precision, the renderer.
+The start-up's head has the rule as its item 20. Where a key is of neither
+table, the refusal names the tables the line has: both on a line of the
+window's (`... names only the settings its two tables open
+(kOpenCalibrationSettings, kWindowCalibrationSettings)`), the closed one
+alone on a line that only retains a frame plan's frames.
+
+An exported job's line is not opened by it. A job the start-up sees
+calibrate is refused by the job's name before every other question of the
+calibration ([unit 31g](#unit-31g-the-exported-job), `JobNotPlayedYet`), so
+neither table is asked: a row holds the window's settings on a job's line
+of a game the start-up sees calibrate to the job's sentence, and the same
+line without the flag, a managed run that calibrates, to going on.
+
+**What such a launch reads of the recording before the claim.** Two of the
+start-up's questions open a recording's chapters on a line of the window's
+that calibrates. The question of where the calibration's frames are
+([unit 30a](#unit-30a-calibration-the-stages)) reads chapters' lengths of a
+game that saves its cameras, as far as its place needs them since
+[unit 30j](#unit-30j-the-recordings-length-as-far-as-it-decides): from each
+camera's first chapter on, until the place is passed. And this unit's
+question of the stitched archive reads every chapter's header, only where
+the stitched archive is on the line, the mode is `auto` and the game saves
+no cameras yet: a row holds that a launch without the archive opens no
+chapter, with the game's chapters made pipes that nobody writes. A length
+and a header are each remembered for the process, so what the start-up
+read the application does not read again.
+
+<a id="unit-30i-the-plan-of-a-scan"></a>
+**A solve from a scan's plan without its retained frames.** A candidate of
+the Stitching Experiments dialog whose frames a player scan selected is
+solved from the scan's plan. The scan writes the plan (the pairs, each a
+place in the recordings) with the clock it counted by
+(`scan_clock: wrapped-elapsed-v1`), and the dialog's first solve of the
+candidate meets the plan with no bundle of its frames.
+[Unit 30e](#unit-30e-the-solves-stitching-experiments-asks-for) refused
+that solve by name, because the stitcher would take the plan's pairs from
+the stream. It does not, for such a plan: the stitcher captures one pair,
+and where it solves it plans the plan's stills as inputs that are read when
+the solve wants them, each from its recording at the pair's own source
+time, by `ffmpeg` (`StitcherPriv::solve_calibration`, which asks
+`hm::stitching::EndRelativeCalibrationInputs`). So the start-up opens the
+solve where the plan records that clock, refuses another clock in the
+stitcher's words (`Unsupported selected-frame scan clock`), and leaves a
+plan that names no clock refused by name as before. The planning is asked
+before the game is claimed, with the library's own function, of the game's
+file as the stitcher finds it and with the stitcher's count: it decodes
+nothing and writes nothing. What it refuses would end the launch once the
+game is claimed and written, and is refused before the claim in the
+library's words: `ffmpeg` that is not on `PATH`, a PNG compression level
+outside 0 to 9, and cameras' flips that do not read or do not fit two
+recordings. A count that is not the plan's is refused ahead of the
+planning, in the stitcher's sentence (`Selected-frame plan count differs
+from requested calibration-frame-count`).
+
+The solve retains the frames it read: the candidate's settings afterwards
+name the bundle by the plan's fingerprint, and the dialog's second solve of
+the selection is a solve from the retained frames, which is unit 30e's
+line ("reusing 2 retained calibration frame pairs ... without recapture").
+So only the first solve of a selection is this line.
+
+*What cannot be asked.* A still's decode itself. One that fails ends the
+launch once the game is written (`Could not seek/decode calibration frame
+at T in VIDEO: ...`): by the order of a solve's log the candidate is then
+left as the line's clean from the control points left it (its dependency
+tree says the project, the optimized project and the six mapping files
+invalid) and pending under the candidate's owner, which the dialog's next
+solve of it calibrates again.
+
+*Its time.* The four stills of a two-pair plan are read one after another,
+each by a keyframe seek and a decode of an 8K recording: 17.2, 16.9, 17.3
+and 17.0 s by the one application in the dialog's smoke ("On a device";
+68.4 s), and 21.8, 21.1, 20.4 and 19.0 s by the launcher in another smoke,
+at another hour on the same host (82.3 s;
+`logs/dialog-ripper-s3.runner.log`); the rest of the solve is the same
+steps in both. The reads are the shared library's, made the same way by
+both programs, and the two runs are no comparison of them; the time is a
+number for [the cutover](#unit-32-cutover)'s gate.
+
+**The list's second column.** `amd_sides/WindowLine.py`, unit 30h's list of
+the window's line, says for each word, key and variable what the one
+application makes of it on a line that plays. It has a second column for a
+line the start-up sees calibrate (`CALIBRATING`, `CALIBRATING_CONTROLS`,
+`CALIBRATING_VARIABLES`): played as on a line that plays; open, with the
+table that holds the key; refused by name, with whose it is to open; or
+never sent to this backend. "Played" is said of what a launch on a device
+has shown: the failure analysis's binding and the desktop's claim of the
+game, which the window gives every launch and no case gives, are called
+open there, with a note that no launch on a device has calibrated with
+them. `amd_window_calibration_list_test`, a portable
+test, reads the two tables from their headers (`amd_sides/WindowTables.py`)
+and holds the column to them both ways: a key the column calls open is a
+line of the table it names and of no other; a key it calls refused, or never
+sent, is a line of neither; every line of the window's table is a key the
+list has; a line of the window's table is of both of the window's lines
+exactly where the builder writes its key on the panorama's line; and every
+key each line the builder makes for a calibration names by its own words is
+a line of a table on that line, the scoreboard's apart. The words the parser
+turns into options are `PARSERS_KEYS`, held to the parser's statements: every
+statement of `AmdPipelineOptions.cpp` that adds an option of the parser's
+own is one of three the test knows.
+
+*Restart Stage.* The window writes `--force-reconfigure` under a member,
+which is true for one thing: Restart Stage of a run in Stitching Calibration
+mode. In Program's mode Restart Stage is a Play again. The list has the
+statements (the button's function asks for a calibration's restart where the
+mode is that one; `startPipeline` takes the request for a run of that mode;
+every value the two members are given anywhere), the statements' test holds
+each, and the builder makes no forced line of Program's.
+
+*The owner on a line that plays.* The window makes an owner for every
+Play, not for a calibration alone
+(`HStreamWindow::prepareStitchingCalibrationRun`). Where no calibration is
+required it writes the owner into the game's settings
+(`hstream_ui.stitching_calibration.invalidation_id`, and the saved claim's
+own identity with it where the claim is bound to a reference under the
+owner the game had), and the line and the environment name it
+(`--clean-expected-invalidation-id=`, `HSTREAM_CALIBRATION_INVALIDATION_ID`)
+outside the block of a pending calibration. The list's two entries say so,
+and of a line that plays they say what was shown and no more: the start-up
+takes the word where the line's owner is the saved calibration's
+([unit 30a](#unit-30a-calibration-the-stages)'s rule) and opens the line.
+One launch each, with no GPU, of the built programs: the window's playing
+lines, whole (Program's into the sink that discards, and the stitched one
+under the windows), on a calibrated game with an owner reserved so, named
+on the line and in the environment, and with a binding of the window's
+form, are opened by the one application as lines that play (each ends where
+it wants its device, and the game keeps the reserved owner), and taken by
+the launcher (`logs/owner-probe-o1-one.txt`, `-o1-launcher.txt`). No launch
+on a device has played a line that plays with the owner, so the entries'
+class is the one a table's line has, opened, and not the one of a line that
+was played. No case's line has it: the builder writes the word and the
+variable where a state gives an owner, which the cases' states do with a
+pending calibration alone. A game whose claim is bound to a reference under
+its owner was not tried. Cases of the window's lines with the owner and the
+failure analysis's binding on every line are a later unit's, which holds
+the window's lines whole by both programs.
+
+**The records.** The window plans a calibration itself before it launches
+its runner: it makes the calibration's owner, invalidates what the game
+holds, writes the solve's inputs and the cameras' optics as it read them
+into the game's settings, publishes the game pending under the owner, cleans
+for it in its own process, and marks the cleanup done. So a case that
+launches the window's line without a desktop has to stage the game as the
+window leaves it, and the state written a second time by hand would be a
+reading of the window's source. `AmdWindowRecorder.py` writes a desktop's
+launch down instead: named as the desktop's runner
+(`HSTREAM_UI_TEST_RUNNER`), it writes the line, the
+variables the window gave it and the game's settings as the launch meets
+them, and ends. A record is kept in a normal form, with a name in braces
+for everything that is one session's own (the game, the roots, the owner, a
+managed run, the desktop's claim, the failure analysis's binding, the
+desktop's process, the windows, each camera's recordings by their place),
+under the state the list's builder makes the same line from
+(`amd_cases/window_records/NAME.yaml`).
+
+`amd_window_calibration_record_test`, a portable test, holds each kept
+record: it holds nothing of the session it was made in, by the forms the
+test has for that (no path but one that begins with a name in braces, so
+none from a file system's root or a home and none that begins at a
+directory's or an account's name; no host's nickname, no identity, no
+window's or process's number, no recording's file name, no date, and no name
+in braces but the normal form's; the game behind `-g`, the structural file
+behind `-c` and every camera's key in the settings are the normal form's
+names; a time of day alone has no form, because a record holds positions in
+a recording as hours, minutes and seconds); every word of its line is a word
+of the list; *the builder makes the record's line from the record's state,
+word for word*, over the baseline and the record's settings; the builder's
+environment for the state is the record's, value for value, the scoreboard
+layout's directory among them, and what a record has beyond it is what the
+window gives a launch that no case is: a managed run's four variables, the
+failure analysis's binding and the desktop's own claim; the record's
+settings hold the calibration pending under the line's owner with the
+variables' numbers; and the start-up's tables hold every key the line
+names. It also runs the recorder on a launch made up in the test.
+`amd_window_calibration_recorded_test` makes each record again: a game of
+its own with the first recording of each camera of a real game, the
+desktop's own test program on it, offscreen, with the recorder as its
+runner, and the launch the desktop makes compared with the kept record. It
+is AMD-only and manual, asks for no GPU and no display, and is told the
+desktop's built test program by a variable (`HSTREAM_AMD_TEST_DESKTOP`):
+that program is private to the desktop's package, and the unit changes no
+line of the desktop. Nothing in the rule keeps a GPU out of the desktop's
+reach. Each desktop is a launch in a session of its own that ends with the
+test (`launched_apart`, [unit T1](#unit-t1-the-tests-mend)): one that
+outlives its limit is ended with its session's group, and whatever is left
+in its session when it has ended fails its record.
+
+What the desktop's test can be put into without a display is a launch with
+an export: Program with its archive and the stitched line with the stitched
+archive, each with the embedded previews forced or without. Those are the
+records. Each is a managed run, which no case is. The states the cases
+launch (the sink that discards; a preview with no export) are the builder's
+from the same list, on the game a record of the same mode leaves.
+
+Restart Stage has no record: the desktop's test has no switch for the
+button. Its game is staged from the window's source. The shared planner of
+a calibration's controls, forced, publishes the game pending under a new
+owner from the input stage with the cleanup not yet marked, and lets go of
+an edited match set and of the matches kept for inspection
+(`PrepareStitchingCalibrationControlsLocked`); the window then cleans for
+that owner (`HStreamWindow::runStitchingClean`, the stitching library's
+`clean_stitching_artifacts`), marks the cleanup done
+(`CompleteStitchingCalibrationCleanup`) and launches. The mark is the
+window's word that the calibration's files are gone: either program cleans
+for a pending owner whose cleanup is not marked, and takes a marked one at
+its word. A case is no desktop, so the program under test cleans, by its
+cleaner's line for an owner (`-g GAME --clean
+--clean-expected-invalidation-id=OWNER -c FILE`), which ends in the function
+the window's cleanup ends in (`clean_stitching_artifacts_locked`); the case
+holds that the cleaner ends well, that the calibration's files are gone and
+that the game is still pending under the owner, unmarked, and then sets the
+mark. Both programs' cleaners answer that line alike, on a game made up for
+it with no GPU: 15 files removed, the state left pending and unmarked; and
+with the mark set, `Stitching cleanup invalidation was already applied
+before artifact deletion` and nothing removed. A game marked as cleaned with
+its files left is no state a desktop leaves; the one application's forced
+launch of one made no solve, played the maps it found and left the game
+pending (one launch).
+
+**The cases.** `AmdWindowCalibrationCases.py` plays six of the window's
+lines that calibrate by either program in its role. Each line is built from
+the list with the window's environment for a calibration it has still to
+make; its game is staged as a record's settings have it, with the first
+recording of each camera, pending under an owner of the case's own; the
+playback's start is the one the cases are told
+(`HSTREAM_AMD_TEST_START_SECONDS`; one minute in the runs below), in the
+game and on the line; a launch has no limit of time and is stopped by the
+window's `q` once its pairs have come; the previews draw into no window;
+and a launch's sound device is the null device behind a wrapper that offers
+linear PCM. A case's line leaves three things of the window's out: the
+failure analysis's binding; the desktop's claim of the game; and a managed
+run's variables. The list's builder gives none of them: no case is a
+desktop, and none is a managed run. The directory of the scoreboard
+layout's frame, which the window gives every launch, is one of the case's
+own, and every launch has to leave it empty: a paused run alone keeps a
+picture there, and no case pauses its launch.
+
+| Case | The window's state | What is held |
+| --- | --- | --- |
+| `new_discard` | Play of a game the window has still to calibrate, by a desktop that embeds no window, with Render off and the DriveGPT database off | Program into the sink that discards: the leveling and the crop are asked once each and answered, the calibration is made under the window's owner with the window's four pairs and the baseline's mask of a selected time, and Program plays |
+| `new_preview` | The same Play under the embedded windows, Render on | The passes of a calibration discard whatever the line's sinks are, so the leveling and the crop are asked there as into the sink that discards; the launch's own graph is then a calibrated game's playback under the preview, and Program's channel says its first picture once |
+| `new_stitched` | Stitching Calibration mode of such a game under the windows, the two dialogs switched off, from behind the recording's beginning | The panorama's line with the group and the count: the alignment under the window's owner in the launch's own graph, which the application makes again behind it, and the stitched picture plays |
+| `restart` | Stitching Calibration mode without a window, then Restart Stage | The game calibrated with both prompts, published pending under a new owner as a Restart's plan publishes it and cleaned for that owner, then calibrated again by the forced line: under the window's owner, which a forced line that names its owner keeps by both programs; the leveling asked and answered as before, the crop not asked again |
+| `eight_bits` | `new_discard` with the precision's box at eight bits | Both programs calibrate and play, each at its own precision: the application at the eight bits the key names, which it says with every graph it configures (`HSTREAM_HIGH_BIT_DEPTH mode=forced-off enabled=0 ...`) and by which the frame its rink mask keeps is `rgba8`; the launcher at ten bits whatever the key says, with no such record on this line and a kept frame of `half4-bits` |
+| `sensors` | `new_discard` with the Synchronization control at the cameras' sensors | Two recordings whose sensors give no offset, as the reference game's give none, end the launch in the stitching library's words before anything of a calibration is made: each program's own status (1 by the launcher, which says the refusal as a calibration that failed; 9 by the application, which says the sentence alone), no prompt, no pair, no claim, and the game still pending under the window's owner with no maps. Recordings whose sensors give an offset are calibrated and played, and the case holds that they are synchronized by them |
+
+`amd_window_calibration_cases_test` runs them against the launcher and
+`amd_window_calibration_cases_one_test` against `hstream-cli-one` (both
+manual, on a Radeon); `amd_window_calibration_case_test`, which is
+portable, holds the cases to a stand-in that takes each line as each
+program does (`AmdWindowCalibrationStandIn.py`) and to the same stand-in
+doing one thing wrong. The stand-in in the application's role refuses a
+line for the first key the start-up's own two tables do not hold on that
+line: the test reads the tables from their headers, and holds that a table
+without the label's key, without a key of both lines, or without a key of
+Program's line fails each case that names it. It takes the cleaner's line
+too, and the twin holds the Restart's case to refusing a cleaner that
+removes nothing, one that fails, one that marks the cleanup itself, and a
+forced line that makes an owner of its own, each by both roles. The
+precision is each role's own in the stand-in as in the programs, and the
+twin holds `eight_bits` to refusing an application that refuses the line,
+one that says no record of its precision or the cameras' own, one that
+ignores the key, a launcher that stitches at the key's eight bits, and a
+kept frame of the other format or of no file. And it holds that a program
+whose first pair lies elsewhere than the start, one that leaves the
+calibration it made as pending, and a sensors' launch that leaves the game
+under another owner or with maps are each refused by a case. Every launch
+is held to carrying the scoreboard layout's variable and to leaving its
+directory empty, and the cases to refusing an application that refuses a
+line that calibrates for the variable and a program that keeps a picture
+nobody paused for.
+
+**On a device.** Every launch on the Radeon RX 9060 XT, in a container that
+reaches no other GPU. No launch has a `MIOpen Error` line, and none left a
+claim of its game or a process behind it.
+
+*The cases* were played once by each program in its role, by hand of the
+built programs, in jobs of three cases or fewer, and all six pass by both.
+None of the unit's three manual rules was started by the build tool. The
+plays are of three trees.
+
+`new_discard` was played once more by the application, with the scoreboard
+layout's variable on its line as the window sets it, by the program built on
+master `1233d29a2` (`logs/cases-ripper-n-d11.test.txt`): every source of
+the one application's program, and the cases' text, are the same bytes in
+the tree it was built in and at `79240e7f7`. It took 91.6 s: both prompts,
+calibrated at 68.4, the first pair at 85.5, 36 pairs, and the directory the
+variable names empty behind it. The other plays are without the variable:
+until [unit 30d](#unit-30d-the-scoreboards-selection)'s second change the
+start-up refused it on a launch that calibrates.
+
+`eight_bits` was played by the two programs built on master `b242fe90c`
+(the application: `logs/cases-ripper-e-d6.test.txt`; the launcher:
+`-el-d6`): every source of the one application's program, and the cases'
+text, are the same bytes in the tree they were built in and at
+`a80d2ee9c`.
+
+The other five were played by programs built on master `2b6b348d3`, of the
+program's sources as `8faabfef9` has them (the application: `new_discard`,
+`new_preview` and `new_stitched` in `logs/cases-ripper-w2.test.txt`,
+`sensors` in `-w3`, `restart` in `-w6`; the launcher: `-w4b`, `-w5b`).
+`-w3` also holds a play of `restart`, which is not counted. The application
+of `-w2` and `-w3` and the launcher were built in a tree with 23 files
+changed or new over that master, of which no listing was kept: that its
+sources were that commit's is this unit's note of the day and cannot be
+read again. The application of `-w6` was built at `f6151960f` with three
+files of the cases changed, which are `273cfcc18`'s. The cases' text was
+`f6151960f`'s in `-w2`, `-w3` and `-w4b` and `273cfcc18`'s in `-w5b` and
+`-w6`; `5d0c50e11` then added the guard of `new_stitched`'s start, which
+holds for the start those plays had. Since those plays the start-up's
+question of a line that calibrates has changed (the precision, the two
+settings the parsers refuse and five readers), and master with it: units 30j
+and 31h came behind the last play, and no case was played at the merged
+sources (`bdb4a59a4`). What is shown there of the plays is their lines: of
+these five, that the lines are the same but for the layout's variable. The
+command lines the jobs' watches kept, nineteen with `eight_bits`'s two and
+`new_discard`'s second play, are word for word the lines the cases of
+`bdb4a59a4` give a launch of the same case and role. And every launch of the
+six cases has the same words and variables by the cases' text at `55dab0b79`
+and at `bdb4a59a4`, the layout's variable left out, which every launch has
+at the second and none had at the first (16 launches, 574 words and 508
+variables; `logs/lines-z1.txt`). A watch looks every five seconds, so the
+cleaner's launch of `restart` is in no list.
+
+The cases' start was one minute. Seconds are from a launch's first line,
+one launch each, and no comparison of the two programs' times.
+
+| Case | The one application | The launcher |
+| --- | --- | --- |
+| `new_discard` | 102.7 s: both prompts, calibrated at 82.3, the first pair at 96.4, 36 pairs | 73.2 s: both prompts, calibrated at 56.0, the first pair at 67.3, 31 pairs |
+| `new_preview` | 69.3 s: both prompts, 48.5, 62.2, 37 pairs under Program's channel | 76.0 s: both prompts, 58.5, 69.9, 32 pairs |
+| `new_stitched` | 57.0 s: no prompt, 51.5, 55.8, 37 pairs under the stitched channel | 34.8 s: no prompt, 30.1, 33.7, 36 pairs |
+| `restart` | 39.2 s with both prompts (35.0, 38.2, 34 pairs); the cleaner 0.3 s, 14 files removed; the forced line 39.7 s under the window's owner, the leveling alone asked (35.6, 38.7, 34 pairs) | 40.8 s (35.8, 39.8, 34 pairs); the cleaner 0.3 s, 14 files; the forced line 46.3 s under the window's owner, the leveling alone asked (41.3, 45.4, 34 pairs) |
+| `eight_bits` | 81.7 s: both prompts, 59.7, 74.5, 36 pairs; forced off said with each of its three graphs, the kept frame `rgba8` | 75.0 s: both prompts, 55.5, 68.4, 30 pairs; no record of the precision, the kept frame `half4-bits` |
+| `sensors` | status 9 after 19.4 s, the library's sentence alone | status 1 after 25.2 s, the sentence as a calibration that failed |
+
+*The start-up's time.* The application's own record (`HSTREAM_TIMING
+scope=startup step=process`) on the window's calibrating lines is 900.9 to
+1,075.8 ms in the table's launches, one launch a line (seven lines; the
+cleaner's prints none), and 798.6 ms in `new_discard`'s second play.
+[Unit 30a](#unit-30a-calibration-the-stages)'s medians for a calibrating
+line on the same host are 1,499 to 2,290 ms.
+
+*The Stitching Experiments dialog* (`stitching_experiment_dialog_test
+--gpu-player-smoke`, with a runner that sends each of the dialog's lines to
+one of the two programs and makes no launch the dialog does not ask for)
+was played once by the programs that played `eight_bits`, headless, with the
+one application as the runner of the solves and the launcher as the scan's
+and Program's (`logs/dialog-ripper-s6.log`, 426 s): the baseline's solve
+with its mask (60 pairs); the scan, which selects two pairs of twenty
+observations; the first solve of the Players candidate, from the scan's
+plan without its bundle (one pair captured, the four stills read from the
+recordings in 16.9 to 17.3 s each, 337 usable control points, the
+calibration complete, the restart, 60 pairs; the start-up's record
+881.7 ms); a second solve, from the frames the first retained ("reusing 2
+retained calibration frame pairs ... without recapture", 60 pairs); the
+promotion, 13 artifacts; and Program on the promoted maps (300 pairs):
+"Stitching experiment workflow passed". No `MIOpen Error` line, no claim
+of the game and no runner left.
+
+Under a window, where the test previews each candidate it solved, the smoke
+passes with the launcher as every line's runner
+(`logs/dialog-ripper-s4.log`): the launcher and the dialog's test are the
+same bytes there and in the smoke above. With the one application as the
+runner of the solves and the previews it passed by a build of the unit's
+files as they stood on master `f09f07b4f`, each preview's first picture
+said and its 300 pairs played (`logs/dialog-ripper-s5.log`); that smoke was
+not played again.
+
+*A smoke of the dialog does not pass with ALSA's bare null device as the
+default.* With it the dialog's paced preview presented nothing and the test
+gave it up after its two minutes, by the launcher and by the application
+alike (`logs/dialog-ripper-s2.log`, `-s3.log`); with the null device behind
+a wrapper that offers linear PCM, which the cases use, both present. Neither
+device keeps time: what the two pairs of smokes show is the wrapper. The
+repository says of the bare device that GStreamer's ALSA sink does not
+finish probing it (`scripts/sessions/silent-sound.conf`).
+
+*One launch for a value*, each a new game's line into the sink that
+discards with one more key, a solve of one pair and a mask of a selected
+time (`logs/cases-ripper-p1.test.txt`, `-p2`, `-p3`):
+
+| The key | The program | What the launch did |
+| --- | --- | --- |
+| `runtime.gpu_memory_profile=low` | the application | every stage, the mask, the restart, 15 pairs, 247 observations; 160.7 s, the first launch of its job |
+| `runtime.gpu_memory_profile=standard` | the application | the same records, 15 pairs, 247 observations; 61.8 s. The card reports 8,144 MiB, so `auto` is `low` there |
+| `stitching.canvas_renderer=hugin` | the application | the same records, 15 pairs; the maps are nona's and enblend's (the canvas 1922x613 against 1907x613), 264 observations; 71.0 s |
+| `stitching.sync_method=auto` | the application | `IMU synchronization unavailable: ...; falling back to audio`, then every stage and 15 pairs; 94.6 s |
+| `stitching.sync_method=imu` | the application | status 9 after 35.9 s, in the library's words (`IMU correlation is weak or constant; use audio or record shared rig movement`); no pair, no claim; the game with no calibration state |
+| `stitching.sync_method=imu` | the launcher | status 1 after 18.0 s, the same sentence as a calibration that failed; no pair, no claim; the game pending under the owner the launcher reserved |
+| none | the application | every stage and 15 pairs; 72.3 s |
+
+The programs of those seven launches were built on master `f09f07b4f`, with
+the unit's files as they then stood. The statements that read the memory
+profile and the renderer are the committed ones, word for word. The
+method's differ in one condition: the cameras' offsets a launch keeps are
+now also the ones a game's older map holds
+(`stitching.frame_offsets`), which the new games of these launches have
+not.
+
+*The telemetry database's two keys* have one launch by each program, of the
+programs that played `eight_bits`, by a driver of its own over the cases'
+line, staging and check: the window's Play of a game it has still to
+calibrate, into the sink that discards, with the DriveGPT database on and
+the window's two dialogs switched off. The window makes that Play a managed
+run for the telemetry alone and supervises it itself; here the finalizer
+does (`logs/cases-ripper-ko-d6.test.txt` the application, `-kl-d6` the
+launcher). By both: status 0; no prompt; every stage of the calibration
+complete and the restart; 36 pairs from the start
+(`HSTREAM_AMD_COMPLETE frames=36 track-observations=695`); the calibration
+saved as complete under the window's owner; the finalizer's receipt
+complete, with the telemetry alone, and the run's work gone; no claim left.
+The published database (`game_telemetry-1.db`) holds one run by both:
+complete, ended at the stream's end, 36 samples and 36 frames in a row,
+whose times run from 0 to 583,916,667 ns as the pairs' do from
+60,008,904,171 to 60,592,820,838; 695 tracks; and no frame of the graph
+that calibrated. The application took 82.7 s (calibrated at 56.9, the first
+pair at 76.6; the start-up's record 846.0 ms), the launcher 74.9 s (46.5,
+68.4).
+
+The two databases differ in one thing that was read: the application's
+holds two `property` events and the launcher's one (782,336 bytes against
+778,240). Which event is the one more was not read from these two. By the
+source, the application gives the play tracker
+`dynamic-acceleration-scaling` as a property of the element
+(`deepstream_dsfieldmask.cpp`), where the launcher's runner leaves it to
+the tracker's configuration; and a kept pair of recordings of a Program
+line that plays, one by each program on the Radeon 780M, has that key as
+the one event more.
+
+What stays refused: the same Play with the dialogs on. It is a calibration
+that asks a prompt in a managed run, which waits for
+[unit 30g](#unit-30g-the-view-edit)'s second part.
+
+*With no device.* The records: the desktop's test program, offscreen, each
+desktop a launch in a session of its own, with the recorder as its runner,
+made the four launches again in a container without a GPU, at `bdb4a59a4`,
+and the making gave the kept records, part for part
+(`logs/records-ripper-z1.txt`: "4 records made again, 0 differ"). The
+stitched line's two refusals are each a launch of the program built at that
+commit, in a container without a GPU (`logs/mode-probe-z1.txt`; the second,
+the kept graph's, is since
+[unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) the refusal of
+the scoreboard layout's variable on such a graph, held by rows and launched
+by no built program again), and so is
+the cleaners' line for an owner, by the two programs as they were built on
+master `2b6b348d3` (`logs/clean-probe-c2.txt`).
+
+**What each program answers.** Each is a difference for
+[unit 32](#unit-32-cutover)'s gate.
+
+- *Eight bits by the precision's box, on a line that calibrates.* Both
+  calibrate and play. The application calibrates at the eight bits the key
+  names: it says so with every graph it configures, and the frame its rink
+  mask keeps is `rgba8`. The launcher calibrates at ten bits whatever the
+  key says, says no record of the precision on that line, and keeps a
+  `half4-bits` frame. It is [unit 30k](#unit-30k-eight-bits)'s listed
+  difference, on the window's line that calibrates too.
+- *The stitched archive on a launch that calibrates a game that saves no
+  cameras yet, over eight-bit cameras under `auto`.* The launcher stitches
+  at ten bits and writes the archive. The application refuses the launch
+  before the claim, in the sinks' side's words with the chapter's name.
+- *A path of NVIDIA's compiled detector that the detector's parser does not
+  resolve, and a game's name in the play tracker's database with `=`, `;`
+  or a NUL where the launch records nothing.* The application refuses the
+  line before the claim, whatever the launch does. The launcher reads
+  neither: it has no parser for the engine's path, and its resolver reads
+  the name only where a recording is made; no launch of it was made with
+  either.
+- *A recording's configuration events.* The application's recording holds
+  one `property` event more than the launcher's: the application gives the
+  play tracker `dynamic-acceleration-scaling` as a property of the element,
+  and the launcher's runner leaves it to the tracker's configuration. It is
+  so on every recorded line, not on the calibrating one alone, and no test
+  compares the two programs' configuration events.
+- *The sensors alone, of recordings whose sensors give no offset.* The
+  stitching library's sentence by both. The launcher ends with status 1 and
+  says the refusal as a calibration that failed; the application ends with
+  status 9 and says the sentence alone. On a line that names no owner the
+  launcher leaves the game pending under the owner it reserved, and the
+  application leaves no calibration state.
+- *Stitching Calibration mode of a new game from the recording's beginning,
+  under an output.* The launcher calibrates in passes and plays. The
+  application keeps the graph and plays the line's outputs on it since
+  [unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps); the
+  window's own launch of the mode it refuses by name, for the scoreboard
+  layout's variable, which the window gives every launch and which is not
+  kept on a kept graph under an output, and under the panorama's scaled
+  window for that window.
+- *The cleanup marked done with the calibration's files left*, which no
+  desktop leaves. The application's forced launch plays the maps it finds
+  and leaves the game pending; what the launcher does there was not played.
+
+**The tests.** Without a device, at `bdb4a59a4`, each started as the build
+tool starts it, in a container with no GPU (`logs/tests-ripper-tz1.log`,
+`-uz1.log`): every test of the package that is not manual and links the AMD
+sides, with the launch test of the two built programs, the capturing sides'
+test and the clean's test by the one application, 64 in all, and all pass.
+The unit's own and the ones its rows are in: `amd_playing_sides_test` (7,824
+checks: the start-up's rows, the window's settings on a line that
+calibrates, on the stitched line under a window and under the panorama's
+scaled window from the two starts, on a job's line, on a launch that frames
+a saved view again and under the layout's variable among them),
+`amd_window_calibration_test` (823: the table's lines and kinds, each
+reader, the label, the three rules, the two settings the parsers refuse),
+`amd_calibration_launch_test` (4,899: both tables' question, the plan of a
+scan with each clock and with none), `one_application_launch_test` (942
+launches of the two built programs), `amd_window_line_test` (147),
+`amd_stitch_precision_test` (179) and `amd_kept_frame_format_test` (82),
+which are unit 30k's, `amd_sides_test` (385), `amd_program_launch_test`
+(945), `amd_job_launch_test` (185), `amd_turned_launch_test` (737),
+`amd_scan_launch_test` (400), `amd_recording_launch_test` (222),
+`amd_view_edit_launch_test` (212), `amd_prompt_launch_test` (258),
+`amd_rink_framing_launch_test` (49) and `amd_scoreboard_launch_test` (284).
+Of the others, the tests of the two units that came to master last:
+`amd_recording_length_test` (7,922), `amd_launch_forms_test` (554),
+`amd_launch_forms_game_test` (154) and `amd_camera_roles_test` (208). The
+portable ones, by the build tool under the CUDA build and by `python3` on
+the Jetson, each with its rule's arguments alone: `amd_launch_sessions_test`
+(90 Python files of the package read on the Jetson, no session started
+outside the one function), `amd_window_calibration_list_test` (778 checks),
+`amd_window_line_statements_test` (955),
+`amd_window_calibration_record_test` (4 records, 8,250 checks),
+`amd_window_calibration_case_test` (87 plays of the cases against the
+stand-in, with one fault and without; 53 s on the Jetson),
+`amd_window_line_case_test` (143 plays) and `amd_eight_bit_case_test`.
+
+**What no check holds.**
+
+- *The play tracker's parser's sentence for a game's name.* `ParsersRefuse`
+  writes that parser's refusal of `=`, `;` and a NUL a second time
+  (`gst_plugin_properties.cpp`, `append_plugin_private_properties_from_yaml`),
+  and no test holds the two texts together: a change of the parser's rule is
+  made in `ParsersRefuse` in the same change. The engine's path is asked of
+  the detector's parser's own function, which is no second text.
+- *The tone's reader in the control's own place.* The reader takes a tone
+  from the desktop's control key (`hstream_ui.camera_controls.*`, the
+  exposure in hundredths) as the configurator's candidates do. The controls'
+  normalization writes a launch's control into the canonical key before the
+  reader is given the launch, so no resolved launch reaches that place, and
+  no row does.
+- *The camera's nine on the panorama's line.* The reader asks them of
+  Program's line alone. On the panorama's line the table refuses those keys
+  first, so no row can tell whether the reader would have asked.
+- *The sensors' case on recordings whose sensors give an offset.* The case
+  calibrates and plays such recordings and holds that they are synchronized
+  by the sensors. That path ends well in no launch and in no play of the
+  twin, which reaches it with a fault alone: the reference game's sensors
+  give no offset.
+- *The records made again by a desktop.*
+  `amd_window_calibration_recorded_test` is manual and was started by hand.
+  It asks for no GPU, and nothing in its rule keeps one out of the desktop's
+  reach.
+
+**Not played, and why.** What stays refused on a line that calibrates, with
+whose it is to open, is the list's second column. Of the window's own
+lines:
+
+- *The corners' page on the window's line of a new game.* The window gives
+  every native launch the scoreboard layout's variable
+  (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`), in Stitching Calibration mode
+  too, and a new game with the baseline's board has no corners, so its first
+  picture asks for them. [Unit 30d](#unit-30d-the-scoreboards-selection)
+  keeps the variable on a launch that calibrates, and plays the page behind
+  a calibration into the sink that discards and under a preview; into
+  archives alone the page stays refused there. The cases' lines carry the
+  variable, at a directory of the case's own that every launch has to leave
+  empty. Their games have the scoreboard switched off, as a game whose
+  operator switched it off has. So no case of this unit meets the page: the
+  page behind a calibration is played by unit 30d's cases, on lines of
+  their own, and the window's line of a new game with the baseline's board
+  was played by nothing. A scoreboard's control that the operator moved is
+  a setting on the window's line (the scale, a flip, the position, the
+  display, the layout, the rate, the sides), and those are keys of neither
+  table: on a line that calibrates the start-up refuses the line for the
+  first of them, and no unit opens them there yet. What a case's line still
+  leaves out of the window's is the failure analysis's binding and the
+  desktop's claim of the game.
+- *A managed run that asks a prompt.* The window's default Play of a new
+  game is one: DriveGPT is on, which makes Program's Play a managed run for
+  the telemetry, and the baseline has the leveling's and the crop's dialogs
+  on, so the window sets both prompts' variables. So is every export of a
+  new game. A prompt in a managed run is
+  [unit 30f](#unit-30f-the-prompts)'s refusal until the view edit (30g), and
+  so is a prompt in the graph a launch asks for with an archive, a preview or
+  the stitched monitor on it, which Stitching Calibration mode under the
+  windows is. The cases take the prompts where the application plays them:
+  into the sink that discards, and under Program's preview with the database
+  off, where a calibration whose mask is of a selected time is made in
+  passes. The four kept records are managed runs that ask both prompts: they
+  hold the builder's line and the staged game, and no case launches them.
+- *Stitching Calibration mode of a new game from the recording's
+  beginning, under a window or with an export.* The
+  window's line of that mode names its start and its pace, and at the
+  baseline's settings they are the recording's beginning
+  (`--start-time=00:00:00`) and none (`playback.realtime=false`: the
+  normal-speed box is off); the calibration's reference is at the beginning
+  too. The application keeps a graph that calibrates so and goes on playing
+  in it. When this unit was built an archive, a preview or the stitched
+  monitor on a kept graph was
+  [unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s refusal
+  (`OutputsOnAGraphTheCalibrationKeeps`), asked behind the tables, and that
+  Play was refused twice over. By the built program of this unit's commit on
+  a game made up for it, with no GPU, each before the claim: the line with
+  the window's environment whole was refused for the prompt (`calibrating
+  with a prompt in the graph that plays, with an archive or a preview on
+  it`); with the two dialogs off, for the kept graph (`an archive, a preview
+  or the stitched monitor on a graph that calibrates and goes on playing:
+  ...`), with the layout's variable and without it; and the line with the
+  dialogs off from a start of one minute went on.
+  [Unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) plays a
+  kept graph's outputs and took that question out. The window's Play of this
+  line stays refused all the same: for the prompt as before, and with the
+  two dialogs off for the scoreboard layout's variable, which the window
+  gives every launch and which is not kept on a kept graph under an output
+  (`... on a launch that calibrates in a graph the application keeps, with an
+  archive or a preview on it`). Without that variable the line goes on, as
+  that unit's cases play the monitor on a kept graph without the window's
+  settings. The launcher calibrates the line in passes and plays it. The
+  mode's case under the windows, `new_stitched`, plays from behind the
+  recording's beginning, where the application makes the graph again, and
+  says so of another start; `restart` plays the mode into the sink that
+  discards, where the question is not asked. Rows of
+  `amd_playing_sides_test` hold the window's settings on the stitched line
+  under a window with a completion asked: opened from the beginning and from
+  a minute in, and under the layout's variable refused from the beginning by
+  that variable's name.
+- *A game whose cameras' sensors give an offset.* No kept recording has the
+  shared rig movement that takes: the sensors' method was played to the
+  library's refusal, by both programs, and the automatic method to its
+  fallback. On a line that names no owner the two programs leave such a game
+  differently: the launcher has reserved its calibration when it
+  synchronizes, and leaves the game pending under the owner it made; the
+  application synchronizes in its configurator and leaves no calibration
+  state.
+- *A launch that only turns the saved output*
+  ([unit 30c](#unit-30c-a-turned-output)) names the closed table's keys
+  alone, and is asked the two settings the application's parsers refuse and
+  none of the window's other readers: by the configurator's order, a tone in
+  such a game's own settings that does not read ends that launch once the
+  saved mask is dropped. No launch showed it.
+- *A launch that frames a saved view again*
+  ([unit 30g](#unit-30g-the-view-edit)) is one the start-up sees calibrate,
+  so the window's table is asked of it as of any such launch, by rows: the
+  table's keys on the window's two lines, the constant, the readers, and the
+  method the launch resolves without the line's word, its cameras' offsets
+  being kept. The window's own Play of a saved view edit is not opened yet:
+  the window sets the layout's variable for every native launch, and a
+  launch that frames a view again is refused for it
+  ([unit 30d](#unit-30d-the-scoreboards-selection)), which a row holds with
+  the window's settings on the line. Without the variable unit 30g opens
+  the line into the sink that discards; under an output, in a managed run
+  and under a prompt it waits for that unit's second part. No launch on a
+  device framed a view again with the window's settings on its line.
+- *Settings no launch of a calibrating line carried.* The table opens each
+  by its reader, and lines that play have played them: the path of NVIDIA's
+  compiled detector, Home's sweater's two keys, and the players' boxes
+  drawn. The replay's database and run are read and a replay over a
+  calibration is refused. The database's two keys have one launch each, by
+  each program ("One launch for a value").
+- *The panorama's own window, scaled* (`--show --show-scaled=R`, which the
+  window writes in Stitching Calibration mode with Render on where it embeds
+  no window). [Unit 31h](#unit-31h-the-lines-remaining-forms) opens the word
+  on the panorama's line with the render sink. On a line that calibrates it
+  is asked what a calibration under a window is asked: refused for a prompt
+  in the graph that plays and, from the recording's beginning, where the
+  application keeps the graph, by the scaled window's own name (`the
+  panorama's own window, scaled (--show-scaled), on a launch that calibrates
+  in a graph the application keeps`:
+  [unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps), which plays
+  a kept graph's monitor at the size a preview is fitted to and no scaled
+  window on one); from a later start, with the dialogs off, it goes on. Two
+  rows hold the window's settings on that line, with a completion asked, to
+  that refusal and to going on. No launch on a device has calibrated under
+  the scaled window, and no case's line has the word.
+- *Refused for good*: a switch of the player analytics that is on, by the
+  AMD launcher's admission, on every line; and a recording's replay on a
+  launch that calibrates
+  ([unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)).
+- *The desktop against the one application*, with its claim of the game, its
+  guard and its working directory: no case is a desktop
+  ([unit 32](#unit-32-cutover)).
+
+**Where the row was wrong.** Four things in [the row](#the-order) are short.
+"The main window's keys on a line that calibrates" are fifty lines of a
+second table, and one of them is no key the window writes: the label's,
+which the parser makes of a word. "A solve from a saved frame plan without
+its retained frames" is opened for the plan a player scan writes, which
+records its clock; a plan that names no clock stays refused. "The same" for
+NVIDIA is by hash on x86-64, because a build file and two scripts that a
+CUDA build reads change. And "the desktop's calibration commands as a case"
+are six lines, each the window's less the failure analysis's binding and
+the desktop's claim, on games whose scoreboard is switched off; the corners'
+page on the window's line of a new game is played by no case, as above.
 
 ### Unit 30j: the recording's length, as far as it decides
 
@@ -39060,8 +40161,10 @@ and is [unit 32](#unit-32-cutover)'s gate's to read.
   program by hand, on the panorama's line; the cases' pair is H.264.
 - *The window's line on a game of eight-bit cameras that the launcher
   calibrated.* It is a launch seen to make its mask, and a line that
-  calibrates names neither of the window's two keys: refused by name until
-  the window's line of a calibration is opened (30i).
+  calibrates names the window's two keys by the window's table of such a
+  line ([unit 30i](#unit-30i-the-desktops-line-that-calibrates)): the
+  start-up opens it, by a row. No launch on a device played the window's
+  line on such a game.
 - *A kept frame that does not read for another reason than its limits, and
   cameras of unknown depth with the stitched archive.* Left as they were
   (above).
@@ -39082,7 +40185,9 @@ and is [unit 32](#unit-32-cutover)'s gate's to read.
   would keep fits the limits is not asked before the claim.
 
 **Not done here.** The stitched archive from an eight-bit stitch. The
-window's two keys on a line that calibrates (30i).
+window's two keys on a line that calibrates are
+[unit 30i](#unit-30i-the-desktops-line-that-calibrates)'s, which opens
+them.
 
 **Where the row was wrong.** [The row](#the-order) is this unit's own,
 written with it. "Played or refused by name before the game is claimed"
@@ -46663,6 +47768,9 @@ there):
 | `amd_job_case_test` | 900 | 140 | 86 |
 | `amd_view_edit_case_test` | 300 | 63 | 42 |
 | `amd_line_form_case_test` | 300 | 22 | 12 |
+| `amd_window_calibration_list_test` | 60 | 1 | under 1 |
+| `amd_window_calibration_record_test` | 60 | 1 | under 1 |
+| `amd_window_calibration_case_test` | 900 | 53 | 24 |
 
 By the table's rule the exported job's twin has `timeout = "long"` now, in a
 commit of its own behind the merge (`95d9a6db4`): with the cases of [unit
@@ -46671,9 +47779,15 @@ seconds alone on the Jetson, where it took 98. It is the sixth rule that
 gets that time here. The window line's, the eight bits' and the scoreboard's
 twins had it from their own units, and the view edit's twin, at 63 seconds
 on the Jetson, keeps its rule's 300.
-The last row is [unit 31h](#unit-31h-the-lines-remaining-forms)'s twin, read
-at `8e72fcb1c`, that unit's merge of master: at 22 seconds alone on the
-Jetson it keeps its rule's 300.
+The row of `amd_line_form_case_test` is [unit
+31h](#unit-31h-the-lines-remaining-forms)'s twin, read at `8e72fcb1c`, that
+unit's merge of master: at 22 seconds alone on the Jetson it keeps its
+rule's 300.
+The last three rows are the portable tests of [unit
+30i](#unit-30i-the-desktops-line-that-calibrates), read the same way at
+`bdb4a59a4`, the commit that unit's tests ran at behind its last merge of
+master: its twin has `timeout = "long"` from its own unit, and the list's
+test and the records' test keep their rules' 60.
 
 **A test that waited for the disk.** One time of that table was no pace of a
 test's: `amd_rest_case_test` took 807 seconds alone on `ripper` at master

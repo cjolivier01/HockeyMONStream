@@ -101,6 +101,12 @@ CLAIM_LEAVES = (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-j
 #                  second alone, as NVIDIA's does
 #   interrupted    the status of a launch whose calibration an interrupt stopped: the signal's for the
 #                  launcher, the application's own for the application
+#   interrupted_own  that status where the calibration is made in the graph the launch asks for (a mask of
+#                  the first frame): the launcher makes that calibration in passes too, and ends with the
+#                  signal's status; the application ends with status 0 and says `App run successful`. Its one
+#                  stage ends as a run that was stopped, and no pass of a mask follows it, whose
+#                  cancellation is the application's 1 of `interrupted`
+#                  (PipelineApp.cpp: `Rink mask preparation stopped before completion`)
 #   mask_only      a game marked as pending from the mask's stage whose mask's file is still there: the
 #                  launcher goes by the saved state and makes the mask again (`masks`); the application goes by
 #                  the files, as on NVIDIA, plays the mask it finds and leaves the saved state as it was
@@ -202,7 +208,8 @@ ANSWERS = {
                      pending_owner="kept",
                      restart=[("calibration", "complete"), ("playback-restart", "started"),
                               ("playback-restart", "complete")],
-                     interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new",
+                     interrupted=128 + signal.SIGINT, interrupted_own=128 + signal.SIGINT,
+                     mask_only="masks", forced_owner="new",
                      completed={}, restart_edit=check_db_restart_edit,
                      reference_edit=("refuses", 1, REFERENCE_FIXED), past_end=(1, REFERENCE_FIXED),
                      choice_edit=("plays",), reference_count=(1, REFERENCE_FIXED), maps_gone=("solves",),
@@ -216,7 +223,7 @@ ANSWERS = {
                      kept_from="first", kept_count="the limit"),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
-                interrupted=1, mask_only="plays", forced_owner="none",
+                interrupted=1, interrupted_own=0, mask_only="plays", forced_owner="none",
                 completed={MASK: "complete"}, restart_edit=None,
                 reference_edit=("solves",),
                 past_end=(78, "First calibration frame is outside the synchronized recording"),
@@ -1889,29 +1896,43 @@ def kept_stopped(case):
     """A new game's Program line with a rink mask of the first frame, from the recording's start and not paced,
     into the role's archives and under a preview, interrupted at its calibration's first record: the desktop's
     Stop calibration. The application's kept graph has the line's outputs on it, and none has opened: they
-    open at the graph's first picture, behind its calibration. Held: what a stopped calibration is held to
-    (its status, no failed record, the stop said, no pair, no claim and no process left); no archive's file
-    and no channel's first picture; and the same line launched again, which calibrates the game and plays
-    with its outputs as a new game's launch does. Returns, with the second launch's pairs, what the stopped
-    launch left below its output directory."""
+    open at the graph's first picture, behind its calibration. Held: the status, each program's own for an
+    interrupt inside a calibration that is made in the launch's own graph (`interrupted_own`); what a stopped
+    calibration is held to besides (no failed record, the stop said, no pair and no last record, no claim and
+    no process left); no channel's first picture; no archive's file; and the same line launched again, which
+    finds a game that is still to be calibrated, calibrates it and plays with its outputs as a new game's
+    launch does. Returns, with the second launch's pairs, the status of the stopped one and what it left
+    below its output directory."""
     what = "a calibration with outputs on its graph, stopped at its first record"
     line, environment, _ = outputs_line(case, "--options=stitching.rink_mask_frame_time=auto", start="0")
     run = case.launch(line, [("HSTREAM_CALIBRATION stage=", lambda process: process.send_signal(signal.SIGINT))],
                       env=environment)
     text = text_of(run)
     assert "HSTREAM_CALIBRATION stage=" in text, (case.name, "the launch ended before a record", text[-4000:])
-    case.ended(run, case.context.answers["interrupted"], what)
+    case.ended(run, case.context.answers["interrupted_own"], what)
     assert not re.search(r"^HSTREAM_CALIBRATION stage=\S+ status=failed", text, re.M), (
         case.name, what, "a failed record", text[-4000:])
     assert "CANCELLED" in text, (case.name, what, "the stop is not said", text[-4000:])
     assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (
         case.name, what, "a record of a run")
-    assert not case.archives(), (case.name, what, "an archive was left", [str(path) for path in case.archives()])
     shown_early = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
     assert not shown_early, (case.name, what, "a channel said a first picture", shown_early)
+    # What the stopped launch left: the files below its output directory, and the archives among them. The
+    # line is launched again whatever was left, so that one play says both.
     output = case.root / "output"
-    left = sorted(str(path.relative_to(output)) for path in output.rglob("*") if path.is_file()) if output.is_dir() else []
+    left = sorted("%s %d" % (path.relative_to(output), path.stat().st_size)
+                  for path in output.rglob("*") if path.is_file()) if output.is_dir() else []
+    archives = sorted("%s %d" % (path.relative_to(case.root), path.stat().st_size) for path in case.archives())
+    maps = [name for name in MAPS if (case.state / name).exists()]
     again = "the same line after the stop"
+    if archives:
+        second = case.launch(line, env=environment)
+        case.ended_well(second, again)
+        frames = case.played(second, again)
+        raise AssertionError((case.name, what, "an archive was left", archives, left,
+                              "the same line again said", frames, "pairs and wrote",
+                              [str(path.relative_to(case.root)) for path in case.archives()]))
+    assert not maps, (case.name, what, "the stopped launch left maps", maps)
     _, frames, names, drew = outputs(case, again, "--options=stitching.rink_mask_frame_time=auto", start="0", kept=True)
     return dict(status=run.code, left=left, frames=frames, archives=names, drawn=drew)
 

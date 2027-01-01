@@ -165,6 +165,9 @@ class Launch:
         self.config = self.state / "config.yaml"
         self.claim = self.state / "game-operation.yaml"
         self.interrupted = False
+        # Whether the launch's calibration is made in the graph its line asks for (run), and whether an
+        # interrupt ended it as a run that was stopped (wait).
+        self.in_its_own_graph = self.stopped_well = False
         # Whether the game had maps when the launch began.
         self.had_maps = (self.state / "stitching_generation_id").exists()
         signal.signal(signal.SIGINT, self.interrupt)
@@ -354,8 +357,15 @@ class Launch:
         """Between two records: the owner's stop and the interrupt are looked for, as a calibration looks."""
         time.sleep(self.pace)
         if self.interrupted:
-            # The signal's status for the launcher, the application's own for the application.
+            # The signal's status for the launcher, the application's own for the application: its 1 where
+            # the calibration is made in passes of its own, and where it is made in the graph the launch asks
+            # for, the status of a run that was stopped, with the application's word for a stage that ended
+            # without an error.
             status = self.answers["interrupted"]
+            if self.in_its_own_graph and "interrupted_own" in self.answers:
+                status = self.answers["interrupted_own"]
+                if self.application:
+                    self.stopped_well = True
             if self.fault == "stop_other":
                 status = 1 if status != 1 else 128 + signal.SIGINT
             raise Stopped(0 if self.fault == "stop_status" else status)
@@ -899,6 +909,7 @@ class Launch:
         if self.fault == "claim_gone":
             # A calibration that says its records with the game given back already.
             self.claim.unlink()
+        self.in_its_own_graph = what in ("solve", "mask") and self.own_graph(what)[0]
         try:
             # A channel says its first picture behind the launch's calibration. A faulty program's says one
             # before it, as an output that opened at its graph's build would.
@@ -1070,7 +1081,10 @@ class Launch:
                 self.archive("program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4", 0)
             if self.fault != "no_cancel_word":
                 say("CANCELLED: Stitching calibration cancelled")
-                say("hstream-cli: CANCELLED: Stitching calibration cancelled")
+                # The application's own last line says the status it ends with: the stop, or, where its one
+                # stage ended as a run that was stopped, that the run went well.
+                say("App run successful" if self.stopped_well else
+                    "hstream-cli: CANCELLED: Stitching calibration cancelled")
             return stopped.status
         finally:
             self.give_back()

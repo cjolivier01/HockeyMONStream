@@ -133,7 +133,8 @@ def main():
         count = [0]
 
         # What the stand-in reads of a role's answers; its records of a restart are its role's.
-        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
+        read = ("state", "stale", "pending_owner", "interrupted", "interrupted_own", "mask_only", "forced_owner",
+                "completed",
                 "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone", "reference_choice",
                 "reference_width", "unmasked", "shown", "archives", "layers", "replay", "framed")
 
@@ -618,7 +619,8 @@ def main():
                 # calibration is held to, no archive's file and no channel's first picture, and the same line
                 # launched again.
                 ("stop_status", "kept_stopped", False, ("the status", "0")),
-                ("stop_other", "kept_stopped", True, ("the status", "130")),
+                ("stop_other", "kept_stopped", True, ("the status", "1")),
+                ("stop_other", "kept_stopped", False, ("the status", "1")),
                 ("failed_on_stop", "kept_stopped", True, ("a failed record",)),
                 ("no_cancel_word", "kept_stopped", True, ("the stop is not said",)),
                 ("claim_left", "kept_stopped", True, ("claimed",)),
