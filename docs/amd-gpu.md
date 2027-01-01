@@ -3819,8 +3819,9 @@ A scoreboard asks no seam. The application's own lines give the cropper its
 corners, its reader and its timeline's directory, hand selected corners to
 the stitcher and record the selection, as on NVIDIA; the selector is the
 cropper's (`stitching/ScoreboardSelector`), and its page is answered over
-HTTP on the loopback address. What the AMD sides add is two things: what the
-start-up asks before the game is claimed, and one refusal of a seek.
+HTTP on the loopback address. What the AMD sides add is three things: what
+the start-up asks before the game is claimed, one refusal of a seek, and,
+for a board from its own camera, a watch of the cropper's two pads (below).
 
 **Before the claim** (`amd_sides/ScoreboardLaunch.h`). What a launch does at
 its first picture is what its cropper finds. The configurator hands the
@@ -3887,16 +3888,20 @@ files' headers, a sharpening the cropper cannot read, and a recording that
 has ended before the launch's start. It refuses by name what no launch has
 played: a live camera, a camera behind a calibration and a camera behind a
 view edit; a game with a camera is calibrated by the panorama's line, which
-draws and reads no board and is opened with the camera's switch on. Three
-things the two programs answer differently. The game's time a camera's
-picture is asked for is the first pair's own time by the launcher and the
-first frame of the game's grid at or after the place by the application,
-under one frame apart. A camera a run cannot play ends the launcher behind
-its claim with status 1 and the application before the claim with status 78.
-And at a Stop the application's stop cancels the camera, whose cropper then
-ends its own stream and drops the pairs under way, where the launcher drains
-them: Program's outputs end with the cropper's last picture, and a stitched
-archive beside them holds the pairs Program's lack. [The plan's
+draws and reads no board and is opened with the camera's switch on. The two
+programs answer differently in these: the game's time a camera's picture is
+asked for is the first pair's own time by the launcher and the first frame of
+the game's grid at or after the place by the application, under one frame
+apart, at a start and at a seek; a camera a run cannot play ends the launcher
+behind its claim with status 1 and the application before the claim with
+status 78, a live camera and a recording that has ended before the start
+among them; at a Stop the application's stop cancels the camera, whose
+cropper then ends its own stream and drops the pairs under way, where the
+launcher drains them: Program's outputs end with the cropper's last picture,
+and a stitched archive beside them holds the pairs Program's lack; and two
+launches the launcher plays, by its code and with no launch made for it, the
+application refuses: a sharpening spelled `0x0`, and a camera behind a
+calibration or a view edit. [The plan's
 section](gpu-backend-one-application-plan.md#unit-31i-the-scoreboards-own-camera)
 has the cause in the shared cropper and the batch demux, which the unit does
 not change, and what the sources' side does for it.

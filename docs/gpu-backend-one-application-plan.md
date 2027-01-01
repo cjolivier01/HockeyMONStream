@@ -25001,9 +25001,10 @@ reading layout in use, saved corners at which the board is drawn. A run that
 writes an archive is the one that keeps the readings' timeline, and into
 archives the last two forms are played from this unit on, each and both
 (`ProgramLaunchNotPlayed` is told whether the line writes archives). Into
-the sink that discards both stay refused, and the board's own camera stays
-refused on every line, as does what the launcher itself refuses of a
-scoreboard.
+the sink that discards both stayed refused until
+[unit 30d](#unit-30d-the-scoreboards-selection), and the board's own
+camera on every line until [unit 31i](#unit-31i-the-scoreboards-own-camera);
+what the launcher itself refuses of a scoreboard stays refused.
 
 Two things play them. The timeline's managed run, below. And a comparison
 with the AMD launcher by the archives' comparer: Program into the 4K copy,
@@ -25806,8 +25807,10 @@ changes `tests-ripper-k1.log`, and the device tests' own logs
   comparison are no board's, so every reading is nothing: the picture with a
   board drawn is the launcher's for four seconds of one game, and the
   readings' file is the run's records, but no run of the one application
-  read a real board's digits. The scoreboard's own camera is refused on
-  every line, and a scoreboard of any form into the sink that discards.
+  read a real board's digits. The scoreboard's own camera was refused on
+  every line until [unit 31i](#unit-31i-the-scoreboards-own-camera), and a
+  scoreboard of any form into the sink that discards until
+  [unit 30d](#unit-30d-the-scoreboards-selection).
 - *The start-up's rules for a profile under a launch that prefers H.264.*
   The codec is settled on the device after the claim, so the start-up takes
   Main 10 and High alike for such a launch: a layer that names High and gets
@@ -29548,8 +29551,8 @@ no launch of this unit: with the selector open or a rotation pending it
 answers `scoreboard-selection` and `rotation-pending`, neither of which is
 reached in the one application before [unit 30](#unit-30-calibration). The
 launcher's seek launch draws a recorded scoreboard camera, which its cropper
-finds again at each new place; no launch of the one application draws one
-yet.
+finds again at each new place; a launch of the one application draws one
+since [unit 31i](#unit-31i-the-scoreboards-own-camera), across its seeks.
 
 **A seek in a run that replays a recording.** With [unit
 31a](#unit-31a-recordings), which this unit's branch took from master, the
@@ -29660,7 +29663,7 @@ nine sentences. For the one application:
 | The tracker's stream reset before the first new batch | The application's own lines, shared; the cases read `HSTREAM_SEEK_TRACKER` |
 | The detector's first output after the seek belongs to an input after it | The application's own recovery, shared; no check of this unit |
 | The camera policy seeded for the place | The application's own lines, shared: `HSTREAM_SEEK_TRACKER source=last-position` at a seek, and in `seek_camera`, which reads the line, the recording that fits the place (`source=recording`) or the reason it takes none; what the camera does behind a seed is read by no case, because a run that seeks records nothing |
-| The scoreboard camera's timeline rebound | Not reached: no launch of the one application draws a recorded scoreboard camera yet |
+| The scoreboard camera's timeline rebound | Reached since [unit 31i](#unit-31i-the-scoreboards-own-camera): the seek's launch of the one application draws a recorded scoreboard camera across its seeks. Which camera frame a picture shows behind a seek is held by no case |
 | The first new pair is the first at or after the place, in a new segment from nought; `frame_num` restarts | `amd_seek_steps_graph_test`, and the cases' frame records |
 
 The contracts' "On AMD the readers inside `VaStereoVideo` seek in place" is
@@ -30316,7 +30319,9 @@ names, `launch-ripper-f-seek-seek_then_quit-one-1.log` and
   source's pace across a seek and that its window draws each place, and
   nothing listens to what is played.
 - The detector's first output after a seek, and the scoreboard camera's
-  timeline: the contracts' sixth and eighth sentences, above.
+  timeline, which a launch reaches since
+  [unit 31i](#unit-31i-the-scoreboards-own-camera) and no case holds to a
+  camera frame: the contracts' sixth and eighth sentences, above.
 - A seek while a stage calibrates or waits for its operator, or while the
   application's pipeline is paused: what the application said of the bin's
   waits is held across a replacement by rows of `amd_playing_sides_test`,
@@ -34851,7 +34856,7 @@ each a function that writes nothing of a game):
 | The question | What it asks | In whose words |
 | --- | --- | --- |
 | `CameraSettingsNotRead` | What the configurator reads of the camera's settings on every line, whatever the launch does with a board, in no handler: the camera's switch as a boolean, and the layout preview's size as a whole number where the layout's variable asks for a paused run's picture | by name, with the reader's words; the configurator's sentence for settings that are no map |
-| `ReadScoreboardUse` | What a launch does with a board, by the launcher's resolvers: its own camera, a reading layout in use, corners its cropper would have to ask for. The camera is read first and nothing else of such a launch | the launcher's, where a resolver refuses the settings |
+| `ReadScoreboardUse` | What a launch does with a board, by the launcher's resolvers: its own camera, a reading layout in use, corners its cropper would have to ask for. The camera was read first and nothing else of such a launch until [unit 31i](#unit-31i-the-scoreboards-own-camera), with which a camera's launch goes through the resolvers as any board's | the launcher's, where a resolver refuses the settings |
 | `GameHoldsCorners` | Whether the game's own file holds corners as the cropper reads them there, which it does where it is handed none: a sequence of four, the four zeros among them | |
 | `ReadScoreboardUseWithoutCorners` | The same of the launch without the corners it has, as a new alignment or a turn of the stitched output leaves it: the configurator retires `rink.scoreboard.perspective_polygon` and the cropper's own key with the output they were chosen on | the same |
 | `CornersTheLaunchNames` | Whether the launch's own layer, its options or its overlay, names four points that are not all nought, by the layer that names the key and not by what it holds, the cropper's own key ahead of the canonical one. Asked of a launch that makes a new alignment or turns the saved output with a board in use: such corners are of no output the launch makes | by name, in one wording for whatever makes the new output (`DrawnAtCornersOfTheOutputLeft`) |
@@ -37048,9 +37053,10 @@ nothing of NVIDIA's.
   view edit no launch has played it, and the page behind every kind of
   calibration is a later part of unit 30d's. The start-up tells unit 30d's
   reading that a view framed again retires the corners
-  (`ScoreboardLine::retires_corners`), so the board's own camera, and
-  settings a resolver refuses, are refused in that unit's words of the
-  launch without its corners. While the refusal stands in front of it that
+  (`ScoreboardLine::retires_corners`), so settings a resolver refuses are
+  refused in that unit's words of the launch without its corners; the
+  board's own camera behind a view edit is refused in
+  [unit 31i](#unit-31i-the-scoreboards-own-camera)'s sentence. While the refusal stands in front of it that
   one statement is held by no row: the refusal answers first, and nothing
   else of that reading differs with the corners and without them for a
   launch that calibrates. Its row comes with the unit that opens the page.
@@ -46662,12 +46668,16 @@ order](#the-order).
 a shared file, of a seam's header, of an NVIDIA-only source, of the shared
 cropper, of the batch demux or of the camera's library, and the cropper's
 package's build file gains no line. The build file of
-`//src/apps/hstream-cli` gains two AMD-only rules and one header in the
-sides' list. What a CUDA build has of the unit is Python: the scoreboard's
-cases, their twin's test and the seek's cases, three sources of the portable
-tests `amd_scoreboard_case_test` and `amd_seek_case_test`, which were there.
-Both were run by the build tool in a CUDA build and by `python3` on the
-Jetson ([below](#unit-31i-measure)).
+`//src/apps/hstream-cli` gains two AMD-only rules, two headers in the sides'
+list and one dependency of the sides, the camera's reader
+(`//src/libs/scoreboard:camera_config`). What a CUDA build has of the unit is
+Python and one source read as text. Four portable rules, which were there,
+name a file the unit changes: the two twins `amd_scoreboard_case_test` and
+`amd_seek_case_test` by the scoreboard's cases, their twin's test and the
+seek's cases; `amd_launch_sessions_test` by its glob of the package's Python
+files; and `amd_window_line_statements_test` by `Startup.cpp`, which it reads
+as text. Each was run by the build tool in a CUDA build and by `python3` on
+the Jetson ([below](#unit-31i-measure)).
 
 The ROCm build's `hstream-cli` is still the AMD launcher, the same bytes as
 before the unit, and no package ships `hstream-cli-one`.
@@ -46688,9 +46698,8 @@ camera's switch on, and still is.
 To the launcher's resolver, which the start-up asks first of every board, a
 camera is the switch (`rink.scoreboard.camera.enabled`) with the camera's own
 four points (`polygon`) and the size of the picture they were chosen on
-(`source_dimensions`): `ProgramScoreboardConfig.cpp`, lines 123 to 131 and
-173 to 181. A switch with no points is refused in that resolver's words, as
-before.
+(`source_dimensions`): `ProgramScoreboardConfig.cpp`, lines 123 to 132 and
+170 to 178. A switch with no points is refused in that resolver's words.
 
 <a id="unit-31i-start"></a>
 **What the start-up reads** (`amd_sides/ScoreboardCameraLaunch.*`, asked by
@@ -46711,8 +46720,8 @@ else the settings'. Not asked: what only the decoder finds (a recording whose
 picture is HDR or interlaced, or whose profile the device does not decode),
 which ends the run at the camera's first picture in the decoder's words, as
 it ends the launcher's; a recording that ends later in the run; and the five
-seconds the configurator gives a positioned start with a camera to reach its
-pause.
+seconds the application's configurator gives a positioned start with a camera
+to reach its pause.
 
 The cropper's statements that the start-up says a second time
 (`PlayCropperPriv::ConfigureScoreboardCamera`,
@@ -46777,21 +46786,21 @@ cutover, and a row at unit 32's gate.
 | A camera a run cannot play for its settings or its files: a file that is not there or is no recording, an offset that does not read, a filter | Behind its claim, status 1 | Before the claim, status 78, in the same words |
 | A live camera | "Recorded game sources require a recorded scoreboard camera", status 1 | By name, status 78 |
 | A recording that has ended before the start | Ends at its first picture: "No scoreboard frame covers the requested output time", status 1 | Refused before the claim, status 78 |
-| A sharpening of `0x0` | Played | Refused before the claim, in the cropper's words |
-| A camera behind a calibration, and behind a view edit | Played, by its code; no launch of this unit | Refused by name |
+| A sharpening of `0x0` | Played, by its code; no launch | Refused before the claim, in the cropper's words |
+| A camera behind a calibration, and behind a view edit | Played, by its code; no launch | Refused by name |
 
 **The cases.** Seven cases of `AmdScoreboardCases.py` play the camera by
-either program in its role, on recordings the cases make themselves with
-ffmpeg on the CPU; one says its own frame number in its picture, so that a
-picture tells which camera frame it shows.
+either program in its role, on recordings of one colour that the cases'
+harness makes with ffmpeg on the CPU, with two white boxes where a layout
+reads a digit. Every frame of such a recording is one picture.
 
 | Case | What it holds |
 | --- | --- |
 | `camera_drawn` | Into an archive: the camera's picture where the settings place the board, on every picture and nowhere else |
 | `camera_read` | A reading layout reads the camera's board: the digit, and the reading's time by each program's clock |
-| `camera_stop` | A Stop twenty pairs in, into the sink that discards, into an archive and beside the stitched archive: status 0, the last record said, Program's archive whole up to the Stop, and the pairs the stitched archive holds beyond it by each program's answer |
-| `camera_pause` | A pause of the process for twice the camera's own deadline, into an archive: the archive whole, every picture the camera frame of its game time |
-| `camera_seek` | A seek forward and one back with the layout's variable: the kept picture is the new place's camera frame, by each program's clock |
+| `camera_stop` | A Stop twenty pairs in, into the sink that discards, into an archive and beside the stitched archive: status 0, the last record said, Program's archive whole up to the Stop, and a stitched archive that holds no fewer pictures. Held by role: the launcher's stitched archive holds as many. Not held: how many more the application's holds; the case says the number |
+| `camera_pause` | A pause of the process for twice the camera's own deadline, into an archive: the run plays on to its limit, the archive is whole, and the camera's colour is on the board of every picture |
+| `camera_seek` | A seek forward and one back in a run that reads the camera with a layout, into the sink that discards: each run of pairs a seek starts has a reading whose time is the game's time of that run's first picture, by each program's clock |
 | `camera_refused` | Six cameras a run cannot play, each with its words and its program's status; no claim is left |
 | `camera_second` | A camera of 1920 by 1080, ten seconds of Program with readings into the sink that discards: it plays and reads; the rate and the card's memory are printed, not held |
 
@@ -46810,8 +46819,9 @@ plain end, none for an end in order or for no camera, and anew behind a
 flush. `amd_playing_sides_test` holds the watch as the sources' side makes it
 (in a camera's launch alone, from the source's first event, across a seek, a
 Stop while the cropper holds pairs and before a first pair, and a launch
-without the camera, which has neither probe nor send), the nine values of the
-start-up's line of a scoreboard on their way to the camera's question, a
+without the camera, which has neither probe nor send), the four of the
+nine values of the start-up's line of a scoreboard that go to the camera's
+question, a
 camera behind a view edit, and the job's sentence. `amd_program_launch_test`,
 `amd_scoreboard_launch_test` and `one_application_launch_test` hold the
 answers that changed. The seek's twin, `amd_seek_case_test`, plays its cases
@@ -46832,14 +46842,17 @@ with the two that read the package's sources, each run by the build tool
 under CUDA: `amd_scoreboard_case_test` passed in 377 s, 291 plays;
 `amd_seek_case_test` in 100 s, 174 cases; `amd_window_line_statements_test`,
 which reads the start-up's source as text, and `amd_launch_sessions_test`,
-which reads every Python file of the package, passed. The three scripts are
-the same bytes at `572bfe1e6`, where the two twins ran, as at `8c809205d`.
+which reads every Python file of the package, passed. The build tool ran the
+two twins and the sessions' test at `572bfe1e6` and the statements' test at
+`8c809205d`; no Python file of the package differs between the two commits.
 The target kinds under CUDA: of 1,617 rules a CUDA build has 1,320 and leaves
 out 296 as AMD-only and 1 by a constraint of its own; no problem. No pair by
 hash was made: the unit has no file that a rule of a CUDA build compiles or
-runs but those scripts. On the Jetson, by `python3` from the same files, with
-no build, no display and no GPU in reach: 291 plays in 576 s, 174 cases in
-115 s, 946 checks of the statements and the sessions' 78 files, none failed.
+runs but those scripts. On the Jetson, by `python3`, with no build, no
+display and no GPU in reach, the twins and the sessions' test from the files
+of `572bfe1e6` and the statements' test from `Startup.cpp` as `8c809205d` has
+it: 291 plays in 576 s, 174 cases in 115 s, 946 checks of the statements and
+the sessions' 78 files, none failed.
 Both twins' rules have `timeout = "long"`, 900 seconds.
 
 The launcher's two programs and the eight objects of their own sources, built
@@ -46858,7 +46871,7 @@ them `amd_scoreboard_camera_launch_test` 64 checks, `amd_cropper_pairs_test`
 `one_application_launch_test` 916 launches with no failed expectation.
 
 On the Radeon RX 9060 XT, at `8c809205d`, each rule by the build tool, in
-pieces that each hold the card on their own, every launch inside a container
+pieces, each a job of its own, every launch inside a container
 that has that Radeon's device files and no display. By the application, with
 the launcher beside it where a case compares the two: the camera's seven
 cases and the seek's `seek_discard`, all pass. `camera_stop`: its three
@@ -46870,15 +46883,18 @@ dropped 7 pairs. `camera_read`: the reading's time is 60009950000.
 the board of every picture. `camera_seek`: 10 readings across two seeks, each
 run's first at its place by the application's clock. `camera_refused`: status
 78 in each of the six, and no claim left. `camera_second`: 600 pairs and 10
-readings, at 37.47 pairs a second, the card's memory at most 6,348,136,448
-bytes. The launcher's control was played at earlier commits of this branch
-and not again: `camera_read` (the reading's time 60008904171), `camera_seek`
-and `camera_refused` (status 1 in each of the six) at `2d7ed8742`;
-`camera_stop` (28 pictures in Program's archive and 28 in the stitched one)
-and `camera_pause` at `3d434808a`; `camera_drawn`, on the Radeon 780M, at
-`63df6a638`, a commit of unit 30d's second change, where the case is as that
-unit wrote it; and `camera_second` at `8c809205d`: 600 pairs and 10 readings,
-at 34.66 pairs a second, the card's memory at most 6,746,320,896 bytes.
+readings; the launch printed 37.47 pairs a second and at most 6,348,136,448
+bytes of the card's memory. The launcher's control was played at earlier
+commits of this branch and not again: `camera_read` (the reading's time
+60008904171), `camera_seek` and `camera_refused` (status 1 in each of the
+six) at `2d7ed8742`; `camera_stop` at `b86ad539b`, by the case's own function
+called in the rule's place (28 pictures in Program's archive and 28 in the
+stitched one); `camera_pause` at `3d434808a`; `camera_drawn`, on the Radeon
+780M, at `63df6a638`, a commit of unit 30d's second change, where the case is
+as that unit wrote it; and `camera_second` at `8c809205d`: 600 pairs and 10
+readings, 34.66 pairs a second and at most 6,746,320,896 bytes printed. Each
+of the two rates is one launch's, printed and not held, and no timed reading
+was made.
 
 **What no check holds.**
 
@@ -46886,13 +46902,32 @@ at 34.66 pairs a second, the card's memory at most 6,746,320,896 bytes.
   `ScoreboardCameraLaunch` says a second time: no test holds them to their
   sources.
 - What only the decoder finds, a recording that ends later in the run, and
-  the five seconds of a positioned start: the start-up asks none of them, and
-  no case plays one.
-- The camera's seven cases are played on a device alone: no stand-in plays a
-  camera, and the scoreboard's twin holds their list.
-- How many pairs a Stop's cropper drops is the run's: the launch at the
-  unit's code showed 7 and one at `2d7ed8742` 8, and no case
-  holds a number.
+  the five seconds the application's configurator gives a positioned start:
+  the start-up asks none of them, and no case plays one.
+- Which camera frame a picture shows is held by no case of either program, at
+  a start, behind a seek or behind a pause: every frame of the cases'
+  recordings is one picture, and the cases hold that the camera's picture is
+  on the board and when a reading is published. The binding of the camera's
+  timeline to the game's is the shared configurator's and the shared
+  cropper's. The cropper's own test holds it, `scoreboard_camera_test` of
+  `//src/gst-plugins/gst-videoprep/playcropper` (manual, on a GPU, built for
+  both backends): it gives the cropper a timeline at several origins and
+  holds each picture to the recording's frame of its game time. It was not
+  run for this unit.
+- `camera_pause` shows that a process stopped for twice the camera's own
+  deadline plays on and leaves its archive whole. No launch shows that it
+  would end without the clock's exclusion of the pause.
+- The camera's seven cases are played on a device alone. No stand-in plays a
+  camera, the scoreboard's twin holds their list, and no portable test runs a
+  line of them: a name one of them does not know passes the twin, and the
+  seek's twin passes with the application's answer for the board either way.
+- On the Radeon 780M the application played none of the seven, and the
+  launcher `camera_drawn` and `camera_read` alone, at `63df6a638`. The
+  launcher's role of `seek_discard` was not played for this unit: its launch
+  drew the board before, and did not change.
+- How many pairs a Stop's cropper drops is the run's, none among them: the
+  launch at the unit's code showed 7 and one at `2d7ed8742` 8, and the case
+  holds no number.
 - NVIDIA's application was not run: what the unit says of the shared cropper
   and of the batch demux is read from their sources and shown by the AMD
   application's launches.
