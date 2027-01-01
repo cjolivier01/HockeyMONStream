@@ -11320,6 +11320,42 @@ void TheViewFramedAgain(const fs::path& games) {
         "under Program's preview alone the view edit goes on, in a graph the application keeps");
     unprepared();
     opened(with(monitor, {narrower}), "and on the panorama's line under the stitched monitor");
+    // The board in use on that launch of Program's line, with four real corners in the game's file. A view
+    // framed again is a new stitched output: its commit retires the corners the game has saved, and the launch
+    // is read without them, so its board would find none at the kept graph's first picture. Refused, in the
+    // sentence of a board without corners behind a view edit (CalibrationOfALaterPart), which is asked ahead
+    // of the kept graph's own questions: what this unit's second part opens under Program's preview is a
+    // view edit whose board the cropper's switch turns off, and no launch whose board is in use. (A view
+    // framed in the launch's own graph with the board in use would have its cropper handed the game's saved
+    // corners where the launch begins, which are of the view it replaces.) The same line into the sink that
+    // discards is refused in the same sentence.
+    {
+      const fs::path settings = game / "_hockeymon" / "config.yaml";
+      std::stringstream text;
+      text << std::ifstream(settings).rdbuf();
+      std::string saved = text.str();
+      const std::string zeros = "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n";
+      const auto at = saved.find(zeros);
+      Expect(at != std::string::npos, "the framed game's settings hold the board's line");
+      if (at != std::string::npos) {
+        saved.replace(
+            at, zeros.size(), "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+        std::ofstream(settings) << saved;
+        const std::string unselected =
+            "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, "
+            "and Program of saved would find no corners for it at its first picture once its view is framed again (" +
+            seen + "); no launch of the one application has played a scoreboard without corners behind a view edit";
+        refused_for(
+            with(preview, {narrower, first_frame}),
+            unselected,
+            "a view edit in a kept graph under Program's preview, the board in use over four real corners");
+        refused_for(
+            with(program, {narrower, first_frame}),
+            unselected,
+            "and the same view edit into the sink that discards");
+      }
+      WriteFramedGame(game);
+    }
     refused_for(
         with(scaled, {narrower}),
         ScaledOnAKeptGraph(),
