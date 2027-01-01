@@ -1146,13 +1146,18 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
 //     application remembers it (hm::application::RecordedChapterLength), and for the mask
 //     hm::stitching::ResolveRinkMaskFrameTime: a launch whose reference is from the beginning opens no
 //     container that the application's own ask of the chapters' lengths would not open, and that ask then
-//     finds them remembered.
+//     finds them remembered where it names a chapter by the path it is asked by here (RecordingLength.h has
+//     the condition). The chapters are read only as far as the place needs them (RecordingLength.h,
+//     unit 30j): a place is inside once the chapters read so far, from each camera's first on, pass it by a
+//     second, and every chapter is read only where they do not, for the test and the words as they were.
+//     The reference counted from the end keeps its window's reader, whose number is not the frames' sum.
 // A chapter that does not read says nothing here, at its header or at its length: the application says it,
-// and no other reader is given such a file.
-// The two tests over those readings are the application's own statements, written here a second time:
-// kCalibrationFrameStatements names them, and amd_calibration_launch_test holds each to standing once in
-// PipelineApp.cpp, so that a change of a listed statement, here or there, is seen. A statement the
-// application adds beside one is not: the list holds what it names.
+// and no other reader is given such a file. Where the first chapters decide, a later chapter is not read,
+// and one that would not read is not met: the place is inside, where the question said nothing before.
+// The two tests over those readings are the application's own statements, written a second time, here and
+// in RecordingLength.cpp: kCalibrationFrameStatements names them, and amd_calibration_launch_test holds
+// each to standing once in PipelineApp.cpp, so that a change of a listed statement, here or there, is seen.
+// A statement the application adds beside one is not: the list holds what it names.
 //
 // Not asked: the frames of a new game, of a forced calibration and of other source starts, whose cameras are
 // found or synchronized only once the game is claimed (a place past the shorter camera's whole length is
