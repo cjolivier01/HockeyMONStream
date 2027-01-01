@@ -2979,8 +2979,8 @@ from unit 30c on ([a turned output in the one
 application](#a-turned-output-in-the-one-application)), and its scoreboard
 is asked the same way, because a turn retires the corners too: the page
 behind a turn is opened on every set of sinks, and in a managed run it is
-refused by name as behind any calibration; a view edit on such a launch
-stays refused by name. Three lines
+asked as the page behind any calibration is there; a view edit on such a
+launch stays refused by name. Three lines
 never calibrate. The stitching benchmark (`--benchmark-stitching-only`)
 plays a saved calibration, so on a game the start-up sees calibrate it is
 refused by the game's name before the claim (`the stitching benchmark of a
@@ -3918,8 +3918,9 @@ as one without them ([a scoreboard in the one
 application](#a-scoreboard-in-the-one-application)): into the sink that
 discards, under a preview, beside an archive and into archives alone it goes
 on and asks for its corners at its first picture, behind the mask; in a
-managed run that page is refused by name, in the managed run's sentence; and
-so is a launch that page would end. Corners the launch's
+managed run that page is played under a preview behind the turned output's
+mask of a selected time and refused by name elsewhere, in the managed run's
+sentence; and a launch that page would end is refused. Corners the launch's
 own layer names are not the game's, which the turn retires, and a board
 drawn or read at them is refused by name ("drawing a scoreboard at corners of
 the output a turn leaves: ..."). With the layout's
@@ -4135,7 +4136,10 @@ board neither drawn nor read and the scoreboard layout's variable set, which
 the desktop sets for every launch, the cropper would keep the picture inside
 the old corners at a pause, on the new output ("the picture a paused run keeps
 for the scoreboard's layout behind a new alignment made in the launch's own
-graph: ..."). On either line, where a reading layout is in use, the board is
+graph: ..."). Master's application (`29bd3e391`) keeps it, launched so once on
+the Radeon 780M: a picture of the old corners' size, cut from the new output
+(the plan's section for unit 30d has the launch). On either line, where a
+reading layout is in use, the board is
 read in the panorama and the stitch is in high bit depth, the configurator
 gives the stitcher the same corners to leave untoned for the reader, and the
 stitcher keeps that region for the rotation it was given under, not for the
