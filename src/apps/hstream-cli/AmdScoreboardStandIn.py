@@ -160,8 +160,9 @@ class Run:
         self.rate = Fraction(*told["rate"])
         self.pace = told.get("pace", 0.004)
         self.options, self.overlay, self.sinks, self.limit, self.start = {}, {}, set(), None, "0"
-        # The rotation the line names for the stitched output; none where it names none.
-        self.rotation = None
+        # The rotation the line names for the stitched output; none where it names none. Whether the launch
+        # turned the saved output.
+        self.rotation, self.turned = None, False
         self.panorama = "--stitching-calibration-only" in argv
         self.forced = "--force-reconfigure" in argv
         self.paced = "--render-realtime" in argv
@@ -313,6 +314,7 @@ class Run:
         retired."""
         if self.fault != "turn_keeps_corners":
             harness.write_scoreboard_corners(self.config, None)
+        self.turned = True
         output = "stand-in-output-v1\\nrotation:%s\\noutput-size:%dx%d\\n" % (float(self.rotation), *CANVAS)
         self.config.write_text(re.sub(r'(?m)^(  stitched_output_generation: )".*"$',
                                       lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
@@ -405,7 +407,7 @@ class Run:
             say("HSTREAM_TIMING scope=calibration step=restart ms=1.2 detail=kept\n")
         # The launcher says that its playback starts; the application says the restart's completion alone.
         starts = (not self.application) != (self.fault == "restart_other_way")
-        if self.application and self.fault != "restart_late":
+        if self.application and self.fault not in ("restart_late", "pair_before_restart"):
             # The application's pipeline plays under the sink that discards before a picture has come.
             if starts:
                 say("HSTREAM_CALIBRATION stage=playback-restart status=started\n")
@@ -649,6 +651,9 @@ class Run:
             # without corners has no board.
             why = ("Waiting for a current scoreboard frame." if self.calibrating
                    else "Select the scoreboard corners for this recording.")
+            if self.turned and not self.calibrating:
+                # A launch that turns plays on the shared graph in both programs: the shared cropper's words.
+                why = "Select the four scoreboard corners first."
             if self.fault == "pause_words_other":
                 why = "No picture."
             (self.frames / "frame.json").write_text(json.dumps(dict(version=1, generation=str(generation), error=why)))
@@ -696,7 +701,10 @@ class Run:
     def emit(self):
         index = len(self.times)
         moment = self.first + round(index * Fraction(10**9) / self.rate)
-        self.restarted()
+        # The launcher acknowledges its restart at its first pair, whose record may stand ahead of the
+        # restart's: a fault says it so, in either role.
+        if not (self.fault == "pair_before_restart" and index == 0):
+            self.restarted()
         sequence = index + 1 if self.fault == "gap" and index >= 2 else index
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d\n" % (sequence, moment))
         self.times.append(moment)
@@ -767,6 +775,11 @@ class Run:
                 self.refuse(UNSELECTED)
             if not (no_prompts or detached) and self.bind_refused():
                 self.refuse(BIND_HOST)
+            # A managed run of a game that has no state directory is refused by that name, ahead of every
+            # question of a scoreboard.
+            if (self.environment.get("HSTREAM_JOB_MANIFEST") and not self.state.exists() and
+                    self.fault != "managed_new_played"):
+                self.refuse("a managed run of a game that has no state directory (%s)" % self.state)
             # The page behind a calibration in a managed run: refused by name before the claim.
             if (not (no_prompts or detached) and self.environment.get("HSTREAM_JOB_MANIFEST") and
                     self.calibrates_first() and self.fault != "managed_page_played"):

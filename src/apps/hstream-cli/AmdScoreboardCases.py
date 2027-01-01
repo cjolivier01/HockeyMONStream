@@ -99,8 +99,9 @@ SHOWN = "--options=pipeline.hmplaycropper.show-scoreboard=1"
 HIDDEN = "--options=pipeline.hmplaycropper.show-scoreboard=0"
 # A rotation that is not the saved output's: a launch at it turns the saved output.
 TURN = "--stitch-rotate-degrees=1.5"
-# What a cropper without corners says in the description a paused run keeps for the layout's editor.
-NO_CORNERS = "Select the scoreboard corners for this recording."
+# What the shared cropper says, without corners, in the description a paused run keeps for the layout's
+# editor. A launch that turns plays on the shared graph in both programs.
+NO_CORNERS = "Select the four scoreboard corners first."
 
 PAGE = harness.SCOREBOARD_SELECTOR.search
 ASKED = "@set-property playcropper0 scoreboard-reselect=1"
@@ -202,6 +203,13 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  refuses the line as written before it calibrates anything (`refuses`, with its status and
 #                  its words). The application has the one graph: it calibrates, opens the page and writes
 #                  the panorama's file (`plays`)
+#   restart_pair   where a launch's first pair stands against the record of its restart, behind a
+#                  calibration with no page: the launcher acknowledges the restart at its first pair, whose
+#                  record may stand ahead of the restart's (`ahead`); the application says the restart's
+#                  record first (`behind`)
+#   managed_new    a managed run's line of a new game, which has no state directory: the application's
+#                  start-up refuses it before the claim, by that name, ahead of every question of a
+#                  scoreboard (`refuses`, with its status and its words). The launcher is given none (None)
 #   panorama_turn  the panorama's line at another rotation than the saved output's: the application's
 #                  configurator retires the game's corners with the output they were chosen on (`retires`);
 #                  the launcher's stitched playback leaves the game its corners (`keeps`)
@@ -221,7 +229,7 @@ ANSWERS = {
         remade=[], completion=[], kept=False,
         pause_solve=("behind", "Select the scoreboard corners for this recording."),
         commands=None, stitched_alone=("refuses", 1, "AMD Program has no stitched archive sink"),
-        managed_page=None, panorama_turn="keeps"),
+        managed_page=None, managed_new=None, panorama_turn="keeps", restart_pair="ahead"),
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         setting="waits", stale_overlay=("plays",), zeros_overlay="game", hidden_scale=("ends", 3),
@@ -232,7 +240,8 @@ ANSWERS = {
         pause_solve=("at once", "Waiting for a current scoreboard frame."),
         commands="Runtime commands:", stitched_alone=("plays",),
         managed_page=("refuses", 78, "selecting the scoreboard's corners behind a calibration in a managed run"),
-        panorama_turn="retires"),
+        managed_new=("refuses", 78, "a managed run of a game that has no state directory"),
+        panorama_turn="retires", restart_pair="behind"),
 }
 
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
@@ -1878,11 +1887,12 @@ def under_outputs_case(context, name):
     it is each program's own (ANSWERS, stitched_alone): the application calibrates, opens the page and writes
     the panorama's file; the launcher refuses the line as written, calibrates nothing and opens no page.
 
-    Where the launch writes an archive, one more launch, of a new game again, is a managed run's: the same
-    line under a manifest's variable. No launch of the one application has played the page under a manifest,
-    and its start-up refuses that launch before it claims the game (ANSWERS, managed_page): nothing is
-    calibrated, no page is opened, nothing is written and the new game has no state. The launcher is given
-    no such launch.
+    Where the launch writes an archive, two more launches are a managed run's, under a manifest's variable,
+    by the application alone (the launcher is given no such launch). The completion's line once more, on the
+    calibrated game with its corners taken away again: no launch of the one application has played the page
+    under a manifest, and its start-up refuses that launch before it claims the game (ANSWERS,
+    managed_page): nothing is calibrated, no page is opened, nothing is written. And the line of a new game,
+    which the start-up refuses earlier, for the game's missing state directory (ANSWERS, managed_new).
     """
     sinks, reads = UNDER[name], context.reads
     archived, shown = "ENCODE_FILE" in sinks, "RENDER" in sinks
@@ -1914,6 +1924,7 @@ def under_outputs_case(context, name):
         assert len(first.pages) == 1, (name, "the pages", len(first.pages))
         first.close()
         return dict(pages=1, frames=found)
+    more = {}
     launch(first, "passes", "a new game, by passes", SMALL, SOLVE + [MASK], [])
     generation = first.generation()
     first.set_corners(None)
@@ -1936,25 +1947,45 @@ def under_outputs_case(context, name):
         assert states == ["chosen"] * found["completion"], (name, "the board behind a calibration", states)
         assert first.corners() == chosen and first.generation() == generation, (name, first.corners())
     assert len(first.pages) == 2, (name, "the pages", len(first.pages))
+    managed = context.answers["managed_page"] if archived else None
+    if managed:
+        # The page behind a calibration in a managed run: the calibrated game with its corners taken away
+        # again and a completion asked, as the launch before, under a manifest. Refused before the claim, by
+        # the page's name: nothing is calibrated, no page is opened, nothing is written.
+        held = first.corners()
+        first.set_corners(None)
+        manifest = first.directory / "run.yaml"
+        manifest.write_text("state: running\ntelemetry_only: false\n")
+        work, environment = beneath(first, "managed", dict(COMPLETION, HSTREAM_JOB_MANIFEST=str(manifest)))
+        run = first.launch(first.calibrating(*windows, sinks=sinks), env=environment, runner=False)
+        first.refused(run, managed[1], managed[2], "the page behind a calibration in a managed run")
+        first.no_page(run, "a managed run's line that is refused")
+        assert not stages_of(run) and not archives_under(work) and len(first.pages) == 2, (
+            name, "a refused managed run calibrated, wrote or asked", stages_of(run), archives_under(work))
+        assert first.corners() is None and first.generation() == generation, (
+            name, "a refused managed run changed the game", first.corners())
+        first.set_corners(held)
+        more["managed"] = "refused"
     first.close()
     second = Case(context, name + "_own", bare=True)
     launch(second, "own", "a mask of the first frame on a new game", SMALL, SOLVE + [MASK], remade, FIRST_FRAME)
     assert len(second.pages) == 1, (name, "the pages", len(second.pages))
     second.close()
-    more = {}
-    managed = context.answers["managed_page"] if archived else None
-    if managed:
-        # A managed run's line of a new game: refused before the claim, by the page's name.
+    new = context.answers["managed_new"] if archived else None
+    if new:
+        # A managed run's line of a new game: refused before the claim for the game's missing state.
         under = Case(context, name + "_managed", bare=True)
-        work, environment = beneath(under, "managed", {"HSTREAM_JOB_MANIFEST": str(under.directory / "run.yaml")})
+        manifest = under.directory / "run.yaml"
+        manifest.write_text("state: running\ntelemetry_only: false\n")
+        work, environment = beneath(under, "managed", {"HSTREAM_JOB_MANIFEST": str(manifest)})
         run = under.launch(under.calibrating(*windows, sinks=sinks), env=environment, runner=False)
-        under.refused(run, managed[1], managed[2], "the page behind a calibration in a managed run")
+        under.refused(run, new[1], new[2], "a managed run of a new game")
         under.no_page(run, "a managed run's line that is refused")
         assert not stages_of(run) and not archives_under(work) and not under.pages, (
             name, "a refused managed run calibrated, wrote or asked", stages_of(run), archives_under(work))
         assert not under.state.exists(), (name, "a refused managed run left the new game a state")
         under.close()
-        more["managed"] = "refused"
+        more["managed_new"] = "refused"
     if name == "calibration_archive":
         # Program's line with the stitched archive alone: the cropper's pictures go to a sink that drops
         # them, the page opens at the first of them all the same, and the one file is the panorama's.
@@ -2105,10 +2136,12 @@ def layout_turned_case(context, name):
 
     Program's line at that rotation makes the turned output's rink mask in passes of its own and then plays:
     it says the mask's stage and no stage of a solve, the restart's records as the program's role says them,
-    and no page. The turn retires the game's corners with the output they were chosen on, so a pause of the
-    process eight pairs into the playback keeps what a cropper without corners keeps: a description that says
-    the corners are to be selected, and no picture. The run is resumed and stopped in order. The game then
-    names another stitched output and holds no corners, and its maps are as they were.
+    and no page; the launcher's first pair may stand ahead of its restart's record, and none of the
+    application's does (ANSWERS, restart_pair). The turn retires the game's corners with the output they
+    were chosen on, so a pause of the process eight pairs into the playback keeps what the shared cropper
+    keeps without corners: a description that says the corners are to be selected, and no picture. The run
+    is resumed and stopped in order. The game then names another stitched output and holds no corners, and
+    its maps are as they were.
 
     The panorama's line at that rotation, on the game as it was, makes no mask and plays the turned panorama
     to its limit; nothing is kept for the editor. What it leaves of the game's corners is each program's own
@@ -2153,7 +2186,10 @@ def layout_turned_case(context, name):
     lines = [line for _, line in run.log]
     restarted = next(index for index, line in enumerate(lines) if line.startswith(RESTARTED))
     assert lines.index(prepared(1)) > restarted, (name, "the pause came ahead of the restart's record")
-    assert not pairs_of(run.log[:restarted]), (name, "a pair ahead of the restart")
+    # Where the first pair stands against the restart's record is each program's own.
+    ahead = len(pairs_of(run.log[:restarted]))
+    assert ahead <= (1 if context.answers["restart_pair"] == "ahead" else 0), (
+        name, "the pairs ahead of the restart's record", ahead)
     case.no_page(run, "a turn whose board is hidden")
     assert seen["files"] == ["frame.json"] and seen["described"].get("error") == NO_CORNERS and (
         "source" not in seen["described"]), (name, "what a pause behind a turn keeps", seen)

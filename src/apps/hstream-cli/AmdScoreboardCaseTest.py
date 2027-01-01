@@ -202,8 +202,13 @@ def main():
                "calibration_archive by the launcher: three pages, the stitched archive alone refused, and no "
                "managed run: %s" % told)
         told = accepted("calibration_archive", True, "the one application")
-        expect(told.get("pages") == 4 and "stitched" not in told and told.get("managed") == "refused",
-               "calibration_archive by the one application: four pages, and the managed run's page refused: %s" % told)
+        expect(told.get("pages") == 4 and "stitched" not in told and told.get("managed") == "refused" and
+               told.get("managed_new") == "refused",
+               "calibration_archive by the one application: four pages, and the two managed runs' lines refused: %s"
+               % told)
+        # The launcher's first pair may stand ahead of its restart's record; the application's may not.
+        accepted("layout_turned", False, "the launcher whose first pair stands ahead of its restart's record",
+                 fault="pair_before_restart")
         refusal = accepted("reselect_setting", False, "the launcher").get("answer", "")
         taken = accepted("reselect_setting", True, "the one application").get("answer", "")
         expect(refusal.startswith("runtime command failed") and taken.startswith("runtime property"),
@@ -397,6 +402,9 @@ def main():
                 ("panorama_turn_other_way", "layout_turned", True,
                  ("the corners the panorama's line at a rotation left",)),
                 ("pause_words_other", "layout_turned", True, ("what a pause behind a turn keeps",)),
+                ("pair_before_restart", "layout_turned", True, ("the pairs ahead of the restart's record",)),
+                # A managed run's line of a new game: the application refuses it for the game's missing state.
+                ("managed_new_played", "calibration_archive", True, ("the words",)),
                 # What every launch is held to.
                 ("claim_left", "forms_discard", True, ("claimed",)),
                 ("claim_left", "select_declined", False, ("claimed",)),
