@@ -101,6 +101,102 @@ paths change with every launch and GStreamer scans those few again each time.
 An installed build keeps its plugins at fixed paths, where an unchanged entry
 needs no scan.
 
+## What ONNX Runtime kept and sent
+
+ONNX Runtime 1.30 and later hold an event client of Microsoft's, on by
+default. HStream has linked 1.30.0 on x86-64 (NVIDIA and AMD builds alike) and
+on ARM64/SBSA since September 17, 2026, and 1.32.0 on the Jetson since
+November 14, 2026; the 1.23.2 before had no such client, and the Jetson's
+1.24.0 in between was not examined. Until the change that added this section,
+a program of HStream that made an ONNX session started that client with it:
+the rink model that camera orientation and the ice mask use, a neural matcher
+where one is selected, the scoreboard proposal and the rink landmark model,
+in `hstream-cli` and its plugins, the desktop and `hstream-web-job`, and in
+their tests. With the process's first session the client made
+`~/.cache/Microsoft/DeveloperTools/.onnxruntime/` (under `XDG_CACHE_HOME`
+instead where that is an absolute path) with `deviceid`, a random identifier
+of the account on that computer, and `onnxruntime.db`, the events not sent
+yet; it left `.ses` in `TMPDIR`, or in `/tmp` without one, and 1.30.0 also
+left a `mat-debug-<pid>.log` there for each process, which the client does not
+remove. That file is empty unless the client wrote an error into it, as when
+several processes used the store at once. Nine seconds later, and again at
+longer and longer intervals, it connected to
+`mobile.events.data.microsoft.com` over HTTPS, through `https_proxy` where one
+is set. The events of a process that ended sooner stayed in the store, and the
+runtime's source says the next run sends them. HStream's programs now start no
+such client. What is already on a computer can be removed by hand while no
+HStream program runs: that `.onnxruntime` directory, `/tmp/.ses` and
+`/tmp/mat-debug-*.log`, and the same two names under `TMPDIR` where one was
+set. Another copy of ONNX Runtime on the computer, such as a Python package,
+makes them again unless it is given the variable below.
+
+What an event holds was read from the stores of probes that ran with a home
+of their own and no network. Each event carries a hash of the identifier, an
+identifier of the process, the operating system's release and the path the
+program was started by, which under a home directory holds the account's
+name. Once for a process: the CPU's model, the number of processors, the
+memory, and the cost and kind of the network. For a session: the model file's
+name without its directory, the graph's name, producer, opsets and whole
+metadata map, the execution providers and the devices' vendor ids. Then the
+number of runs and their duration by batch size, with the process's peak
+memory, CPU times, page faults and context switches.
+
+The runtime reads `ORT_DISABLE_TELEMETRY` once, when a process makes its first
+environment, and for `1` (also `true`, `yes`, `on` and `y`) makes no client:
+no store, no file, no thread, no connection. It does not read the variable
+when the library is loaded, nor again at a session, and a value such as `0` or
+`2` leaves the client on. The runtime's own `DisableTelemetryEvents()` is no
+substitute: the client is made before the call can be, the store and the files
+are still there, and a probe that made the call right after its environment
+still asked for the collector, five times in 95 seconds.
+
+`src/libs/onnx/` therefore writes `ORT_DISABLE_TELEMETRY=1` itself, over any
+other value: when the library is loaded, and again where it makes the
+process's one environment if the variable does not read `1` there. No
+environment is made otherwise. In a program that links the library the load is
+before `main`, so the children that program starts inherit the variable,
+whichever copy of the runtime they load. The C library does not promise that a
+`setenv` is safe against a `getenv` on another thread, which is why the write
+is at the load and the later look writes only when a caller has changed the
+variable in between. A plugin that carries the library into a program that
+does not link it writes when the plugin is loaded, whatever threads that
+program has by then.
+
+The `onnxruntime` Python package makes the same client when it is imported,
+and a script can load that package without naming it. In a model-preparation
+environment (Python 3.14, kornia 0.8.3, mmcv 2.2.0, the PyPI `onnxruntime`
+1.30.0) with the client left on, an import of `kornia` loaded it, because
+kornia 0.8.3 imports it for its LightGlue ONNX module, and so did an import of
+what imports kornia there: `lightglue`, and that environment's build of
+`mmcv` with `mmdet`, `mmpose` and `mmaction` over it. `torchmetrics` 1.9.0
+was read, not run: it imports the package where `librosa` and `requests` are
+installed too, `pytorch_lightning` imports torchmetrics, and the `strhub`
+modules the scripts use import pytorch_lightning. So the scripts under
+`scripts/` that import `onnxruntime` or one of those packages set the variable
+before their first import from outside the standard library,
+`src/libs/stitching/CalibrationParityReference.py`, which imports mmdet, does
+the same, and `scripts/create_player_model_export_env.sh` sets it on its two
+import checks. That is a list of what was seen or read in one environment:
+a package that loads the runtime and is not on it is not covered, nor is one
+that loads it later, inside a call. Other projects' scripts kept in this tree,
+the exporters under `utils/` and the scripts under `skills/deepstream/`, set
+nothing.
+
+`//src/libs/onnx:telemetry_test` makes a first session from memory and one
+from a file, each in a process started with `ORT_DISABLE_TELEMETRY=0`, a home
+and a `TMPDIR` of its own and a loopback listener named as the proxy, and
+fails on anything left in either directory and on anything that asks the
+listener within twelve seconds. `//scripts:onnxruntime_telemetry_test` reads
+the `.py` and `.sh` files directly under `scripts/` and that one file of
+`src/libs/stitching/`. It keeps the list of those packages, and fails for a
+script that imports one of them and does not set the variable first. In a
+shell script it goes by the line: it fails for a line, comments apart, that
+names `python` and holds, after that, an import statement of one of them,
+`import NAME` or `from NAME import`, and does not begin with
+`ORT_DISABLE_TELEMETRY=1`. It does not look for Python text on another line
+than its interpreter, for an interpreter under a name without `python`, for a
+module run with `-m`, or for an import made without an import statement.
+
 ## Moving existing files
 
 Stop preparations and playback before moving their cache. Copy the complete old
