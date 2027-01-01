@@ -36681,6 +36681,9 @@ launcher's of its control and the application's of the cases at
 | A tool that fails in a reframe | status 1; the same | status 13; the same |
 | After a saved request played by a desktop's line | the saved state says the mask `complete` (`omitted` on the panorama's line) | `rink_mask_status: pending` with `artifacts_invalidated: true` beside the mask the launch made: unit 30a's listed "A completion's mask", for every completion a desktop asks for |
 | What a reframe by `nona` and `enblend` publishes | (the two remapped pictures, the seam and the panorama are the tools' and differ from run to run) | the two projects, the four coordinate maps, the stills and the provenance are the launcher's byte for byte |
+| Another width by the line with the role's archives and a preview on it, in a graph that is made again (a mask of the first frame, a start after the recording's beginning) | solves in passes of its own (20.6 s), then writes and shows | frames the saved alignment again in the graph the line asks for (21.4 s), retires it with every output closed and makes it again, which writes and shows |
+| Another width by the line in a managed run (the desktop's Play with an export on): beside a preview, and into archives alone | solves from the input (22.1 s; 23.4 s) and publishes Program's archive | frames the saved alignment again (24.8 s; 25.1 s) and publishes Program's and the stitched archive |
+| A stop and a failing tool in a reframe with archives and a preview on the line | status 130 and 1; no archive is left, the request is kept, and the next Play writes and shows | status 1 and 13; the same |
 
 Maps made under a limit that narrowed nothing are of that limit by their
 record and fit a launch that names none: the launcher would play such a
@@ -36938,6 +36941,54 @@ asks. The other units' cases by the one application were not played at the
 head's tree: the unit changes the start-up's questions of a view edit and
 nothing of a launch that plays.
 
+**The second part: measure.** The part stands on master `b242fe90c`, which
+holds the first; its code's tree is that of `46dc9b9ca`, and the commits
+behind it change documents alone. Master has moved since (unit T1, the
+tests' mend): that merge is made when the part lands, and the sessions' test
+of that master (`amd_launch_sessions_test`) passes on this tree merged with
+it (78 files read, 0 failed). On the Radeon 780M each of the part's sixteen
+cases was played once by each role, the launcher's control first: the view
+edit's eleven under outputs and in a managed run (the launcher 11 cases
+played, 0 failed, in 15 launches; the one application 11, 0 failed, in 15)
+and the prompts' five (5 cases, 0 failed, in 10 launches, by each). No claim
+and no process was left, no line of a launch's output says that MIOpen could
+not keep its kernels, and the account's model stores were listed before and
+after and the same. A saved request under the role's archives and the
+preview took the launcher 24.0 s and the application 27.0 s (into the
+archives alone 21.9 and 27.0; under the preview alone 22.7 and 24.7; on the
+panorama's line under the stitched monitor 8.3 and 9.0); each archive holds
+a picture for each of the 15 pairs. The launcher writes Program's archive
+and the application Program's and the stitched one, as each does without a
+calibration. A managed run publishes those under the run's number
+(`game-program_8k_output-with-audio-1.mp4`, HEVC Main 10 at 3840 by 2160
+with AAC sound; by the application `game-stitched_output-with-audio-1.mp4`
+too, at the canvas's 1418 by 464), its receipt complete and its working
+directory gone. A calibration under its prompts is asked them (the leveling,
+the crop and the ice mask's review, as each case's line has them) in the
+graph that calibrates, under an archive and a preview, under the stitched
+monitor and under a manifest, by both programs (50 to 56 s a case). Without
+a device, under ROCm on the Radeon RX 9060 XT's host, each test inside a
+container with no GPU in reach, at the code's tree: every test rule of the
+package that the build tool's query says reaches a source the part changes,
+less the manual ones (101 rules reach one; 38 are manual, each for a Radeon;
+the other 63 were built and run, exit 0 each), among them
+`amd_view_edit_launch_test` 212 checks, `amd_calibration_launch_test` 4868,
+`amd_prompt_launch_test` 258, `amd_playing_sides_test` 6803,
+`amd_program_launch_test` 945, `amd_rink_framing_launch_test` 49 and
+`one_application_launch_test` 916 launches, 0 failed each; the view edit's
+twin plays 185 cases and the prompts' 141. The launcher's pair, master
+`b242fe90c` against the code's tree, built in one place: 13 files, the same
+bytes. The target kinds at that tree: under ROCm 1613 rules, of which a ROCm
+build has 1252 and leaves out 361 as NVIDIA-only, 0 problems; under CUDA the
+1613, of which a CUDA build has 1318 and leaves out 294 as AMD-only and 1 by
+a constraint of its own, 0 problems (the build file changes in four manual,
+AMD-only rules, which take the finalizer). The portable tests whose scripts
+or data the part changes were run by the build tool under a CUDA build and
+once on the Jetson by the system's Python: `amd_view_edit_case_test` (185
+cases), `amd_prompt_case_test` (141), `amd_calibration_case_test` (247) and
+`amd_window_line_statements_test` (946 checks). No single edit was run at
+this tree.
+
 **What no check holds.**
 - Fourteen sentences of the stitching library's and one of the
   configurator's are said a second time in the sides: eleven of the
@@ -36994,6 +37045,17 @@ nothing of a launch that plays.
   request's owner; a review whose prompts are asked on a line that names no
   owner. (A saved request on a line that names no owner is the second launch
   of `view_width_stop`.)
+- Of the second part: what the launcher does with a board at the overlay's
+  corners behind a view edit is read, not played. That the desktop's Play
+  with an export on is a managed run of this kind is read
+  (`HStreamWindow.cpp`): the desktop is not started, and the cases run their
+  line through `hstream-finalize` behind a relay of their own. Under a
+  preview the cases draw into no window and send sound to a device that
+  plays nothing: a channel is held by its record of a first picture. A
+  stop, a termination and a failing tool inside a view edit or a prompted
+  calibration in a managed run, a view's review in a managed run, and the
+  panorama's line with its ice mask under the monitor behind a view edit are
+  opened by the start-up's reading and played by no case.
 - That a view framed again retires the scoreboard's corners for unit 30d's
   reading (`ScoreboardLine::retires_corners`, above): the refusal in front
   of it answers first.
