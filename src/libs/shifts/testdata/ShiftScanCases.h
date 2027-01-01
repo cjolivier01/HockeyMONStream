@@ -89,6 +89,8 @@ inline std::vector<uint8_t> FormulaPicture(int kind, int width, int height) {
 #define SHIFT_COLOUR_DIGEST(sha256)
 #define SHIFT_SUM_CASE(seed, count, bits)
 #define SHIFT_MAP_CASE(...)
+#define SHIFT_SHARE_CASE(...)
+#define SHIFT_TURNED_CASE(...)
 #define SHIFT_VELOCITY_CASE(...)
 #define SHIFT_COLOUR_CASE(...)
 #define SHIFT_GATE_INSTANT(index, looks)
@@ -131,6 +133,39 @@ inline constexpr MapCase kMapCases[] = {
 #include "src/libs/shifts/testdata/shift_scan_cases.inc"
 #undef SHIFT_MAP_CASE
 #define SHIFT_MAP_CASE(...)
+};
+
+// A part of a box in a picture and its share inside, a double. The script looked for these boxes: each
+// tells the plain arithmetic from one with a product fused into the sum after it.
+struct ShareCase {
+  double box[4];
+  int picture_width, picture_height;
+  double part[4]; // x0, x1, y0, y1
+  uint64_t share;
+};
+inline constexpr ShareCase kShareCases[] = {
+#undef SHIFT_SHARE_CASE
+#define SHIFT_SHARE_CASE(left, top, w, h, pw, ph, x0, x1, y0, y1, bits) \
+  {{left, top, w, h}, pw, ph, {x0, x1, y0, y1}, bits},
+#include "src/libs/shifts/testdata/shift_scan_cases.inc"
+#undef SHIFT_SHARE_CASE
+#define SHIFT_SHARE_CASE(...)
+};
+
+// A box of a turned picture, without an answer: the test holds its place to the mapping Highlights uses.
+// The script looked for these boxes too: a product fused into the sum after it moves each.
+struct TurnedCase {
+  double box[4], camera[4];
+  int picture_width, picture_height;
+  double canvas_width, edge_left, edge_right;
+};
+inline constexpr TurnedCase kTurnedCases[] = {
+#undef SHIFT_TURNED_CASE
+#define SHIFT_TURNED_CASE(bl, bt, bw, bh, cl, ct, cw, ch, pw, ph, canvas, el, er) \
+  {{bl, bt, bw, bh}, {cl, ct, cw, ch}, pw, ph, canvas, el, er},
+#include "src/libs/shifts/testdata/shift_scan_cases.inc"
+#undef SHIFT_TURNED_CASE
+#define SHIFT_TURNED_CASE(...)
 };
 
 struct VelocityCase {
@@ -209,6 +244,8 @@ inline constexpr QuantileCase kQuantileCases[] = {
 #undef SHIFT_COLOUR_DIGEST
 #undef SHIFT_SUM_CASE
 #undef SHIFT_MAP_CASE
+#undef SHIFT_SHARE_CASE
+#undef SHIFT_TURNED_CASE
 #undef SHIFT_VELOCITY_CASE
 #undef SHIFT_COLOUR_CASE
 #undef SHIFT_GATE_INSTANT
