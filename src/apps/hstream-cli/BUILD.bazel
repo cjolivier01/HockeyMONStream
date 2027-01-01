@@ -629,6 +629,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RecordingLaunch.h",
     "amd_sides/StitchedMonitor.h",
     "amd_sides/StitchedLaunch.h",
+    "amd_sides/LaunchForms.h",
+    "amd_sides/CameraRoles.h",
     "amd_sides/JobLaunch.h",
     "amd_sides/ArchiveRinkMap.h",
     "amd_sides/RinkFramingLaunch.h",
@@ -657,6 +659,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/KeptFrameFormat.h",
     "amd_sides/StitchPrecision.h",
     "amd_sides/ViewEditLaunch.h",
+    "amd_sides/RecordingLength.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -779,6 +782,9 @@ HSTREAM_AMD_SIDES_TEST_SRCS = [source for source in HSTREAM_AMD_SIDES_SRCS if so
     "PipelineRuntimePaths.cpp",
     # And the application's source whose install the archives' rink map asks for (unit 31b).
     "OutputRinkMap.cpp",
+    # And its check of a clip's end against a launch's start and time limit, which the start-up's side asks
+    # before the game is claimed as the AMD launcher's main does (unit 31h).
+    "PlaybackProgress.cpp",
 ] + HSTREAM_CLI_ONE_HDRS
 
 # Every function of AMD's sides, asked once: what it answers, or the words it refuses with, where
@@ -803,6 +809,8 @@ cc_test(
         "OutputRinkMap.cpp",
         "PipelineRuntimeEnvironment.cpp",
         "PipelineRuntimePaths.cpp",
+        # Its check of a clip's end, which the start-up's side asks before the game is claimed (unit 31h).
+        "PlaybackProgress.cpp",
     ] + HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
     linkopts = HSTREAM_AMD_SIDES_LINKOPTS,
@@ -835,7 +843,7 @@ cc_test(
 py_test(
     name = "one_application_launch_test",
     size = "medium",
-    srcs = ["amd_sides/OneApplicationLaunchTest.py"],
+    srcs = ["amd_sides/OneApplicationLaunchTest.py", "amd_sides/LineForms.py"],
     args = ["$(location :hstream-cli-one)", "$(location :configurator_guard_one)", "$(location :hstream-cli)"],
     data = [":hstream-cli-one", ":configurator_guard_one", ":hstream-cli"],
     main = "amd_sides/OneApplicationLaunchTest.py",
@@ -5697,4 +5705,139 @@ py_test(
     ],
     main = "AmdViewEditCaseTest.py",
     imports = ["."],
+)
+
+# A saved recording's length, read as far as a question needs it (amd_sides/RecordingLength.h, unit 30j): over
+# a reader that counts, which chapters a need is answered from and in which order, where the bound decides
+# and where it does not, the whole length as the application's own sum gives it, and a thousand recordings
+# made from a fixed seed, each held to that sum. It needs no recording and no device.
+cc_test(
+    name = "amd_recording_length_test",
+    size = "small",
+    srcs = ["amd_sides/RecordingLengthTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The line's remaining forms on AMD (docs/gpu-backend-one-application-plan.md, unit 31h). The source is a side
+# like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS.
+
+# The forms of a launch's line that the one application does not take: a row for every sentence, with the
+# word as the line spells it and what to write instead; the order in which a line's words are asked; the
+# words that are not named because a unit opens them; every set of sinks a line can name; the scaled window;
+# and the three questions of a launch's settings on documents of the test's own. Words alone: no launch, no
+# game, no GPU.
+cc_test(
+    name = "amd_launch_forms_test",
+    size = "small",
+    srcs = ["amd_sides/LaunchFormsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the application ends a launch for itself, asked before the game is claimed (amd_sides/LaunchForms.h),
+# on a game of the test's own that resolves with the bundled baseline and structural file: the launcher's own
+# checks of a launch's output settings and of a clip, with the application's reading of the pace; the video
+# converter by an option; a configuration that is not completed; a memory profile that is none, by each
+# place the configurator reads it from; two tiles with another batch size; the sample application's tiled
+# display; the configuration's root, by the files under it, with what the question opens and reads; and the
+# structural file's name. No GPU is asked.
+cc_test(
+    name = "amd_launch_forms_game_test",
+    size = "small",
+    srcs = ["amd_sides/LaunchFormsGameTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + ["//configs:scoreboard_layouts"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Whether the application keeps the camera roles a game saves (amd_sides/CameraRoles.h), on games of the
+# test's own: a game of camera directories whose record describes it, and with each thing the record holds
+# changed in turn; roles the desktop chose; a forced line; games whose recordings stand in the root; a rink
+# model that is named by hand, its file there or not, or is not on the host; every answer against the
+# stitching library's own, asked with the name the gathering gives the model and not with the function under
+# test; what a Stitching Experiments candidate is to the question, made by the experiments' own backend; and
+# the words for the three lines that read saved cameras. No GPU is asked.
+cc_test(
+    name = "amd_camera_roles_test",
+    size = "small",
+    srcs = ["amd_sides/CameraRolesTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + ["//configs:scoreboard_layouts"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/apps/hstream-ui:stitching_experiment_backend",
+    ] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The cases of a line's remaining forms (AmdLineFormCases.py), by the AMD launcher: each form of a launch's
+# line that the one application does not take, launched once as a person could write it, with what the
+# launcher answers: it plays most, and its option parser turns the others down; a launch under its runner's
+# variable, the forced calibration's letter, the panorama's scaled window, and a configuration root that is a
+# view of the program's own directory. Every case plays a private copy of a saved game.
+py_test(
+    name = "amd_line_form_lifecycle_test",
+    srcs = ["AmdLineFormCases.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdLineFormCases.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application: `hstream-cli-one` refuses each form before it claims a game, with one
+# line that names the form and says what to write instead, and takes the four that are no refusal. What
+# each program answers for itself is the cases' own table.
+py_test(
+    name = "amd_line_form_one_test",
+    srcs = ["AmdLineFormCases.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdLineFormCases.py",
+    args = ["$(location :hstream-cli-one)", "--one"],
+    data = [":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that answers a line as each of the two programs
+# does, against the same program doing one thing wrong, and against a program that answers as the other
+# role's does: no GPU, no game and no backend.
+py_test(
+    name = "amd_line_form_case_test",
+    srcs = [
+        "AmdLineFormCaseTest.py",
+        "AmdLineFormCases.py",
+        "AmdLineFormStandIn.py",
+        "AmdProgramLifecycleTest.py",
+        "amd_sides/LineForms.py",
+    ],
+    main = "AmdLineFormCaseTest.py",
 )

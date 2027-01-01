@@ -10,6 +10,7 @@
 #include <sstream>
 #include <utility>
 
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/libs/program/ProgramDetectorSettings.h"
 #include "src/apps/hstream-cli/PlayerFrameDetectorIdentity.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
@@ -71,11 +72,16 @@ absl::StatusOr<Detector> DetectorOf(const NvDsGieConfig& config, GstElement* ele
   return detector;
 }
 
-// The stitcher's rotation as the scan says it: the section's own number, and a nought as the launcher's
-// resolver reads one (program/CalibrationGraphSettings.cpp), which makes a nought written -0.0 the number
-// 0.0. The section keeps the sign its parser read, and the scan's report prints it.
+// The stitcher's rotation as the scan says it: the angle the stitcher is given. The application holds the
+// launch's rotation as a float and gives its stitcher that float written at six significant digits
+// (apps-common/HmStitcherRotation.h); the angle is the number that text names, and not the float, which for
+// 17.3 is 17.299999. The start-up opens a launch only at an angle six digits hold (TurnedLaunch.h,
+// AngleNotNamed), so the number is the one the launch's settings resolve, which is what the AMD launcher's
+// scan says and gives its stitcher (unit 31h). A nought is the number 0.0 also where it was written -0.0,
+// as the launcher's resolver reads one (program/CalibrationGraphSettings.cpp): the section keeps the sign
+// its parser read, and the scan's report prints what it is told.
 double RotationOf(float degrees) {
-  return degrees == 0 ? 0.0 : static_cast<double>(degrees);
+  return degrees == 0 ? 0.0 : hm::gst::HmStitcherRotationGiven(degrees);
 }
 
 class Graph final : public hm::pipeline::PlayerFrameScanGraph {

@@ -93,8 +93,9 @@ def main(arguments):
         print("no line of the cases: a game, sinks, a start and a length", file=sys.stderr)
         return 2
     if application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
-        print(REFUSED % "starting a launch under a runner's name", file=sys.stderr)
-        return 78
+        # The application has one Program graph: it plays under the launcher's runner variable and says so.
+        print("AMD session: HSTREAM_AMD_PROGRAM_RUNNER=%s is ignored: this program has one Program graph."
+              % os.environ["HSTREAM_AMD_PROGRAM_RUNNER"], file=sys.stderr)
     state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
     config = state / "config.yaml"
     settings = yaml.safe_load(config.read_text()) or {}

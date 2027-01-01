@@ -1380,6 +1380,71 @@ void TestTheStitchedMonitor(const fs::path& scratch) {
     gst_element_set_state(instance.pipeline, GST_STATE_NULL);
     ForgetLaunchArchiveSinks();
   }
+  // The panorama's own window (unit 31h). Where the application says that the render sink's video is that
+  // window and the sink's own section names a size, which the configurator writes there for a scaled window,
+  // the monitor's preview is of that size, whatever the desktop's bounds give the panorama. Without the
+  // application's word, or without a size, it is as large as the bounds allow, as before; and Program's
+  // preview is never sized by its sink's section.
+  const auto shown = [&](const char* name, const PreviewChannelName& channel, bool own, int width, int height) {
+    ArchiveLaunch asked = Launch();
+    asked.render_sinks = channel;
+    asked.panoramas_window = own;
+    Instance instance(scratch / name, {kPreview});
+    instance.sinks[kPreview].render_config.width = width;
+    instance.sinks[kPreview].render_config.height = height;
+    instance.run.channel_kind = channel;
+    if (channel.picture == PreviewPicture::kMonitor)
+      instance.program_caps = panorama;
+    std::pair<int, int> size{0, 0};
+    const absl::Status made = instance.Make(asked);
+    Expect(made.ok(), std::string(name) + ": made: " + made.ToString());
+    if (!made.ok())
+      return size;
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.controls->pictures == 1; }), std::string(name) + ": its output opens");
+    {
+      std::lock_guard<std::mutex> lock(instance.run.mutex);
+      if (instance.run.previews.size() == 1)
+        size = {
+            GST_VIDEO_INFO_WIDTH(&instance.run.previews[0].settings.sink.video),
+            GST_VIDEO_INFO_HEIGHT(&instance.run.previews[0].settings.sink.video)};
+    }
+    gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+    Expect(Until([&] { return instance.Ended(); }), std::string(name) + ": the stream ends");
+    Expect(instance.Errors().empty(), std::string(name) + ": with no error");
+    gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+    ForgetLaunchArchiveSinks();
+    return size;
+  };
+  const auto text = [](const std::pair<int, int>& size) {
+    return std::to_string(size.first) + " by " + std::to_string(size.second);
+  };
+  const std::pair<int, int> bounded = shown("window-not-asked", monitor, false, 0, 0);
+  Expect(
+      bounded.first >= 3838 && bounded.first <= 3840 && bounded.second >= 1010 && bounded.second <= 1014,
+      "the monitor of a launch that asked for no window of its own: " + text(bounded));
+  for (const auto& size : std::vector<std::pair<int, int>>{{2656, 700}, {1328, 350}, {5312, 1402}}) {
+    const std::pair<int, int> sized =
+        shown(("window-" + std::to_string(size.first)).c_str(), monitor, true, size.first, size.second);
+    Expect(sized == size, "the panorama's own window of " + text(size) + " is a preview of that size: " + text(sized));
+  }
+  Expect(
+      shown("window-no-word", monitor, false, 2656, 700) == bounded,
+      "a size in the sink's section without the application's word sizes nothing");
+  Expect(
+      shown("window-no-size", monitor, true, 0, 0) == bounded &&
+          shown("window-no-height", monitor, true, 2656, 0) == bounded &&
+          shown("window-no-width", monitor, true, 0, 700) == bounded,
+      "the panorama's own window without a size in the sink's section is sized as every preview is");
+  {
+    const PreviewChannelName programs{PreviewPicture::kProgram, 0};
+    const std::pair<int, int> plain = shown("window-program-plain", programs, false, 0, 0);
+    Expect(plain.first > 0 && plain.second > 0, "Program's preview has a size: " + text(plain));
+    Expect(
+        shown("window-program", programs, true, 2656, 700) == plain,
+        "Program's preview is not sized by its sink's section: " + text(plain));
+  }
   // What the first panorama can find wrong: an error of the bin's that names the monitor by its own name.
   const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
     Instance instance(scratch / name, {kPreview});

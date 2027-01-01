@@ -9,8 +9,10 @@ functions of a program and its role: the player frame scan of Stitching Experime
 recording and from a calibration reference that wraps to Playback start, what a scan leaves in the game it
 reads, and what a program refuses to scan.
 
-ONE BASELINE. Every case scans one game: a private recording that holds the two cameras and nothing else,
-made of links, which ordinary Play of the AMD launcher calibrates once, with its rink mask. In the one
+ONE BASELINE. Every case but one scans one game: a private recording that holds the two cameras and nothing
+else, made of links, which ordinary Play of the AMD launcher calibrates once, with its rink mask. The case
+`turned` scans a second such game, calibrated the same way under a user configuration that turns its
+stitched output, so that its saved rink mask is of the turned output. In the one
 application's role that launcher is LAUNCHER: one baseline, calibrated once by the launcher and scanned by
 both programs, is what makes two programs' reports comparable. A case that needs LAUNCHER and is not given
 it fails by name.
@@ -32,7 +34,7 @@ under one compiled detector, which the two programs have where they share the mo
 
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for a game whose saved settings list the two cameras'
 recordings (only that list is read), HSTREAM_AMD_TEST_START_SECONDS, of a place with twelve seconds of
-recording behind it, Hugin's tools and the rink model for the baseline, and PyYAML. With
+recording behind it, Hugin's tools and the rink model for the baselines, and PyYAML. With
 HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there, a file a launch. With
 HSTREAM_AMD_TEST_KEEP, a directory, what the cases write (the baseline, the reports, the user configuration)
 is made there and stays, and a baseline that is there already, complete, is scanned as it is and not
@@ -69,7 +71,7 @@ def lifecycle():
 
 
 CASES = ["plain", "again", "replay", "stale_environment", "wrapped", "no_interval", "no_count", "cache_off",
-         "cancel", "needs_calibration"]
+         "cancel", "needs_calibration", "turned"]
 
 # What the baseline is calibrated with, as the launcher's own scan test calibrates its own: the user
 # configuration of every launch.
@@ -90,6 +92,10 @@ SETTINGS = {
 }
 # Another canvas than the baseline's: a launch that ordinary Play would calibrate first.
 OTHER_CANVAS = 1536
+# The rotation of the second baseline's stitched output. Its float is not the number its text names (17.3 is
+# 17.299999 as a float), so a report that said the stitcher's float would say another text than one that says
+# the angle the launch's settings resolve.
+TURNED_DEGREES = 17.3
 INTERVAL_MS, FRAMES, SECONDS = 500, 2, 4
 RECORD = re.compile(r"^HSTREAM_PLAYER_FRAME_SCAN observations=(\d+) selected=(\d+) report=(.+)$", re.M)
 # The compiled detector program a launch loaded or built, by its key in the model cache.
@@ -186,8 +192,11 @@ class Context:
     made at the first case that reads it, and the plain scan's report at the first case that compares with
     it, so a case can be played alone."""
 
-    def __init__(self, cli, application, source, start, directory, launcher=None, patience=900):
+    def __init__(self, cli, application, source, start, directory, launcher=None, patience=900, settings=None):
         self.cli, self.application, self.launcher = cli, application, launcher
+        # The user configuration of every launch of this baseline, which it is calibrated with.
+        self.settings = settings or SETTINGS
+        self.second = None
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.source, self.start, self.directory = Path(source), start, Path(directory)
@@ -253,7 +262,7 @@ class Context:
         assert calibrates, ("player scan", "the one application's cases scan a baseline the launcher calibrated: "
                             "give --launcher=LAUNCHER")
         self.reports.mkdir(parents=True, exist_ok=True)
-        self.snapshot.write_text(yaml.safe_dump({"schema": 1, "source_path": "", "values": SETTINGS}))
+        self.snapshot.write_text(yaml.safe_dump({"schema": 1, "source_path": "", "values": self.settings}))
         kept = (self.state / "config.yaml").exists()
         if not kept:
             for side in ("left", "right"):
@@ -279,6 +288,20 @@ class Context:
                               if claim.get("invalidation_id") == calibration.get("invalidation_id") else None)
                           or "legacy")
         self.calibrated = True
+
+    def turned(self):
+        """A second baseline, whose stitched output is turned: the same cameras, calibrated once by the
+        launcher's ordinary Play under a user configuration that names the rotation, in a directory of its
+        own beside the first baseline's. Every launch of it is given that configuration, so a scan's line of
+        it names no rotation, as the desktop's scan of a game that saves one names none."""
+        if self.second is None:
+            settings = json.loads(json.dumps(SETTINGS))
+            settings["stitching"]["post_stitch_rotate_degrees"] = TURNED_DEGREES
+            self.second = Context(self.cli, self.application, self.source, self.start, self.directory / "turned",
+                                  launcher=self.launcher, patience=self.patience, settings=settings)
+            # Its launches' logs are kept beside the first baseline's, under numbers of their own.
+            self.second.kept = 50
+        return self.second
 
     def saved_state(self):
         """The baseline a scan reads: its artifacts by name and size, its saved settings as the program's
@@ -531,11 +554,30 @@ def cancel_case(context, name):
     print(json.dumps(dict(case=name, role=context.role, status=run.code)), flush=True)
 
 
+def turned_case(context, name):
+    """A scan of a game whose stitched output is turned: the second baseline, scanned at its own rotation. The
+    report says the angle the launch's settings resolve, as the launcher's scan says it, and not the float
+    the application's stitcher holds for it; in the one application's role the launcher scans beside it and
+    the two reports are the same bytes. A scan of that baseline at another rotation would turn its saved
+    output, which makes the rink mask again: the one application refuses it before the game is claimed, as a
+    scan of a game that would be calibrated first."""
+    turned = context.turned()
+    _, saved = scan(turned, name, turned.at())
+    said = saved["plan"]["context"]["output_rotation_degrees"]
+    assert said == "%f" % TURNED_DEGREES, (
+        name, "the report says the rotation the launch's settings resolve", said, "%f" % TURNED_DEGREES)
+    same = beside(turned, name, turned.report.read_bytes(), turned.at())
+    if context.application:
+        refusal(turned, name + ", at another rotation", NEEDS_CALIBRATION, turned.at(),
+                options=("stitching.post_stitch_rotate_degrees=0",))
+    print(json.dumps(dict(case=name, role=context.role, rotation=said, same_as_launcher=same)), flush=True)
+
+
 def play_case(context, name):
     played = {"plain": plain_case, "again": again_case, "replay": replay_case,
               "stale_environment": stale_environment_case, "wrapped": wrapped_case, "no_interval": no_interval_case,
               "no_count": no_count_case, "cache_off": cache_off_case, "cancel": cancel_case,
-              "needs_calibration": needs_calibration_case}
+              "needs_calibration": needs_calibration_case, "turned": turned_case}
     if name not in played:
         raise AssertionError(("player scan", "no such case", name))
     played[name](context, name)

@@ -59,7 +59,7 @@
 // as that output left it: whole, or as far as it was written where the run is stopped. A process that
 // ends without its exit handlers (a kill, an abort, _exit) leaves the empty file a launch made, and the
 // next launch takes it.
-// docs/gpu-backend-one-application-plan.md, units 26, 28, 29b and 30b.
+// docs/gpu-backend-one-application-plan.md, units 26, 28, 29b, 30b and 31h.
 namespace hm::application::amd {
 
 // What a launch gives every archive of an instance. The seam's function reads it: Program's picture from
@@ -70,6 +70,14 @@ struct ArchiveLaunch {
   // Which channel the instance's render sink is (unit 29b): Program's, or on a launch that only stitches
   // the stitched monitor's (StitchedMonitor.h), whose picture is the panorama and not `program`.
   PreviewChannelName render_sinks{};
+  // The application said that the render sink's video is the panorama's own window (set_local_render_video
+  // with the calibration's window: its line is the panorama's and names no window of a desktop's). The
+  // stitched monitor of such an instance has the size its render sink's own section names (unit 31h). In a
+  // launch the start-up opens only the configurator writes one there, for a scaled window (`--show-scaled`):
+  // the ratio times the larger camera's picture, fitted to the panorama's shape, which is the AMD
+  // launcher's rule for that window too. A section without a size leaves the monitor sized as every
+  // preview is, and so does a launch under the desktop's windows, where the launcher passes the ratio by.
+  bool panoramas_window = false;
   // What the device's encoders take.
   ArchiveEncoders encoders;
   // `runtime.amd`: the device, the surfaces an encoder may hold, the outputs' deadlines and the largest
