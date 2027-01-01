@@ -184,6 +184,17 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
         return restored.status();
       launch.restored = std::move(*restored);
     }
+    // The layers below the line, for a game whose calibration is saved as complete (unit 30g): what the
+    // configurator compares such a launch with before it stages a view edit. One more merge of the layers
+    // that are read already, for a line that has options or an overlay.
+    if ((!options.options.empty() || !options.settings_overlay.empty()) &&
+        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string()) == "complete") {
+      auto below =
+          hm::config::ResolveProgramConfiguration(baseline->values, user, merged, native, {}, nullptr, nullptr);
+      if (!below.ok())
+        return below.status();
+      launch.below = std::move(*below);
+    }
     // What the AMD launcher gives its stitcher by these layers is kept for model preparation, whose
     // document has no layers (LauncherStitcher.h, unit 25b): a launch that goes on is the last one resolved.
     KeepLauncherStitcher(ReadLauncherStitcher(launch.configuration));
@@ -287,16 +298,12 @@ std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramL
     // A scoreboard (ScoreboardLaunch.h, unit 30d). Both forms of a board in use are played on every line, a
     // reading layout and saved corners at which the board is drawn, and so is a launch whose board has no
     // corners: the shared cropper asks for them at its first picture, and what such a launch would do there
-    // is the start-up's own question (ScoreboardLaunchNotOpened). Asked here: the board's own camera, which
-    // stays refused on every line of Program's until the unit that plays it, and what the launcher's
-    // resolvers refuse of a scoreboard's settings, in the launcher's words.
+    // is the start-up's own question (ScoreboardLaunchNotOpened), as is what would end a launch whose board
+    // is its own camera (ScoreboardCameraLaunch.h, unit 31i). Asked here: what the launcher's resolvers
+    // refuse of a scoreboard's settings, a camera's among them, in the launcher's words.
     const auto board = ReadScoreboardUse(launch);
     if (!board.ok())
       return refused(board.status());
-    if (board->camera)
-      return std::string(
-          "what the one application does not play yet: a scoreboard from its own camera "
-          "(rink.scoreboard.camera.enabled)");
     // The size again, against the one application's step, which has the resolved document alone
     // (ProgramSize.h): where the two do not give one size the line is not one the application plays as the
     // launcher does.

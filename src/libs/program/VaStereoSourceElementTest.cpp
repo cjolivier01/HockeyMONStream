@@ -1,15 +1,29 @@
 // The stereo source element (VaStereoSourceElement.h), as far as it goes without a device: what it is
-// made from and refuses, what it answers before it starts, and that an element that never started is
-// finished, interrupted and dropped at once. What it plays is va_stereo_source_element_graph_test's.
+// made from and refuses, what it answers before it starts, that an element that never started is
+// finished, interrupted and dropped at once, what an element that never ran leaves, takes and gives
+// back of a lent reader, and whether the chapters of a lent reader are still the files they were, on files
+// of the test's own. What it plays, and a reader that is lent, is va_stereo_source_element_graph_test's.
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <string>
+#include <thread>
 
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 
 namespace {
+using hm::program::ReadVaStereoChapters;
+using hm::program::VaStereoChapterIdentity;
+using hm::program::VaStereoChaptersAre;
+using hm::program::VaStereoLentReader;
 using hm::program::VaStereoPairLimit;
 using hm::program::VaStereoSourceElement;
 using hm::program::VaStereoSourceSettings;
@@ -283,6 +297,281 @@ void TestOtherElements() {
       "and answers that nothing holds it");
   gst_object_unref(other);
 }
+
+// A lent reader without a device: no reader can be made here, so what is lent is told by what it was made
+// from. The reader's own way from one element to the next is the graph test's.
+void TestALentReader() {
+  auto made = VaStereoSourceElement::Create(Settings());
+  Expect(made.ok(), "a source to give a reader to: " + made.status().ToString());
+  if (!made.ok())
+    return;
+  GstElement* element = *made;
+  gst_object_ref_sink(element);
+  GstElement* other = gst_bin_new("multi_src_bin");
+  gst_object_ref_sink(other);
+  // Nothing is taken from an element that never ran, from another bin or from nothing.
+  Expect(!VaStereoSourceElement::TakeReader(element), "an element that never ran left no reader");
+  Expect(
+      !VaStereoSourceElement::TakeReader(other) && !VaStereoSourceElement::TakeReader(nullptr),
+      "another bin leaves no reader");
+  Expect(
+      !VaStereoSourceElement::UsedGivenReader(element) && !VaStereoSourceElement::UsedGivenReader(other) &&
+          !VaStereoSourceElement::UsedGivenReader(nullptr),
+      "nothing has used a reader it was given");
+  Expect(
+      !VaStereoSourceElement::GivenReaderConfig(element) && !VaStereoSourceElement::GivenReaderConfig(other) &&
+          !VaStereoSourceElement::GivenReaderConfig(nullptr),
+      "and an element that was given none holds none");
+  // What is given to another bin, or to nothing, comes back as it was.
+  VaStereoLentReader lent;
+  lent.config.frame_offsets = {1.5, 0};
+  auto back = VaStereoSourceElement::GiveReader(other, std::move(lent));
+  Expect(back && back->config.frame_offsets[0] == 1.5, "a reader given to another bin comes back");
+  if (back)
+    back = VaStereoSourceElement::GiveReader(nullptr, std::move(*back));
+  Expect(back && back->config.frame_offsets[0] == 1.5, "a reader given to nothing comes back");
+  Expect(
+      !VaStereoSourceElement::GivenReaderConfig(other) && !VaStereoSourceElement::GivenReaderConfig(element),
+      "and no element holds what came back");
+  // An element that has not started takes it: it is its thread's from then on, and is not what the
+  // thread leaves.
+  if (back)
+    Expect(
+        !VaStereoSourceElement::GiveReader(element, std::move(*back)),
+        "an element that has not started takes what it is given");
+  Expect(!VaStereoSourceElement::TakeReader(element), "what an element was given is not what its thread left");
+  Expect(!VaStereoSourceElement::UsedGivenReader(element), "and nothing has used it before a thread runs");
+  // What it holds is told by what the reader was made from.
+  const auto given_offset = [&]() -> double {
+    const auto held = VaStereoSourceElement::GivenReaderConfig(element);
+    return held ? held->frame_offsets[0] : -1;
+  };
+  Expect(given_offset() == 1.5, "the element holds the reader it was given, told by what it was made from");
+  // A second one takes the first one's place.
+  VaStereoLentReader second;
+  second.config.frame_offsets = {2.5, 0};
+  Expect(!VaStereoSourceElement::GiveReader(element, std::move(second)), "a second reader in the first one's place");
+  Expect(given_offset() == 2.5, "and the element holds the second");
+  // Dropped before it starts, the element lets go of what it was given, at once.
+  Expect(
+      Milliseconds([&] { gst_object_unref(element); }) < 2000,
+      "an element that was given a reader and never started is dropped at once");
+  gst_object_unref(other);
+}
+
+// Waits until a change made now gets a later change time than `file` has. A file system stamps a change
+// with its clock's last tick, so a change made within the tick of the one before it shows no other time.
+bool AwaitALaterChangeTime(const std::filesystem::path& file) {
+  struct stat was{};
+  if (stat(file.c_str(), &was))
+    return false;
+  const auto probe = file.parent_path() / "the file system's clock";
+  for (int tries = 0; tries < 4000; ++tries) {
+    struct stat now{};
+    std::ofstream(probe, std::ios::trunc) << tries;
+    if (!utimensat(AT_FDCWD, probe.c_str(), nullptr, 0) && !stat(probe.c_str(), &now) &&
+        (now.st_ctim.tv_sec > was.st_ctim.tv_sec ||
+         (now.st_ctim.tv_sec == was.st_ctim.tv_sec && now.st_ctim.tv_nsec > was.st_ctim.tv_nsec))) {
+      std::filesystem::remove(probe);
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return false;
+}
+
+// Whether the chapters of a lent reader are still the files they were (ReadVaStereoChapters,
+// VaStereoChaptersAre): a source that is given a reader asks that of every chapter before it uses the
+// reader, by a stat of each path. On files of the test's own, which hold no video: nothing here opens one.
+void TestChapters() {
+  namespace fs = std::filesystem;
+  const char* scratch = std::getenv("TEST_TMPDIR");
+  std::string pattern = (scratch && *scratch ? fs::path(scratch) : fs::temp_directory_path()) / "chapters-XXXXXX";
+  if (!mkdtemp(pattern.data())) {
+    Expect(false, "a directory for the test's own files");
+    return;
+  }
+  const fs::path directory(pattern);
+  const auto write = [](const fs::path& file, const std::string& text) {
+    std::ofstream(file, std::ios::trunc) << text;
+  };
+  const fs::path first = directory / "left-1.mp4", second = directory / "left-2.mp4", right = directory / "right.mp4";
+  write(first, "one chapter");
+  write(second, "another chapter");
+  write(right, "the other camera");
+  const std::array<std::vector<fs::path>, 2> chapters{{{first, second}, {right}}};
+
+  auto seen = ReadVaStereoChapters(chapters);
+  Expect(seen && (*seen)[0].size() == 2 && (*seen)[1].size() == 1, "each camera's chapters are asked, in their order");
+  if (!seen)
+    return;
+  Expect(
+      (*seen)[0][0].size == 11 && (*seen)[0][1].size == 15 && (*seen)[1][0].size == 16 &&
+          (*seen)[0][0].inode != (*seen)[0][1].inode && (*seen)[0][0].device == (*seen)[0][1].device,
+      "a chapter is told by its own file: its size, its inode, its device");
+  Expect(VaStereoChaptersAre(chapters, *seen), "chapters that nothing touched are what they were");
+  Expect(ReadVaStereoChapters(chapters) == seen, "and are read the same a second time");
+  // Reading a chapter changes none of the five things.
+  {
+    std::ifstream read(second);
+    std::string text;
+    std::getline(read, text);
+    Expect(text == "another chapter" && VaStereoChaptersAre(chapters, *seen), "a chapter that was read is what it was");
+  }
+
+  // Each of the five things, and each half of the two times, tells two files apart.
+  {
+    const VaStereoChapterIdentity one{1, 2, 3, 4, 5, 6, 7};
+    Expect(one == VaStereoChapterIdentity{1, 2, 3, 4, 5, 6, 7} && !(one != one), "a chapter is what it is");
+    const VaStereoChapterIdentity others[] = {
+        {9, 2, 3, 4, 5, 6, 7},
+        {1, 9, 3, 4, 5, 6, 7},
+        {1, 2, 9, 4, 5, 6, 7},
+        {1, 2, 3, 9, 5, 6, 7},
+        {1, 2, 3, 4, 9, 6, 7},
+        {1, 2, 3, 4, 5, 9, 7},
+        {1, 2, 3, 4, 5, 6, 9}};
+    const char* which[] = {
+        "device",
+        "inode",
+        "size",
+        "modification time's seconds",
+        "modification time's nanoseconds",
+        "change time's seconds",
+        "change time's nanoseconds"};
+    for (size_t field = 0; field < 7; ++field)
+      Expect(
+          !(one == others[field]) && one != others[field], std::string("another ") + which[field] + " is another file");
+  }
+
+  // Touched: the second chapter of the first camera, which a reader that is placed in the first does not
+  // open there, is given another time of modification.
+  {
+    struct stat was{};
+    Expect(!stat(second.c_str(), &was), "the second chapter is there");
+    const struct timespec times[2] = {{0, UTIME_OMIT}, {was.st_mtim.tv_sec + 2, was.st_mtim.tv_nsec}};
+    Expect(!utimensat(AT_FDCWD, second.c_str(), times, 0), "the second chapter is given another time");
+    Expect(!VaStereoChaptersAre(chapters, *seen), "a chapter whose time was moved is not what it was");
+    const auto now = ReadVaStereoChapters(chapters);
+    Expect(
+        now && (*now)[0][0] == (*seen)[0][0] && (*now)[1][0] == (*seen)[1][0] && (*now)[0][1] != (*seen)[0][1] &&
+            (*now)[0][1].modified_s == (*seen)[0][1].modified_s + 2 && (*now)[0][1].inode == (*seen)[0][1].inode,
+        "and it is that chapter alone, by its time alone");
+    seen = now;
+  }
+  Expect(seen && VaStereoChaptersAre(chapters, *seen), "the chapters as they are now are what they are");
+  if (!seen)
+    return;
+
+  // Linked: a second name for the other camera's chapter changes the file's time of change and nothing
+  // else of the five.
+  {
+    Expect(AwaitALaterChangeTime(right), "the file system's clock passes the chapter's last change");
+    const fs::path name = directory / "a second name.mp4";
+    Expect(!link(right.c_str(), name.c_str()), "the other camera's chapter is given a second name");
+    Expect(!VaStereoChaptersAre(chapters, *seen), "a chapter that was linked is not what it was");
+    const auto now = ReadVaStereoChapters(chapters);
+    Expect(
+        now && (*now)[0] == (*seen)[0] && (*now)[1][0].inode == (*seen)[1][0].inode &&
+            (*now)[1][0].size == (*seen)[1][0].size && (*now)[1][0].modified_s == (*seen)[1][0].modified_s &&
+            (*now)[1][0].modified_ns == (*seen)[1][0].modified_ns &&
+            ((*now)[1][0].changed_s != (*seen)[1][0].changed_s || (*now)[1][0].changed_ns != (*seen)[1][0].changed_ns),
+        "by its time of change alone");
+    seen = now;
+  }
+  if (!seen)
+    return;
+
+  // Replaced: another file of the same size under the first chapter's name.
+  {
+    const fs::path other = directory / "another file.mp4";
+    write(other, "ONE CHAPTER");
+    Expect(fs::file_size(other) == fs::file_size(first), "another file of the chapter's size");
+    std::error_code failed;
+    fs::rename(other, first, failed);
+    Expect(!failed, "is put under the chapter's name: " + failed.message());
+    Expect(
+        !VaStereoChaptersAre(chapters, *seen), "a chapter that was replaced by another of its size is not what it was");
+    const auto now = ReadVaStereoChapters(chapters);
+    Expect(
+        now && (*now)[0][0].size == (*seen)[0][0].size && (*now)[0][0].inode != (*seen)[0][0].inode &&
+            (*now)[0][1] == (*seen)[0][1] && (*now)[1] == (*seen)[1],
+        "it is another inode of the same size, and the other chapters are what they were");
+    seen = now;
+  }
+  if (!seen)
+    return;
+
+  // A chapter named through a link is the file the link names, as a private game names its chapters.
+  {
+    const fs::path through = directory / "through a link.mp4";
+    std::error_code failed;
+    fs::create_symlink(second, through, failed);
+    Expect(!failed, "a link to the second chapter: " + failed.message());
+    const std::array<std::vector<fs::path>, 2> linked{{{first, through}, {right}}};
+    Expect(ReadVaStereoChapters(linked) == seen, "a chapter named through a link is the file the link names");
+    Expect(VaStereoChaptersAre(linked, *seen), "and is what that file was");
+    // The link turned to another file is another chapter.
+    fs::remove(through, failed);
+    fs::create_symlink(right, through, failed);
+    Expect(!failed && !VaStereoChaptersAre(linked, *seen), "a link turned to another file names another chapter");
+    fs::remove(through, failed);
+  }
+
+  // No open: a path that an open for reading would wait at for ever is asked at once.
+  {
+    const fs::path pipe = directory / "a pipe.mp4";
+    Expect(!mkfifo(pipe.c_str(), 0600), "a named pipe, which an open for reading waits at");
+    const std::array<std::vector<fs::path>, 2> piped{{{first, pipe}, {right}}};
+    std::optional<hm::program::VaStereoChapterIdentities> asked;
+    Expect(
+        Milliseconds([&] { asked = ReadVaStereoChapters(piped); }) < 2000 && asked,
+        "a chapter is asked without an open");
+    bool same = false;
+    Expect(
+        asked && Milliseconds([&] { same = VaStereoChaptersAre(piped, *asked); }) < 2000 && same,
+        "and held to what it was without one");
+    fs::remove(pipe);
+  }
+
+  // What cannot be told is not what it was: a reader that keeps no chapters, fewer or more of them, a
+  // camera's chapters under the other camera, and no chapters at all.
+  {
+    Expect(!VaStereoChaptersAre(chapters, {}), "a reader that keeps no chapter's file is not held to be unchanged");
+    Expect(
+        !VaStereoChaptersAre(chapters, VaStereoLentReader{}.chapters),
+        "as a lent reader that was never made keeps none");
+    auto fewer = *seen;
+    fewer[0].pop_back();
+    Expect(!VaStereoChaptersAre(chapters, fewer), "nor one that keeps a chapter fewer");
+    auto more = *seen;
+    more[1].push_back(more[1].front());
+    Expect(!VaStereoChaptersAre(chapters, more), "nor one that keeps a chapter more");
+    const std::array<std::vector<fs::path>, 2> swapped{{{right}, {first, second}}};
+    Expect(!VaStereoChaptersAre(swapped, *seen), "nor the cameras exchanged");
+    const auto exchanged = ReadVaStereoChapters(swapped);
+    Expect(exchanged && VaStereoChaptersAre(swapped, *exchanged), "which are what they are under their own cameras");
+    const std::array<std::vector<fs::path>, 2> none{};
+    Expect(!VaStereoChaptersAre(none, {}), "and no chapters are no reader's");
+    const auto empty = ReadVaStereoChapters(none);
+    Expect(empty && (*empty)[0].empty() && (*empty)[1].empty(), "of which there is nothing to ask");
+  }
+
+  // Removed: the second chapter is gone.
+  {
+    std::error_code failed;
+    Expect(fs::remove(second, failed) && !failed, "the second chapter is removed");
+    Expect(!VaStereoChaptersAre(chapters, *seen), "a chapter that is gone is not what it was");
+    Expect(!ReadVaStereoChapters(chapters), "and cannot be asked");
+    // Another file under its name, with the same text, is another file.
+    write(second, "another chapter");
+    Expect(
+        ReadVaStereoChapters(chapters) && !VaStereoChaptersAre(chapters, *seen),
+        "nor is a new file of its name and text");
+  }
+  std::error_code ignored;
+  fs::remove_all(directory, ignored);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -301,6 +590,8 @@ int main(int argc, char** argv) {
   TestMade();
   TestRefused();
   TestOtherElements();
+  TestALentReader();
+  TestChapters();
   gst_object_unref(plugin);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
