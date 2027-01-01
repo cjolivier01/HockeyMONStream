@@ -300,8 +300,9 @@ same average zoom. See [look-ahead camera](docs/look-ahead-camera.md).
 `hstream-shifts cut GAME.mp4 OUT.mp4 RANGES.txt` copies the time ranges a
 list names, such as one player's shifts, out of a published archive into one
 new MP4. Nothing is decoded: the pictures are the archive's own, no GPU is
-used, and twenty ranges of a 19 GB archive take seconds. Build it in a source
-checkout with `make hstream-shifts`. See [shift videos](docs/shift-videos.md).
+used, and twenty ranges of a 19 GB archive take seconds. The Ubuntu and Jetson
+packages install it as `hstream-shifts`; a source checkout builds it with
+`make hstream-shifts`. See [shift videos](docs/shift-videos.md).
 
 The same tool finds the shifts. `hstream-shifts detect GAME` reads the
 sweater numbers out of a finished run's Program archive and, with the numbers

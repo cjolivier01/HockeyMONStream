@@ -2137,7 +2137,7 @@ the tool elsewhere copies both: without the second, `scan` and `detect` end
 with status 69 and name the file that is missing, and the other commands
 work.
 
-It is not in the packages yet. On an AMD host, for which no package is made,
+On an AMD host, for which no package is made,
 `make perf-rocm` builds both with the rest. `import`, `video`, `correct`, `scan`,
 `solve`, `detect`, a `roster` that changes something or suggests, and `list`,
 but for its chapters, read the
@@ -2145,6 +2145,31 @@ bundled `configs/baseline.yaml`, which a build in a checkout finds by itself.
 `scan` also needs the number reader's model, a file of 96 MB that the first
 scan fetches into `~/.hstream/models` (`docs/shift-detection.md`, "How the
 model arrives").
+
+### Installed from a package
+
+The NVIDIA desktop package, for Ubuntu 24.04 and for Ubuntu 26.04, and the
+Jetson's package hold the tool: both programs in `/opt/hstream/bin`, and the
+command `hstream-shifts` in `/usr/bin`, a link to the tool there.
+`hstream-shifts-scan` has no name in `/usr/bin`. The tool asks the system
+where its own file is, which is `/opt/hstream/bin` whichever name started it,
+and takes the program from that directory; the command for a scan is
+`hstream-shifts scan`.
+
+An installed tool does what a built one does:
+
+- It reads the package's `/opt/hstream/configs/baseline.yaml`, which it
+  finds by itself.
+- The scan's program loads the package's own ONNX Runtime, from
+  `/opt/hstream/lib`, and the system's libavcodec, libavutil and libswscale,
+  which the package depends on. On the Jetson the decoder is the board's, so
+  `scan` and `detect` end there as they do from a build.
+- The number reader's model is not in the package. A user's first scan
+  fetches it into that user's `~/.hstream/models`, as a scan from a build
+  does.
+
+`scripts/make_deb.sh` stages the two programs and makes no package in which
+they do not stand in one directory behind the one link.
 
 ## For developers
 

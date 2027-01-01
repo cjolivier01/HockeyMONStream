@@ -66,6 +66,10 @@ and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`), as 
 Started by itself, `hstream-shifts-scan GAME ...` is the command: the same words, the same lines under the
 tool's name, the same statuses.
 
+A package installs the two in one directory, `/opt/hstream/bin`, and names the tool alone in `/usr/bin`: the
+tool finds the program from there whichever name started it (`docs/shift-videos.md`, "Installed from a
+package").
+
 `hstream-shifts detect` is two processes for that reason: its scan is this program, started in the same way,
 and its solve runs in the tool, once the program has ended with status 0. Any other end of the program is
 the end of `detect`, as it is of `scan`. A stop that was sent on and finds the scan through is the tool's
@@ -534,7 +538,8 @@ do not use it.
 The reader looks for the file in `~/.hstream/models/`, where the product's other downloaded models are. If it
 is not there, or a file of that name there has another SHA-256, the reader fetches it from the project's
 release `pretrained-assets-v1` (95.7 MB, once) and checks it. A host without a network says that the download
-failed.
+failed. A package holds no copy of the file and no package script names it: an installed scan fetches it into
+the same place, for the user who runs it.
 
 `HSTREAM_SHIFT_READER_ONNX=/path/to/file.onnx` makes the reader load that file instead, for a host without a
 network or for trying another export. Nothing compares that file's hash with anything: the reader hashes
