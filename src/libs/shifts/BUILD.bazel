@@ -1257,10 +1257,15 @@ py_test(
 )
 
 # The solver whole: the measured program's table, the claims of that program's own test, the roster
-# suggestion, and the list a solve writes.
+# suggestion, and the list a solve writes. The made-up games' runs go through the whole solver, which takes
+# 12 s optimised on x86-64 and 21 s on the Jetson, 110 to 118 s on x86-64 in the debug configuration and with
+# no configuration, and 210 s on the Jetson without optimisation, which is what `make jetson` builds. A small
+# test's 60 s end it there, so its limit is the long one, 900 s: over four times its longest time, for a
+# loaded board.
 cc_test(
     name = "shift_solver_test",
-    size = "small",
+    size = "medium",
+    timeout = "long",
     srcs = ["ShiftSolverTest.cpp"],
     args = ["$(location //configs:baseline.yaml)"],
     copts = SOLVER_COPTS,
