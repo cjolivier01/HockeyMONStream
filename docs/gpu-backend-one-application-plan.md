@@ -42519,8 +42519,9 @@ is made again with the ice mask's review off, the panorama alone with a
 completion asked, and any of them with the two dialogs off. Under the
 panorama's own window, scaled, which is a preview with no archive and no
 manifest, a prompted launch that turns is told the turn's prompt sentence
-as well, ahead of the window's; a prompted launch that does not turn, and
-the variable on a turn, are told the window's.
+as well, ahead of the window's, and a prompted launch that makes its
+alignment over four real corners (below) is told its own; a prompted launch
+that does neither, and the variable on either, are told the window's.
 
 Rows of
 `amd_scoreboard_launch_test` and `amd_calibration_launch_test` hold the two
