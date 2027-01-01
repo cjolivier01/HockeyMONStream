@@ -237,6 +237,32 @@ struct PreviewChannelParts {
   // with the pad `src` that frame leaves by. None: the batch demux, with the pad of the channel's frame. A
   // test hands a stand-in.
   std::function<GstElement*(GstPad** src)> frames;
+  // Stitched's, in a graph that calibrates and is kept (unit 30m): the stitcher of such a graph can say its
+  // caps a second time, at its canvas's size, and the batch demux makes nothing of the later ones by
+  // itself. The channel then hands them on at the element that takes its frame (LaterCaps.h).
+  bool later_caps = false;
+  // Stitched's (unit 30m): the size of the channel's pictures as the stitcher's own source caps name it.
+  // The channel's pictures are the stitcher's panoramas, and the caps that come to its entry are the play
+  // tracker's, which keep the size of the play tracker's first negotiation (LaterCaps.h): behind a
+  // stitcher that sizes its canvas after it has started they name the cameras' size for pictures of the
+  // canvas's. So each caps event at the entry is given the size this answers, before anything of the
+  // channel reads it: the entry's own caps, which the opener is handed, and what goes on to the element
+  // that takes the frame. Asked in every graph, because the answer is right in every graph: where the
+  // stitcher starts with the game's maps its first caps are its canvas's, the play tracker's name the same
+  // size, and the event passes as it came. Asked where the event is handled, on the thread that brings it,
+  // with no lock of the channel's held; it may wait for nothing and post nothing. False where the stitcher
+  // has said no caps yet, or caps without a size: the event's own size stands. None: the caps at the entry
+  // name the size, as for a camera's channel, whose caps are the sources' own.
+  //
+  // It is asked once more by the picture that opens the output, before the opener reads the entry's caps:
+  // where the entry keeps another size than this answers, the entry is sent its own caps at the size
+  // answered, ahead of that picture. The channel does not count on a caps event that comes behind the
+  // stitcher's later size. One comes today, in a graph that calibrates and is kept, because the play
+  // tracker's second source caps are another text than its first, though they name the same size: its first
+  // took `interlace-mode` and `block-linear` from the converter behind it and its second have neither, and
+  // GStreamer's base transform sends source caps only where they differ from the ones the pad has. Were the
+  // two one text, no event would come. Nothing is asked of a picture behind the one that opens.
+  std::function<bool(int* width, int* height)> picture_size;
 };
 
 // Stitched's or a camera's channel, whole, with the pad `sink`: named `stitched_gpu_preview_sink` or
