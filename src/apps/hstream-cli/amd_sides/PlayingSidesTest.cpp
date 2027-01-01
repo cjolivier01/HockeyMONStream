@@ -11386,6 +11386,26 @@ void TheExportedJob(const fs::path& games) {
         "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch that calibrates "
         "saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a job that calibrates and names a key outside the closed table");
+    // The switch is read of the line's own word. A game whose own settings spell it as a boolean, which the
+    // launcher's resolver takes and the application's parser says and passes over, is calibrated as it was
+    // before the key was a line of the table: the launch goes on, with the flag as without it, and the line's
+    // own boolean over it is refused as above.
+    for (const char* lower : {"true", "false"}) {
+      plays(false, board_off + "pipeline:\n  hmaudio:\n    enable: " + lower + "\n");
+      opened(
+          job("ENCODE_PROGRAM_4K_FILE"),
+          std::string("a job that calibrates over the game's own sound switch of ") + lower);
+      opened(
+          flagless(job("ENCODE_PROGRAM_4K_FILE")),
+          std::string("and the same line without the flag, over the game's own ") + lower);
+      opened(silent, std::string("the line's own 0 over the game's own ") + lower);
+      refused_for(
+          spelled,
+          "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+          "sound: it reads as 0 or 1",
+          std::string("the line's own boolean over the game's own ") + lower);
+    }
+    plays(false, board_off);
   }
   // The stitcher's own switch of the mask. The start-up takes a mask to be made by the game's state and the
   // mask's time; the application also asks the stitcher's own `calibrate-field-mask`, of whichever layer
@@ -12829,7 +12849,8 @@ void TheJobsLineWithTheForms(const fs::path& games) {
               Refusal(
                   "hm::application::StartUp",
                   "an encode job of a game that would be calibrated first: saved (--force-reconfigure): a job plays "
-                  "a saved calibration"),
+                  "a saved alignment, and makes a rink mask only where it is of a selected time, in passes of its "
+                  "own"),
           why + ": " + said);
     }
   }

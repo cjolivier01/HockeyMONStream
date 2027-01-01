@@ -1324,6 +1324,42 @@ void TheShaping(const fs::path& configs) {
       Expect(on >= 2, "both archives have a section: " + std::to_string(on));
       Expect(Switch(made[1].pipeline, "sink0") == "1", "the pass discards");
     }
+    // The pass of a line into archives whose recorded sound is on, as an exported job's is: every sink but
+    // the one that discards is off in the pass, and every section of the sound, by the application's own
+    // shaping (configure_rink_mask_preparation_pipeline, down to use_only_fake_sink).
+    const auto sounding = amd::ResolveProgramLaunch(Launch("game", {"pipeline.hmaudio.enable=1"}));
+    Expect(sounding.ok(), "the game resolves with the recorded sound on: " + sounding.status().ToString());
+    if (sounding.ok()) {
+      const auto heard = Pipelines(*sounding, Program(archives), "Program into archives with the recorded sound");
+      Expect(heard.size() == 2, "it makes a pass");
+      if (heard.size() == 2) {
+        int sinks_on = 0, sounds = 0, sounds_on = 0;
+        for (const auto& entry : heard[0].pipeline) {
+          const std::string name = entry.first.as<std::string>();
+          sinks_on += name.rfind("sink", 0) == 0 && Switch(heard[0].pipeline, name) == "1";
+          sounds_on += name.rfind("hmaudio", 0) == 0 && Switch(heard[0].pipeline, name) == "1";
+        }
+        Expect(
+            sinks_on >= 2 && sounds_on >= 1,
+            "the line's own graph has its archives and its sound on: " + std::to_string(sinks_on) + ", " +
+                std::to_string(sounds_on));
+        for (const auto& entry : heard[1].pipeline) {
+          const std::string name = entry.first.as<std::string>();
+          if (name.rfind("sink", 0) == 0 && name != "sink0")
+            Expect(
+                Switch(heard[1].pipeline, name) == "0",
+                "the pass has " + name + " off: " + Switch(heard[1].pipeline, name));
+          if (name.rfind("hmaudio", 0) == 0) {
+            ++sounds;
+            Expect(
+                Switch(heard[1].pipeline, name) == "0",
+                "the pass has " + name + " off: " + Switch(heard[1].pipeline, name));
+          }
+        }
+        Expect(Switch(heard[1].pipeline, "sink0") == "1", "and its one sink discards");
+        Expect(sounds >= 1, "the pass's pipeline has a section of the sound to hold: " + std::to_string(sounds));
+      }
+    }
   }
   // What is no line and no document.
   {
@@ -1962,6 +1998,68 @@ void TheSides(const fs::path& configs, const fs::path& root) {
               said.rfind(unread, 0) != 0,
               std::string("a value the application reads is not refused: ") + good + ": " + said);
         }
+      }
+      // A lower layer's value of the exported job's three keys (unit 31j) is asked as far as the application
+      // would end a launch for it. The sound's switch: the application's parser says and passes over what is
+      // no whole number, so a launch that calibrates over an account's boolean, text, map or list goes on,
+      // as it did before the key was a line of the table; the line's own word is held to 0 or 1. The
+      // stitched archive's filter and bitrate: the parser ends the launch for a lower layer's as for the
+      // line's own, where that archive is among the line's sinks, and reads neither where it is not.
+      {
+        const fs::path account = fs::path(std::getenv("HOME")) / ".hstream" / "hstream.yaml";
+        fs::create_directories(account.parent_path());
+        const amd::CalibratingLine stitched = Program({"ENCODE_FILE", "ENCODE_STITCHED_FILE"});
+        for (const char* sound : {"true", "false", "maybe", "2", "{a: 1}", "[1]"}) {
+          std::ofstream(account) << "pipeline: {hmaudio: {enable: " << sound << "}}\n";
+          const bool boolean = std::string(sound) == "true" || std::string(sound) == "false";
+          for (const auto& line : {Program(), Program({"ENCODE_FILE"}), stitched}) {
+            const std::string said = Said(calibrating({}, line));
+            // A boolean is what the launcher's resolver takes too: the launch goes on, whole. Any other
+            // value is asked nothing by the values' reader, whatever else is asked of the launch.
+            Expect(
+                boolean ? said == "nothing" : said.rfind(unread, 0) != 0,
+                std::string("a launch that calibrates over an account's sound switch of ") + sound + ": " + said);
+          }
+          // The line's own word beside it is the launch's, and is read.
+          Expect(
+              !calibrating({"pipeline.hmaudio.enable=1"}, Program()),
+              std::string("the line's own 1 over an account's ") + sound + ": " +
+                  Said(calibrating({"pipeline.hmaudio.enable=1"}, Program())));
+          Expect(
+              Said(calibrating({"pipeline.hmaudio.enable=true"}, Program())) ==
+                  unread + "pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1",
+              std::string("the line's own boolean over an account's ") + sound);
+        }
+        const auto by_the_account = [&](const std::string& settings, const std::string& expected) {
+          std::ofstream(account) << settings;
+          const std::string said = Said(calibrating({}, stitched));
+          Expect(said == expected, "a launch into the stitched archive over an account's " + settings + ": " + said);
+          const std::string without = Said(calibrating({}, Program({"ENCODE_FILE"})));
+          Expect(
+              without.rfind(unread, 0) != 0,
+              "which a line without the stitched archive is not asked (" + settings + "): " + without);
+        };
+        by_the_account(
+            "pipeline: {sink5: {interpolation-method: none-such}}\n",
+            unread +
+                "pipeline.sink5.interpolation-method is no filter's name (none-such): the application reads default, "
+                "nearest, bilinear, algo1 to algo4, cubic or bicubic, super, lanczos, nicest, or 0 to 6");
+        by_the_account(
+            "pipeline: {sink5: {bitrate: 0}}\n",
+            unread +
+                "pipeline.sink5.bitrate is no bitrate of the stitched archive (0): the application reads a whole "
+                "number above nought that an int holds");
+        by_the_account(
+            "pipeline: {sink5: {bitrate: {a: 1}}}\n",
+            unread + "pipeline.sink5.bitrate is a map where the application reads one value");
+        by_the_account(
+            "pipeline: {sink5: {interpolation-method: [cubic]}}\n",
+            unread + "pipeline.sink5.interpolation-method is a list where the application reads one value");
+        std::ofstream(account) << "pipeline: {sink5: {interpolation-method: cubic, bitrate: 40000000}}\n";
+        Expect(
+            !calibrating({}, stitched),
+            "an account's filter and bitrate that read: " + Said(calibrating({}, stitched)));
+        fs::remove(account);
       }
       // The blend, which the Stitching Experiments dialog names on every line it makes: a mode the live
       // stitcher does not run and an alpha blend's width outside its bounds, each in the words of the reader

@@ -311,7 +311,8 @@ struct CalibratingLine {
 // or a list where the application's parser of a section reads a text: that parser has no handler, and the
 // process ends with the game claimed. So each key's value in the document the configurator resolves is read
 // here first, with the application's own reader where the library publishes it and in that reader's words:
-//   - every key: one value, no map and no list, whichever layer made it one;
+//   - every key but the exported job's three, which are read as far as the application would end a launch
+//     for them (below): one value, no map and no list, whichever layer made it one;
 //   - the matcher and the two filters, with every other choice of the calibration from whichever layer:
 //     hm::stitching::PrepareCalibrationBackendChoices, the library's own preparation that the configurator
 //     calls (Configurator::persist_effective_stitching_backend_choices), on copies;
@@ -331,17 +332,22 @@ struct CalibratingLine {
 //   - the three switches (`telemetry.enabled`, the cropper's `show-scoreboard`, the job's
 //     `capture_telemetry`): 0, 1 or a YAML boolean, as the configurator and the launcher's resolvers read
 //     a switch;
-//   - the switch of the recorded sound (`pipeline.hmaudio.enable`, unit 31j): 0 or 1, the two numbers the
-//     exporter and the desktop write. The application's parser of the audio's section reads the key as a
-//     whole number and keeps what it had for a text that is none (parse_hmaudio_yaml, set_config_from_yaml,
-//     which prints the error and goes on); the AMD launcher's resolver reads 0, 1 or a YAML boolean
-//     (hm::program::ResolveProgramAudioConfig). One of the two numbers is what both read alike;
+//   - the switch of the recorded sound (`pipeline.hmaudio.enable`, unit 31j), where the launch's own options
+//     or overlay name it: 0 or 1, the two numbers the exporter and the desktop write. The application's
+//     parser of the audio's section reads the key as a whole number and keeps what it had for anything else,
+//     a map or a list too (parse_hmaudio_yaml, set_config_from_yaml, which prints the error and goes on);
+//     the AMD launcher's resolver reads 0, 1 or a YAML boolean (hm::program::ResolveProgramAudioConfig). One
+//     of the two numbers is what both read alike. No value of the key ends a launch behind a write, so a
+//     lower layer's is asked nothing: a launch that calibrates over a game's or an account's boolean goes on;
 //   - the stitched archive's filter and bitrate (`pipeline.sink5.interpolation-method`, `pipeline.sink5.bitrate`,
-//     unit 31j), where the stitched archive is among the line's sinks: the application's parser reads no key
-//     of a sink that is switched off. The filter is a name hm::interpolation_method_from_string knows, which
-//     is the parser's own test (parse_sink_yaml ends the parse for any other text). The bitrate is what the
-//     parser's `as<gint>()` reads, a whole number an int holds, and above nought: a bitrate that a layer names
-//     is the archive's own, and the sinks' side refuses one that is not (ArchiveSettings.cpp);
+//     unit 31j), where the stitched archive is among the line's sinks, whichever layer names them: the
+//     application's parser reads no key of a sink that is switched off, and ends the launch for these two of
+//     one that is on, behind the game's writes. The filter is a name hm::interpolation_method_from_string
+//     knows, which is the parser's own test (parse_sink_yaml ends the parse for any other text). The bitrate
+//     is what the parser's `as<gint>()` reads, a whole number an int holds, and above nought: a bitrate that
+//     a layer names is the archive's own, and the sinks' side refuses one that is not (ArchiveSettings.cpp).
+//     A map or a list at either is refused there too. Where the stitched archive is not among the line's
+//     sinks neither key is read by anybody, and neither is asked;
 //   - the detector's file, the model cache's directory and the sound device are texts: any one value;
 //   - the rotation's two keys: hm::program::ResolveCalibrationRotation, which reads each value as the
 //     configurator's own reader does (Configurator's effective_stitch_output_rotation: one finite number,

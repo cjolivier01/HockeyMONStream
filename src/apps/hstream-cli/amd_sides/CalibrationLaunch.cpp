@@ -74,6 +74,12 @@ constexpr char kSourcesBuilder[] = "create_multi_source_bin";
 constexpr char kTrackerBuilder[] = "create_tracking_bin";
 // The stitched archive among a line's sinks, by its word.
 constexpr char kStitchedArchive[] = "ENCODE_STITCHED_FILE";
+// The three lines of the closed table that an exported job's line names (unit 31j), whose values are read
+// as far as the application would end a launch for them (CalibrationValueDoesNotRead).
+constexpr std::string_view kOfAJobsLine[] = {
+    "pipeline.hmaudio.enable",
+    "pipeline.sink5.interpolation-method",
+    "pipeline.sink5.bitrate"};
 
 // Whether `text` begins with `with`. A key of a map that is no scalar has no text, and begins with nothing.
 bool Begins(std::string_view text, std::string_view with) {
@@ -272,8 +278,15 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
     const hm::config::ProgramConfiguration& resolved = launch.Restored();
     const YAML::Node& document = resolved.values;
     // Each key of the table holds one value: a map or a list there is nothing a reader takes, and the
-    // application's parser of a section reads a text with no handler.
+    // application's parser of a section reads a text with no handler. Of the exported job's three (unit 31j)
+    // that is asked here where the launch's own options or overlay name the key, and of a lower layer below,
+    // as far as the application would end a launch for it: a value of a lower layer that the application's
+    // parser takes or passes over refuses no launch.
     for (const OpenSetting& open : kOpenCalibrationSettings) {
+      if (std::find(std::begin(kOfAJobsLine), std::end(kOfAJobsLine), std::string_view(open.key)) !=
+              std::end(kOfAJobsLine) &&
+          !TheLaunchNames(launch.configuration, open.key))
+        continue;
       const auto value = get_node(document, open.key);
       if (value && value->IsDefined() && (value->IsMap() || value->IsSequence()))
         return unread(
@@ -334,13 +347,17 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
       if (!reads)
         return unread(std::string(key) + " is no switch: it reads as 0, 1 or a boolean");
     }
-    // The switch of the recorded sound (unit 31j): the application's parser of the audio's section reads a
-    // whole number and keeps what it had for anything else, and the launcher's resolver reads 0, 1 or a
-    // boolean; 0 and 1, which the exporter and the desktop write, are what both read alike.
-    if (const auto value = get_node(document, "pipeline.hmaudio.enable");
-        value && value->IsDefined() && !value->IsNull() &&
-        !(value->IsScalar() && (value->Scalar() == "0" || value->Scalar() == "1")))
-      return unread("pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1");
+    // The switch of the recorded sound (unit 31j), where the launch's own options or overlay name it: 0 and
+    // 1, which the exporter and the desktop write, are what the two programs read alike. The application's
+    // parser of the audio's section reads a whole number, and says and passes over anything else, a map or a
+    // list too, so no value ends a launch behind a write; the launcher's resolver reads 0, 1 or a boolean. A
+    // lower layer's value is therefore asked nothing here: a launch that calibrates over a game's or an
+    // account's boolean goes on, as it did before the key was a line of the table.
+    if (TheLaunchNames(launch.configuration, "pipeline.hmaudio.enable")) {
+      if (const auto value = get_node(document, "pipeline.hmaudio.enable"); value && value->IsDefined() &&
+          !value->IsNull() && !(value->IsScalar() && (value->Scalar() == "0" || value->Scalar() == "1")))
+        return unread("pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1");
+    }
     // The stitched archive's filter and bitrate (unit 31j), where that archive is among the line's sinks. The
     // application's parser of a sink's section reads no key of a sink that is switched off, and of one that is
     // on it reads these two once the game is written (deepstream_sink_yaml.cpp, parse_sink_yaml): the filter by
@@ -349,7 +366,16 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
     // holds). A bitrate that a layer names is the archive's own: the configurator takes it for explicit and
     // leaves the cameras' bits a pixel out (configurator.cpp, `native_bitrate_is_fixed`), and the sinks' side
     // then refuses one that is not above nought (ArchiveSettings.cpp). The structural file names neither key.
+    // Both are asked of the launch's merged value, whichever layer names it: the parser ends the launch for a
+    // lower layer's as for the line's own. Where the stitched archive is not among the line's sinks neither
+    // is read by anybody, and neither is asked.
     if (line.sinks.count(kStitchedArchive) != 0) {
+      for (const char* key : {"pipeline.sink5.interpolation-method", "pipeline.sink5.bitrate"})
+        if (const auto value = get_node(document, key);
+            value && value->IsDefined() && (value->IsMap() || value->IsSequence()))
+          return unread(
+              std::string(key) + " is " + (value->IsMap() ? "a map" : "a list") +
+              " where the application reads one value");
       if (const auto value = get_node(document, "pipeline.sink5.interpolation-method"); value && value->IsDefined() &&
           !value->IsNull() && !hm::interpolation_method_from_string(value->as<std::string>()))
         return unread(
