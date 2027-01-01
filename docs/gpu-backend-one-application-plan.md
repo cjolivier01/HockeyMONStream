@@ -34917,14 +34917,17 @@ the launch wrote an archive or showed a preview.
 None of this is opened for an exported job ([unit
 31g](#unit-31g-the-exported-job)). A job's sinks are file encoders alone, so
 it has no preview to ask under, and a job under the layout's variable is no
-line. And a job of a game that would be calibrated or turned first is refused
-by the job's name ahead of the scoreboard's question (`JobNotPlayedYet`):
-those jobs are [unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)'s. A
-job whose board has no corners, of a game that plays, is the line's own
-question since that unit's first part. Rows of
-`amd_playing_sides_test` hold a job's line of the game whose page is opened
-here to the job's refusal, beside the same line without the flag, which is
-refused for its page into archives alone.
+line. When this change was made a job of a game that would be calibrated or
+turned first was refused by the job's name ahead of the scoreboard's question
+(`JobNotPlayedYet`). Since [unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet)'s second part a job whose
+rink mask is made in passes, and a job that turns the saved output, reach the
+scoreboard's question as their lines do: a board that would be asked for
+behind either is refused here, into archives alone or behind a turn. A job
+whose board has no corners, of a game that plays, is the line's own question
+since that unit's first part. Rows of `amd_playing_sides_test` hold a job's
+line of the game whose page is opened here to the refusal of its page into
+archives alone, which is the sentence of the same line without the flag.
 
 **The page behind a turn.** A launch at another rotation of the stitched
 output than the game's saved output is of ([unit

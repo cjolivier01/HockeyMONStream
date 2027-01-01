@@ -115,8 +115,10 @@
 //    behind a calibration is played into the sink that discards, under a preview and under a preview
 //    beside an archive; where such a launch writes archives alone it is refused by name, and behind a turn
 //    of the saved output (item 16) it is refused by name under an archive or a preview: no launch has
-//    played either page. None of that is opened for a job (item 17): a job has no preview, and one of a game that
-//    would be calibrated or turned first is refused by the job's name ahead of this question. The picture
+//    played either page. A job (item 17) has no preview to ask under. One whose rink mask is made in passes,
+//    and one that turns the saved output (unit 31j), reaches this question as its line does, and a board it
+//    would ask for is refused here in these sentences: behind a calibration into archives alone, and behind
+//    a turn. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
 //    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
 //    absolute path of a directory; any other value, every launch that turns the saved output

@@ -5574,9 +5574,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused_for(archived, selecting, std::string("the page behind the mask into archives alone: ") + sinks);
     }
     // None of these launches is an exported job's (unit 31g, JobLaunch.h). A job's sinks are file encoders
-    // alone, so it has no preview to ask under; and a job of this game, which would be calibrated first, is
-    // refused by the job's name ahead of the scoreboard's question, where the same line without the flag
-    // is refused for its page into archives alone.
+    // alone, so it has no preview to ask under; and a job of this game, whose rink mask is made in passes of
+    // its own (unit 31j), reaches the scoreboard's question as the same line without the flag does, and is
+    // refused for its page into archives alone.
     {
       const fs::path manifest = games.parent_path() / "page-job-run.yaml";
       std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
@@ -5585,11 +5585,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       job.back() = "--enable-sinks=ENCODE_FILE";
       refused_for(job, selecting, "a managed run of this game into the Program archive, which is no job");
       job.push_back("--encode-job");
-      refused_for(
-          job,
-          "an encode job of a game that would be calibrated first: saved (no saved rink mask): a job plays a saved "
-          "calibration",
-          "the same line as an exported job: refused by the job's name");
+      refused_for(job, selecting, "the same line as an exported job: refused for its page, as its line is");
       job[4] = "--enable-sinks=RENDER,ENCODE_FILE";
       refused_for(
           job,
