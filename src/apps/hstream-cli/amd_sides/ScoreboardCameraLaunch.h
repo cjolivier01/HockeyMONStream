@@ -29,6 +29,10 @@
 //   cropper alone is a sharpening that the launcher reads as nought and the cropper cannot read as a
 //   number (`0x0`): the launcher plays it, and the application's cropper would refuse its settings when it
 //   starts, behind the claim, the configurator's writes and model preparation;
+// - a board the cropper cannot place: where the board is drawn the cropper makes its plan at its first
+//   picture, and the library refuses one whose aspect-adjusted side falls under two pixels (a crop twenty
+//   times as wide as high at the smallest scale the desktop offers); the launcher's resolver checks the two
+//   requested sizes alone. Asked with the library's own functions (CameraPlanNotMade);
 // - a recording that has ended before the launch's start: the first picture finds no frame of it, and the
 //   run ends there. The first picture's time is at or after the start, so a start that lies, with the offset,
 //   at or past the recording's length by its headers is certain to end so; a start nearer than that is the
@@ -83,6 +87,17 @@ std::optional<std::string> CropperRefusesTheCamera(const ProgramLaunch& launch);
 // where the start, with the offset, lies before the recording's length.
 std::optional<std::string> RecordingEndedBeforeTheStart(const ScoreboardCamera& camera, uint64_t start_ns);
 
+// What the cropper would say where it makes the drawn board's plan, at its first picture
+// (PlayCropperPriv::RenderScoreboardCamera: scoreboard::MakePlan, and program::FitCombinedScoreboardPlan where
+// the generated graphic is shown beside the board), as the words of a refusal; nothing where the plan is
+// made and where the board is not drawn. Asked with the library's own two functions of what the launcher's
+// resolver and the camera's reader resolve for the launch: the camera's region, Program's size, the board's
+// two sizes, its place, its flips and the display. Nothing either where one of them refuses the launch: its
+// words are said by the question that comes first. A board whose aspect-adjusted side falls under two pixels
+// ends the run at its first picture in the library's sentence; the launcher's resolver checks the two sizes
+// alone.
+std::optional<std::string> CameraPlanNotMade(const ProgramLaunch& launch);
+
 // What Program's line asks of a camera.
 struct CameraLine {
   // The start-up sees the launch calibrate first.
@@ -101,8 +116,8 @@ struct CameraLine {
 // behind a view framed again; a camera behind a calibration, under an archive or a preview and without; a
 // live camera;
 // what the camera's reader refuses, under "a Program launch the AMD launcher refuses: "; what the cropper
-// would refuse at its start, under "a launch the application refuses once the game is claimed: "; a
-// recording that has ended before the start.
+// would refuse at its start, under "a launch the application refuses once the game is claimed: "; a board
+// whose plan the cropper cannot make at its first picture; a recording that has ended before the start.
 std::optional<std::string> ScoreboardCameraNotOpened(const ProgramLaunch& launch, const CameraLine& line);
 
 } // namespace hm::application::amd

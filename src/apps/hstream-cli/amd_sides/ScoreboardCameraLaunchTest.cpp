@@ -248,6 +248,41 @@ void TheRecordingsEnd() {
       "the line's start comes before the settings'");
 }
 
+// The plan of the drawn board, which the cropper makes at its first picture: asked before the claim with the
+// library's own functions. Program is 3840 by 2160 here, with the baseline's sizes of a board.
+void TheBoardsPlan() {
+  const std::string placed =
+      "a launch that would end at its first picture: the scoreboard camera's board cannot be "
+      "placed in Program's picture (";
+  const std::string smallest = "rink.scoreboard.scoreboard_scale=0.1";
+  // A real board, twice as wide as high, at the smallest scale the desktop offers: its plan is made.
+  const YAML::Node real = Camera({two_seconds});
+  Expect(!amd::CameraPlanNotMade(With(real, {smallest})), "a board twice as wide as high at the smallest scale");
+  Expect(
+      Text(amd::ScoreboardCameraNotOpened(With(real, {smallest}), {})) == "it is opened", "and its launch is opened");
+  // A crop twenty times as wide as high at that scale: the aspect-adjusted height falls under two pixels.
+  YAML::Node flat = Camera({two_seconds});
+  flat["polygon"] = YAML::Load("[[0, 0], [638, 0], [638, 31], [0, 31]]");
+  const std::string thin = Text(amd::ScoreboardCameraNotOpened(With(flat, {smallest}), {}));
+  Expect(
+      thin.rfind(placed + "Scoreboard aspect-adjusted ", 0) == 0 && thin.find("exceeds output") != std::string::npos,
+      "a crop twenty times as wide as high at the smallest scale: " + thin);
+  Expect(!amd::CameraPlanNotMade(With(flat)), "the same crop at the baseline's scale is placed");
+  // A board four times as wide as high, eight pixels wide.
+  YAML::Node wide = Camera({two_seconds});
+  wide["polygon"] = YAML::Load("[[0, 0], [638, 0], [638, 159], [0, 159]]");
+  const std::string narrow =
+      Text(amd::ScoreboardCameraNotOpened(With(wide, {"rink.scoreboard.projected_width=8"}), {}));
+  Expect(
+      narrow.rfind(placed + "Scoreboard aspect-adjusted ", 0) == 0 &&
+          narrow.find("exceeds output") != std::string::npos,
+      "a board four times as wide as high, eight pixels wide: " + narrow);
+  // A board that is not drawn has no plan.
+  Expect(
+      !amd::CameraPlanNotMade(With(flat, {smallest, "pipeline.hmplaycropper.show-scoreboard=0"})),
+      "a board that is not drawn is asked no plan");
+}
+
 void BehindACalibration() {
   const YAML::Node camera = Camera({two_seconds});
   // No launch has played a camera behind a calibration: refused on every set of sinks, under an output in the
@@ -303,6 +338,7 @@ int main(int argc, char** argv) {
   ALiveCamera();
   TheCroppersRead();
   TheRecordingsEnd();
+  TheBoardsPlan();
   BehindACalibration();
 
   Expect(Listing(tree.games) == before, "no reading made, removed or wrote a file of the game");

@@ -6,7 +6,10 @@
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/scoreboard/CameraConfig.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
+#include "hstream/src/libs/scoreboard/ScoreboardPlan.h"
 
 namespace hm::application::amd {
 namespace {
@@ -123,6 +126,52 @@ std::optional<std::string> RecordingEndedBeforeTheStart(const ScoreboardCamera& 
       " into it (No scoreboard frame covers the requested output time)";
 }
 
+std::optional<std::string> CameraPlanNotMade(const ProgramLaunch& launch) {
+  try {
+    const auto camera = CameraOf(launch.configuration);
+    if (!camera)
+      return std::nullopt;
+    const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
+    const auto size = hm::program::ResolveProgramOutputConfig(launch.configuration);
+    if (!readings.ok() || !size.ok())
+      return std::nullopt;
+    // The board's two sizes, its place and its flips as the launcher's resolver gives them for the shared
+    // cropper, which scales a camera's size first and drops the fraction after, as the cropper does.
+    const auto board = hm::program::ResolveProgramScoreboardConfig(
+        launch.configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
+    if (!board.ok() || !*board || !(*board)->show_real)
+      return std::nullopt;
+    // The region the cropper's decoder is given: the camera's reader's.
+    const auto resolved =
+        hm::scoreboard::ResolveCameraConfig(*camera, launch.game, hm::scoreboard::CameraDecodeBackend::kVa, 0, {});
+    if (!resolved.ok() || !*resolved)
+      return std::nullopt;
+    const auto& region = (*resolved)->decoder.region;
+    const bool both = readings->display == hm::scoreboard::DisplayMode::kBoth;
+    auto plan = hm::scoreboard::MakePlan(
+        region.polygon,
+        region.width,
+        region.height,
+        size->width,
+        size->height,
+        (*board)->requested_width,
+        (*board)->requested_height,
+        (*board)->position,
+        (*board)->flip,
+        both);
+    if (!plan.ok())
+      return std::string(plan.status().message());
+    if (both && (*board)->graphic_teams)
+      if (const auto fitted = hm::program::FitCombinedScoreboardPlan(
+              *plan, (*board)->position, (*board)->scale, *(*board)->graphic_teams);
+          !fitted.ok())
+        return std::string(fitted.message());
+  } catch (const std::exception&) {
+    // Settings that do not read are the readers' to refuse, in their words.
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> ScoreboardCameraNotOpened(const ProgramLaunch& launch, const CameraLine& line) {
   if (!HasScoreboardCamera(launch.configuration))
     return std::nullopt;
@@ -150,6 +199,10 @@ std::optional<std::string> ScoreboardCameraNotOpened(const ProgramLaunch& launch
     return kLaunchers + std::string(camera.status().message());
   if (const auto refused = CropperRefusesTheCamera(launch))
     return kApplications + *refused;
+  if (const auto plan = CameraPlanNotMade(launch))
+    return "a launch that would end at its first picture: the scoreboard camera's board cannot be placed in "
+           "Program's picture (" +
+        *plan + ")";
   uint64_t start_ns = 0;
   if (line.start_ns) {
     start_ns = *line.start_ns;
