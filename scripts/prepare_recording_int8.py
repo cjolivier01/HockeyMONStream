@@ -15,6 +15,10 @@ import signal
 import subprocess
 import tempfile
 
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 try:
   from benchmark_model_precision import configured_inference_path
   from quantize_detector_onnx import quantize

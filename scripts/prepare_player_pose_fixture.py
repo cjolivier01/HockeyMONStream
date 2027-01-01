@@ -8,7 +8,12 @@ runs in playback and its pixel/distribution readbacks are validation-only.
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
+
+# MMPose can load ONNX Runtime's package (through an mmcv that imports kornia), and that package makes an event
+# client when it is imported. This, set before the import, leaves the client unmade (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 
 def main():
