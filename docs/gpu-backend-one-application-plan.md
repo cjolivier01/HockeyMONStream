@@ -35284,7 +35284,12 @@ card (unit 26d's cases); the overlay that names another stitched output; the
 launch that would end at its first picture; the Stop with the page open into
 an archive; an overlay's zeros over a game with corners; the mapping's
 refusal of a scale; the graph the line asks for where it calibrates, made
-again and kept; and a pause sent while a solve runs. The application's answer
+again and kept; a pause sent while a solve runs; and, of the third change's
+rows, the stitched archive alone behind a calibration, the first pair against
+the restart's record and the panorama's line at another rotation. The
+launcher's answer for the page behind a calibration in a managed run is its
+code's, shown by no launch: the cases give the launcher no managed line. The
+application's answer
 is the code's, shown by no
 launch, for: the request's window; an output epoch while a page is open and
 a request while an output is turned; the zeros over a game without corners,
@@ -35887,6 +35892,65 @@ rows) change nothing in a launch of the cases. Not played again
 either: the unit's thirty-one earlier cases and unit 26d's two, which the
 twin plays against the stand-in, and the case sets of the units under this
 one.
+
+*The page into archives alone, a managed run and the variable on a turn,
+December 31, 2026 and January 1, 2027.* The third change of this unit holds
+master `923499d30` by merges made by hand. What follows was made once at
+`50c88d8ac`; the commits behind it change documents alone.
+
+For NVIDIA, on x86-64: nothing that is compiled changes. Seven rules that are
+not AMD-only name a file the change changes: the scoreboard's twin by its
+three scripts; the window line's twin, the window's calibrating twin, its
+list's and its records' tests by `amd_sides/WindowLine.py`; the statements'
+test by that file and by the start-up's source, which it reads as text; and
+the sessions' test by its glob of the package's Python files. By the build
+tool under CUDA on x86-64, at `50c88d8ac`: `amd_scoreboard_case_test` passed
+in 439 s at `e18944332`, and the build tool had nothing of it to run again,
+the test's files being the same, `amd_window_line_case_test` passed in 51 s,
+`amd_window_calibration_case_test` in 24 s, and the four others passed. On
+the Jetson, by `python3` from the files of `50c88d8ac`, with no build, no
+display and no GPU in reach: the same seven, none failed; the scoreboard's
+twin played 325 cases there. The target kinds under CUDA: of 1,632 rules a
+CUDA build has 1,324 and leaves out 307 as AMD-only and 1 by a constraint of
+its own; no problem. No pair by hash was made: the change has no file that a
+rule of a CUDA build compiles or runs but those scripts.
+
+Not made yet: the launcher's two programs and the eight objects of their own
+sources under ROCm at master `923499d30` and at `50c88d8ac`, by hash, and the
+target kinds under ROCm. The change has no file the launcher compiles: its
+sources are the start-up's of `hstream-cli-one` alone, beside rows, Python
+and documents. Both numbers are added here when they are made.
+
+The device-free tests at `50c88d8ac`, on the Radeon RX 9060 XT's host, each
+run as the build tool runs it but by hand, with no GPU's device file in
+reach: every test rule of the package that is not manual and takes the sides
+or the one application's two programs, with the tests that read sources as
+text, the sessions' test and the twins, 72 of them, all pass. Among them
+`amd_scoreboard_launch_test` 313 checks, `amd_playing_sides_test` 8,445,
+`amd_scoreboard_camera_launch_test` 100, `amd_job_launch_test` 220,
+`amd_window_line_test` 147, `one_application_launch_test` 965 launches with
+no failed expectation, and the scoreboard's twin 325 plays.
+
+On a Radeon, each rule by the build tool, every launch inside a container
+that has that Radeon's device files and no display. On the Radeon RX 9060 XT,
+by the application at `e18944332`: `calibration_archive` passed in 261.5 s:
+four pages, 15 pairs a launch (behind passes, behind a completion asked,
+where the line's own graph calibrates, and into the stitched archive alone),
+the completion's archive with the chosen board on all 15 pictures, and both
+lines of a managed run refused before the claim;
+`calibration_preview_archive` in 228.3 s: three pages, 15 pairs a launch,
+both managed lines refused; `layout_turned` in 53.4 s: a pause keeps the
+shared cropper's description ("Select the four scoreboard corners first.")
+and no picture, 21 pairs to the Stop, and 30 pairs of the panorama's line. By
+the launcher: `layout_turned` at `e18944332` in 52.6 s, the same description,
+25 pairs and 30; `calibration_archive` at `e95385508` in 213.9 s: three
+pages, 15 pairs a launch, and the stitched archive alone refused with status
+1, its own answer; no launch of that case changed for the launcher behind
+that commit. The application had played `calibration_archive` at `4409987bd`
+too, before the managed lines were written: four pages, 15 pairs a launch, in
+311.1 s. On the Radeon 780M, at `b78e7b880`: `calibration_preview_paced` by
+the launcher in 43.9 s and by the application in 48.8 s: one page and 15
+pairs each, `--render-realtime` on the launch's kept line.
 
 **What other units meet.** `ProgramNotPlayedWhateverItsCalibration` and
 `ProgramLaunchNotPlayed` have one parameter: `into_archives` is gone, since
