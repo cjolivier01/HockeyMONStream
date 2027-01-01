@@ -6780,6 +6780,50 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "a turn whose first picture's page the selector cannot serve is refused: " + said);
       unsetenv("HM_SCOREBOARD_BIND_HOST");
     }
+    {
+      // Four points by the launch's overlay over a game that names no saved output (a new game). The corners'
+      // own sentence answers a game that has an output (a forced launch, a stale game, a turn); here the
+      // question before the scoreboard's answers, in the launcher's words: the launcher's resolver holds
+      // corners to the saved output's name, and this game has none. The same game without the overlay is
+      // opened and asks.
+      std::vector<std::string> cornered = program;
+      cornered.insert(cornered.end(), {"--settings-overlay", (games.parent_path() / "other-corners.yaml").string()});
+      WriteGame(game, "");
+      refused_for(
+          cornered,
+          "a Program launch the AMD launcher refuses: Scoreboard requires a saved output-generation identity",
+          "a new game with corners by the launch's overlay");
+      opened(program, "the same new game without the overlay");
+      Expect(asks_at_first_picture(), "a new game's board asks at its first picture");
+      // A state the start-up does not read as the application does (ScoreboardLaunch.h has it): a game under
+      // a saved owner whose settings name a stitched output and corners and whose six mapping files are gone,
+      // launched with a rink mask of the first frame. The start-up sees a solve, which retires the corners,
+      // and reads the launch as one that asks; the application's configurator retires nothing in the
+      // document it has loaded. The rows hold the start-up's reading.
+      const auto without_maps = [&] {
+        WriteGame(
+            game,
+            std::string(kCompleteSettings) + "    rink_mask_status: complete\nrink:\n" + std::string(kMaskFrame) +
+                "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+        std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+        std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+            << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+               "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+               "max-canvas-dimension-applied=0\n";
+      };
+      std::vector<std::string> first_frame_mask = program;
+      first_frame_mask.insert(
+          first_frame_mask.end(), {"--options=stitching.rink_mask_frame_time=auto", "--start-time=1"});
+      without_maps();
+      opened(first_frame_mask, "a game with its corners and all its files, a mask of the first frame");
+      Expect(!asks_at_first_picture(), "a mask alone keeps the corners: nobody is asked");
+      for (const char* name : {"mapping_0000.tif", "mapping_0000_x.tif", "mapping_0000_y.tif", "mapping_0001.tif",
+                               "mapping_0001_x.tif", "mapping_0001_y.tif"})
+        fs::remove(game / "_hockeymon" / name);
+      opened(first_frame_mask, "the same game without its six mapping files: the start-up sees a solve");
+      Expect(asks_at_first_picture(), "and reads the launch as one that asks at its first picture");
+      masked("");
+    }
     turned.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
     opened(turned, "Program at a rotation with its board off");
     Expect(!asks_at_first_picture(), "a turn with the board off asks nobody");
@@ -7956,8 +8000,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // changes nothing of a calibration.
     setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
     opened(with({"--force-reconfigure"}), "that variable on a forced launch of the panorama");
-    // A launch that turns the saved output and calibrates nothing (unit 30c), the panorama alone at another
-    // rotation than its game's saved output, keeps the refusal: no launch has played a turn with the variable.
+    // A launch that turns the saved output (unit 30c) keeps the refusal, the panorama alone at another rotation
+    // than its game's saved output, which calibrates nothing, as Program's line at one, which makes its mask
+    // (its row stands with Program's lines): no launch has played a turn with the variable.
     refused_for(
         with({"--options=stitching.post_stitch_rotate_degrees=1.5"}),
         frame + " on a launch that turns the saved output",

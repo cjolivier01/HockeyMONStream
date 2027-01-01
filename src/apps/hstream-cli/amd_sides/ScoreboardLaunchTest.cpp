@@ -894,6 +894,19 @@ void TheWholeQuestion() {
   Expect(
       Whole({kShown}, written_solve, other) == left("a new alignment", canonical, "the new alignment"),
       "into archives alone, in the corners' sentence and not the page's");
+  // Where the first picture's refusal would be said too, the corners' is: a layout in use with nobody to ask
+  // ends a launch without corners at its first picture, and the launch is refused for its own layer's corners
+  // ahead of that.
+  Set("HM_NO_SCOREBOARD", "1");
+  said = Whole({kShown, layout_option}, solves);
+  Expect(
+      said && said->find(kUnselected) != std::string::npos,
+      "a solve with a layout and nobody to ask, no overlay: the first picture's sentence: " + Text(said));
+  Expect(
+      Whole({kShown, layout_option}, solves, other) == left("a new alignment", canonical, "the new alignment"),
+      "the same with an overlay's corners: the corners' sentence, ahead of the first picture's: " +
+          Text(Whole({kShown, layout_option}, solves, other)));
+  ClearEnvironment();
   // The reading: by the layer that names the corners, not by what they are.
   Expect(amd::CornersTheLaunchNames(Resolved({kShown}, other)) == canonical, "the canonical key by an overlay");
   Expect(!amd::CornersTheLaunchNames(Resolved({kShown})), "the game's own corners are not the line's");

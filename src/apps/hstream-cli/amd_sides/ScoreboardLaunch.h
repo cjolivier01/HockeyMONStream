@@ -30,6 +30,17 @@
 // an archive or shows a preview, the page behind a turn of the saved output (unit 30c), which no launch has
 // played.
 //
+// One state the start-up does not read as the application does: a game under a saved owner whose settings
+// name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the
+// first frame. The start-up sees a solve, which retires the corners, and reads the launch as one that asks
+// at its first picture. The application's configurator retires nothing in the document it has loaded there:
+// it cleans for no forcing word and no pending owner, the launch does not turn, and its canvas check asks
+// for the maps again only where a mapping file is left. So the cropper of the line's own graph, and of the
+// graph made again, is handed the game's corners, asks nobody and draws the board at corners of the output
+// the launch leaves, until the solve's publication writes the null. By reading, and a row holds the
+// start-up's side of it; no launch has played it. Behind passes the layers are read again and the page
+// comes.
+//
 // The cropper's and the selector's tests are written here a second time. The selector's stand, each once,
 // in ScoreboardSelector.cpp: kSelectorFirstPictureStatements names them, and amd_scoreboard_launch_test
 // holds each to standing once there, so that a change of a listed statement, here or there, is seen; a
@@ -44,9 +55,10 @@
 // variable the application pauses its pipeline at a pause of the process and keeps the board of the frame
 // its preview presents. A launch is opened with it where its value is an absolute path of a directory, on a
 // line the start-up sees play and on one it sees calibrate (the desktop sets the variable for
-// every native launch, a new game's among them). A launch that turns the saved output and calibrates
-// nothing keeps the refusal, and so does any other value, though the application takes one that does not
-// begin with `/` for no request at all.
+// every native launch, a new game's among them). A launch that turns the saved output keeps the refusal,
+// Program's line, which makes its mask again, as the panorama's, which makes none: no launch has played a
+// turn with the variable. So does any other value, though the application takes one that does not begin
+// with `/` for no request at all.
 //
 // The directory the readings' timeline is written to is the configurator's to resolve once the game is
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
