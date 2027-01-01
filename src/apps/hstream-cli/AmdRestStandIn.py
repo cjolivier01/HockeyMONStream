@@ -363,10 +363,11 @@ def program(words):
         if ARCHIVES[kind][1] not in options and not (kind == "program-4k" and manifest):
             print("no Program the stand-in plays: an archive without its file: " + kind, file=sys.stderr)
             return 78
-    # The application refuses a line under a runner's name and a structural file that is not the one.
+    # The application has one Program graph: it plays under the launcher's runner variable and says so. It
+    # refuses a structural file that is not the one.
     if application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
-        print("The AMD application does not yet support starting a launch", file=sys.stderr)
-        return 78
+        print("AMD session: HSTREAM_AMD_PROGRAM_RUNNER=%s is ignored: this program has one Program graph."
+              % os.environ["HSTREAM_AMD_PROGRAM_RUNNER"], file=sys.stderr)
     if files and (len(files) > 1 or os.path.realpath(files[0]) != os.path.realpath(told["structural"])):
         print("a structural file of the launch's own", file=sys.stderr)
         return 78 if application else 1

@@ -204,15 +204,15 @@ void Test(const fs::path& executable, const fs::path& baseline, bool one_applica
   if (one_application) {
     // The one application answers a question only where every word of the command line is a question's:
     // its usage is the application's own option table, which its launch test holds. `-g ice --help` names a
-    // game beside the question, so it is a launch, as is one with an option nobody has. The one
-    // application has no graph for a launch yet: its start-up refuses each by name, before any parser of
-    // the application's reads it.
+    // game beside the question: the start-up names that form, a question among a launch's words, with what
+    // to write instead (amd_sides/LaunchForms.h). A line with an option nobody has is a launch nobody
+    // plays, refused by its words. Either is said before any parser of the application's reads the line.
     Check(
         help == 78 && stream(help_capture, ".out").empty() &&
             stream(help_capture, ".err") ==
-                "The AMD application does not yet support starting a launch: -g ice --help"
+                "The AMD application does not take a question among a launch's words (--help): ask it alone"
                 " (hm::application::StartUp)\n",
-        "A question's word beside a game was not refused as a launch: " + std::to_string(help) + ": " +
+        "A question's word beside a game was not refused by its form's name: " + std::to_string(help) + ": " +
             stream(help_capture, ".err"));
     Check(
         unknown == 78 && stream(unknown_capture, ".out").empty() &&
@@ -268,29 +268,25 @@ void Test(const fs::path& executable, const fs::path& baseline, bool one_applica
           held() == before && !fs::exists(state / "game-operation.yaml") && fs::exists(seam) && fs::exists(left),
           "A command line that is neither a question nor a cleanup claimed or changed the game: " + line);
     };
-    const std::string launch = "The AMD application does not yet support starting a launch: -g ice ";
+    // A value that begins with a dash as a word of its own is a form the application does not take: the two
+    // option tables take the word for the value, and the start-up names it with what to write instead.
+    const auto dashed = [](const std::string& option, const std::string& value) {
+      return "The AMD application does not take a value that begins with a dash as a word of its own (" + option + " " +
+          value + "): write " + option + "=" + value + " (hm::application::StartUp)\n";
+    };
     unsetenv("HSTREAM_AMD_VA_RUNTIME");
     unsetenv("HSTREAM_AMD_MIGRAPHX_RUNTIME");
-    // A question's word as the label: a launch, refused by name.
-    left_alone(
-        {"--enable-sinks=FAKE", "--label", "-v"},
-        78,
-        launch + "--enable-sinks=FAKE --label -v (hm::application::StartUp)\n");
-    left_alone(
-        {"--options", "--help", "--enable-sinks=FAKE"},
-        78,
-        launch + "--options --help --enable-sinks=FAKE (hm::application::StartUp)\n");
+    // A question's word as the label: a launch, refused by that form's name.
+    left_alone({"--enable-sinks=FAKE", "--label", "-v"}, 78, dashed("--label", "-v"));
+    left_alone({"--options", "--help", "--enable-sinks=FAKE"}, 78, dashed("--options", "--help"));
     // The same beside a cleanup that the launcher's parser turns down: the parser's words, not a cleanup of
     // the application's own, which is what its option table would make of the line.
     left_alone(
         {"--gpu-id", "0", "--clean", "--label", "-v"}, 1, "hstream-cli: INVALID_ARGUMENT: Unknown option --gpu-id\n");
     left_alone({"--clean", "--help"}, 1, "hstream-cli: INVALID_ARGUMENT: Unknown option --help\n");
-    // A cleanup's word as the label: no cleanup. A launch is refused by name; a line the parser turns down
-    // gets the parser's words.
-    left_alone(
-        {"--enable-sinks=FAKE", "--label", "--clean"},
-        78,
-        launch + "--enable-sinks=FAKE --label --clean (hm::application::StartUp)\n");
+    // A cleanup's word as the label: no cleanup. A launch is refused by its form's name; a line the parser
+    // turns down gets the parser's words.
+    left_alone({"--enable-sinks=FAKE", "--label", "--clean"}, 78, dashed("--label", "--clean"));
     left_alone(
         {"--label", "--clean-from-control-points"},
         1,

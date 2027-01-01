@@ -768,7 +768,7 @@ class Case:
                      PROPOSAL_MODEL):
             env.pop(name, None)
         # The launcher is asked for the shared graph, which is the graph the one application plays; the
-        # application refuses a launch under a runner's name.
+        # application has that graph alone and is asked nothing.
         if not application:
             env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
         env["HM_OUTPUT_WORK_DIR"] = str(self.work)
