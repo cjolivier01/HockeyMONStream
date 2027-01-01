@@ -208,14 +208,15 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  camera. The launcher gives its cropper the first pair's own time, and a picture's time is
 #                  that and the time since (`pair`). The application's cropper counts frames on the game's
 #                  grid from the place the launch asked for: the first picture's time is the first frame of
-#                  that grid at or after the place (`grid`), as on NVIDIA. The two lie under one frame of the
-#                  game apart
+#                  that grid at or after the place (`grid`), by the shared configurator's lines. The two lie
+#                  under one frame of the game apart
 #   camera_stop    a Stop in a run whose scoreboard is the board's own camera, beside a stitched archive,
 #                  whose pictures are taken before the cropper. The launcher drains the pairs under way:
 #                  every pair it stitched comes out of Program too, and the two archives hold as many
-#                  pictures (`drains`). The application's stop cancels the camera first, and its cropper
-#                  hands on none of the pairs it has not handed on by then: the stitched archive holds
-#                  those pairs and Program's does not (`drops`), as on NVIDIA
+#                  pictures (`drains`), which the case holds. The application's stop cancels the camera
+#                  first, and its cropper hands on none of the pairs it has not handed on by then: the
+#                  stitched archive holds those pairs and Program's does not. How many they are is the run's,
+#                  none among them, and the case holds no number: it says the one it found (`unheld`)
 #   camera_refused a camera the run cannot play: the status, and the words for a live camera and for a
 #                  recording that has ended before the launch's start. The launcher ends with status 1, a
 #                  live camera in its own sentence and an ended recording at its first picture, in the
@@ -245,7 +246,7 @@ ANSWERS = {
         remade=["Destroy pipeline", "Recreate pipeline"], completion=["rink-mask"], kept=True,
         pause_solve=("at once", "Waiting for a current scoreboard frame."),
         commands="Runtime commands:",
-        camera_clock="grid", camera_stop="drops",
+        camera_clock="grid", camera_stop="unheld",
         camera_refused=dict(status=78, live="a live scoreboard camera (rink.scoreboard.camera.uri)",
                             ended="a launch that would end at its first picture: the scoreboard camera's "
                                   "recording is ")),
@@ -2201,8 +2202,9 @@ def camera_stop_case(context, name):
     program gives a Stop. Program's archive holds a picture for every pair the run says, whole, and the
     stitched archive is whole and holds no fewer. How many pairs the stitched archive holds that Program's
     does not is each program's own (ANSWERS, camera_stop): none by the launcher, which drains the pairs
-    under way; by the application the pairs its cropper had not handed on when the Stop cancelled the
-    camera."""
+    under way, and the case holds that; by the application the pairs its cropper had not handed on when the
+    Stop cancelled the camera, which can be none: the case holds no number of them and says the one it
+    found."""
     case, reads = Case(context, name), context.reads
     settings = harness.scoreboard_camera_settings(case.directory, context.start)
     whole = -(-Fraction("2.5") * 10**9 // context.period)
@@ -2235,6 +2237,7 @@ def camera_stop_case(context, name):
             if context.answers["camera_stop"] == "drains":
                 assert dropped == 0, (name, tag, "a program that drains left pairs out of Program", panoramas, played)
             else:
+                # Not held: how many. Held: the stitched archive holds no fewer pictures than Program's.
                 assert dropped >= 0, (name, tag, "the stitched archive holds fewer pictures", panoramas, played)
             told.update(stitched=panoramas, dropped=dropped)
         found[tag] = told
@@ -2470,7 +2473,7 @@ def play_case(context, name):
 
 
 def cases_of(application):
-    """The cases a role plays where none is named: every case and the camera's two, by either program."""
+    """The cases a role plays where none is named: every case and the camera's seven, by either program."""
     return CASES + CAMERA_CASES
 
 

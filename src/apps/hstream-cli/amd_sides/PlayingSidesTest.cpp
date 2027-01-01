@@ -11462,6 +11462,23 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
       const auto [finished, said] = asked(archived, why);
       Expect(!finished, why + ": the launch goes on: " + said);
     }
+    // The panorama's line has no cropper and decodes no camera: a launch of it that calibrates a game whose
+    // settings hold a camera is not asked the camera's question, and goes on. By this row; no launch on a
+    // device.
+    {
+      const std::string why = "the panorama's line with its ice mask of another time, of a game with a camera";
+      const auto [finished, said] = asked(
+          {"p",
+           "-g",
+           "saved",
+           "--enable-sources=URI-MULTIPLE",
+           "--enable-sinks=FAKE",
+           "--stitching-calibration-only",
+           "--stitching-calibration-with-ice-mask",
+           timed},
+          why);
+      Expect(!finished, why + ": the launch goes on: " + said);
+    }
     // The launches above leave the start-up's record as the first one made it: the game is opened again.
     std::optional<int> finished = 1;
     const std::string said = Says("the camera's launch once more", [&] { finished = Start(program); });

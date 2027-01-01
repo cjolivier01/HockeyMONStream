@@ -4,8 +4,9 @@ AmdScoreboardCases.py is what says, on real hardware, what a launch does with a 
 launcher, and for the one application in its own role. This holds the cases themselves: to a program that
 plays and answers as each of the two does (AmdScoreboardStandIn.py), which every case of a role has to
 accept, and to the same program doing one thing wrong, which the case named beside each fault has to refuse,
-for the reason named. The board's own camera's two cases read a recording's colours, which no stand-in makes:
-they are written for a device, and held here to being listed for both roles.
+for the reason named. The board's own camera's seven cases read what a recording shows, which no stand-in
+makes: they are written for a device, none of them is played here, and they are held here to being listed for
+both roles.
 """
 
 import contextlib
@@ -176,7 +177,7 @@ def main():
             "camera_second"], "thirty-nine cases, and the camera's seven")
         expect(cases.cases_of(True) == cases.CASES + cases.CAMERA_CASES == cases.cases_of(False),
                "either program plays the camera's seven where no case is named")
-        expect(cases.ANSWERS["launcher"]["camera_stop"] == "drains" and cases.ANSWERS["one"]["camera_stop"] == "drops",
+        expect(cases.ANSWERS["launcher"]["camera_stop"] == "drains" and cases.ANSWERS["one"]["camera_stop"] == "unheld",
                "what each program does with the pairs under way at a Stop of a camera's run")
         # Beside the one application the launcher plays the same line, and the two are compared.
         found = accepted("forms_discard", True, "the one application with a launcher beside it", launcher=True)
