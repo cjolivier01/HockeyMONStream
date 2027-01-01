@@ -673,7 +673,8 @@ class Case:
         if first and self.context.stand_in:
             environment = dict(environment, **{INPUT_AT_LAUNCH: "1"})
         run = play(args, environment, steps, self.context.pace.patience, first)
-        self.keep(text_of(run))
+        # The launch's own words ahead of what it printed: a kept log says which line it is of.
+        self.keep("the line: %s\n%s" % (" ".join(args[1:]), text_of(run)))
         return run
 
     def keep(self, text):
