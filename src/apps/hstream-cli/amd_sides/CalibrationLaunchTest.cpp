@@ -6190,6 +6190,30 @@ void TheFramesAsFarAsNeeded(const fs::path& settings, const fs::path& game, cons
       "game have behind their saved offsets)",
       0,
       "a mask before the beginning, behind a reference the first chapters decide");
+  // A launch that frames a saved view again (unit 30g) reaches the question too, and is asked what its line
+  // makes: the place of a graph that calibrates where it is played, and the frame of a mask of a selected
+  // time. On the same chapters under other names, which the process has not read: a view framed again that
+  // makes neither is asked nothing; one whose line makes the baseline's mask reads the first chapter of each
+  // camera; one in its own graph, with its reference four seconds in, the two second chapters.
+  const std::vector<std::string> again = {"left-1", "left-2", "left-3", "right-1", "right-2"};
+  for (const std::string& name : again)
+    fs::copy_file(game / ("long-" + name + ".mp4"), game / ("again-" + name + ".mp4"));
+  write(cameras_of(
+      {"again-left-1.mp4", "again-left-2.mp4", "again-left-3.mp4"}, {"again-right-1.mp4", "again-right-2.mp4"}));
+  amd::SeenCalibration framed, framed_with_mask, framed_where_played;
+  framed.reframes = true;
+  framed_with_mask.reframes = framed_with_mask.masks = true;
+  framed_where_played.reframes = framed_where_played.in_its_own_graph = true;
+  row({first_frame}, "00:00:04", framed, "nothing", 0, "a view framed again that makes neither is asked nothing");
+  row({}, std::nullopt, framed_with_mask, "nothing", 2, "a view framed again, with the baseline's mask");
+  row({first_frame},
+      "00:00:04",
+      framed_where_played,
+      "nothing",
+      2,
+      "a view framed again in its own graph, a reference four seconds in");
+  for (const std::string& name : again)
+    fs::remove(game / ("again-" + name + ".mp4"));
   // A later chapter that does not read is not met where the first chapters decide; where it has to be read
   // the question says nothing, as before, and the reader is asked for it each time.
   std::ofstream(game / "long-broken.mp4", std::ios::trunc) << "no recording";
