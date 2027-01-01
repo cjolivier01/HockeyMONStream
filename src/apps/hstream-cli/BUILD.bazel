@@ -5324,7 +5324,7 @@ cc_test(
 # selector at the first picture and on request, with the operator's Save, Cancel and long look, a capture, a
 # seek, a setting, the board's place, a pause and a Stop while its page is open, a Save it refuses, a
 # detached run and one with nobody to ask; the page behind a calibration; the picture a paused run keeps for
-# the layout's editor on each set of sinks; and the board's own camera's seven. The page is answered by HTTP:
+# the layout's editor on each set of sinks; and the board's own camera's eight. The page is answered by HTTP:
 # no display and no browser. A case can be named alone.
 py_test(
     name = "amd_scoreboard_cases_test",
@@ -5344,7 +5344,7 @@ py_test(
 # The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
 # alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
 # table). The launcher beside it plays the lines whose readings and pictures the two are compared by. The
-# board's own camera's seven cases are the application's too (unit 31i).
+# board's own camera's eight cases are the application's too (unit 31i).
 py_test(
     name = "amd_scoreboard_cases_one_test",
     srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],
