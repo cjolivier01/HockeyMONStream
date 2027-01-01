@@ -417,6 +417,10 @@ absl::StatusOr<SolveResult> SolveToList(
        {evidence_key::kGameId, evidence_key::kRunId, evidence_key::kDatabaseName, evidence_key::kRunSamples})
     if (Stated(whole_evidence.meta, key).empty())
       return absl::InvalidArgumentError(absl::StrCat("The evidence does not state its ", key));
+  // And what it states has to be what a list can state: evidence an earlier scan made of a game whose id or
+  // whose files' names are no text is refused here as a scan of it is today, before anything is solved.
+  if (const absl::Status named = CheckEvidenceNames(whole_evidence.meta); !named.ok())
+    return named;
   auto sides = SolverSidesOf(roster);
   if (!sides.ok())
     return sides.status();

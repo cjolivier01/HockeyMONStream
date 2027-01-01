@@ -649,6 +649,27 @@ def solve_in_a_game(made, by_files):
 
 def solve_refusals(made):
     """What keeps a solve of a game from writing, each with its status; nothing is written."""
+    # Evidence an earlier scan made of a run whose names are no text: a list could not state them, so the solve
+    # refuses where it opens the evidence, in the words a scan of such a run is refused in, before it solves.
+    for key, value, rule in (("archive.name", b"game-\xe9-program_4k_output-with-audio-3.mp4",
+                              "source.archive.name must be UTF-8"),
+                             ("game.id", b"game-\xe9", "game_id must be UTF-8")):
+        named = made.root / f"named-{key}.evidence"
+        shutil.copyfile(made.evidence, named)
+        evidence = sqlite3.connect(named)
+        evidence.execute("UPDATE meta SET value = CAST(? AS TEXT) WHERE key = ?", (value, key))
+        assert evidence.total_changes == 1, key
+        evidence.commit()
+        evidence.close()
+        out = made.root / "named.json"
+        said = f"hstream-shifts solve: a shift list cannot state this run: {rule}\n"
+        result = made.games.run("solve", "--evidence", named, "--roster", made.roster(), "--out", out)
+        assert (result.returncode, result.stdout, result.stderr) == (REFUSED, "", said), (key, result)
+        assert not out.exists(), key
+        game = made.new_game(evidence=named)
+        result = made.games.run("solve", game)
+        assert (result.returncode, result.stdout, result.stderr) == (REFUSED, "", said), (key, result)
+        assert base.tree(game / "_hockeymon" / "shifts") == [".lock", "roster.json", "shifts-3.evidence", "work"], key
     # No evidence; no roster; a roster of nobody.
     game = made.new_game(name=None)
     result = made.games.run("solve", game)

@@ -2016,6 +2016,26 @@ void WhatASolveRefuses() {
             std::string("The evidence does not state its ") + key),
         std::string("An evidence without ") + key);
   }
+  // And what it states has to be what a list can state: evidence a scan made of a game whose id, or whose
+  // files' names, are no text is refused before anything is solved, in the words a scan of it is refused in.
+  for (const auto& [key, value, rule] : std::vector<std::array<std::string, 3>>{
+           {"game.id", "game-\xe9", "game_id must be UTF-8"},
+           {"archive.name", "game-\xe9-program_4k_output-with-audio-3.mp4", "source.archive.name must be UTF-8"},
+           {"database.name", "game-\xe9_telemetry-3.db", "source.database must be UTF-8"},
+           {"first_chapter.left", "GX\xc3.MP4", "clock.first_chapters[0] must be UTF-8"}}) {
+    Evidence evidence = Scanned("same_twice");
+    evidence.meta["first_chapter.left"] = "GX010001.MP4";
+    evidence.meta["first_chapter.right"] = "GX010002.MP4";
+    Expect(SolveToList(evidence, roster, baseline, model, Request()).ok(), "Chapters a list can state: " + key);
+    evidence.meta[key] = value;
+    int steps = 0;
+    const auto refused =
+        SolveToList(evidence, roster, baseline, model, Request(), [] { return false; }, [&](int, int) { ++steps; });
+    Expect(
+        Refuses(refused.status(), absl::StatusCode::kInvalidArgument, "a shift list cannot state this run: " + rule) &&
+            steps == 0,
+        "An evidence whose " + key + " no list can state: " + refused.status().ToString());
+  }
   // No sentence a solve stores in a list names a command or an option: a list is shown where nobody types.
   {
     Evidence between = Scanned("same_twice");
