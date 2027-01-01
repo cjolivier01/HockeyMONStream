@@ -197,6 +197,41 @@ void TestANewAlignment(const Tree& tree) {
   fs::remove(map);
 }
 
+// A framed launch that the start-up sees frame its alignment again (unit 30g): refused by the game's name and
+// by why the view is framed again, in a sentence of its own, whatever the game holds in the map's place; a
+// launch that frames nothing, and one whose framing does not resolve, are not this question's.
+void TestAViewFramedAgain(const Tree& tree) {
+  const auto over = [](const std::vector<std::string>& options, const std::string& why) {
+    return amd::RinkFramingOverAViewFramedAgain(Resolved(options), why);
+  };
+  const auto words = [&](const std::string& why) {
+    return "a camera framed by the rink map on a launch that frames its alignment again: the reviewed rink map of " +
+        tree.game.filename().string() + " is of the view the launch replaces (" + why +
+        "), and rink-aware framing could not start behind the view edit";
+  };
+  const std::string pending = "a view edit is pending: the saved request to frame the alignment again";
+  Expect(
+      over({kFramed}, pending) == words(pending),
+      "a framed launch of a game whose view edit is pending: " + Text(over({kFramed}, pending)));
+  Expect(
+      over({kFramed, Setting("rink-camera-adaptive-zoom", "true")}, "another view") == words("another view"),
+      "with another adjustment, and why as it is given");
+  Expect(
+      over({kFramed}, pending) != amd::RinkFramingOverANewAlignment(Resolved({kFramed}), pending),
+      "and not in the sentence of a launch that makes its alignment");
+  Expect(!over({}, pending), "a launch that frames nothing: " + Text(over({}, pending)));
+  Expect(!over({Setting("rink-camera-enable", "0")}, pending), "and one that names framing off");
+  const std::vector<std::string> unresolved{Setting("rink-camera-enable", "2")};
+  Expect(
+      !over(unresolved, pending),
+      "framing that does not resolve is the other question's: " + Text(over(unresolved, pending)));
+  // The map's file is not read: the answer is the same with one in its place.
+  const fs::path map = tree.state / "rink-map.yaml";
+  std::ofstream(map) << "not a map at all\n";
+  Expect(over({kFramed}, pending) == words(pending), "the same of a game that has a map's file");
+  fs::remove(map);
+}
+
 void TestTheWords(const Tree& tree, char** sources) {
   // The launcher's sentence and the configurator's are one, around the load's reason for a missing file.
   const std::string launcher = Read(sources[0]), configurator = Read(sources[1]);
@@ -234,6 +269,7 @@ int main(int argc, char** argv) {
   TestTheSettings(tree);
   TestTheMap(tree);
   TestANewAlignment(tree);
+  TestAViewFramedAgain(tree);
   Expect(Listing(tree.root) == before, "the readings left the test's tree as it was");
   TestTheWords(tree, argv + 5);
   std::error_code ignored;
