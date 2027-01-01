@@ -2177,14 +2177,21 @@ All on made-up numbers.
   `std::fma`. The place takes the C library's sine and cosine: on a host whose library gives another last
   place for ten degrees the three boxes still lie within a million-millionth of half a pixel, which is
   what the test counts, and the test passes, but a fused product may no longer give the other pixel there.
-- The roster suggestion's target is compiled with `-ffp-contract=off` and has no test that fails without
-  it (five lines with a fused product; 42 fused instructions for x86-64 with `-mfma`, 9 for ARM64). It
-  gives out whole numbers alone: its arithmetic only puts each look on one of two sides, first by the side
-  of the middle it lies on along the direction the colours vary most in, then by the nearer of the two
-  sides' means. A fused product changes a side only for a look that lies at the boundary between the two
-  to within the arithmetic's own last places, and no test has such a look. For the first of the two rules
-  the measured program has no answer to hold the port to there: it takes the direction from its linear
-  algebra, and the port finds it by multiplying until no part of it moves by 1e-13.
+- The same test holds the roster suggestion's `-ffp-contract=off`, with three cases of hand-made bodies
+  that were looked for (`TheTwoGroups`), each at the number where one of the suggestion's two rules turns
+  and with the answer exact arithmetic gives. A body whose colour is exactly the middle of the two
+  sweaters' is not nearer the second side's mean, so it is the first side's; with the product of the
+  spread's sum fused it comes out nearer the second. Two bodies that lie exactly across the direction the
+  colours vary most in (two colour numbers vary together, and each of the two bodies is as far above the
+  looks' mean in one as below it in the other) are not beyond the middle, so both are the first side's,
+  twice with other sweaters; with a product of the scatter, of the direction's length, of the direction or
+  of a look's place along it fused, the direction's two parts come out unequal or a place comes out beyond
+  the middle, and one of the two bodies or both go to the second side. Without the option GCC 13.3 fuses
+  products on five lines there (42 fused instructions for x86-64 with `-mfma`, 9 for ARM64), and the test
+  fails for each of the five when that line's product is fused alone, with `std::fma`. Built without the
+  option and with `-mfma` for x86-64 it fails in two of the three cases: in three of the loops the compiler
+  there multiplies four colour numbers at a time, adds the products in order and fuses the last colour
+  number's alone, which is nothing in these cases; for ARM64 it fuses every product of those loops.
 - The same test holds the list: the sides and the numbers' spelling, a `7` beside a `07`, a player who is
   not dressed, a sweater without a number, a goalie; the clock, with a first instant that is not the
   archive's first picture; every member of the list of one game against the evidence and the roster it was

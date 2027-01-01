@@ -7,9 +7,9 @@
 // roster, on evidence made by hand and on the made-up games.
 // The boxes worked out by hand at the three cameras that were looked for (ATurnedPicture) hold the list
 // writer's -ffp-contract=off: each camera puts a box on half a pixel to the last place, where a fused product
-// gives the other pixel. No expectation here holds the suggestion's: it gives out whole numbers, and a fused
-// product changes one only for a look on the boundary between its two sides to the last place, which nothing
-// here is. The vote's option is held by solver_vote_test.
+// gives the other pixel. The suggestion's is held by three cases of TheTwoGroups: a body exactly in the middle
+// of the two sides' means and two bodies exactly across the direction are the first side's, and a fused
+// product puts one on the second. The vote's option is held by solver_vote_test.
 // usage: shift_solver_test BASELINE.yaml
 #include "hstream/src/libs/shifts/ShiftSolver.h"
 
@@ -918,6 +918,70 @@ void TheTwoGroups() {
         SuggestedSideText(every.sides[0]) == "11,12" && SuggestedSideText(every.sides[1]) == "21,22,23,24",
         "A sighting with none of the second side's looks is the first side's where every look is asked for: " +
             SuggestedSideText(every.sides[0]) + " | " + SuggestedSideText(every.sides[1]));
+  }
+  // The two rules at the number where each turns, on bodies that were looked for: in each of these three
+  // cases a product that is fused into the sum after it puts a body on the other side, so they hold the
+  // target's -ffp-contract=off. First the nearer mean. A body whose colour is exactly the middle of the two
+  // sweaters' is as far from one side's mean as from the other's; the second side's is not the nearer, so
+  // the body is the first side's. (One dark sweater and four light ones: with the product of the spread's
+  // sum fused, the middle body comes out nearer the second side.)
+  {
+    const std::vector<Body> middle = {
+        {11, 0.0F, 0.50F},
+        {21, 0.65625F, 0.50F},
+        {22, 0.65625F, 0.50F},
+        {23, 0.65625F, 0.50F},
+        {24, 0.65625F, 0.50F},
+        {5, 0.328125F, 0.50F}};
+    const SolverEvidence view = Take(MakeSolverEvidence(BodiesEvidence(middle)), "a body in the middle");
+    const SolverSuggestion sides = Take(SuggestRoster(view, baseline.front, baseline.suggest), "a body in the middle");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "5,11" &&
+            SuggestedSideText(sides.sides[1]) == "21,22,23,24",
+        "A body exactly in the middle of the two sides' means is the first side's: " +
+            SuggestedSideText(sides.sides[0]) + " | " + SuggestedSideText(sides.sides[1]));
+  }
+  // Then the first guess. Two colour numbers that vary together give a direction of two equal parts, and two
+  // bodies whose colours lie on either side of the looks' mean, as far above it in one number as below it in
+  // the other, lie exactly across that direction: neither is beyond the middle, so both are the first
+  // side's at the first guess and stay there, each nearer that side's mean once it is of it. Twice, with
+  // other sweaters and the two bodies last and first: with a product fused (of the scatter, of the
+  // direction's length, of the direction itself, or of a look's place along it) the two parts come out
+  // unequal or a place comes out beyond the middle, and one of the two bodies or both go to the second side.
+  {
+    const std::vector<Body> last = {
+        {11, 0.0F, 0.0F},
+        {12, 0.0F, 0.0F},
+        {21, 0.625F, 0.625F},
+        {22, 0.625F, 0.625F},
+        {23, 0.625F, 0.625F},
+        {31, 0.421875F, 0.328125F},
+        {32, 0.328125F, 0.421875F}};
+    const SolverEvidence view = Take(MakeSolverEvidence(BodiesEvidence(last)), "two bodies across the direction");
+    const SolverSuggestion sides =
+        Take(SuggestRoster(view, baseline.front, baseline.suggest), "two bodies across the direction");
+    Expect(
+        sides.found && SuggestedSideText(sides.sides[0]) == "11,12,31,32" &&
+            SuggestedSideText(sides.sides[1]) == "21,22,23",
+        "Two bodies exactly across the direction are the first side's: " + SuggestedSideText(sides.sides[0]) + " | " +
+            SuggestedSideText(sides.sides[1]));
+    const std::vector<Body> first = {
+        {31, 0.109375F, 0.078125F},
+        {32, 0.078125F, 0.109375F},
+        {11, 0.0F, 0.0F},
+        {12, 0.0F, 0.0F},
+        {13, 0.0F, 0.0F},
+        {21, 0.1875F, 0.1875F},
+        {22, 0.1875F, 0.1875F},
+        {23, 0.1875F, 0.1875F}};
+    const SolverEvidence other = Take(MakeSolverEvidence(BodiesEvidence(first)), "two bodies across, first");
+    const SolverSuggestion again =
+        Take(SuggestRoster(other, baseline.front, baseline.suggest), "two bodies across, first");
+    Expect(
+        again.found && SuggestedSideText(again.sides[0]) == "11,12,13,31,32" &&
+            SuggestedSideText(again.sides[1]) == "21,22,23",
+        "And with other sweaters, the two bodies first: " + SuggestedSideText(again.sides[0]) + " | " +
+            SuggestedSideText(again.sides[1]));
   }
   // A number that a side shows on the tracker ids of a number it shows more often is that number misread:
   // the body that wears 15 is read as 5 in its first four minutes and as 15 in the six after them, so 5
