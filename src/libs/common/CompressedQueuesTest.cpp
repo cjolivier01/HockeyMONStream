@@ -195,16 +195,60 @@ void TestArchiveWriteError() {
   gst_element_set_state(pipeline, GST_STATE_NULL);
   gst_object_unref(pipeline);
 }
+
+// A file sink that keeps the clock writes each packet when its time has come.
+// A queue before it is full at once and holds the end of the stream behind
+// all of it: with the shipped limits, twenty seconds of these packets. The
+// application waits five seconds for that end when it stops.
+void TestClockedArchive(hm::gst::ArchiveQueue shipped) {
+  auto* pipeline = gst_pipeline_new(nullptr);
+  auto* mux = gst_element_factory_make("fakesrc", nullptr);
+  auto* file = gst_element_factory_make("filesink", nullptr);
+  Check(mux && file, "Missing archive elements");
+  const auto* temp = g_getenv("TEST_TMPDIR");
+  Check(temp, "Missing test directory");
+  const auto path = std::string(temp) + "/clocked.bin";
+  // One byte for every 20 ms of stream time, made as fast as it is taken.
+  g_object_set(mux, "format", GST_FORMAT_TIME, "sizetype", 2, "sizemax", 1, "datarate", 50, nullptr);
+  g_object_set(file, "location", path.c_str(), "async", FALSE, "sync", TRUE, nullptr);
+  gst_bin_add_many(GST_BIN(pipeline), mux, file, nullptr);
+  Check(hm::gst::LinkArchiveWriter(GST_BIN(pipeline), mux, file, shipped), "Cannot link clocked archive");
+  auto* source = gst_element_get_static_pad(mux, "src");
+  auto* target = gst_element_get_static_pad(file, "sink");
+  auto* peer = gst_pad_get_peer(source);
+  Check(peer, "Clocked archive is not linked");
+  const bool direct = peer == target;
+  gst_object_unref(peer);
+  gst_object_unref(source);
+  gst_object_unref(target);
+  Check(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE, "Cannot start clocked archive");
+  // A stop comes while the archive is written. The application sends the
+  // end of the stream to the pipeline's sources and waits for it at the sinks.
+  g_usleep(200 * 1000);
+  const bool sent = gst_element_send_event(pipeline, gst_event_new_eos());
+  auto* bus = gst_element_get_bus(pipeline);
+  auto* message = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, GstMessageType(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+  const bool ended = message && GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS;
+  if (message)
+    gst_message_unref(message);
+  gst_object_unref(bus);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  Check(sent && ended, "A clocked archive did not end within the five seconds of a stop");
+  Check(direct, "Queue before a sink that keeps the clock");
+}
 } // namespace
 
 int main(int argc, char** argv) {
   try {
     gst_init(&argc, &argv);
     Check(argc == 2, "Expected baseline");
-    TestConfiguration(YAML::LoadFile(argv[1]));
+    const auto baseline = YAML::LoadFile(argv[1]);
+    TestConfiguration(baseline);
     TestArchive(false);
     TestArchive(true);
     TestArchiveWriteError();
+    TestClockedArchive(hm::gst::ReadCompressedQueues(baseline)->output);
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

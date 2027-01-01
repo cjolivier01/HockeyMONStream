@@ -49,6 +49,48 @@ append both options to the CLI command.
 --options=playback.read_ahead.max_time_ms=0 --options=playback.archive_queue.max_bytes=0
 ```
 
+A stop waits five seconds for EOS (`stop_pipeline_gracefully`), and EOS is a
+serialized event: it waits behind whatever a queue holds. A launch therefore
+gets each queue only where a stop does not have to play its contents out.
+Neither exception prints a line: the keys are then ignored in silence.
+
+* The NVIDIA application gives the read-ahead to camera playlists: the
+  URI-MULTIPLE sources that a game's recorded cameras are, and any source with
+  a `uri-list`. A stop sets those readers to NULL, which drops what they read
+  ahead, and sends EOS from behind the decoders. Any other file source is sent
+  EOS through its reader, behind all the reader holds, so it keeps the original
+  reader. `PipelineApplication::configureInstances` makes the choice by the
+  test `create_multi_source_bin` counts playlists with. A stop retires what
+  `init_uri_playlist` listed, and the two differ for one form that only a
+  hand-written file has: a source of type URI whose `uri-list` names no file
+  and is kept all the same. The parser drops an empty item and keeps a blank
+  one, so that is a list with an item of blanks (`uri-list: " "` or `" ; "`)
+  or with a sequence item that is only a separator (`- ";"`). Such a source is
+  counted, gets the read-ahead and is not retired. An empty list, or one
+  scalar of separators alone (`uri-list: ";"`), is not kept: its source is not
+  counted and gets no read-ahead. Only the first function of the manual
+  `pipeline_runtime_control_test` holds this choice. No test that runs without
+  a GPU does.
+* A file sink that keeps the clock (a sink section's `sync: 1`, on NVIDIA) is
+  linked to its muxer directly, whatever `playback.archive_queue` says. Such a
+  sink paces the encoder. Where the graph outruns the clock, as a recorded
+  file does, a queue before it fills at once and stays full: it absorbs no
+  stall and holds EOS for as long as its contents take to play, about 34
+  seconds for the 1,024 buffers of a 15 fps Matroska archive, which is two
+  buffers a frame. Behind a live or slower graph that queue would stay near
+  empty, and it is left out there as well. `LinkArchiveWriter` reads the
+  sink's `sync` when it links. NVIDIA's sink bin has set it by then.
+  `VaProgramSink` sets it afterwards, to `realtime`, which is false for every
+  archive today: an encoded output made `realtime` there would get the queue
+  and the clock. The shipped archive sinks are `sync: 0` and keep their queue.
+
+The five seconds also have to cover what an unclocked archive's queue holds:
+up to 16 MiB or 1,024 buffers a file, written at the disk's pace. Before the
+queues only the packets in flight stood before EOS. With four archives that is
+up to 64 MiB, so a disk that takes less than about 13 MiB/s at that moment, or
+stalls for a few seconds, runs the stop out: `Pipeline EOS finalization timed
+out`, exit status 13, nothing published.
+
 ## Batching and memory
 
 The normal URI-MULTIPLE graph supplies one exact camera pair to `hmstitcher`,

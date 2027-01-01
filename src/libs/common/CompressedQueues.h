@@ -29,5 +29,7 @@ absl::StatusOr<CompressedQueues> ReadCompressedQueues(const YAML::Node& config);
 void ConfigureReadAhead(GstElement* element, ReadAhead limits);
 
 // The bin already owns mux and sink. Buffer only finished container data.
+// A sink that keeps the clock, its sync set before this call, is linked to
+// the muxer directly: a stop would wait for a queue before it at that pace.
 bool LinkArchiveWriter(GstBin* bin, GstElement* mux, GstElement* sink, ArchiveQueue limits);
 } // namespace hm::gst
