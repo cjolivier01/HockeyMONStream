@@ -884,9 +884,9 @@ std::optional<std::string> PipelineMadeAgainOnATimer(
 std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& launch);
 
 // Why a launch is not opened for the calibration the start-up sees it make, as the words of a refusal;
-// nothing where it is opened. A bullet that names a part (30c, a later part of 30d, 30g) is that part's
-// of the plan's unit 30; what a saved frame plan and a manual set are refused for is no later part's,
-// and a bullet that is final says so:
+// nothing where it is opened. A bullet that names a part (30c, a later part of 30d) is that part's of the
+// plan's unit 30; what a saved frame plan and a manual set are refused for is no later part's, and a bullet
+// that is final says so:
 //   - a view edit that is not this launch's to play (unit 30g opens the one that is; ViewEditLaunch.h): a
 //     saved request on a line of another reference or on one that names the canvas width; a request that
 //     does not read, whose owner is not the launch's, whose settings the library would not frame, or one of
@@ -898,8 +898,6 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     LaunchAgainstItsLayers) where the saved calibration is no source of one as far as the start-up reads
 //     (CompleteCalibrationIsNoSource), where a file of its alignment is missing, where the launch's settings
 //     are ones the library does not frame, and where a tool is missing;
-//   - a view edit with an archive or a preview on the line, or in a managed run (30g's second part): no
-//     launch of the one application has framed a view under outputs or under a manifest;
 //   - a view edit on a launch that turns the saved output (no part's yet; a row of the cutover's gate): the
 //     configurator asks its rotation rule only of a launch that finds no request to frame again, so the turn
 //     is left to the request's passes, whose commit drops the saved output; the AMD launcher plays that,
@@ -908,12 +906,15 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     map is of the view the launch replaces;
 //   - a scoreboard that would find no corners behind a view framed again (a later part of unit 30d's, the
 //     corners' page behind a calibration): a view framed again is a new stitched output, the commit of its
-//     passes retires the corners the game has saved, and the launch's cropper would ask for them at its
-//     first picture. Unit 30d plays that behind a new alignment; behind a view edit no launch has. Where
-//     the launch's own layer names corners, which are not the game's and would be drawn at on the view the
-//     launch leaves, the refusal is that unit's for such corners, in its wording for a view edit ("drawing
-//     a scoreboard at corners of the output a view edit leaves: ..."), and is final. Asked last, behind the
-//     replay's question;
+//     passes retires the corners the game has saved, the four zeros that switch a board off among them, and
+//     the launch's cropper would ask for them at its first picture. Unit 30d plays that behind a new
+//     alignment; behind a view edit no launch has. So the board behind a view edit is one that the
+//     cropper's own switch turns off (`show-scoreboard`), with no reading layout in use. Where the launch's
+//     own layer names corners (its overlay: a comma ends an option's value), which are not the game's and
+//     would be drawn at on the view the launch leaves, the refusal is that unit's for such corners, in its
+//     wording for a view edit ("drawing a scoreboard at corners of the output a view edit leaves: ..."),
+//     and is final: the calibration's closed table refuses the same line behind it, by the key's name
+//     (CalibrationNamesOutsideItsTable), the board drawn or not. Asked last, behind the replay's question;
 //   - saved maps that do not fit the launch's limits on a launch that makes its alignment again for another
 //     reason than a forced line's word: a pending calibration, a missing file, and a launch one of whose
 //     choices of the solve is not the layers' own, for which the configurator stages no view edit and the
@@ -959,12 +960,6 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     answer can call for. Under the ice mask's variable a saved mask that is not marked reviewed is one
 //     the launch makes again (SeeCalibration, the mask), under the review's prompt; the AMD launcher opens
 //     the review of the saved mask before it plays, with no calibration.
-//   - a prompt beside what unit 30b opens (30g: a prompt under outputs comes with the view edit): a calibration that
-//     is asked a prompt, in the line's own graph under an archive or a preview, or in a managed run. A
-//     prompted calibration is played where no output stands on the graph that calibrates and under no
-//     manifest (unit 30f), and a calibration under outputs or in a managed run where it is asked no prompt
-//     (unit 30b); no launch has played the two together. A mask of a selected time, which is made in passes
-//     that discard, is asked its prompts there and is not this.
 //   - NO PART'S, AND NOT TO BE OPENED: a recording's replay on a launch of Program that calibrates, with or
 //     without a camera planned over it. A replay is played on a game whose calibration is complete
 //     (RecordingLaunch.h). Over one that is still to be made the application ends the launch, in every
@@ -981,29 +976,32 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     the corners with the output they were chosen on, and the launch's cropper would ask for them at its
 //     first picture. A launch that also makes its alignment is asked by the solve's question above.
 //
-// OPENED (units 30b and 30m), and so asked nothing here: an archive or a preview on a launch that calibrates
-// in the graph it asks for, and a managed run of Program's line that calibrates. Where the application
-// retires that graph for the calibration and makes it again, the outputs of the first one are closed and
-// those of the second are the launch's (CalibrationRecord.h, OutputsOf). Where it keeps the graph (a launch
-// that is not paced, plays from the recording's beginning and has its calibration's reference there), the
-// outputs are that graph's: a stitcher that made the alignment there says its caps a second time, with its
-// canvas's size, and the sides hand them on behind the batch demux, which makes nothing of them by itself
-// (LaterCaps.h). What a line's outputs ask of its settings is asked of every Program line, a calibrating one
-// included, by the questions of the outputs themselves (Startup.cpp).
-// `writes_or_shows` says that the line has an archive or a render sink: it decides one thing here, the
-// refusal of a calibration that is asked a prompt in the line's own graph under such an output.
-// `managed` says that the launch is a managed run (HSTREAM_JOB_MANIFEST): refused of a calibration that is
-// asked a prompt, and of the panorama's line. Without the job's flag that line writes no archive and
-// records nothing, so that a run of it has nothing to publish, and the start-up takes it under a manifest
-// for no line before it asks this. With the flag it is the stitched-only job (JobLaunch.h, unit 31g), whose
-// run publishes its archive. The panorama's line makes no rink mask, so a stitched-only job the start-up
-// sees calibrate makes its alignment or calibrates in the graph it asks for, and is refused by the job's
-// own name before this is asked (JobNotPlayedYet): the sentence here is said of no line.
+// OPENED (units 30b, 30g and 30m), and so asked nothing here: an archive or a preview on a launch that
+// calibrates in the graph it asks for, and a managed run of Program's line that calibrates; a view framed
+// again under either (with a mask of a selected time in two passes into nothing, the outputs the third
+// graph's alone); and a calibration that is asked a prompt under either. Where the application retires that
+// graph for the calibration and makes it again, the outputs of the first one are closed and those of the
+// second are the launch's (CalibrationRecord.h, OutputsOf). Where it keeps the graph (a launch that is not
+// paced, with its start and its reference at the recording's beginning), the outputs are that graph's own
+// since unit 30m: a stitcher that made the alignment there says its caps a second time, with its canvas's
+// size, and the sides hand them on behind the batch demux, which makes nothing of them by itself
+// (LaterCaps.h). On such a graph an output STAYS REFUSED for a view framed again and for a calibration that
+// is asked a prompt: no launch has played either in a graph that goes on playing under an output, and into
+// the sink that discards both are played. That refusal is a question of its own, which the start-up asks
+// behind this one (ViewEditOrPromptOnAKeptGraph, below), and rows of amd_playing_sides_test hold it for the
+// two through the whole start-up. What a line's outputs ask of its settings is asked of every Program line,
+// a calibrating one included, by the questions of the outputs themselves (Startup.cpp).
+// `managed` says that the launch is a managed run (HSTREAM_JOB_MANIFEST): refused of the panorama's line.
+// Without the job's flag that line writes no archive and records nothing, so that a run of it has nothing
+// to publish, and the start-up takes it under a manifest for no line before it asks this. With the flag it
+// is the stitched-only job (JobLaunch.h, unit 31g), whose run publishes its archive. The panorama's line
+// makes no rink mask, so a stitched-only job the start-up sees calibrate makes its alignment or calibrates
+// in the graph it asks for, and is refused by the job's own name before this is asked (JobNotPlayedYet):
+// the sentence here is said of no line.
 std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen,
-    bool writes_or_shows,
     bool managed = false);
 
 // The configurator's refusal of a line's reference that is another time than the one a game with a saved
@@ -1111,10 +1109,11 @@ absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch);
 // reference and its pace). Any other graph that calibrates is made again once its calibration is complete.
 //
 // The outputs of a kept graph are that graph's own since unit 30m, and nothing is refused for them here: the
-// question unit 30b asked of them (OutputsOnAGraphTheCalibrationKeeps) is gone. Three things of a kept graph
-// under an output are still refused by name, each by the question that owns it, because no launch has
-// played them: the scoreboard's page at such a graph's first picture, and the layout's variable on it
-// (ScoreboardLaunch.h, ScoreboardLine::kept_under_outputs), and the panorama's own window, scaled
+// question unit 30b asked of them (OutputsOnAGraphTheCalibrationKeeps) is gone. Five things of a kept graph
+// are still refused by name, each by a question of its own, because no launch has played them: under an
+// output the scoreboard's page at such a graph's first picture and the layout's variable on it
+// (ScoreboardLaunch.h, ScoreboardLine::kept_under_outputs), a view framed again and a calibration that is
+// asked a prompt (ViewEditOrPromptOnAKeptGraph, below), and the panorama's own window, scaled
 // (ScaledWindowOnAKeptGraph, below). This says which graph they are asked of.
 //
 // The three facts are read as the application reads them (PipelineApp.cpp):
@@ -1148,6 +1147,31 @@ bool TheCalibrationKeepsItsGraph(
 // second graph's, and the line goes on as unit 31h left it. `scaled` is whether the line asks for the
 // window; `kept` is what TheCalibrationKeepsItsGraph answers for the launch.
 std::optional<std::string> ScaledWindowOnAKeptGraph(const ProgramLaunch& launch, bool scaled, bool kept);
+
+// Why a launch that frames a saved alignment again, or that calibrates while a prompt's variable asks for
+// its prompt, is not opened with an archive or a preview on a graph the application keeps, as the words of a
+// refusal; nothing for any other launch.
+//
+// The second part of unit 30g plays both under outputs where the graph that calibrated is retired and made
+// again, and where the calibration is made in passes: the view is framed, or the operator answers, while no
+// output of the launch is open. On a kept graph the outputs open at the first picture behind the calibration
+// and the graph goes on playing. No launch has framed a view again or answered a prompt in such a graph
+// under an output; into the sink that discards both are played (the view edit's case `view_width_kept`, the
+// prompts' `desk_kept`). Until unit 30m the refusal of every output on a kept graph answered both.
+//   "framing a saved alignment again in a graph the application keeps, with an archive or a preview on it:
+//    GAME would be framed again (WHY) in the launch's own graph, which then goes on playing with its outputs"
+//   "calibrating with a prompt in a graph the application keeps, with an archive or a preview on it: GAME
+//    would be calibrated in the launch's own graph (WHY) and asked its operator's answer there, and the graph
+//    then goes on playing with its outputs"
+// A view framed again is said first: a view under its review is asked prompts too. `writes_or_shows`: the
+// line has an archive or a render sink, the stitched monitor and the panorama's own window among them;
+// `kept` is what TheCalibrationKeepsItsGraph answers for the launch. The prompts are the environment's, as
+// PromptedCalibrationNotOpened reads them (PromptLaunch.h, PromptsOf of what the launch makes).
+std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
+    const ProgramLaunch& launch,
+    const SeenCalibration& seen,
+    bool writes_or_shows,
+    bool kept);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known

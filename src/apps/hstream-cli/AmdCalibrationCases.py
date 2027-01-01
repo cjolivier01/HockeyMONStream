@@ -1702,20 +1702,24 @@ def archive_sizes(case, run, what):
     return {by_sink[sink]: (int(width), int(height)) for sink, width, height in records}
 
 
-def written(case, run, what, frames, sinks):
+def written(case, what, frames, sinks, run=None):
     """The archives a launch wrote: one for each archive its line names, each with a picture for each pair the
-    run said, and each said at its size. Program's archive has Program's size. The stitched archive has the
-    size of the launch's own canvas as an archive is fitted (hm::fit_encoder_dimensions): each side rounded
-    down to an even number, for a canvas inside what the encoder takes, as every canvas of these lines is,
-    whose width the line bounds at 2048. A stitched archive behind a stitcher that sizes its canvas late is
-    held to the canvas so, and not to the cameras' size that stitcher says first. A graph that is retired for
-    its calibration opens no archive: a file too many would be its."""
+    run said. A graph that is retired for its calibration opens no archive: a file too many would be its.
+    Given the launch (`run`), each archive is also held to the size the launch says it is encoded at.
+    Program's archive has Program's size. The stitched archive has the size of the launch's own canvas as an
+    archive is fitted (hm::fit_encoder_dimensions): each side rounded down to an even number, for a canvas
+    inside what the encoder takes, as every canvas of these lines is, whose width the line bounds at 2048. A
+    stitched archive behind a stitcher that sizes its canvas late is held to the canvas so, and not to the
+    cameras' size that stitcher says first. The cases of this file give the launch; a caller that gives none
+    holds the files and their pictures alone, as before the sizes were read."""
     named = [sink for sink in sinks.split(",") if sink.startswith("ENCODE_")]
     files = case.archives()
     assert len(files) == len(named), (case.name, what, "the archives written", [str(path) for path in files], named)
     for path in files:
         held = pictures(path)
         assert held == frames, (case.name, what, "the pictures of " + path.name, held, frames)
+    if run is None:
+        return sorted(path.name for path in files)
     expected = {}
     if "ENCODE_FILE" in named:
         expected["program"] = limits(case.context).program
@@ -1752,7 +1756,7 @@ def outputs(case, what, *extra, start=None, env=None, calibrated=False, kept=Fal
         case.solved(run, what)
     if kept:
         against_the_limit(case, what, line, run, frames)
-    names = written(case, run, what, frames, sinks)
+    names = written(case, what, frames, sinks, run=run)
     drew = shown(case, run, what, "program")
     layered(case, run, what, "program")
     return run, frames, names, drew
@@ -1813,7 +1817,7 @@ def kept_with(case, what, sinks, active="program"):
     frames = case.played(run, what)
     case.solved(run, what)
     against_the_limit(case, what, line, run, frames)
-    names = written(case, run, what, frames, sinks)
+    names = written(case, what, frames, sinks, run=run)
     drew = None
     if preview:
         drew = shown(case, run, what, active)

@@ -456,36 +456,20 @@ void TheVariable() {
       "a directory, on a launch that turns the saved output: " +
           Text(amd::LayoutFrameNotKept(directory.string(), true)));
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
-  // A launch that frames a saved alignment again (unit 30g) is refused it too, in a sentence of its own: no
-  // launch has played a view edit with the variable. A turn is said first.
-  Expect(
-      amd::LayoutFrameNotKept(directory.string(), false, true) ==
-          what + " on a launch that frames the saved alignment again",
-      "a directory, on a launch that frames a view again: " +
-          Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
-  Expect(
-      amd::LayoutFrameNotKept(directory.string(), true, true) == what + " on a launch that turns the saved output",
-      "a turn is said ahead of a view framed again");
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a launch that frames a view again");
-  Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first there too");
   // A launch that calibrates in a graph the application keeps, with an archive or a preview on it (unit 30m),
   // is refused it too, in a sentence of its own: no launch has played the pause that keeps the picture on a
-  // graph that calibrated and has the launch's outputs on it. A turn and a view framed again are said first.
+  // graph that calibrated and has the launch's outputs on it. A turn is said first.
   const std::string on_a_kept_graph =
       what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview on it";
   Expect(
-      amd::LayoutFrameNotKept(directory.string(), false, false, true) == on_a_kept_graph,
+      amd::LayoutFrameNotKept(directory.string(), false, true) == on_a_kept_graph,
       "a directory, on a kept graph under an output: " +
-          Text(amd::LayoutFrameNotKept(directory.string(), false, false, true)));
+          Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
   Expect(
-      amd::LayoutFrameNotKept(directory.string(), true, false, true) == what + " on a launch that turns the saved output",
+      amd::LayoutFrameNotKept(directory.string(), true, true) == what + " on a launch that turns the saved output",
       "a turn is said ahead of a kept graph under an output");
-  Expect(
-      amd::LayoutFrameNotKept(directory.string(), false, true, true) ==
-          what + " on a launch that frames the saved alignment again",
-      "and so is a view framed again");
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, false, true), "no variable, on a kept graph under an output");
-  Expect(amd::LayoutFrameNotKept("frames", false, false, true) == no_path, "the value is asked first there too");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a kept graph under an output");
+  Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first there too");
   // As the variable is set.
   ClearEnvironment();
   Expect(!amd::ReadLayoutFrameVariable(), "not set");
@@ -1038,19 +1022,16 @@ void TheWholeQuestion() {
       said == frame + " on a launch that turns the saved output",
       "on Program's line at another rotation, which makes its mask: " + Text(said));
   // A launch that frames a saved alignment again (unit 30g) calibrates and retires the corners, and turns
-  // nothing: refused by name on either line, in the view edit's own sentence. Its board is off here: with a
-  // board that would find no corners the view edit's own question answers first (CalibrationLaunch.h).
+  // nothing: it keeps the variable on either line, as a launch that solves does (unit 30g's second part plays
+  // one with it). Its board is off here: with a board that would find no corners the view edit's own
+  // question answers first (CalibrationLaunch.h).
   amd::ScoreboardLine reframed = solves, reframed_panorama = panorama;
-  reframed.reframes = true;
-  reframed_panorama.calibrates = reframed_panorama.retires_corners = reframed_panorama.reframes = true;
-  said = Whole({kHidden}, reframed);
+  reframed_panorama.calibrates = reframed_panorama.retires_corners = true;
   Expect(
-      said == frame + " on a launch that frames the saved alignment again",
-      "on Program's line that frames a view again: " + Text(said));
-  said = Whole({kShown}, reframed_panorama);
+      !Whole({kHidden}, reframed), "on Program's line that frames a view again: " + Text(Whole({kHidden}, reframed)));
   Expect(
-      said == frame + " on a launch that frames the saved alignment again",
-      "on the panorama's line that frames a view again: " + Text(said));
+      !Whole({kShown}, reframed_panorama),
+      "on the panorama's line that frames a view again: " + Text(Whole({kShown}, reframed_panorama)));
   // A launch that calibrates in a graph the application keeps, with an archive or a preview on it (unit 30m):
   // refused by name on either line, in a sentence of its own. The graph into the sink that discards, and the
   // graph that is made again, keep the variable: those are the lines `calibrates` and `solves`.
