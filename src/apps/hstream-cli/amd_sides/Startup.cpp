@@ -1594,6 +1594,13 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   if (const auto later =
           hm::application::amd::CalibrationOfALaterPart(*resolved, calibrating, *seen, manifest && *manifest))
     return *later;
+  // A view framed again in the graph the launch asks for, over four real corners of the view it replaces
+  // (unit 30m's second part, CalibrationLaunch.h): what reads them with the board off and on the panorama's
+  // line, which is the cropper's picture for the layout's editor and the stitcher's untoned corners. A board
+  // in use on Program's line was answered above, by unit 30n's sentence.
+  if (const auto corners = hm::application::amd::CornersOfTheViewReplaced(
+          *resolved, calibrating, *seen, hm::application::amd::ReadLayoutFrameVariable()))
+    return *corners;
   if (scans) {
     // A scan's line (unit 31f): what its options and overlay name, the settings the two programs read in
     // two places, the recording it reads and does not replay, and the model cache its report names the
@@ -1699,15 +1706,20 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // Program's preview. With an archive on the line, alone or beside a preview, and under a preview in a
   // managed run each stays refused by its own name. (A managed run into the sink that discards has no output
   // on its graph and is asked nothing here, as before.)
-  // A launch that turns the saved output there is not among what that part plays: asked a prompt under an
-  // output, it is refused under a preview too, in a sentence of its own.
+  // Two launches there are not among what that part plays, and asked a prompt under an output each is
+  // refused under a preview too, in a sentence of its own: one that turns the saved output, and one that
+  // makes its alignment where its settings resolve four real corners of its scoreboard.
   const bool archived_or_managed = archives || stitched_job || (renders && manifest && *manifest);
   if (const auto kept = hm::application::amd::ViewEditOrPromptOnAKeptGraph(
-          *resolved, *seen, archived_or_managed, keeps, seen->turns && (archives || renders || stitched_job)))
+          *resolved, *seen, archived_or_managed, keeps, archives || renders || stitched_job))
     return *kept;
   // The panorama's own window, scaled (unit 31h), on a kept graph. Unit 31h's launches of the window play a
   // game that needs nothing made, and unit 30m's launches of a kept graph's monitor name no ratio. On a
   // graph the application makes again the window is the second graph's, and the line goes on.
+  // The window is a preview with no archive and no manifest, so the question above is asked of it first: a
+  // launch there that is asked a prompt and turns the saved output, or makes its alignment over four real
+  // corners, is told that prompt's sentence; every other launch under the window is told the window's, a
+  // prompted one that does neither and the layout's variable on a turn among them.
   if (const auto scaled =
           hm::application::amd::ScaledWindowOnAKeptGraph(*resolved, launch.show_scale && *launch.show_scale > 0, keeps))
     return *scaled;
@@ -1730,7 +1742,9 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // whether the launch calibrates in a graph the application keeps with an archive or a preview on it,
   // which the page is asked by, and whether it does with an archive on it or in a managed run, which the
   // layout's variable is asked by. The variable is asked by the first of the two as well, together with
-  // the turn's under outputs: a turn in a kept graph under a preview keeps no picture either.
+  // the turn's under outputs: a turn in a kept graph under a preview keeps no picture either. And together
+  // with whether the launch makes its alignment, a member of its own: a new alignment in a kept graph under
+  // a preview keeps none where the launch's settings resolve four real corners of its scoreboard.
   // Four are the page's and the job's behind a calibration: whether the launch is a managed run's, in which
   // that page is refused but where the line has the render sink and the calibration is made in passes, each
   // a member of its own (unit 30n plays the window's first Play of a new game and its Play behind a saved
@@ -1750,6 +1764,7 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   board.outputs = archives || renders || stitched_job;
   board.start_ns = launch.start;
   board.reframes = seen->reframes;
+  board.solves = seen->solves;
   board.kept_under_outputs = keeps && (archives || renders || stitched_job);
   board.job = job;
   board.kept_archived_or_managed = keeps && archived_or_managed;

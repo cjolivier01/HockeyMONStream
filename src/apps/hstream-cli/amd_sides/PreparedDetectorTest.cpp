@@ -708,10 +708,12 @@ void PutBack(const Formats& formats) {
     Streams()[index]->precision(formats.precision[index]);
   }
 }
-// What the SDK's compile of a model leaves on std::cout, left on all three: fixed notation, two decimals.
+// What the SDK's compile of a model leaves on std::cout, left on all three: fixed notation, two decimals. And
+// one flag that is none of the notation's (the decimal point always shown), which the compile does not set:
+// with it the rows hold that every flag is put back, and not the notation's alone.
 void LeaveFixed() {
   for (std::ostream* stream : Streams())
-    *stream << std::fixed << std::setprecision(2);
+    *stream << std::fixed << std::setprecision(2) << std::showpoint;
 }
 // A half as std::cout would write it now.
 std::string AHalf() {

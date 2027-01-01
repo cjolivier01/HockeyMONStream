@@ -11473,6 +11473,14 @@ void TheViewFramedAgain(const fs::path& games) {
         "under Program's preview alone the view edit goes on, in a graph the application keeps");
     unprepared();
     opened(with(monitor, {narrower}), "and on the panorama's line under the stitched monitor");
+    // A manifest's variable that names nothing is no managed run (RecordingLaunch.h): the same launch goes on
+    // under Program's preview with the variable set and empty.
+    setenv("HSTREAM_JOB_MANIFEST", "", 1);
+    unprepared();
+    opened(
+        with(preview, {narrower, undrawn, first_frame}),
+        "under Program's preview with a manifest's variable that is empty the view edit goes on: no managed run");
+    unsetenv("HSTREAM_JOB_MANIFEST");
     // THE BOARD IN USE on that launch of Program's line. A view framed again is a new stitched output: its
     // commit retires the corners the game has saved, and what the cropper of the kept graph has goes by what
     // the launch resolved where it began (unit 30n, CalibrationOfALaterPart).
@@ -11861,6 +11869,13 @@ void TheViewFramedAgain(const fs::path& games) {
           with(preview, {"--force-reconfigure", undrawn, first_frame, rotated}),
           turned_prompt,
           "and on Program's line under its preview");
+      // Under the panorama's own window, scaled, a prompted launch that turns is told the turn's sentence,
+      // which is asked ahead of the window's; one that does not turn is told the window's (above).
+      refused_for(
+          with(scaled, {"--force-reconfigure", rotated}),
+          turned_prompt,
+          "a forced line at another rotation under the leveling's variable, under the panorama's scaled window: "
+          "the turn's prompt sentence, ahead of the window's");
       refused_for(
           with(archive, {"--force-reconfigure", undrawn, first_frame, rotated}),
           PromptedOnAKeptGraph("--force-reconfigure"),
@@ -11953,6 +11968,411 @@ void TheViewFramedAgain(const fs::path& games) {
       }
       unsetenv("HSTREAM_CALIBRATION_PENDING");
       unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    }
+    // FOUR REAL CORNERS OF THE OUTPUT A LAUNCH REPLACES. The configurator writes the corners the launch's
+    // settings resolve into the cropper's section of every graph it configures, with no look at the board's
+    // switch or at the output the game names, and the stitcher is given them from there where a reading
+    // layout is in use (ScoreboardLaunch.h, ResolvesRealCorners). The launches unit 30m's second part plays
+    // in a kept graph under a preview are of games that hold none, so what reads such corners there stays
+    // refused, and what reads none goes on.
+    {
+      const fs::path settings = game / "_hockeymon" / "config.yaml";
+      const std::string zeros = "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n";
+      const std::string name = "  stitched_output_generation: an-output\n";
+      // The framed game with its scoreboard's map written as `board`, under `state`, and with the name of
+      // its stitched output or without it.
+      const auto boarded = [&](const std::string& board, const std::string& state = "", bool named = true) {
+        WriteFramedGame(game, "", state);
+        std::stringstream held;
+        held << std::ifstream(settings).rdbuf();
+        std::string saved = held.str();
+        const auto at = saved.find(zeros);
+        const auto names = saved.find(name);
+        Expect(at != std::string::npos && names != std::string::npos, "the framed game's settings hold both lines");
+        if (at == std::string::npos || names == std::string::npos)
+          return false;
+        saved.replace(at, zeros.size(), "  scoreboard: {" + board + "}\n");
+        if (!named)
+          saved.erase(saved.find(name), name.size());
+        std::ofstream(settings) << saved;
+        return true;
+      };
+      const std::string real = "perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]";
+      const fs::path frames = games.parent_path() / "corners-layout-frames";
+      fs::create_directories(frames);
+      const fs::path layout = games.parent_path() / "corners-reader.json";
+      std::ofstream(layout) << R"({"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],)"
+                            << R"( "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}})";
+      const std::string read = real + ", readings: {layout: " + layout.string() + "}";
+      const std::string kept_with_an_archive =
+          "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+          "launch that calibrates in a graph the application keeps, with an archive on it or in a managed run: "
+          "no launch has paused such a graph";
+      const std::string variable_over_corners =
+          "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+          "launch that makes its alignment in a graph the application keeps, under a preview, where the launch's "
+          "settings hold four real corners of its scoreboard: the cropper and the stitcher of that graph may be "
+          "handed corners of the output the launch replaces; which new alignments retire them first is not asked "
+          "here, and no launch has played one";
+      const auto prompt_over_corners = [](const std::string& why) {
+        return "calibrating with a prompt on a launch that makes its alignment in a graph the application keeps, "
+               "under a preview, where the launch's settings hold four real corners of its scoreboard: saved would "
+               "be calibrated in the launch's own graph (" +
+            why +
+            ") and asked its operator's answer there; the cropper and the stitcher of that graph may be handed "
+            "corners of the output the launch replaces, which new alignments retire them first is not asked here, "
+            "and no launch has played one";
+      };
+      const std::string pending_state =
+          "    status: pending\n"
+          "    stale_from: input\n"
+          "    invalidation_id: desk\n"
+          "    artifacts_invalidated: false\n"
+          "    backend_generation: {invalidation_id: desk, control_point_selection: quality-coverage}\n";
+      const std::string unsolved =
+          "the calibration is pending under its owner and its files are not yet removed (stage input)";
+      const std::string desks = "--clean-expected-invalidation-id=desk";
+      const auto pending = [](bool is) {
+        if (is) {
+          setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+          setenv("HSTREAM_CALIBRATION_START_STAGE", "input", 1);
+          setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "desk", 1);
+        } else {
+          for (const char* variable :
+               {"HSTREAM_CALIBRATION_PENDING",
+                "HSTREAM_CALIBRATION_START_STAGE",
+                "HSTREAM_CALIBRATION_INVALIDATION_ID"})
+            unsetenv(variable);
+        }
+      };
+
+      // A NEW ALIGNMENT IN A KEPT GRAPH UNDER A PREVIEW, UNDER THE LAYOUT'S VARIABLE. The three ways to one: a
+      // forced line, a calibration a desktop left pending from its input, and a game short of a file of its
+      // alignment. Over four real corners each is refused under Program's preview and under the stitched
+      // monitor, in the variable's sentence of such an alignment, with the board off.
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      for (const bool named : {true, false}) {
+        const std::string which = named ? "" : ", where the game names no saved output";
+        if (!boarded(real, "", named))
+          continue;
+        refused_for(
+            with(preview, {"--force-reconfigure", undrawn, first_frame}),
+            variable_over_corners,
+            "the layout's variable on a forced line over four real corners, kept under Program's preview" + which);
+        refused_for(
+            with(monitor, {"--force-reconfigure"}),
+            variable_over_corners,
+            "and on the panorama's line under the stitched monitor" + which);
+      }
+      // A board setting the launcher's resolver refuses behind its reading of the corners: they are real
+      // all the same, and with the board off nothing else refuses the launch.
+      if (boarded(real + ", resize_filter: lanczos")) {
+        refused_for(
+            with(preview, {"--force-reconfigure", undrawn, first_frame}),
+            variable_over_corners,
+            "the layout's variable on a forced line over four real corners beside a filter the launcher's resolver "
+            "refuses");
+      }
+      if (boarded(real, pending_state)) {
+        pending(true);
+        refused_for(
+            with(preview, {undrawn, desks, first_frame}),
+            variable_over_corners,
+            "the layout's variable on a pending calibration over four real corners, kept under Program's preview");
+        refused_for(
+            with(monitor, {desks}), variable_over_corners, "and on the panorama's line under the stitched monitor");
+        pending(false);
+      }
+      if (boarded(real)) {
+        fs::remove(game / "_hockeymon" / "mapping_0000.tif");
+        refused_for(
+            with(preview, {undrawn, first_frame}),
+            variable_over_corners,
+            "the layout's variable on a game short of a file of its alignment, over four real corners, kept under "
+            "Program's preview");
+        refused_for(monitor, variable_over_corners, "and on the panorama's line under the stitched monitor");
+      }
+      // With no real corners (the four zeros, a null) the same launches go on: what the second part plays.
+      for (const char* none : {"perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]", "perspective_polygon: null"}) {
+        if (!boarded(none))
+          continue;
+        unprepared();
+        opened(
+            with(preview, {"--force-reconfigure", undrawn, first_frame}),
+            std::string("the layout's variable on a forced line kept under Program's preview, no real corners (") +
+                none + ")");
+        unprepared();
+        opened(with(monitor, {"--force-reconfigure"}), std::string("and under the stitched monitor (") + none + ")");
+        if (!boarded(none, pending_state))
+          continue;
+        pending(true);
+        unprepared();
+        opened(
+            with(preview, {undrawn, desks, first_frame}),
+            std::string(
+                "the layout's variable on a pending calibration kept under Program's preview, no real "
+                "corners (") +
+                none + ")");
+        unprepared();
+        opened(with(monitor, {desks}), std::string("and under the stitched monitor (") + none + ")");
+        pending(false);
+      }
+      // Over four real corners: into the sink that discards and where the graph is made again the variable is
+      // kept, as before; with an archive the kept graph's sentence answers; and a mask made alone, which
+      // keeps its output and the corners chosen on it, keeps the variable under a preview.
+      if (boarded(real)) {
+        opened(
+            with(program, {"--force-reconfigure", undrawn, first_frame}),
+            "the layout's variable on a forced line over four real corners, into the sink that discards");
+        unprepared();
+        opened(
+            with(preview, {"--force-reconfigure", undrawn, first_frame, "--start-time=1"}),
+            "and under Program's preview from a second in, where the graph is made again");
+        refused_for(
+            with(preview_archive, {"--force-reconfigure", undrawn, first_frame}),
+            kept_with_an_archive,
+            "beside an archive the kept graph's sentence answers a forced line over four real corners");
+        fs::remove(game / "_hockeymon" / "rink_mask_0.png");
+        unprepared();
+        opened(
+            with(preview, {undrawn, first_frame}),
+            "the layout's variable on a mask made alone over four real corners, kept under Program's preview");
+      }
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      // Without the variable and without a prompt nothing reads the corners of a board that is off: the forced
+      // line goes on under a preview, as unit 30m's first part plays a kept graph's outputs.
+      if (boarded(real)) {
+        unprepared();
+        opened(
+            with(preview, {"--force-reconfigure", undrawn, first_frame}),
+            "a forced line over four real corners kept under Program's preview, with neither the variable nor a "
+            "prompt");
+      }
+
+      // THE SAME ALIGNMENTS UNDER A PROMPT: the leveling's, of a solve.
+      setenv("HSTREAM_RINK_LEVELING_FLOW", "1", 1);
+      setenv("HM_NONA", "/bin/true", 1);
+      setenv("HM_ENBLEND", "/bin/true", 1);
+      for (const bool named : {true, false}) {
+        const std::string which = named ? "" : ", where the game names no saved output";
+        if (!boarded(real, "", named))
+          continue;
+        refused_for(
+            with(preview, {"--force-reconfigure", undrawn, first_frame}),
+            prompt_over_corners("--force-reconfigure"),
+            "a forced line under the leveling's variable over four real corners, kept under Program's preview" + which);
+        refused_for(
+            with(monitor, {"--force-reconfigure"}),
+            prompt_over_corners("--force-reconfigure"),
+            "and on the panorama's line under the stitched monitor" + which);
+      }
+      if (boarded(real, pending_state)) {
+        pending(true);
+        refused_for(
+            with(preview, {undrawn, desks, first_frame}),
+            prompt_over_corners(unsolved),
+            "a pending calibration under the leveling's variable over four real corners, kept under Program's "
+            "preview");
+        refused_for(
+            with(monitor, {desks}),
+            prompt_over_corners(unsolved),
+            "and on the panorama's line under the stitched monitor");
+        pending(false);
+      }
+      if (boarded(real)) {
+        refused_for(
+            with(preview_archive, {"--force-reconfigure", undrawn, first_frame}),
+            PromptedOnAKeptGraph("--force-reconfigure"),
+            "beside an archive the kept graph's sentence answers a prompted forced line over four real corners");
+        opened(
+            with(program, {"--force-reconfigure", undrawn, first_frame}),
+            "into the sink that discards a prompted forced line over four real corners goes on");
+        unprepared();
+        opened(
+            with(monitor, {"--force-reconfigure", "--start-time=1"}),
+            "from a second in, where the graph is made again, it goes on under the stitched monitor");
+      }
+      for (const char* none : {"perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]", "perspective_polygon: null"}) {
+        if (!boarded(none))
+          continue;
+        unprepared();
+        opened(
+            with(preview, {"--force-reconfigure", undrawn, first_frame}),
+            std::string("a prompted forced line kept under Program's preview, no real corners (") + none + ")");
+        unprepared();
+        opened(with(monitor, {"--force-reconfigure"}), std::string("and under the stitched monitor (") + none + ")");
+      }
+      unsetenv("HSTREAM_RINK_LEVELING_FLOW");
+      unsetenv("HM_NONA");
+      unsetenv("HM_ENBLEND");
+
+      // A VIEW FRAMED AGAIN IN THE GRAPH THE LAUNCH ASKS FOR, kept or made again, over four real corners.
+      // THE STITCHER'S UNTONED CORNERS: with a reading layout in use and a stitch that is ten-bit, or of a
+      // depth the start-up cannot read (these cameras are files that hold nothing), the stitcher of that graph
+      // is given the corners of the view the launch replaces. On Program's line the board is read and unit
+      // 30n's sentence of the cropper answers first; on the panorama's line the stitcher's own sentence does,
+      // under the monitor and into the sink that discards, in the graph that is kept and in the one made again.
+      const std::string handed =
+          "selecting the scoreboard's corners behind a view framed again in the launch's own graph: saved would be "
+          "framed again in the graph the launch asks for (" +
+          seen +
+          "), and the cropper of that graph is handed, at the launch, the corners the launch's settings hold for "
+          "the view it replaces: it would ask nobody, and draw or read the scoreboard at them; frame the view with "
+          "a rink mask of a selected time, which is made in passes, or from settings that hold no corners";
+      const std::string left_untoned =
+          "leaving the corners of the view a launch replaces untoned on the view it frames: saved would be framed "
+          "again in the graph the launch asks for (" +
+          seen +
+          "), and the stitcher of that graph is given, at the launch, the corners the launch's settings hold for the "
+          "view it replaces, to leave untoned for the reader of its scoreboard: their region of the new view would "
+          "stay untoned; frame the view with a rink mask of a selected time, which is made in passes, or from "
+          "settings that hold no corners";
+      const std::vector<std::string> panorama = with(program, {"--stitching-calibration-only"});
+      if (boarded(read)) {
+        refused_for(
+            with(preview, {narrower, undrawn, first_frame}),
+            handed,
+            "a view edit over four real corners with a layout in use, kept under Program's preview: the cropper's "
+            "sentence");
+        refused_for(with(program, {narrower, undrawn, first_frame}), handed, "and into the sink that discards");
+        refused_for(
+            with(preview, {narrower, undrawn, first_frame, "--start-time=1"}),
+            handed,
+            "and under Program's preview from a second in, where the graph is made again");
+        refused_for(
+            with(monitor, {narrower}),
+            left_untoned,
+            "a view edit over four real corners with a layout in use, under the stitched monitor: the stitcher's "
+            "sentence");
+        refused_for(with(panorama, {narrower}), left_untoned, "and on the panorama's line into the sink that discards");
+        refused_for(
+            with(monitor, {narrower, "--start-time=1"}),
+            left_untoned,
+            "and under the stitched monitor from a second in, where the graph is made again");
+        // An eight-bit stitch tones nothing: the launch goes on.
+        unprepared();
+        opened(
+            with(monitor, {narrower, "--options=pipeline.hmstitcher.properties.high-bit-depth=false"}),
+            "the same view edit under the stitched monitor at eight bits goes on");
+        // Framed in passes of its own (a rink mask of a selected time) the graph that plays is configured
+        // behind the commit that retired the corners: the launch goes on to the page, as unit 30n plays it.
+        opened(
+            with(program, {narrower, undrawn}),
+            "a view edit over four real corners with a layout in use, framed in passes, goes on");
+      }
+      // The board's own camera supplies the picture a reader reads: the stitcher is given no corners.
+      if (boarded(read + ", camera: {enabled: true}")) {
+        unprepared();
+        opened(
+            with(monitor, {narrower}),
+            "a view edit over four real corners with a layout in use and the board's own camera, under the monitor");
+      }
+      // A layout in use over no real corners: the stitcher is given none.
+      if (boarded(
+              "perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]], readings: {layout: " + layout.string() + "}")) {
+        unprepared();
+        opened(with(monitor, {narrower}), "a view edit with a layout in use over the four zeros, under the monitor");
+      }
+      // THE CROPPER'S PICTURE UNDER THE LAYOUT'S VARIABLE, ON PROGRAM'S LINE: the cropper of the graph the
+      // launch asks for keeps, at a pause, the picture inside the corners it was handed at the launch, whether
+      // it draws the board or not. A launch has shown it in a kept graph under Program's preview, the board
+      // off. Refused in a sentence of its own, in the graph that is kept and in the one made again, under
+      // Program's preview and into the sink that discards; and where the launcher's resolver would refuse the
+      // board's settings behind its reading of the corners, which nothing asks of a board that is off.
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      const std::string kept_inside =
+          "the picture a paused run keeps for the scoreboard's layout behind a view framed again in the launch's "
+          "own graph: saved would be framed again in the graph the launch asks for (" +
+          seen +
+          "), and the cropper of that graph is handed, at the launch, the corners the launch's settings hold for "
+          "the view it replaces: a pause would keep the picture inside them, of the view the launch frames; frame "
+          "the view with a rink mask of a selected time, which is made in passes, or from settings that hold no "
+          "corners";
+      if (boarded(real)) {
+        refused_for(
+            with(preview, {narrower, undrawn, first_frame}),
+            kept_inside,
+            "a view edit over four real corners under the layout's variable, the board off, kept under Program's "
+            "preview");
+        refused_for(with(program, {narrower, undrawn, first_frame}), kept_inside, "and into the sink that discards");
+        refused_for(
+            with(preview, {narrower, undrawn, first_frame, "--start-time=1"}),
+            kept_inside,
+            "and under Program's preview from a second in, where the graph is made again");
+        refused_for(
+            with(program, {narrower, undrawn, first_frame, "--start-time=1"}),
+            kept_inside,
+            "and into the sink that discards from a second in");
+        // Framed in passes of its own the graph that plays is configured behind the commit that retired the
+        // corners: the variable is kept, as unit 30g's second part plays it.
+        opened(
+            with(program, {narrower, undrawn}),
+            "a view edit over four real corners under the layout's variable, framed in passes, goes on");
+      }
+      if (boarded(real, "", /*named=*/false)) {
+        refused_for(
+            with(preview, {narrower, undrawn, first_frame}),
+            kept_inside,
+            "the same kept view edit over four real corners of a game that names no saved output");
+      }
+      if (boarded(real + ", resize_filter: lanczos")) {
+        refused_for(
+            with(preview, {narrower, undrawn, first_frame}),
+            kept_inside,
+            "the same kept view edit over four real corners beside a filter the launcher's resolver refuses");
+      }
+      for (const char* none : {"perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]", "perspective_polygon: null"}) {
+        if (!boarded(none))
+          continue;
+        unprepared();
+        opened(
+            with(preview, {narrower, undrawn, first_frame}),
+            std::string("a view edit under the layout's variable kept under Program's preview, no real corners (") +
+                none + "): a pause keeps the cropper's sentence");
+      }
+      // THE LAYOUT'S VARIABLE ALONE, ON THE PANORAMA'S LINE: the stitcher is given no corners at a launch
+      // without a reading layout, and its own layout picture holds its corners with the name of the output
+      // they were chosen on. The desktop's saved view edit in its calibration mode, of a game whose corners
+      // were chosen, goes on.
+      if (boarded(real)) {
+        unprepared();
+        opened(
+            with(monitor, {narrower}),
+            "a view edit over four real corners under the layout's variable alone, under the stitched monitor");
+        unprepared();
+        opened(with(monitor, {narrower, "--start-time=1"}), "and from a second in, where the graph is made again");
+        opened(with(panorama, {narrower}), "and on the panorama's line into the sink that discards");
+      }
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      // WITH NEITHER the variable nor a layout, the board off, nothing reads the corners: the view edit goes
+      // on, on both lines, kept and made again.
+      if (boarded(real)) {
+        unprepared();
+        opened(
+            with(preview, {narrower, undrawn, first_frame}),
+            "a view edit over four real corners, the board off, kept under Program's preview, with neither the "
+            "variable nor a layout");
+        unprepared();
+        opened(with(monitor, {narrower}), "and under the stitched monitor");
+        opened(with(program, {narrower, undrawn, first_frame}), "and into the sink that discards");
+        unprepared();
+        opened(
+            with(preview, {narrower, undrawn, first_frame, "--start-time=1"}),
+            "and under Program's preview from a second in, where the graph is made again");
+      }
+      // THE BOARD IN USE OVER FOUR REAL CORNERS OF A GAME THAT NAMES NO SAVED OUTPUT: the launcher's resolver
+      // refuses the launch as launched, with its corners, so unit 30n's sentence, which asks that resolver, is
+      // passed over; Program's admission says the refusal, of every Program line whatever its calibration.
+      if (boarded(real, "", /*named=*/false)) {
+        refused_for(
+            with(program, {narrower, first_frame}),
+            "a Program launch the AMD launcher refuses: Scoreboard requires a saved output-generation identity",
+            "a view edit in the launch's own graph, the board drawn over four real corners of a game that names no "
+            "saved output: Program's admission");
+      }
+      WriteFramedGame(game);
+      fs::remove_all(frames);
+      fs::remove(layout);
     }
     // A MANAGED RUN ON A KEPT GRAPH UNDER A PREVIEW WITH THE BOARD IN USE, beside the page's own refusals.
     // Unit 30n opens the selector's page in a managed run where the line has the render sink and the

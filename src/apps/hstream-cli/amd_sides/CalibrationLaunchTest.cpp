@@ -3856,7 +3856,18 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
             "nothing",
             "a mask under its review on a kept graph with no archive and no manifest: a preview alone, or no output");
         row(on_a_kept_graph(masked, true, false), "nothing", "a mask under its review, the graph made again");
-        row(on_a_kept_graph(framed, true, true), view, "a view framed again is said ahead of a prompt");
+        // A view framed again that makes its mask too is asked the mask's review: the view's sentence is said
+        // ahead of the prompt's, which the same reading without its view is told.
+        amd::SeenCalibration framed_and_masked = framed;
+        framed_and_masked.masks = true;
+        row(on_a_kept_graph(framed_and_masked, true, true), view, "a view framed again is said ahead of a prompt");
+        amd::SeenCalibration masked_as_framed = framed_and_masked;
+        masked_as_framed.reframes = false;
+        row(on_a_kept_graph(masked_as_framed, true, true),
+            "calibrating with a prompt" + outputs +
+                "calibrated in the launch's own graph (a view edit) and asked its operator's answer there, and "
+                "the graph then goes on playing with its outputs",
+            "the same reading without its view is asked the prompt: the row above holds the order");
         // A variable that asks for nothing, and a launch that makes nothing the variable's prompt is asked of.
         setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
         row(on_a_kept_graph(masked, true, true), "nothing", "the review's variable at a value that asks for nothing");
@@ -3898,8 +3909,200 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         row(on_a_kept_graph(turns, false, true), "nothing", "a turn under its review with no output on its graph");
         setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
         row(turned(turns, false, true), "nothing", "a turn in a kept graph under a preview that is asked no prompt");
+        // A launch that makes its alignment in a kept graph under a preview (the fifth word), where its settings
+        // resolve four real corners of its scoreboard, whatever the board's use: asked a prompt it is refused
+        // in a sentence of its own. The games the second part of unit 30m makes an alignment of under a
+        // preview hold none: a game without corners, and one with the four zeros, are told nothing, and so is
+        // a mask made alone, which keeps its output and its corners.
+        setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+        amd::SeenCalibration solved = masked;
+        solved.solves = true;
+        solved.why = "--force-reconfigure";
+        const auto of_the_game = [&](const char* corners, bool named) {
+          YAML::Node game = YAML::Clone(saved);
+          game["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load(corners);
+          if (named)
+            game["rink"]["stitched_output_generation"] = "an-output";
+          else
+            game["rink"].remove("stitched_output_generation");
+          write(game);
+          return amd::ResolveProgramLaunch(Launch("game", {undrawn}));
+        };
+        const auto over = [&](const char* corners,
+                              const amd::SeenCalibration& seen,
+                              bool archived_or_managed = false,
+                              bool kept = true,
+                              bool under_outputs = true,
+                              bool named = true) {
+          const auto cornered = of_the_game(corners, named);
+          if (!cornered.ok())
+            return "unresolved: " + cornered.status().ToString();
+          return amd::ViewEditOrPromptOnAKeptGraph(*cornered, seen, archived_or_managed, kept, under_outputs)
+              .value_or("nothing");
+        };
+        const char* real = "[[100, 50], [400, 50], [400, 150], [100, 150]]";
+        const std::string over_corners =
+            "calibrating with a prompt on a launch that makes its alignment in a graph the application keeps, under "
+            "a preview, where the launch's settings hold four real corners of its scoreboard: game would be "
+            "calibrated in the launch's own graph (--force-reconfigure) and asked its operator's answer there; the "
+            "cropper and the stitcher of that graph may be handed corners of the output the launch replaces, which "
+            "new alignments retire them first is not asked here, and no launch has played one";
+        row(over(real, solved),
+            over_corners,
+            "a new alignment under a prompt over four real corners, kept under a preview");
+        row(over(real, solved, false, true, true, /*named=*/false),
+            over_corners,
+            "the same where the game names no saved output: the corners alone decide");
+        row(over("~", solved), "nothing", "a new alignment under a prompt over no corners, kept under a preview");
+        row(over("[[0, 0], [0, 0], [0, 0], [0, 0]]", solved), "nothing", "the same over the four zeros");
+        row(over(real, masked), "nothing", "a mask alone under its review over four real corners: it keeps its output");
+        row(over(real, solved, true),
+            "calibrating with a prompt" + outputs +
+                "calibrated in the launch's own graph (--force-reconfigure) and asked its operator's answer there, and "
+                "the graph then goes on playing with its outputs",
+            "a new alignment over four real corners with an archive: the kept graph's sentence");
+        row(over(real, solved, false, false),
+            "nothing",
+            "a new alignment over four real corners, the graph made again");
+        row(over(real, solved, false, true, false), "nothing", "the same with no output on its graph");
+        amd::SeenCalibration solved_turn = solved;
+        solved_turn.turns = true;
+        solved_turn.turn = turns.turn;
+        row(over(real, solved_turn),
+            turned_head + "--force-reconfigure; " + why_it_turns + turned_tail,
+            "a new alignment over four real corners on a turn: the turn's sentence first");
+        setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
+        row(over(real, solved), "nothing", "a new alignment over four real corners that is asked no prompt");
         unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+        write(saved);
       }
+    }
+    // A view framed again in the graph the launch asks for, over four real corners of the view it replaces
+    // (CornersOfTheViewReplaced). On Program's line under the layout's variable the cropper keeps its picture
+    // inside them, whatever the board's use. On either line the stitcher is given them to leave untoned where
+    // a reading layout is in use and the stitch is ten-bit. Nothing without real corners, with neither the
+    // variable nor a layout, under the variable alone on the panorama's line, for an eight-bit stitch, where
+    // the view is framed in passes, and for a launch that frames no view again.
+    {
+      const fs::path layout = home / "reader-of-the-view.json";
+      std::ofstream(layout) << R"({"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],)"
+                            << R"( "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}})";
+      const std::string read = "rink.scoreboard.readings.layout=" + layout.string();
+      const std::string eight = "pipeline.hmstitcher.properties.high-bit-depth=0";
+      const std::string ten = "pipeline.hmstitcher.properties.high-bit-depth=1";
+      amd::SeenCalibration framed;
+      framed.reframes = framed.in_its_own_graph = true;
+      framed.why = "a view edit";
+      amd::SeenCalibration in_passes = framed;
+      in_passes.in_its_own_graph = false;
+      amd::SeenCalibration solved;
+      solved.solves = solved.in_its_own_graph = true;
+      solved.why = "--force-reconfigure";
+      const auto replaced = [&](const char* corners,
+                                const std::vector<std::string>& options,
+                                const amd::SeenCalibration& seen,
+                                const amd::CalibratingLine& line,
+                                const std::optional<std::string>& variable,
+                                bool named = true) {
+        YAML::Node game = YAML::Clone(saved);
+        game["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load(corners);
+        if (named)
+          game["rink"]["stitched_output_generation"] = "an-output";
+        else
+          game["rink"].remove("stitched_output_generation");
+        write(game);
+        const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+        if (!launch.ok())
+          return "unresolved: " + launch.status().ToString();
+        return amd::CornersOfTheViewReplaced(*launch, line, seen, variable).value_or("nothing");
+      };
+      // The stitcher's corners, with no variable: asked of the panorama's line, where that sentence is reached.
+      const auto untoned = [&](const char* corners,
+                               const std::vector<std::string>& options,
+                               const amd::SeenCalibration& seen,
+                               bool named = true) {
+        return replaced(corners, options, seen, Panorama(), std::nullopt, named);
+      };
+      const char* real = "[[100, 50], [400, 50], [400, 150], [100, 150]]";
+      const std::string left_untoned =
+          "leaving the corners of the view a launch replaces untoned on the view it frames: game would be framed "
+          "again in the graph the launch asks for (a view edit), and the stitcher of that graph is given, at the "
+          "launch, the corners the launch's settings hold for the view it replaces, to leave untoned for the reader "
+          "of its scoreboard: their region of the new view would stay untoned; frame the view with a rink mask of a "
+          "selected time, which is made in passes, or from settings that hold no corners";
+      // The fixture's cameras are files that hold nothing: under the baseline's `auto` their depth is not known
+      // before the game is claimed, which is taken for ten bits.
+      row(untoned(real, {undrawn, read}, framed),
+          left_untoned,
+          "a layout in use over four real corners, a depth not known");
+      row(untoned(real, {undrawn, read, ten}, framed), left_untoned, "the same at ten bits by the launch's word");
+      row(untoned(real, {undrawn, read, eight}, framed), "nothing", "the same at eight bits: nothing is toned");
+      row(untoned(real, {undrawn, read}, framed, /*named=*/false),
+          left_untoned,
+          "a layout in use over four real corners of a game that names no saved output");
+      row(untoned(real, {undrawn}, framed), "nothing", "four real corners and no layout: the stitcher is given none");
+      row(untoned("~", {undrawn, read}, framed), "nothing", "a layout in use over no corners");
+      row(untoned("[[0, 0], [0, 0], [0, 0], [0, 0]]", {undrawn, read}, framed),
+          "nothing",
+          "a layout in use over the four zeros");
+      row(untoned(real, {undrawn, read}, in_passes), "nothing", "a view framed in passes of its own");
+      row(untoned(real, {undrawn, read}, solved), "nothing", "a launch that frames no view again");
+      // The board's own camera supplies the picture: neither reader takes corners of the panorama.
+      const std::string filmed = "rink.scoreboard.camera.enabled=true";
+      row(untoned(real, {undrawn, read, filmed}, framed),
+          "nothing",
+          "a layout in use over four real corners with the board's own camera");
+      row(replaced(real, {undrawn, filmed}, framed, Program(), home.string()),
+          "nothing",
+          "the layout's variable over four real corners with the board's own camera");
+      row(replaced(real, {undrawn, read}, framed, Program(), std::nullopt),
+          left_untoned,
+          "the stitcher's sentence on Program's line too, where the cropper's is not asked first");
+      // The cropper's picture under the layout's variable, on Program's line, the board off or not.
+      const std::string directory = home.string();
+      const std::string kept_inside =
+          "the picture a paused run keeps for the scoreboard's layout behind a view framed again in the launch's own "
+          "graph: game would be framed again in the graph the launch asks for (a view edit), and the cropper of that "
+          "graph is handed, at the launch, the corners the launch's settings hold for the view it replaces: a pause "
+          "would keep the picture inside them, of the view the launch frames; frame the view with a rink mask of a "
+          "selected time, which is made in passes, or from settings that hold no corners";
+      row(replaced(real, {undrawn}, framed, Program(), directory),
+          kept_inside,
+          "the layout's variable over four real corners on Program's line, the board off");
+      row(replaced(real, {}, framed, Program(), directory),
+          kept_inside,
+          "the same with the board as the launch has it");
+      row(replaced(real, {undrawn}, framed, Program({"RENDER"}), directory), kept_inside, "the same under a preview");
+      row(replaced(real, {undrawn}, framed, Program(), directory, /*named=*/false),
+          kept_inside,
+          "the same where the game names no saved output: the corners alone decide");
+      row(replaced(real, {undrawn, read}, framed, Program(), directory),
+          kept_inside,
+          "with a layout in use as well the cropper's picture is said first");
+      row(replaced(real, {undrawn}, framed, Panorama(), directory),
+          "nothing",
+          "the layout's variable alone on the panorama's line: the stitcher is given no corners at the launch");
+      row(replaced(real, {undrawn, read}, framed, Panorama(), directory),
+          left_untoned,
+          "on the panorama's line with a layout in use the stitcher's sentence answers, the variable set or not");
+      row(replaced(real, {undrawn}, framed, Program(), std::nullopt),
+          "nothing",
+          "four real corners, no variable, no layout");
+      row(replaced(real, {undrawn}, framed, Program(), std::string("frames")),
+          "nothing",
+          "a value of the variable that the application takes for no request");
+      row(replaced(real, {undrawn}, framed, Program(), std::string()), "nothing", "the variable set to nothing");
+      row(replaced("~", {undrawn}, framed, Program(), directory), "nothing", "the layout's variable over no corners");
+      row(replaced("[[0, 0], [0, 0], [0, 0], [0, 0]]", {undrawn}, framed, Program(), directory),
+          "nothing",
+          "the layout's variable over the four zeros");
+      row(replaced(real, {undrawn}, in_passes, Program(), directory),
+          "nothing",
+          "the variable behind a view framed in passes");
+      row(replaced(real, {undrawn}, solved, Program(), directory),
+          "nothing",
+          "the variable on a launch that frames no view again: the new alignment's own question");
+      write(saved);
     }
   }
   // A view edit (unit 30g). A saved request that does not read is refused by name, and a forced line plays

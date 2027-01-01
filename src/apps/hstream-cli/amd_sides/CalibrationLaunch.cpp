@@ -67,6 +67,7 @@
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/StitchPrecision.h"
 #include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/WindowCalibration.h"
 
@@ -1832,8 +1833,8 @@ std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
     const SeenCalibration& seen,
     bool archived_or_managed,
     bool kept,
-    bool turned_under_outputs) {
-  if (!kept || (!archived_or_managed && !turned_under_outputs))
+    bool under_outputs) {
+  if (!kept || (!archived_or_managed && !under_outputs))
     return std::nullopt;
   const std::string name = launch.game.filename().string();
   const auto prompted = [&] {
@@ -1851,16 +1852,61 @@ std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
           ") and asked its operator's answer there, and the graph then goes on playing with its outputs";
     return std::nullopt;
   }
-  // A turn in a kept graph under a preview alone. What the second part of unit 30m plays under a preview
-  // calibrates at the rotation its game has. A view framed again on a launch that turns was refused before
-  // this is asked.
+  // Under a preview alone. What the second part of unit 30m plays there calibrates at the rotation its game
+  // has, and the games it makes an alignment of hold no corners of their scoreboard.
   if (!prompted())
     return std::nullopt;
-  const std::string turn = WhyItTurns(seen.turn);
-  return "calibrating with a prompt on a launch that turns the saved output in a graph the application keeps, "
-         "under a preview: " +
-      name + " would be calibrated in the launch's own graph (" + (seen.why == turn ? turn : seen.why + "; " + turn) +
-      ") and asked its operator's answer there; no launch has played one";
+  // A turn in a kept graph. A view framed again on a launch that turns was refused before this is asked.
+  if (seen.turns) {
+    const std::string turn = WhyItTurns(seen.turn);
+    return "calibrating with a prompt on a launch that turns the saved output in a graph the application keeps, "
+           "under a preview: " +
+        name + " would be calibrated in the launch's own graph (" + (seen.why == turn ? turn : seen.why + "; " + turn) +
+        ") and asked its operator's answer there; no launch has played one";
+  }
+  // A new alignment in a kept graph, where the launch's settings hold four real corners of its scoreboard:
+  // the configurator does not take the saved output out of its document before every new alignment, and
+  // which it does is not asked here.
+  if (seen.solves && ResolvesRealCorners(launch))
+    return "calibrating with a prompt on a launch that makes its alignment in a graph the application keeps, "
+           "under a preview, where the launch's settings hold four real corners of its scoreboard: " +
+        name + " would be calibrated in the launch's own graph (" + seen.why +
+        ") and asked its operator's answer there; the cropper and the stitcher of that graph may be handed "
+        "corners of the output the launch replaces, which new alignments retire them first is not asked here, "
+        "and no launch has played one";
+  return std::nullopt;
+}
+
+std::optional<std::string> CornersOfTheViewReplaced(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen,
+    const std::optional<std::string>& layout_frame) {
+  if (!seen.reframes || !seen.in_its_own_graph || !ResolvesRealCorners(launch))
+    return std::nullopt;
+  const std::string framed = launch.game.filename().string() +
+      " would be framed again in the graph the launch asks for (" + seen.why + "), and the ";
+  // The cropper's picture for the layout's editor, on Program's line: the application takes the variable for
+  // a request where its value begins with `/`.
+  if (!line.calibration_only && layout_frame && !layout_frame->empty() && layout_frame->front() == '/')
+    return "the picture a paused run keeps for the scoreboard's layout behind a view framed again in the launch's "
+           "own graph: " +
+        framed +
+        "cropper of that graph is handed, at the launch, the corners the launch's settings hold for the view it "
+        "replaces: a pause would keep the picture inside them, of the view the launch frames; frame the view "
+        "with a rink mask of a selected time, which is made in passes, or from settings that hold no corners";
+  // The stitcher's untoned corners: a reading layout in use, and a stitch that tones its panorama, which a
+  // ten-bit one does. The depth is asked last: under `auto` it reads the cameras' headers.
+  if (!ReadsWithALayout(launch))
+    return std::nullopt;
+  const auto precision = PrecisionOfTheLaunch(launch);
+  if (precision.ok() && precision->ten_bits && !*precision->ten_bits)
+    return std::nullopt;
+  return "leaving the corners of the view a launch replaces untoned on the view it frames: " + framed +
+      "stitcher of that graph is given, at the launch, the corners the launch's settings hold for the view it "
+      "replaces, to leave untoned for the reader of its scoreboard: their region of the new view would stay "
+      "untoned; frame the view with a rink mask of a selected time, which is made in passes, or from settings "
+      "that hold no corners";
 }
 
 std::optional<std::string> CalibrationFrameOutsideRecording(
