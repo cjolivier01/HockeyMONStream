@@ -42444,7 +42444,10 @@ the application does there is its own code's, and the plays hold it:
   entry: the side that makes the launch's detector keeps the format state of
   `std::cout`, `std::cerr` and `std::clog`, each one's flags and precision,
   over the making, whatever it returns (`amd_sides/PreparedDetector.*`,
-  `MakeWithStreamFormatsKept`). No line of `gpu/migraphx` changed, nor any
+  `MakeWithStreamFormatsKept`). The recording's reader, which
+  [unit 24c](#unit-24c-the-reader-made-beside-the-models) makes on a thread
+  of its own beside the compile, writes none of the three streams (read).
+  No line of `gpu/migraphx` changed, nor any
   owner the launcher links: the launcher's numbers behind a compile stay in
   fixed notation, a row of the answers below. And the cases read the numbers
   of an answer's record as numbers.
@@ -43329,8 +43332,11 @@ managed run.
   line and by the two records; what it leaves on `std::cerr` and `std::clog`
   is not known, and the keeper keeps all three. Which line of the SDK sets
   the notation was not looked for. A format another thread sets on one of
-  the streams while the detector is made is put back with the rest: no
-  launch met that.
+  the streams while the detector is made is put back with the rest. Since
+  [unit 24c](#unit-24c-the-reader-made-beside-the-models) one thread of the
+  launch runs beside the compile, the one that makes the recording's reader
+  ahead; by reading, it writes none of the three streams. The launch that
+  held the keeper on the card was made before that unit.
 - The AMD launcher keeps no such state, and its launches here had their
   prompts ahead of its compile: what a reader makes of its later numbers
   behind a cold compile was not played. On both backends the stitching

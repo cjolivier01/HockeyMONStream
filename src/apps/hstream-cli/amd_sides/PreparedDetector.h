@@ -91,8 +91,10 @@ absl::StatusOr<GstElement*> DetectorFor(const DetectorRequest& request, const De
 // (`pitch=0.50000000000000000`, `pitch=0.5`). What a launch prints does not depend on whether its cache
 // had an entry: the launch's maker makes its detector through this (PanoramaDetectorMaker), and a test asks
 // a stand-in through it. The state is the process's: what another thread sets on one of the three streams
-// while the detector is made is put back with the rest. The AMD launcher keeps no such state; its later
-// numbers behind a compile are in fixed notation (unit 30m's second part).
+// while the detector is made is put back with the rest. One thread of the launch runs beside the compile,
+// the one that makes the recording's reader ahead (unit 24c, ReaderAhead.h), and by reading it writes none
+// of the three streams. The AMD launcher keeps no such state; its later numbers behind a compile are in
+// fixed notation (unit 30m's second part).
 absl::StatusOr<GstElement*> MakeWithStreamFormatsKept(const DetectorMaker& make, const DetectorRequest& request);
 
 // The launch's VA plugin, required as the AMD launcher requires it (unit 25b). The model cache names a

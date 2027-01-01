@@ -1905,7 +1905,9 @@ either form. The one application keeps the flags and the precision of
 `std::cout`, `std::cerr` and `std::clog` over the making of its detector
 (`amd_sides/PreparedDetector.*`, `MakeWithStreamFormatsKept`), so its launch
 prints the same numbers whether its model cache had the model or not
-(the plan's unit 30m, second part). The AMD launcher keeps no such state:
+(the plan's unit 30m, second part). The recording's reader, which is made
+on a thread of its own beside the compile (the plan's unit 24c), writes none
+of the three streams. The AMD launcher keeps no such state:
 behind a compile its later numbers on that stream are in fixed notation.
 And on both backends the stitching library's own precision of 17 stays on
 the stream for the rest of a run, as it did.
