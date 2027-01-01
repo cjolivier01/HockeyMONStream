@@ -36648,8 +36648,8 @@ the page is on goes by which the run comes to first (`selection_and_epoch`,
 and the third place). A request written just behind an epoch gets its page
 on the output the run is leaving, which the third place's case holds. A
 request written just ahead of an epoch got its page on the turned output,
-behind the mask, in both plays of the case by the application; the case
-holds neither output there, and says which it found, so that is what two
+behind the mask, in each play of the case by the application; the case
+holds neither output there, and says which it found, so that is what the
 plays of a race showed and no rule. One command that holds both is refused
 whole by the shared handler, which applies nothing ("runtime command failed:
 property has no rollback snapshot: playcropper0.scoreboard-reselect"): a
@@ -36709,7 +36709,7 @@ launches ask for the shared graph.
 | A seek while a selection is pending | `HSTREAM_SEEK status=failed generation=N reason=scoreboard-selection` | `status=rejected generation=N reason=nonlocal-output-active`, and the side's line |
 | A seek in the request's window | refused, as above | taken: it meets the page |
 | A setting of the cropper while the page is open (`@set-property`, `@set-properties`, `@set-player-drawing`, the Pipeline tab's edit) | `runtime command failed: playcropper0 NAME: the scoreboard selector is open`; the players' drawing is held | the application sets the property on the element, and the cropper takes its lock for every setting but the position, the request and the cancellation: the main context waits there for the operator, no command and no Stop is read meanwhile, and an interrupt is not acted on |
-| An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opened on the turned output, behind the mask, in the two plays of that case, which holds neither output. At the start of a game without corners the mask is made ahead of the first picture and no page opens: the run plays turned with its board off, and the footer's request then gets its page on the turned output, where corners chosen are kept. A row of unit 32's gate |
+| An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opened on the turned output, behind the mask, in each play of that case by the application; the case holds neither output. At the start of a game without corners the mask is made ahead of the first picture and no page opens: the run plays turned with its board off, and the footer's request then gets its page on the turned output, where corners chosen are kept. A row of unit 32's gate |
 | `playback-restart status=complete` and the page behind a calibration | said when the page opens | said when the pipeline plays: into the sink that discards before the page |
 | The graph the line asks for where it calibrates (a rink mask of the first frame; a completion the desktop asks for), with a board without corners | the launcher calibrates in passes, whatever the mask's time and the start, and then plays: one page | the application retires the graph that calibrated and makes it again ("Destroy pipeline", "Recreate pipeline", behind `calibration=complete` and ahead of the restart's record): the page, the preview's first picture and the archive are the second graph's. From the recording's beginning, not paced, it keeps the graph (`HSTREAM_TIMING scope=calibration step=restart ... detail=kept`): the calibrating graph's own cropper asks, and the run's records count more pairs than a limit names ([unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)). One page in each |
 | A pause of the process sent while a launch's solve runs | no command is read while the launcher calibrates: the pause is prepared behind `calibration=complete`, ahead of the restart's record and of the first pair. With the layout's variable it keeps a description alone, the cropper's: "Select the scoreboard corners for this recording." where the board has none | the application reads its commands while a pass runs: the pause is prepared at once, ahead of `calibration status=complete`, and the solve goes on at the resume. With the layout's variable the pass's pipeline is paused first, which it is in its time, and a description alone is kept, the pass's: "Waiting for a current scoreboard frame." |
@@ -37543,6 +37543,96 @@ application begins its recording's reader beside the models' preparation, and
 a launch's first pair comes sooner. None of these cases reads a time. What the
 start-up answers for each case's launches is held at `97886331f` by rows and
 by launches of the built program.
+
+*The fourth part on master `6b8ccb4b7`, January 1, 2027.* The fourth part
+holds master `eb6c818bd` ([unit
+30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps)'s second part) by a
+merge made by hand, `73b543c47` ("What other units meet" has what met), and
+master `6b8ccb4b7` by git's own merge, `bd89e8597`: that master brings one
+more scratch candidate for a managed run's load of its stitching artifacts, in
+a library every program links, and changes none of the part's files but
+another paragraph of `AGENTS.md`. Between the two merges stands `5de923fdb`:
+the two endings of the three sentences over the corners of the output a new
+alignment replaces, with the member that says which form a launch has shown;
+rows for both endings and for what had none (a mask alone of the first frame
+under the layout's variable, the panorama's line under it, the forced line's
+exception word by word, the form of the desktop's Restart Stage over corners a
+hand wrote); and in the twins the block of a selector that proposes under each
+of the four cases and the managed one, and a row for each answer of the two
+tables that had none (a launcher that refuses the managed turn under a
+preview, an application that refuses the shown alignment for another reason, a
+launcher that drops the corners at its next launch, a selector that proposes
+and does not say so).
+
+The start-up's tests at `bd89e8597`, on the Radeon 780M's host, each as the
+build tool runs it but by hand, with no GPU's device file in reach:
+`amd_scoreboard_launch_test` 461 checks, `amd_playing_sides_test` 9,295,
+`amd_calibration_launch_test` 5,489, `amd_job_launch_test` 220 and
+`one_application_launch_test` 976 launches with no failed expectation. The
+device-free tests at that commit, under ROCm, by the build tool with no GPU's
+device file in reach, on the x86-64 host that has no Radeon: every test rule
+that is not manual of `//src/apps/hstream-cli`, 132 of them, and the one of
+its benchmark package, all pass; 46 more are NVIDIA-only.
+
+The application's role of the part's own sixteen cases, once more on the
+Radeon 780M at `bd89e8597`, each rule by the build tool, in a memory scope of
+its own and with no display: `turn_page` in 73.6 s, `turn_page_preview` in
+73.2 s, `turn_page_preview_archive` in 97.0 s, `turn_page_archive` in 102.4 s,
+`turn_unattended` in 46.3 s, `turn_page_managed` in 42.1 s,
+`alignment_over_corners` in 222.0 s, `selector_open` in 91.3 s,
+`selection_and_epoch` in 26.7 s, `unselected_at_start` in 28.4 s,
+`selected_after_turn` in 194.0 s, `read_through_turn` in 36.8 s,
+`untoned_after_turn` in 56.9 s, `selected_then_turned` in 20.3 s, and the
+job's two refused with status 78 before the claim. Every case passed, and what
+each found is what the first play found: the pages and the pairs of each
+launch, the three files `turn_page_managed` published, the four pages and the
+one refusal of `alignment_over_corners`, the selector's two refusals with
+status 13 and one mask behind each, the 433,157 bytes of the archive that does
+not read, the request's page on the turned output in `selection_and_epoch`,
+the corners dropped by the next launch. What differs: every case took fewer
+seconds; `read_through_turn` said 79 pairs where it had said 78, and
+`selected_then_turned` 55 where it had said 54; and the board
+`untoned_after_turn` keeps under the corners it was given has a mean level of
+153.82 where it had 153.75.
+
+The launcher's role was not played again: at `bd89e8597` its programs are
+master `6b8ccb4b7`'s byte for byte, as at the tree played they were master
+`29bd3e391`'s. The rotation's and the job's cases are the files that were
+played; in the scoreboard's cases a branch of `turn_page_managed` that neither
+role took is gone, with the answer it read, and comments changed.
+
+The window's calibrating case `kept_restart_corners`, at `73b543c47` on the
+Radeon 780M, once by each role: by the application in 142.1 s, the window's
+Play of the new game 36 pairs with its page answered, the Restart under the
+stitched monitor 49 pairs, the leveling asked once, 51 pictures drawn, the
+pause's description "Select the scoreboard corners for the current stitched
+output." and no picture, and no corners in the game under any of the six
+places afterwards; by the launcher in 103.8 s, 35 and 52 pairs, the same
+sentence and no corners. Neither the case nor what the start-up answers for
+its launches changed behind that commit.
+
+The launcher's two programs and the eight objects of their own sources, built
+under ROCm on the Radeon RX 9060 XT's host: the same bytes, ten of ten, at
+master `6b8ccb4b7` and at `bd89e8597`. The target kinds under ROCm at
+`bd89e8597`: of 1,636 rules a ROCm build has 1,275 and leaves out 361 as
+NVIDIA-only; no problem.
+
+The nine portable rules that name a file the part changes, by the build tool
+under CUDA on x86-64 at `bd89e8597`: `amd_scoreboard_case_test` passed in 539
+s, 425 plays; `amd_rotation_case_test` in 402 s, 134 invocations;
+`amd_job_case_test` in 137 s, 322 plays; `amd_view_edit_case_test` in 158 s,
+292; `amd_window_calibration_case_test` in 182 s, 298; and the list's, the
+records', the statements' and the sessions' tests passed. The target kinds
+under CUDA there: of 1,636 rules a build has 1,326 and leaves out 309 as
+AMD-only and 1 by a constraint of its own; no problem. On the Jetson, by
+`python3` from the files of `bd89e8597`, with no build, no display and no GPU
+in reach: the same nine, none failed: the scoreboard's twin played its 425
+plays in 776 s, the rotation's its 134 invocations in 565 s, the view edit's
+292 in 268 s and the window's calibrating twin 298 in 385 s; the list's test
+made 928 checks, the records' 8,250 and the statements' 1,126; and the job's
+twin played its 322 with the board's installed exporter, a package of master
+`6b8ccb4b7`, which this head holds: no line of the exporter, of the libraries
+its rule names or of the baseline differs between the two.
 
 **What other units meet.** `ProgramNotPlayedWhateverItsCalibration` and
 `ProgramLaunchNotPlayed` have one parameter: `into_archives` is gone, since
