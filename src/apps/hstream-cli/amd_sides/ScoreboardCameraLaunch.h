@@ -33,9 +33,10 @@
 //   run ends there. The first picture's time is at or after the start, so a start that lies, with the offset,
 //   at or past the recording's length by its headers is certain to end so; a start nearer than that is the
 //   run's, and so is a recording that ends later in the run.
-// A camera behind a calibration is played where the launch plays into the sink that discards: a camera asks
-// no page and no corners. Under an archive or a preview it is refused by name. Behind a view framed again
-// (unit 30g) no launch has played a camera: refused by name, whatever the launch's sinks.
+// A camera behind a calibration is refused by name, whatever the launch's sinks: no launch has played one.
+// The graph that plays behind a calibration is positioned with the camera's clock as a pipeline made again
+// is, which a launch of a calibrated game does not reach. Under an archive or a preview the sentence is the
+// one of a calibration under outputs; behind a view framed again (unit 30g) it is the view edit's own.
 //
 // The cropper's statements are written here a second time (PlayCropperPriv::ConfigureScoreboardCamera,
 // gst-videoprep/playcropper/ScoreboardCamera.cpp: the document is loaded; `resize_filter` as a string other
@@ -97,7 +98,8 @@ struct CameraLine {
 
 // Why a resolved Program launch whose scoreboard is the board's own camera is not opened, as the words of a
 // refusal; nothing where it is, and nothing for a launch with no camera in use. In this order: a camera
-// behind a view framed again; a camera behind a calibration under an archive or a preview; a live camera;
+// behind a view framed again; a camera behind a calibration, under an archive or a preview and without; a
+// live camera;
 // what the camera's reader refuses, under "a Program launch the AMD launcher refuses: "; what the cropper
 // would refuse at its start, under "a launch the application refuses once the game is claimed: "; a
 // recording that has ended before the start.

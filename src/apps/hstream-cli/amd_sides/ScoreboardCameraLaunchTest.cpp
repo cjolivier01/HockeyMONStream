@@ -31,6 +31,9 @@ constexpr char kLive[] =
 constexpr char kBehind[] =
     "a scoreboard from its own camera behind a calibration, with an archive or a preview on the launch "
     "(rink.scoreboard.camera.enabled)";
+constexpr char kBehindAlone[] =
+    "a scoreboard from its own camera behind a calibration (rink.scoreboard.camera.enabled): no launch of the "
+    "one application has played a scoreboard's camera behind a calibration";
 constexpr char kBehindAViewEdit[] =
     "a scoreboard from its own camera behind a view framed again (rink.scoreboard.camera.enabled): no launch of "
     "the one application has played a scoreboard's camera behind a view edit";
@@ -247,13 +250,20 @@ void TheRecordingsEnd() {
 
 void BehindACalibration() {
   const YAML::Node camera = Camera({two_seconds});
-  Expect(Asked(camera, {true, false, {}}) == "it is opened", "behind a calibration, into the sink that discards");
+  // No launch has played a camera behind a calibration: refused on every set of sinks, under an output in the
+  // sentence of a calibration under outputs.
+  Expect(
+      Asked(camera, {true, false, {}}) == kBehindAlone,
+      "behind a calibration, into the sink that discards: " + Asked(camera, {true, false, {}}));
   Expect(Asked(camera, {true, true, {}}) == kBehind, "behind a calibration, under an output: " + Asked(camera, {true, true, {}}));
   Expect(Asked(camera, {false, true, {}}) == "it is opened", "under an output, with no calibration");
   // The line's own refusal comes before the camera is read.
   Expect(
       Asked(Camera({tree.root / "nowhere.mp4"}), {true, true, {}}) == kBehind,
       "behind a calibration under an output, a camera that would not read");
+  Expect(
+      Asked(Camera({tree.root / "nowhere.mp4"}), {true, false, {}}) == kBehindAlone,
+      "behind a calibration into the sink that discards, a camera that would not read");
   // Behind a view framed again (unit 30g) no launch has played a camera: refused on every set of sinks, in a
   // sentence of its own, which is said ahead of the calibration's; the start-up sees a view edit calibrate.
   const std::string reframed = Asked(camera, {true, false, {}, true});

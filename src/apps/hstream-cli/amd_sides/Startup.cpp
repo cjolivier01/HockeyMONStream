@@ -90,9 +90,9 @@
 // 7. Program of a saved game into a sink that discards goes on (unit 25): the same line without the stage's
 //    flag, under the same rules for its words and its environment, and only where the launch as the AMD
 //    launcher would resolve it, read here without writing anything (ProgramLaunch.h), replays no
-//    recording, passes the launcher's admission, has no scoreboard from its own camera, is sized by its
-//    settings as the launcher sizes it and names no setting of the calibration that its table does not
-//    open, as for the stitched playback. Each of those is refused by name. A launch of another rotation
+//    recording, passes the launcher's admission, is sized by its settings as the launcher sizes it and
+//    names no setting of the calibration that its table does not open, as for the stitched playback. Each
+//    of those is refused by name. A launch of another rotation
 //    than the saved output's makes the rink mask again (item 16), and a rotation left authorized is read
 //    as that item says. What the start-up cannot see
 //    meets model preparation and the builders: what the application's own configurator makes of the
@@ -100,7 +100,11 @@
 //    claimed.
 //    A scoreboard in use is played on every line Program has (unit 30d, ScoreboardLaunch.h): a board
 //    drawn at saved corners, one read with a layout, the generated graphic, and a board whose corners
-//    nobody has chosen, for which the shared cropper opens the selector at its first picture. Refused by
+//    nobody has chosen, for which the shared cropper opens the selector at its first picture; and a board
+//    from its own recorded camera (unit 31i, ScoreboardCameraLaunch.h), which the cropper decodes itself:
+//    refused by name are a live camera, a camera behind a calibration or a view framed again, which no
+//    launch has played, and a camera whose settings or recording would end the launch behind the claim.
+//    Refused by
 //    name is a launch that would end at that picture behind the claim: a layout in use with nobody to ask
 //    (`HM_NO_SCOREBOARD=1`, or a detached run, `HSTREAM_PROGRAM_BATCH=1`), in the cropper's sentence, and
 //    a bind host the selector turns down, in the selector's. With nobody to ask and no layout the cropper

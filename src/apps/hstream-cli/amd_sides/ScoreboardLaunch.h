@@ -280,8 +280,8 @@ struct ScoreboardLine {
   bool turns = false;
   // The start-up sees the launch frame a saved alignment again (unit 30g), on either line.
   bool reframes = false;
-  // The launch writes an archive or shows a preview: a camera behind a calibration is played into the sink
-  // that discards alone (ScoreboardCameraLaunch.h).
+  // The launch writes an archive or shows a preview: a camera behind a calibration is refused there in the
+  // sentence of a calibration under outputs (ScoreboardCameraLaunch.h).
   bool outputs = false;
   // Where the launch plays from, in nanoseconds, where the line names it (`--start-time`): a camera's
   // recording has to reach it (ScoreboardCameraLaunch.h).

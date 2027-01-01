@@ -132,12 +132,17 @@ std::optional<std::string> ScoreboardCameraNotOpened(const ProgramLaunch& launch
     return std::string(
         "a scoreboard from its own camera behind a view framed again (rink.scoreboard.camera.enabled): no launch "
         "of the one application has played a scoreboard's camera behind a view edit");
-  // Behind a calibration the camera is played into the sink that discards alone: it asks no page and no
-  // corners. Under an archive or a preview it is refused by name.
+  // Behind a calibration no launch has played a camera either: the graph that plays behind one is positioned
+  // with the camera's clock as a pipeline made again is. Refused by name; under an archive or a preview in
+  // the sentence of a calibration under outputs.
   if (line.calibrates && line.outputs)
     return std::string(
         "a scoreboard from its own camera behind a calibration, with an archive or a preview on the launch "
         "(rink.scoreboard.camera.enabled)");
+  if (line.calibrates)
+    return std::string(
+        "a scoreboard from its own camera behind a calibration (rink.scoreboard.camera.enabled): no launch of "
+        "the one application has played a scoreboard's camera behind a calibration");
   if (const auto live = LiveCameraNotPlayed(launch))
     return *live;
   const auto camera = ReadScoreboardCamera(launch);

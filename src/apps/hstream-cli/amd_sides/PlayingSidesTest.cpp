@@ -10223,8 +10223,8 @@ void TheViewFramedAgain(const fs::path& games) {
     fs::remove_all(frames);
   }
   // The board's own camera behind a view edit (unit 31i, ScoreboardCameraLaunch.h): no launch has played it,
-  // and it is refused by name into the sink that discards too, where a camera behind another calibration is
-  // played. The camera is the game's own: a line that calibrates may not name one by its overlay. The row
+  // and it is refused by name in the view edit's own sentence, which is said ahead of the calibration's. The
+  // camera is the game's own: a line that calibrates may not name one by its overlay. The row
   // also holds the seventh value of the start-up's line of a scoreboard on its way to the camera's question.
   {
     WriteFramedGame(game);
@@ -10861,14 +10861,21 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
                   "time)") != std::string::npos,
           why + ": " + said);
     }
-    // A rink mask of another time is made in passes, which discard: a camera behind that calibration is played
-    // into the sink that discards, and under an archive it is refused by name; the same archive of the game as
-    // it is saved, which calibrates nothing, is opened.
+    // A rink mask of another time is made in passes, which discard: no launch has played a camera behind a
+    // calibration, and it is refused by name, into the sink that discards in one sentence and under an archive
+    // in another; the same archive of the game as it is saved, which calibrates nothing, is opened.
     const std::string timed = "--options=stitching.rink_mask_frame_time=-2";
     {
       const std::string why = "a camera behind a calibration, into the sink that discards";
       const auto [finished, said] = asked(with(program, {timed}), why);
-      Expect(!finished, why + ": the launch goes on: " + said);
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said ==
+              Refusal(
+                  "hm::application::StartUp",
+                  "a scoreboard from its own camera behind a calibration (rink.scoreboard.camera.enabled): no launch "
+                  "of the one application has played a scoreboard's camera behind a calibration"),
+          why + ": " + said);
     }
     {
       const std::string why = "a camera behind a calibration, into an archive";
