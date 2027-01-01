@@ -1645,24 +1645,23 @@ on NVIDIA, can replace the game's selected-frame plan, publish the game as
 pending or delete its calibration's files. What a line that may calibrate
 may name beside a playback's is listed with [the
 calibration](#a-calibration-in-the-one-application). What a playback reads
-among them stays open:
-`stitching.blend_mode` and `stitching.blend_feather_fraction`,
-`stitching.use_cuda_pano_n`, `stitching.canvas_renderer`, the stitched
-output's rotation, and the stitcher's `gpu-id` and `num-output-buffers`. One
-game is refused by what its saved state holds: one whose saved maps do not
-fit the launch's limits where a choice of the launch's solve is not the one
-the layers below its line give (`calibrating: the AMD launcher would
-calibrate GAME before it plays its stitched panorama (...)`): the stitcher
-would make the alignment again from its input. Where the solve's choices are
-those layers', as where an account's settings name another width, the
-configurator frames the saved alignment again, a view edit, which the
-application plays into the sink that discards and refuses by name under a
-window ("A view edit in the one application", below). A game whose settings
-keep a rotation that was authorized during Play and never finished is opened
-where nobody holds the authorization, which the configurator settles when it
-loads the game, and refused where the authorization's process still runs and
-the launch would write the game (`a rotation of the stitched output that is
-in progress: ...`).
+among them stays open: `stitching.blend_mode` and
+`stitching.blend_feather_fraction`, `stitching.use_cuda_pano_n`,
+`stitching.canvas_renderer`, the stitched output's rotation, and the
+stitcher's `gpu-id` and `num-output-buffers`. One game is refused by what
+its saved state holds: one whose saved maps do not fit the launch's limits
+where a choice of the launch's solve is not the one the layers below its
+line give (`calibrating: the AMD launcher would calibrate GAME before it
+plays its stitched panorama (...)`): the stitcher would make the alignment
+again from its input. Where the solve's choices are those layers', as where
+an account's settings name another width, the configurator frames the saved
+alignment again, a view edit, which the application plays into the sink that
+discards and under a window ("A view edit in the one application", below). A
+game whose settings keep a rotation that was authorized during Play and
+never finished is opened where nobody holds the authorization, which the
+configurator settles when it loads the game, and refused where the
+authorization's process still runs and the launch would write the game (`a
+rotation of the stitched output that is in progress: ...`).
 
 The saved configuration's converter name is served by the build's one
 converter: a game or a baseline that says `nvvideoconvert` plays through

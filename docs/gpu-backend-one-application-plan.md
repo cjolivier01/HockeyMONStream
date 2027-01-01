@@ -36802,14 +36802,23 @@ of a seam's header or of an NVIDIA-only source. The files are of
 which AMD-only rules alone compile; `amd_sides/ViewEditLaunchTest.cpp` (new)
 and rows of `CalibrationLaunchTest.cpp`, `RinkFramingLaunchTest.cpp`,
 `PlayingSidesTest.cpp` and `OneApplicationLaunchTest.py`, sources of
-AMD-only tests;
-`AmdViewEditCases.py`, `AmdViewEditStandIn.py` and `AmdViewEditCaseTest.py`
-(new), Python that no compilation reads; and the package's build file, which
-gains a header in the AMD sides' list and one block of rules at its end:
-`amd_view_edit_launch_test`, `amd_view_edit_cases_test` and
-`amd_view_edit_cases_one_test`, AMD-only (the two cases' rules manual, on a
-Radeon), and the portable `amd_view_edit_case_test`, which a CUDA build
-gains.
+AMD-only tests; `AmdViewEditCases.py`, `AmdViewEditStandIn.py` and
+`AmdViewEditCaseTest.py` (new), Python that no compilation reads; and the
+package's build file, which gains a header in the AMD sides' list and one
+block of rules at its end: `amd_view_edit_launch_test`,
+`amd_view_edit_cases_test` and `amd_view_edit_cases_one_test`, AMD-only (the
+two cases' rules manual, on a Radeon), and the portable
+`amd_view_edit_case_test`, which a CUDA build gains. The second part
+changes, of the same package: `amd_sides/CalibrationLaunch.h` and `.cpp`
+again, the call in `amd_sides/Startup.cpp` with the scoreboard's line of
+that file, `amd_sides/ScoreboardLaunch.h` and `.cpp` (the layout's variable
+on a view framed again), rows of `CalibrationLaunchTest.cpp`,
+`PlayingSidesTest.cpp` and `ScoreboardLaunchTest.cpp`; the view edit's three
+Python files and the prompts' three (`AmdPromptCases.py`,
+`AmdPromptStandIn.py`, `AmdPromptCaseTest.py`); and four rules of the build
+file, the two cases' rules of the view edit and of the prompts, each manual
+and AMD-only, which take the finalizer, with a long timeout for the two
+twins.
 
 **The launcher keeps its bytes.** Under ROCm the AMD launcher's two
 programs, the eight objects of its own sources and the three shared objects
@@ -37035,7 +37044,11 @@ alone; with a mask of the first frame on a launch that begins after the
 recording's start it is framed in the graph the line asks for, which is
 retired with every output closed and made again. An operator's prompt is
 asked in the graph that calibrates, whatever outputs the line names, and is
-answered through its file as without them. A managed run is what the
+answered through its file as without them. While it waits in a managed run,
+an empty work file that the shared configurator reserved for each archive
+before it configured the graph stands in the run's working directory
+(`reserve_unique_archive_work_file`); the sides open none, and the finalizer
+took the directory away in every run played. A managed run is what the
 desktop's Play with an export on is: the window makes a run and its manifest
 below the output root it gives the launch. The cases run their line through
 `hstream-finalize` the same way, as one process to the case, so that an
@@ -37050,8 +37063,9 @@ state.
 
 **Where the two programs answer differently** (each a change of AMD
 behaviour at the cutover; from a launch's own log on the Radeon 780M, the
-launcher's of its control and the application's of the cases at
-`451137fc6`, below):
+launcher's of its control and the application's of the cases at `451137fc6`,
+below; the last three rows are of the second part's launches, at its own
+tree):
 
 | The launch | The AMD launcher | The one application |
 | --- | --- | --- |
@@ -37245,13 +37259,13 @@ bits: each of the application's 21 launches that came to its configurator
 says so in its own record (`HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1
 sources=14 unknown=0 minimum-source-bit-depth=10`; of the other two launches
 the cases made, one is refused before the game is claimed and one is the
-launcher's, which calibrates the base of the kept graph's case). No case
-writes a stitched archive. And the frame a game's rink mask keeps is asked
-only on a line that makes a mask, of a launch that is seen to make neither
-its alignment nor its mask: a view framed again on such a line makes its
-mask, so the frame is asked of the launches that play. There it is a ten-bit
-one within the baseline's limits: `half4-bits` in the staged games'
-manifests and in the record of each of the 15 launches that kept one
+launcher's, which calibrates the base of the kept graph's case). No case of
+the first part writes a stitched archive. And the frame a game's rink mask
+keeps is asked only on a line that makes a mask, of a launch that is seen to
+make neither its alignment nor its mask: a view framed again on such a line
+makes its mask, so the frame is asked of the launches that play. There it is
+a ten-bit one within the baseline's limits: `half4-bits` in the staged
+games' manifests and in the record of each of the 15 launches that kept one
 (`Rink-mask input capture: format=half4-bits`), the largest of 717,559,920
 raw bytes under a limit of 2,147,483,648. The rows of
 `amd_playing_sides_test` that open a view edit pass at the head's tree with
@@ -37259,14 +37273,16 @@ that question in the start-up, and it lets the reference game's launch below
 through to this unit's refusal. The three units of the last merge: unit
 31j's first part changes what the start-up answers a job's line whose board
 has no corners, and no line of the cases is a job's; unit 26d changes the
-archives' sinks, and no case writes an archive; unit 29d changes the
-sources' side, where the source that a seek or a calibration's restart makes
-plays from the reader the source before it opened. Every launch of the cases
-that restarts behind its view edit crosses that, and the cases were played
-before it: no launch of this unit's has framed a view again and restarted
-from a lent reader. What holds the two together is without a device: at the
-head's tree that unit's rows (`amd_lent_reader_test`, `amd_sides_test`, its
-rows of `amd_playing_sides_test`) pass beside this unit's, as do unit 31j's
+archives' sinks, and no case of the first part writes an archive; unit 29d
+changes the sources' side, where the source that a seek or a calibration's
+restart makes plays from the reader the source before it opened. Every
+launch of the cases that restarts behind its view edit crosses that, and the
+first part's cases were played before it: no launch of the first part's has
+framed a view again and restarted from a lent reader. The second part's
+cases were played at a tree that holds both units (below). What holds the
+two together is without a device: at the head's tree that unit's rows
+(`amd_lent_reader_test`, `amd_sides_test`, its rows of
+`amd_playing_sides_test`) pass beside this unit's, as do unit 31j's
 (`amd_job_launch_test`) and unit 26d's (`amd_archive_sinks_test`). On a
 device that unit's own runs play a calibration's restart from a lent reader
 ([its section](#unit-29d-the-reader-lent-across-a-seek-and-a-restart)). The
