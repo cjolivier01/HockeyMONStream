@@ -888,8 +888,11 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //   - a scoreboard that would find no corners behind a view framed again (a later part of unit 30d's, the
 //     corners' page behind a calibration): a view framed again is a new stitched output, the commit of its
 //     passes retires the corners the game has saved, and the launch's cropper would ask for them at its
-//     first picture. Unit 30d plays that behind a new alignment; behind a view edit no launch has. Asked
-//     last, behind the replay's question;
+//     first picture. Unit 30d plays that behind a new alignment; behind a view edit no launch has. Where
+//     the launch's own layer names corners, which are not the game's and would be drawn at on the view the
+//     launch leaves, the refusal is that unit's for such corners, in its wording for a view edit ("drawing
+//     a scoreboard at corners of the output a view edit leaves: ..."), and is final. Asked last, behind the
+//     replay's question;
 //   - saved maps that do not fit the launch's limits on a launch that makes its alignment again for another
 //     reason than a forced line's word: a pending calibration, a missing file, and a launch one of whose
 //     choices of the solve is not the layers' own, for which the configurator stages no view edit and the

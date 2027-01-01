@@ -228,9 +228,9 @@ JOB_UNDER_A_PROMPT = ("calibrating with a prompt in a managed run: game would be
                       "for its review (rink.mask_frame.manually_reviewed)) and asked its operator's answer there")
 # A job that turns the saved output is its line's launch that turns (unit 31j): Program's job, whose corners the
 # turn retires, would ask for them at a page behind the mask's passes, under its archive.
-JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a calibration, with an archive or a preview on the "
-                       "launch: the launch draws or reads a scoreboard, and Program of game would ask for its "
-                       "corners at its first picture once the game is calibrated")
+JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
+                       "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
+                       "for its corners at its first picture once the turned output's rink mask is made")
 # Hugin's tools, each named by its variable as a program every host has: a launch the start-up sees solving is
 # asked for the tools a solve runs, and this test does not depend on Hugin being installed.
 TOOLS = {name: "/bin/true" for name in ("HM_PTO_GEN", "HM_AUTOOPTIMISER", "HM_PANO_MODIFY", "HM_PANO_TRAFO",
@@ -1300,13 +1300,13 @@ def main():
                     "a preview whose environment says neither 0 nor 1", switched_off, line=preview,
                     HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
     program_refused([], selector, "a preview of a game without a rink mask", complete, line=preview, **unserved)
-    # With an operator to ask, the page behind a calibration under a preview or an archive is refused by
-    # name: behind a calibration the page is played into the sink that discards.
-    behind = ("selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: "
-              "the launch draws or reads a scoreboard, and Program of game would ask for its corners at its first "
-              "picture once the game is calibrated")
-    program_refused([], behind, "a preview of a game without a rink mask, with an operator to ask", complete,
-                    line=preview)
+    # With an operator to ask, the page behind a calibration is played under a preview, as into
+    # the sink that discards: that launch goes on and needs a device, and no row launches it. Into archives
+    # alone the page stays refused by name, since no launch has played it: its rows are with the archives'
+    # below.
+    behind = ("selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or "
+              "reads a scoreboard, and Program of game would ask for its corners at its first picture once the game "
+              "is calibrated")
     # A render sink's own size, clock or lateness, named by a layer: the AMD preview has each by another
     # rule, and the launch is refused by name before the game is claimed, with everything as it was.
     for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
@@ -1675,13 +1675,16 @@ def main():
     # A rotation of the stitched output, for an archive's line as for Program's other one: a launch of
     # another rotation than the saved output's turns it, whichever sinks it names, and the board this game
     # switches off by its corners would be drawn once the turn has retired them, and its corners asked for
-    # behind the mask (unit 30d). With an archive on the line that page is refused by name before the game
-    # is claimed, as behind any calibration: no launch has played it.
+    # behind the mask (unit 30d). With an archive or a preview on the line that page is refused by name
+    # before the game is claimed, in the turn's own sentence: no launch has played the page behind a turn.
+    behind_turn = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
+                   "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask for "
+                   "its corners at its first picture once the turned output's rink mask is made")
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
         program_refused(["--enable-sinks=" + sinks, "--options=stitching.post_stitch_rotate_degrees=1.5"],
-                        behind, f"Program into {sinks} turned by an option", switched_off,
+                        behind_turn, f"Program into {sinks} turned by an option", switched_off,
                         line=PROGRAM_OF)
-        program_refused(["--enable-sinks=" + sinks], behind,
+        program_refused(["--enable-sinks=" + sinks], behind_turn,
                         f"Program into {sinks} of a game whose mask was made for a rotation",
                         program_game(PROGRAM_SETTINGS +
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
