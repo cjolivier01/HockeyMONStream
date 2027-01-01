@@ -45,9 +45,48 @@ bool IsHash(std::string_view text) {
   return true;
 }
 
-// A file's name in the game directory: no path.
+// Whether a text is well-formed UTF-8: no overlong form, no half of a surrogate pair, nothing above U+10FFFF and
+// no character cut short. A list is written as JSON, and a reader refuses a document whose strings hold other
+// bytes before it reads a member of it: the JSON gate of common/JsonSyntax.cpp draws this line, and
+// shift_documents_test holds the two to each other. So a text that is not UTF-8 has no place in a list. A
+// game's id and an archive's name can be such a text: the one is a directory's name, the other a word of a
+// command line.
+bool IsUtf8(std::string_view text) {
+  for (size_t at = 0; at < text.size();) {
+    const unsigned char lead = static_cast<unsigned char>(text[at]);
+    // How many bytes follow the first of a character, and what the first of them may be.
+    size_t more = 0;
+    unsigned char low = 0x80, high = 0xBF;
+    if (lead >= 0xC2 && lead <= 0xDF) {
+      more = 1;
+    } else if (lead >= 0xE0 && lead <= 0xEF) {
+      more = 2;
+      low = lead == 0xE0 ? 0xA0 : 0x80;
+      high = lead == 0xED ? 0x9F : 0xBF;
+    } else if (lead >= 0xF0 && lead <= 0xF4) {
+      more = 3;
+      low = lead == 0xF0 ? 0x90 : 0x80;
+      high = lead == 0xF4 ? 0x8F : 0xBF;
+    } else if (lead >= 0x80) {
+      return false;
+    }
+    if (text.size() - at <= more)
+      return false;
+    for (size_t i = 1; i <= more; ++i) {
+      const unsigned char next = static_cast<unsigned char>(text[at + i]);
+      if (next < low || next > high)
+        return false;
+      low = 0x80;
+      high = 0xBF;
+    }
+    at += more + 1;
+  }
+  return true;
+}
+
+// A file's name in the game directory: no path, in UTF-8.
 bool IsFileName(std::string_view text) {
-  if (text.empty() || text.size() > 255 || text == "." || text == "..")
+  if (text.empty() || text.size() > 255 || text == "." || text == ".." || !IsUtf8(text))
     return false;
   for (const char character : text)
     if (character == '/' || static_cast<unsigned char>(character) < 0x20 || character == 0x7f)
@@ -55,9 +94,11 @@ bool IsFileName(std::string_view text) {
   return true;
 }
 
-// Text on one line: no control character, and at most so many characters, which UTF-8 holds in up to four
-// bytes each.
+// Text on one line: UTF-8, no control character, and at most so many characters, each of which UTF-8 holds in
+// up to four bytes.
 bool IsLine(std::string_view text, size_t maximum_characters) {
+  if (!IsUtf8(text))
+    return false;
   size_t characters = 0;
   for (const char character : text) {
     const unsigned char byte = static_cast<unsigned char>(character);
@@ -104,6 +145,11 @@ class Rules {
     if (!holds && fault_.ok())
       fault_ = absl::InvalidArgumentError(place + " " + what);
   }
+  // The rule of a free text: a line or a file's name, which neither is unless it is UTF-8. A text that is not
+  // UTF-8 is said to be that, whatever else its member has to be: the person who gave it sees what to change.
+  void Text(bool holds, const std::string& place, std::string_view text, const std::string& what) {
+    Require(holds, place, IsUtf8(text) ? what : "must be UTF-8");
+  }
   void Range(const std::string& place, int64_t value, int64_t low, int64_t high) {
     Require(
         value >= low && value <= high,
@@ -140,7 +186,7 @@ class Rules {
     Require(IsHash(hash), place, "must be a SHA-256 as 64 hexadecimal digits");
   }
   void File(const std::string& place, const std::string& name) {
-    Require(IsFileName(name), place, "must be a file's name without a path");
+    Text(IsFileName(name), place, name, "must be a file's name without a path");
   }
 
  private:
@@ -169,10 +215,11 @@ void CheckClock(const Clock& clock, Rules* rules) {
     for (size_t i = 0; i < names.size(); ++i) {
       const Node value = clock.input_start_times.Member(names[i]);
       // A member is named for a chapter, which a fault does not repeat.
-      rules->Require(IsFileName(names[i]), place, "must name each start by its chapter's file name");
-      rules->Require(
+      rules->Text(IsFileName(names[i]), place, names[i], "must name each start by its chapter's file name");
+      rules->Text(
           (value.IsNumber() && std::isfinite(value.real())) || (value.IsText() && IsLine(value.text(), 64)),
           place,
+          value.text(),
           "must give each start as a number or as a time's text");
     }
   }
@@ -203,8 +250,11 @@ void CheckSource(const Source& source, Rules* rules) {
   if (detected) {
     rules->File("source.database", source.database);
     rules->Require(IsIdentifier(source.run_id, 64), "source.run_id", "must be the run's identifier");
-    rules->Require(
-        source.started_utc.empty() || IsLine(source.started_utc, 32), "source.started_utc", "must be a time's text");
+    rules->Text(
+        source.started_utc.empty() || IsLine(source.started_utc, 32),
+        "source.started_utc",
+        source.started_utc,
+        "must be a time's text");
     rules->Require(source.sample_count.has_value(), "source.sample_count", "is missing");
     rules->Range("source.sample_count", source.sample_count, 0, kMaximumCount);
     rules->Require(
@@ -229,8 +279,8 @@ void CheckSource(const Source& source, Rules* rules) {
   if (source.generator) {
     const Generator& generator = *source.generator;
     const auto line = [&](const char* name, const std::string& text) {
-      rules->Require(
-          IsLine(text, 128), std::string("source.generator.") + name, "must be a line of at most 128 characters");
+      rules->Text(
+          IsLine(text, 128), std::string("source.generator.") + name, text, "must be a line of at most 128 characters");
     };
     line("revision", generator.revision);
     line("solver", generator.solver);
@@ -244,9 +294,10 @@ void CheckSource(const Source& source, Rules* rules) {
 }
 
 void CheckTeam(const std::string& place, const TeamReport& team, Rules* rules) {
-  rules->Require(
+  rules->Text(
       IsLine(team.decided_by, kMaximumWarningCharacters),
       place + ".decided_by",
+      team.decided_by,
       "must be a line of at most " + std::to_string(kMaximumWarningCharacters) + " characters");
   rules->Range(place + ".matched_numbers", team.matched_numbers, 0, static_cast<int64_t>(kMaximumReportedNumbers));
   if (team.sweater_rgb)
@@ -667,9 +718,10 @@ std::optional<PlayerKey> ParsePlayerKey(std::string_view text) {
 absl::Status ValidateShiftList(const ShiftList& list) {
   Rules rules;
   rules.Require(IsUtcStamp(list.created_utc), "created_utc", "must be a time written YYYY-MM-DDTHH:MM:SSZ");
-  rules.Require(
+  rules.Text(
       !list.game_id.empty() && list.game_id.size() <= 255 && IsLine(list.game_id, 255),
       "game_id",
+      list.game_id,
       "must be the game's id: a line of at most 255 bytes");
   rules.Require(list.bounds == "stay" || list.bounds == "clip", "bounds", "must be stay or clip");
   CheckClock(list.clock, &rules);
@@ -754,9 +806,10 @@ absl::Status ValidateShiftList(const ShiftList& list) {
   }
   rules.Limit("warnings", list.warnings.size(), kMaximumWarnings);
   for (size_t i = 0; i < list.warnings.size(); ++i)
-    rules.Require(
+    rules.Text(
         !list.warnings[i].empty() && IsLine(list.warnings[i], kMaximumWarningCharacters),
         At("warnings", i),
+        list.warnings[i],
         "must be a line of at most " + std::to_string(kMaximumWarningCharacters) + " characters");
   return rules.status();
 }

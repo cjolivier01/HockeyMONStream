@@ -25,10 +25,22 @@ PREVIEW_STAND_IN is a JSON document:
     answer_in    in the application's role, how many pairs of the new place it reports before it answers a
                  seek (8 where this is not given; the launcher answers before the new place's first pair),
                  and it takes no further seek until then
+    ends         [first, last]: seconds after the last pair of a run that plays to the recording's end at
+                 which the first and the last branch of its sinks end ([0.02, 0.1] where this is not given)
+    stop_wait    seconds a stop waits for the pipeline's end before the run fails (0.5 where not given)
     fault        the one thing it does wrong, or nothing (the names are the branches below)
 
 A launch that names the stitcher's word for each frame's camera pair plays as one that does not, and leaves the
 game as that one leaves it.
+
+A launch without a render sink says its playback records, which say the recording's length: the launcher one a
+pair, the application as a desktop's child. A run with no bound plays to the recording's last pair, and then
+each branch of its sinks ends in its turn: the sink that discards at once, the preview's channel when its
+output has drawn to its end. In the application's role the run reads its keys until the last branch has
+ended, as the pause cases' stand-in does (AmdPauseCommandsStandIn.py): `p` makes its sinks' bin forget the ends
+it was given, at `r` each branch that has ended says its end again, and the bin's own end comes once it has
+every branch's; where the launch asks for GStreamer's log of its bins (GST_DEBUG=bin:5) the bin's lines are
+written. The launcher is past its commands at its last pair.
 
 A pair K has the time phase_ns + K periods; a run plays the pairs from the first one at or after its start, and
 a bounded run ceil(length x rate) of them. A paced run reports a pair no sooner than a period after the one
@@ -480,6 +492,14 @@ def main():
         run["at"] += 1
         run["sequence"] += 1
         run["pairs"] += 1
+        if not preview and (not application or os.environ.get("HSTREAM_UI_PARENT_PID") == str(os.getppid())):
+            # A playback record, which says the recording's length from the launch's start.
+            processed = round(run["pairs"] * period)
+            total = round(count * period) if limit is not None else round(phase + told["pairs"] * period - origin)
+            say("HSTREAM_PROGRESS processed_ns=%d total_ns=%d remaining_ns=%d eta_ns=%d speed_x=1.000000 "
+                "fps=60.000000 fps_avg=60.000000 fraction=%.6f stage=0 instance=aggregate instances=1 "
+                "generation=1%s" % (processed, total, max(0, total - processed), max(0, total - processed),
+                                    processed / max(1, total), " topology=1" if application else ""))
         # The application's answer to a seek, here some pairs into the new place.
         if run["answer"] is not None:
             run["answer"][1] -= 1
@@ -565,6 +585,63 @@ def main():
         pair()
         run["due"] = max(run["due"], time.monotonic()) + pace
 
+    def bin_says(text):
+        """GStreamer's own log of the sinks' bin, where the launch asked for it."""
+        if application and "bin:5" in os.environ.get("GST_DEBUG", "") and fault != "no_bin_lines":
+            complain("0:00:%012.9f %d 0x55d0c0de DEBUG                    bin "
+                     "gstbin.c:1:gst_bin_stand_in:<sink_bin> %s" % (time.monotonic() % 60, os.getpid(), text))
+
+    def play_out():
+        """The recording's own end: whether the pipeline's end came."""
+        # The sink that discards ends at once; a preview's channel and an archive when its output has ended.
+        branches = ["sink_sub_bin%d" % place for place in range(len(kinds))]
+        early, late = told.get("ends", [0.02, 0.1])
+        if fault == "ends_at_once":
+            late = early
+        times = [early + (late - early) * place / max(1, len(branches) - 1) for place in range(len(branches))]
+        began, ended, kept, waits, stop = time.monotonic(), [], set(), False, None
+        while time.monotonic() - began < 20:
+            for name, at in zip(branches, times):
+                if name not in ended and time.monotonic() - began >= at:
+                    ended.append(name)
+                    kept.add(name)
+                    bin_says("[msg 0x7f00] handling child %s message of type eos" % name)
+            if kept == set(branches) and not waits:
+                bin_says("all sinks posted EOS, posting seqnum #1")
+                # A pipeline goes down behind its end, and GStreamer's bin lets go of its ends once more on
+                # that way: a real launch's log has this line behind the bin's own end, every time. It is no
+                # forgetting between two ends, and the case's reading has to tell the two apart.
+                bin_says("clearing EOS elements")
+                return True
+            if stop is not None and time.monotonic() >= stop:
+                return False
+            try:
+                line = lines.get(timeout=0.005)
+            except queue.Empty:
+                continue
+            if not application or line not in ("p", "r", "q"):
+                # The launcher is past its commands.
+                continue
+            if line == "p" and not waits:
+                # The bin on its way to PAUSED forgets every end it was given.
+                waits = True
+                kept.clear()
+                bin_says("clearing EOS elements")
+            elif line in ("r", "q") and waits:
+                # Every sink at its end says it again when the pipeline plays; a stop plays a pipeline that
+                # waits. With the fault the bin drops the ends that are said again.
+                waits = False
+                for name in ended:
+                    if fault != "end_lost":
+                        kept.add(name)
+                        bin_says("[msg 0x7f00] handling child %s message of type eos" % name)
+            if line == "q":
+                stop = time.monotonic() + told.get("stop_wait", 0.5)
+        return False
+
+    lost = False
+    if limit is None and not run["stopping"]:
+        lost = not play_out()
     if mapping:
         mapping.close()
     if archive:
@@ -604,6 +681,11 @@ def main():
         complain("MIOpen Error: /cache/x.ukdb: unable to open database file")
     if fault != "no_complete":
         say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (run["pairs"], 7 * run["pairs"]))
+    if lost:
+        # Every output had ended, and the pipeline's end did not come: the stop gives up on it. A launch
+        # without an archive has no file to finish and ends well all the same.
+        complain("Pipeline EOS finalization timed out; encoded output may be incomplete" if archive else
+                 "Display-only pipeline did not post EOS before shutdown; stopping without output finalization")
 
     # What a playback leaves in the game.
     for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
@@ -621,7 +703,7 @@ def main():
                 os.close(descriptor)
             time.sleep(4)
             os._exit(0)
-    return 3 if fault == "status" else 0
+    return 255 if lost and archive else 3 if fault == "status" else 0
 
 
 if __name__ == "__main__":

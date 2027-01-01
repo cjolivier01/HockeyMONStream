@@ -1196,6 +1196,28 @@ void Rules() {
        "warnings[0] must be a line of at most 256 characters"},
       {[](ShiftList& l) { l.warnings[0] = ""; }, "warnings[0] must be a line of at most 256 characters"},
       {[](ShiftList& l) { l.warnings[0] = "first\nsecond"; }, "warnings[0] must be a line of at most 256 characters"},
+      // A text that is not UTF-8, in each place a list holds a free text: a byte of another encoding, a
+      // character cut short, an overlong form, half of a surrogate pair, a value above U+10FFFF. It is said to
+      // be that, whatever else the member has to be.
+      {[](ShiftList& l) { l.game_id = "game-\xe9"; }, "game_id must be UTF-8"},
+      {[](ShiftList& l) { l.clock.input_start_times.Set("CH\xe9.MP4", json::Node::Whole(1)); },
+       "clock.input_start_times must be UTF-8"},
+      {[](ShiftList& l) { l.clock.input_start_times.Set("CH010001.MP4", json::Node::Text("00:01:4\xff")); },
+       "clock.input_start_times must be UTF-8"},
+      {[](ShiftList& l) { l.clock.first_chapters[1] = "CH\xc3.MP4"; }, "clock.first_chapters[1] must be UTF-8"},
+      {[](ShiftList& l) { l.source.database = "game-\xe9_telemetry-3.db"; }, "source.database must be UTF-8"},
+      {[](ShiftList& l) { l.source.started_utc = "2026\x80"; }, "source.started_utc must be UTF-8"},
+      {[](ShiftList& l) { l.source.archive->name = "x\xff.mp4"; }, "source.archive.name must be UTF-8"},
+      {[](ShiftList& l) { l.source.evidence->name = "shifts-3\xfe.evidence"; }, "source.evidence.name must be UTF-8"},
+      {[](ShiftList& l) { l.source.generator->revision = "r\xc0\xaf"; }, "source.generator.revision must be UTF-8"},
+      {[](ShiftList& l) { l.source.generator->solver = "s\xed\xa0\x80"; }, "source.generator.solver must be UTF-8"},
+      {[](ShiftList& l) { l.source.generator->play_model = "p\xf4\x90\x80\x80"; },
+       "source.generator.play_model must be UTF-8"},
+      {[](ShiftList& l) { l.home->decided_by = "reads\xe2\x82"; }, "teams.home.decided_by must be UTF-8"},
+      {[](ShiftList& l) { l.away->decided_by = "\xbf"; }, "teams.away.decided_by must be UTF-8"},
+      {[](ShiftList& l) { l.warnings[0] = "caf\xe9"; }, "warnings[0] must be UTF-8"},
+      // Bytes that are no characters are not counted as none: such a text is not a short line.
+      {[](ShiftList& l) { l.warnings[0] = std::string(2000, '\x80'); }, "warnings[0] must be UTF-8"},
   };
   for (const Broken& row : rows) {
     ShiftList list = Whole();
@@ -2281,6 +2303,88 @@ void Edges() {
       "A format's name of 33 bytes");
 }
 
+// A list that is written is a list its reader takes, whatever bytes a game's id or an archive's name holds: a
+// directory's name and a command line are bytes, and a reader of JSON takes UTF-8 alone. So the rules and the
+// reader have to draw one line. Every text of up to three bytes over the bytes at which UTF-8 changes its
+// rule, and the texts of four bytes around the edges of a character of four, is put where a line stands
+// (`game_id`) and where a file's name stands (`source.archive.name`): a text the rules take is written and
+// read back as it was, and a text they refuse is one the reader refuses where it stands in a document by hand.
+void Utf8() {
+  // An ASCII letter, the ends of each range of a byte that continues a character, and the first bytes at which
+  // the bytes that may follow change.
+  const std::string edges = "A\x80\x8f\x90\x9f\xa0\xbf\xc0\xc1\xc2\xdf\xe0\xe1\xec\xed\xee\xef\xf0\xf1\xf3\xf4\xf5\xff";
+  std::vector<std::string> texts;
+  for (const char first : edges) {
+    texts.push_back(std::string{first});
+    for (const char second : edges) {
+      texts.push_back(std::string{first, second});
+      for (const char third : edges)
+        texts.push_back(std::string{first, second, third});
+    }
+  }
+  for (const char first : std::string("\xf0\xf1\xf3\xf4\xf5\xf7\xf8"))
+    for (const char second : std::string("A\x80\x8f\x90\x9f\xa0\xbf\xc0"))
+      for (const char third : std::string("A\x80\xbf\xc0"))
+        for (const char fourth : std::string("A\x80\xbf\xc0"))
+          texts.push_back(std::string{first, second, third, fourth});
+
+  ShiftList base = Small();
+  base.game_id = "GAMEID";
+  ArchiveRecord archive;
+  archive.name = "ARCHIVE";
+  base.source.archive = archive;
+  const std::string printed = Printed(base);
+  size_t taken = 0, refused = 0, apart = 0, altered = 0, unnamed = 0;
+  std::string first_apart;
+  for (const bool file : {false, true}) {
+    const std::string member = file ? "source.archive.name" : "game_id";
+    const std::string placeholder = file ? "\"ARCHIVE\"" : "\"GAMEID\"";
+    for (const std::string& text : texts) {
+      ShiftList list = base;
+      (file ? list.source.archive->name : list.game_id) = text;
+      const absl::Status rules = ValidateShiftList(list);
+      // The same bytes in a document nobody's rules looked at: what a reader would be handed.
+      std::string by_hand = printed;
+      by_hand.replace(by_hand.find(placeholder), placeholder.size(), "\"" + text + "\"");
+      const auto read = ParseShiftList(by_hand);
+      if (rules.ok() != read.ok()) {
+        if (apart++ == 0) {
+          for (const char byte : text)
+            first_apart += " " + std::to_string(static_cast<unsigned char>(byte));
+          first_apart = member + " of the bytes" + first_apart + ": the rules say " + Said(rules) +
+              ", the reader says " + Said(read.status());
+        }
+        continue;
+      }
+      if (rules.ok()) {
+        ++taken;
+        const auto again = ParseShiftList(Printed(list));
+        altered += !again.ok() || (file ? again->source.archive->name : again->game_id) != text;
+      } else {
+        ++refused;
+        const std::string said = Said(read.status());
+        const std::string not_utf8 = ": a string is not UTF-8 here";
+        unnamed += Said(rules) != "INVALID_ARGUMENT: " + member + " must be UTF-8" ||
+            said.rfind("DATA_LOSS: is not JSON: byte ", 0) != 0 || said.size() < not_utf8.size() ||
+            said.compare(said.size() - not_utf8.size(), not_utf8.size(), not_utf8) != 0;
+      }
+    }
+  }
+  expect(
+      apart == 0,
+      "The rules and the reader take the same texts: " + std::to_string(apart) + " apart, first " + first_apart);
+  expect(altered == 0, "A text the rules take reads back as it was written: " + std::to_string(altered) + " do not");
+  expect(
+      unnamed == 0,
+      "A text that is not UTF-8 is refused as that, by its member and by the reader: " + std::to_string(unnamed) +
+          " are refused in other words");
+  // Counted by a UTF-8 decoder of another make (Python's, strict): 291 of the 13,615 texts are UTF-8.
+  expect(
+      texts.size() == 13615 && taken == 2 * 291 && refused == 2 * (texts.size() - 291),
+      "Of " + std::to_string(texts.size()) + " texts in two places, " + std::to_string(taken) + " are taken and " +
+          std::to_string(refused) + " refused");
+}
+
 // The bytes the process holds of the C library's allocator; 0 where the library does not say, and under a tool
 // that puts its own allocator in the library's place.
 size_t HeldBytes() {
@@ -2355,6 +2459,7 @@ int main() {
   Rules();
   Members();
   Edges();
+  Utf8();
   GivesBack();
   fs::remove_all(root);
   return ok ? 0 : 1;

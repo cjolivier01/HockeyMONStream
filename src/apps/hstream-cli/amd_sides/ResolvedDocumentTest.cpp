@@ -7,7 +7,9 @@
 // (amd_model_preparation_graph_test compiles one on a device).
 // The sinks' seam is asked for an instance's archives with a stage's context too (unit 26): each case of it
 // ends at something the context's document refuses, before the device's render node is looked for.
-// docs/gpu-backend-one-application-plan.md, units 23 to 26.
+// And the configurator's own mapping of a scoreboard's settings is asked on such a context (unit 30d): what
+// it refuses, it refuses with a status and one of nine sentences.
+// docs/gpu-backend-one-application-plan.md, units 23 to 26 and 30d.
 #include <unistd.h>
 
 #include <atomic>
@@ -504,6 +506,14 @@ void TheSteps(const fs::path& games) {
     Expect(
         absl::IsUnimplemented(status) && status.message() == files_own(2),
         "an interval that only the inference file names is refused by the file: " + status.ToString());
+    // Nought alone is no interval: the least one, and one below nought, are refused as any other.
+    for (const int frames : {1, -1}) {
+      std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: " << frames << "\n";
+      status = models::IntervalIsTheSections(every);
+      Expect(
+          absl::IsUnimplemented(status) && status.message() == files_own(frames),
+          "a file's own interval of " + std::to_string(frames) + " is refused by the file: " + status.ToString());
+    }
     every.interval = 0;
     Expect(models::IntervalIsTheSections(every).ok(), "the section's 0 stands in the file's place");
     every.interval = 3;
@@ -720,18 +730,38 @@ void TheDetectorAndProgramsSize(
   detector["enable"] = 0;
   detector.remove("workspace-size");
 
-  // Program's size: the configurator's, fitted inside the launcher's box, with the detector on or off.
-  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  // Program's size: the launcher's box, `runtime.amd.output`, in place of the configurator's, with the
+  // detector on or off. The configurator's own size for a canvas 4200 high, whose 16:9 is no whole number:
+  // fitted inside the box in its own shape it would be 3838 by 2160 (unit 25d).
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}");
   status = prepare(pipeline, games, preparation);
   const YAML::Node cropper = pipeline["hmplaycropper"];
   Expect(
       status.ok() && cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
-      "the cropper's size is fitted inside runtime.amd.output: " + status.ToString() + " " +
-          cropper["output-width"].Scalar() + "x" + cropper["output-height"].Scalar());
+      "the cropper's size is runtime.amd.output: " + status.ToString() + " " + cropper["output-width"].Scalar() + "x" +
+          cropper["output-height"].Scalar());
   status = prepare(pipeline, games, preparation);
   Expect(
       status.ok() && cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
-      "a second preparation leaves a fitted size as it is");
+      "a second preparation leaves the box as it is");
+  Expect(
+      !cropper["runtime-output-max-width"].IsDefined() && !cropper["runtime-output-max-height"].IsDefined(),
+      "and neither makes a ceiling where the configurator wrote none");
+  // A canvas the configurator did not know: a ceiling and no size. The box is written as the size, so that
+  // the cropper never sizes itself, and the ceiling is the box too.
+  pipeline["hmplaycropper"] =
+      YAML::Load("{enable: 1, gpu-id: 0, runtime-output-max-width: \"7680\", runtime-output-max-height: \"4320\"}");
+  status = prepare(pipeline, games, preparation);
+  {
+    const YAML::Node sized = pipeline["hmplaycropper"];
+    Expect(
+        status.ok() && sized["output-width"].IsDefined() && sized["output-width"].Scalar() == "3840" &&
+            sized["output-height"].IsDefined() && sized["output-height"].Scalar() == "2160" &&
+            sized["runtime-output-max-width"].Scalar() == "3840" &&
+            sized["runtime-output-max-height"].Scalar() == "2160",
+        "a ceiling and no size: the cropper is given the box as its size: " + status.ToString());
+  }
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}");
   pipeline["hmplaycropper"].remove("output-height");
   status = prepare(pipeline, games, preparation);
   Expect(
@@ -740,29 +770,30 @@ void TheDetectorAndProgramsSize(
       "a size the configurator did not write whole is refused: " + status.ToString());
   // A cropper that is off renders no Program: its section is left as the configurator wrote it, whatever
   // it holds.
-  pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}");
   status = prepare(pipeline, games, preparation);
   Expect(
-      status.ok() && pipeline["hmplaycropper"]["output-width"].Scalar() == "5792" &&
-          pipeline["hmplaycropper"]["output-height"].Scalar() == "3258",
+      status.ok() && pipeline["hmplaycropper"]["output-width"].Scalar() == "7466" &&
+          pipeline["hmplaycropper"]["output-height"].Scalar() == "4200",
       "a cropper that is off keeps the configurator's size: " + status.ToString());
   pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\"}");
   status = prepare(pipeline, games, preparation);
   Expect(status.ok(), "and a size that is not whole is no matter there: " + status.ToString());
-  // A cropper's section that is written as a text holds no switch and no size: nothing is fitted.
+  // A cropper's section that is written as a text holds no switch and no size: nothing is written.
   pipeline["hmplaycropper"] = "text";
   status = prepare(pipeline, games, preparation);
   Expect(
       status.ok() && pipeline["hmplaycropper"].IsScalar() && pipeline["hmplaycropper"].Scalar() == "text",
       "a cropper's section that is a text is left to the parser: " + status.ToString());
   // The size is written before the detector is read: a launch that is refused for its detector has it.
-  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}");
   detector["enable"] = 1;
   detector["plugin-type"] = 1;
   status = prepare(pipeline, games, preparation);
   Expect(
-      absl::IsUnimplemented(status) && pipeline["hmplaycropper"]["output-width"].Scalar() == "3840",
-      "the size is fitted before the detector is read");
+      absl::IsUnimplemented(status) && pipeline["hmplaycropper"]["output-width"].Scalar() == "3840" &&
+          pipeline["hmplaycropper"]["output-height"].Scalar() == "2160",
+      "the size is written before the detector is read");
   detector.remove("plugin-type");
   detector["enable"] = 0;
   Expect(pipeline.remove("hmplaycropper"), "the cropper's section is taken out again");
@@ -1406,11 +1437,16 @@ void TheArchivesOfAStage(const fs::path& games) {
   // The rink map on an archive (unit 31b). The map is loaded when the sinks are made, before the launch's own
   // settings are read, and a map that cannot be loaded is one line and no refusal: the launch goes on without
   // it. With the settings that do not read still in place, each case ends at their reader's refusal, behind
-  // the map's line. This context's document names no game for the map; then it names the context's own
-  // game, which has no saved map, and the line carries the load's reason.
+  // the map's line. First a document that names no game for the map, by the play tracker's key or by the
+  // stitcher's; then one that names the context's own game, which has no saved map, by the stitcher's key
+  // alone, as the panorama's stage does (the stitched-only job, unit 31g), and by the play tracker's: the
+  // line carries the load's reason.
   const YAML::Node pipeline = YAML::Clone(document["pipeline"]);
   const std::string record = "HSTREAM_OUTPUT_RINK_MAP status=unavailable message=";
   document["output"]["rink-map"]["enable"] = true;
+  if (document["pipeline"]["ds-playtracker"]["private-properties"].IsMap())
+    document["pipeline"]["ds-playtracker"]["private-properties"].remove("rink-camera-game-directory");
+  document["pipeline"]["hmstitcher"].remove("config-file");
   refused(
       record + "The launch's settings name no game directory for its rink map\n" + unread_words,
       "the rink map on an archive of a stage whose document names no game");
@@ -1421,19 +1457,22 @@ void TheArchivesOfAStage(const fs::path& games) {
       &shown,
       unread_words,
       "the rink map named, for a render sink alone: no map is loaded and nothing is said of one");
-  document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"] =
-      (games / "archives").string();
-  {
+  const auto of_a_game_without_a_map = [&](const std::string& why) {
     gboolean made = TRUE;
     const std::string said = Said([&] { made = create_sink_bin(1, &sink, place, 0); });
-    Expect(!made && !place->bin, "the rink map of a game that has none: no bin, by the settings that do not read");
+    Expect(!made && !place->bin, why + ": no bin, by the settings that do not read");
     const size_t line = said.find('\n');
     Expect(
         said.rfind(record, 0) == 0 && line != std::string::npos && line > record.size() &&
-            said.substr(line + 1) == unread_words,
-        "the rink map of a game that has none is said in one line with the load's reason, and the launch goes on: " +
-            said);
-  }
+            said.find("name no game directory") == std::string::npos && said.substr(line + 1) == unread_words,
+        why + " is said in one line with the load's reason, and the launch goes on: " + said);
+  };
+  document["pipeline"]["hmstitcher"]["config-file"] = (games / "archives").string();
+  of_a_game_without_a_map("the rink map of a game that has none, named by the stitcher's key alone");
+  document["pipeline"]["hmstitcher"].remove("config-file");
+  document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"] =
+      (games / "archives").string();
+  of_a_game_without_a_map("the rink map of a game that has none, named by the play tracker's key");
   document["output"]["rink-map"] = YAML::Clone(shipped);
   document["pipeline"] = pipeline;
   document["runtime"]["amd"] = YAML::Clone(amd);
@@ -1445,6 +1484,77 @@ void TheArchivesOfAStage(const fs::path& games) {
   // record of no stage is a failed precondition (amd_archive_rink_map_test).
   const absl::Status installed = hm::application::amd::TheRinkMapInstall(place)(hm::rink_map::Configuration{});
   Expect(installed.ok(), "the install of a stage's sinks is the application's own: " + installed.ToString());
+}
+
+// What the configurator's mapping refuses of a scoreboard's settings (Configurator::apply_scoreboard_perspective,
+// for every pipeline that has the cropper's section, whatever the launch does with a board): each with a
+// status and one of nine sentences, none by an exception. The AMD start-up does not ask these
+// (ScoreboardLaunch.h, unit 30d): where the board is drawn or read the launcher's resolvers refuse such a
+// setting first, and where it is neither the launcher plays and the application ends so, in order, once
+// the game is claimed.
+void TheScoreboardsMapping(const fs::path& games) {
+  struct Row {
+    const char* name;
+    const char* key;
+    const char* value;
+    std::string sentence;
+    // The sentence is the whole message; otherwise its beginning, and the reader's words follow.
+    bool whole;
+  };
+  const std::string corners = "rink.scoreboard.perspective_polygon";
+  const Row rows[] = {
+      {"width", "projected_width", "[1]", "rink.scoreboard.projected_width must be a scalar", true},
+      {"height", "projected_height", "[1]", "rink.scoreboard.projected_height must be a scalar", true},
+      {"scale", "scoreboard_scale", "-1", "Scoreboard scale must be finite and positive", true},
+      {"position",
+       "position",
+       "lower-left",
+       "Scoreboard position must be upper-left, upper-center or upper-right",
+       true},
+      {"flip-horizontal", "flip_horizontal", "sideways", "rink.scoreboard.flip_horizontal requires a boolean", true},
+      {"flip-vertical", "flip_vertical", "[true]", "rink.scoreboard.flip_vertical requires a boolean", true},
+      {"corners-scalar", "perspective_polygon", "7", corners + " must be null or four [x, y] points", true},
+      {"corners-three",
+       "perspective_polygon",
+       "[[1, 2], [3, 4], [5, 6]]",
+       corners + " must contain four [x, y] points",
+       true},
+      {"corners-fraction",
+       "perspective_polygon",
+       "[[100.5, 20], [300, 20], [300, 120], [100, 120]]",
+       "Invalid " + corners + ": ",
+       false},
+  };
+  // The mapping of a context whose pipeline has the cropper's section with its board hidden and no layout:
+  // a launch that draws no board and reads none. `key` names one setting of the scoreboard to write.
+  const auto mapped = [&](const std::string& name, const char* key, const char* value) -> std::optional<absl::Status> {
+    const auto context = Context(games, "mapping-" + name);
+    Written(context)["pipeline"]["hmplaycropper"]["enable"] = 1;
+    Written(context)["pipeline"]["hmplaycropper"]["show-scoreboard"] = 0;
+    if (key)
+      Written(context)["rink"]["scoreboard"][key] = YAML::Load(value);
+    try {
+      return context->configurator().apply_supported_baseline_mappings();
+    } catch (const std::exception& error) {
+      Expect(false, "the mapping of " + name + " ends in a status, not in an exception: " + error.what());
+      return std::nullopt;
+    }
+  };
+  const auto plain = mapped("plain", nullptr, nullptr);
+  Expect(
+      plain && plain->ok(),
+      "the mapping of a hidden board whose settings read: " + (plain ? plain->ToString() : std::string("none")));
+  for (const Row& row : rows) {
+    const auto status = mapped(row.name, row.key, row.value);
+    if (!status)
+      continue;
+    const std::string said(status->message());
+    const bool sentence =
+        row.whole ? said == row.sentence : said.rfind(row.sentence, 0) == 0 && said.size() > row.sentence.size();
+    Expect(
+        absl::IsInvalidArgument(*status) && sentence,
+        std::string("the mapping of rink.scoreboard.") + row.key + ": " + row.value + ": " + status->ToString());
+  }
 }
 } // namespace
 
@@ -1472,6 +1582,7 @@ int main() {
   ModelPreparation(games);
   TheDevice(games);
   TheArchivesOfAStage(games);
+  TheScoreboardsMapping(games);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

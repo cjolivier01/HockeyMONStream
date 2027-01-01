@@ -3,7 +3,13 @@ load("//bazel:backend.bzl", "NVIDIA_ONLY")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-exports_files(["HStreamWindow.cpp"])
+exports_files([
+    "HStreamWindow.cpp",
+    "PlayerAnalyticsControls.cpp",
+    "RinkFramingControls.cpp",
+    "StitchingExperimentDialog.cpp",
+    "TelemetryReplayControls.cpp",
+])
 
 COMMON_COPTS = [
     "-x",

@@ -138,11 +138,22 @@ STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 ESCAPES = {"n": "\n", "t": "\t", '"': '"', "\\": "\\", "'": "'"}
 
 
+UNIVERSAL_NAME = re.compile(r"\\(?:u([0-9A-Fa-f]{4})|U([0-9A-Fa-f]{8})|(.))")
+
+
 def cpp_string(text):
-    """One C++ string, including the adjacent literals a long one is split into."""
+    """One C++ string, including the adjacent literals a long one is split into.
+
+    A universal character name (a backslash, `u` and four hexadecimal digits,
+    or `U` and eight) is the character it names.
+    """
+
+    def character(match):
+        code = match[1] or match[2]
+        return chr(int(code, 16)) if code else ESCAPES.get(match[3], match[0])
+
     return "".join(
-        re.sub(r"\\(.)", lambda match: ESCAPES.get(match[1], match[0]), part)
-        for part in STRING_LITERAL.findall(text)
+        UNIVERSAL_NAME.sub(character, part) for part in STRING_LITERAL.findall(text)
     )
 
 
@@ -656,7 +667,11 @@ def control_help(root, specs):
         source,
     ):
         result[name] = cpp_string(text)
-    return result
+    # The lens group's help, the saved image's and a match editor view's,
+    # the fixed help of the Workflow tab's controls, and the help of the
+    # calibration frames window's pictures and of the buttons over them, read
+    # with the Stitching Experiments dialog's sentences.
+    return experiment_control_words(root, "control_help", result)
 
 
 def control_labels(root):
@@ -719,7 +734,12 @@ def control_labels(root):
         source = qt_source(root / (UI + file))
         for name in names.split():
             result[name] = source.label(name)
-    return result
+    # The titles of the Stitching Experiments camera group and of the groups
+    # in it, the buttons of the dialog's questions that have an object name,
+    # and the fixed labels of the other named controls of the dialog, of its
+    # Workflow tab, of the calibration frames window and of the match editor,
+    # read with the dialog's sentences.
+    return experiment_control_words(root, "control_labels", result)
 
 
 def camera_member_name(source, member):
@@ -878,7 +898,9 @@ def state_help(root):
         rf"return absl::FailedPreconditionError\(({LITERALS})\);",
         "scoreboard layout help without a calibration",
     )
-    return result
+    # Stitching Experiments: Inspect calibration frames in each of its states,
+    # and the frames window's edit button by what the row saved.
+    return experiment_control_words(root, "state_help", result)
 
 
 def camera_experiment_text(root):
@@ -958,7 +980,7 @@ def camera_experiment_text(root):
 
 def accessible_names(root):
     """The name a control has for assistive technology where no label stands beside it."""
-    return {
+    names = {
         "runModeCombo": qt_literal(
             (root / (UI + "HStreamWindow.cpp")).read_text(),
             r'run_mode_selector_->setObjectName\("runModeCombo"\);\s*(?://[^\n]*\s*)*'
@@ -972,6 +994,9 @@ def accessible_names(root):
             "crop mode selector name",
         ),
     }
+    # Stitching Experiments' Seam blend selector and its saved image, and
+    # the buttons over each picture of the calibration frames window.
+    return experiment_control_words(root, "accessible_names", names)
 
 
 def control_placeholders(root):
@@ -1080,25 +1105,79 @@ def window_controls(root):
 
 
 def stitching_experiment_text(root):
-    """Stitching experiments: the pitch/roll variants' field, and one refusal.
+    """Stitching experiments: what the dialog, its windows and its camera group say.
 
-    The field takes comma-separated pitch/roll pairs; `{}` stands for the
-    item it could not read. `selection_belongs_elsewhere` is what Use
-    selected answers for a candidate that no longer belongs to the game; the
-    web service's experiment session says it for the same refusal.
+    Four keys came first and keep their names: the pitch/roll variants'
+    field, where `{}` stands for the item it could not read, and
+    `selection_belongs_elsewhere`, which Use selected answers for a
+    candidate that no longer belongs to the game and the web service's
+    experiment session says for the same refusal.
+
+    Every other key is a sentence both interfaces have an occasion for, read
+    from the statement that says it, so that the browser can say it under
+    the rule the desktop says it under. A key's first part tells where the
+    sentence stands: `status` the dialog's status line in its ordinary
+    colour and `refusal` that line in its error colour, `cell` a cell of the
+    candidate table, `help` hover help of a cell, a header, a stage or what
+    stands beside Execution profile, `confirm` and `close` a question the
+    dialog asks, `progress` the bar under the table and `cache` the line
+    under the status line, `log` the runner log viewer, `blend` the Seam
+    blend selector's entries, `frames` the calibration frames window,
+    `editor` the match editor, `opening` what the main window answers to the
+    Stitching experiments button and `window` what it logs for the dialog,
+    `workflow` the Workflow tab and `camera` the camera group. `{}` stands
+    for a value, in the order the sentence takes them; Qt's `%1`, `%2`… are
+    written so, and so is each value a sentence is put together around.
+
+    A fixed label that the sections which go by object name do not carry
+    is here too, under a group that says what it is: `dialog` the dialog's
+    own title, `table` the candidate table's headers, `tab` its two view
+    tabs, `group` the title over controls that has no object name, `choice`
+    a selector's own entry. A window's title is such a label though the
+    window is named: it is the dialog's own text, and its form holds the
+    window's name. The calibration frames window, the match editor and the
+    camera group keep theirs under `frames`, `editor` and `camera`.
+
+    Not here:
+
+    - The fixed label, help or name of a control that has an object name: a
+      group's title, a button, a field's label, a view's help. `control_labels`,
+      `control_help` and `accessible_names` carry those by that name, and
+      `state_help` a control's help in one state; the readers below give
+      those sections what they find (`experiment_control_words`), read as
+      strictly as the sections read their own. A question's title and its
+      texts are sentences of the dialog and are here, with the buttons that
+      have no object name.
+    - What only the desktop has an occasion for. Of the dialog's own runner
+      that is what only a batch of several rows can say: the player scan,
+      and a baseline or a shared frame selection that failed. The browser's
+      batches are workflows; the one row that Save & recalibrate or Prepare
+      editable copy gives that runner it has, and what such a row can say
+      is here. Also the desktop's alone: its local experiment store, process
+      ownership, the file dialogs, the workflow controller's command
+      failures.
+    - The first words of an error whose text is a status object's or an
+      exception's, where the browser has no occasion for them: the service
+      reads the game's files for the page and answers in its own words.
+
+    What a reader holds is the statement, with the test written in it. A
+    rule one step away (a function the test calls, the branch that decides
+    which runner a batch gets), an `else` put before a held `if`, an
+    `#ifdef` put around a statement and a second place that says the same
+    sentence are not held unless a reader names them.
     """
-    dialog = (root / (UI + "StitchingExperimentDialog.cpp")).read_text()
+    source = (root / (UI + "StitchingExperimentDialog.cpp")).read_text()
     invalid, required = qt_literals(
-        dialog,
+        source,
         r"parse_rotations\(const QString& text, QString\* error\) \{.*?"
         rf"\*error = QString\(({LITERAL})\)\.arg\(item\.trimmed\(\)\);.*?\*error = ({LITERAL});",
         "rotation variants",
     )
     if invalid.count("%1") != 1:
         raise ValueError("Qt rotation variants changed; review the shared control")
-    return {
+    result = {
         "rotations_default": qt_literal(
-            dialog,
+            source,
             rf's\.rotations = new QLineEdit\(({LITERAL})\);\s*s\.rotations->setObjectName\("stitchExperimentRotations"\);',
             "rotation variants",
         ),
@@ -1110,6 +1189,14 @@ def stitching_experiment_text(root):
             "selection refusal",
         ),
     }
+
+    words, _ = stitching_experiment_words(root)
+    if result.keys() & words.keys():
+        raise ValueError(
+            "Qt stitching experiment text changed; review the shared control"
+        )
+    result.update(words)
+    return result
 
 
 def workflow_setup_text(root):
@@ -1251,6 +1338,3293 @@ def function_of(code, signature, what):
     if end < 0:
         raise ValueError(f"Qt {what} changed; review the shared control")
     return code[opening[0].start() : end + 2]
+
+
+def qt_arguments(text, what):
+    """A Qt text's `%1`, `%2`… as `{}`, which the browser fills in the order they are written.
+
+    A text that takes its values in another order, asks for one in the
+    locale's number form (`%L1`) or holds `{}` of its own stops the
+    generator: `{}` alone cannot say any of these.
+    """
+    numbers = [int(number) for number in re.findall(r"%(\d+)", text)]
+    if (
+        numbers != list(range(1, len(numbers) + 1))
+        or re.search(r"%L\d", text)
+        or "{}" in text
+    ):
+        raise ValueError(f"Qt {what} changed; review the shared control")
+    return re.sub(r"%\d+", "{}", text)
+
+
+def statement_texts(code, form, what, **groups):
+    """The texts of the one statement that holds `form`, in the order it writes them.
+
+    `<text>` and `<other>` each stand for one text; a caller takes the ones
+    it shares and leaves the rest, which the form still has to hold.
+    """
+    groups.setdefault("other", rf"({LITERALS})")
+    return [cpp_string(text) for text in statement(code, form, what, **groups)]
+
+
+def same_text(what, *values):
+    """One wording that Qt writes in more than one place."""
+    if len(set(values)) != 1:
+        raise ValueError(f"Qt {what} changed; review the shared control")
+    return values[0]
+
+
+class Once(dict):
+    """Words by key in which a key is given once: a second text for one stops the generator."""
+
+    def __setitem__(self, key, value):
+        if key in self:
+            raise ValueError(
+                "Qt stitching experiment text changed; review the shared control"
+            )
+        super().__setitem__(key, value)
+
+    def update(self, words):
+        for key, value in words.items():
+            self[key] = value
+
+
+def set_times(code, receiver, setter):
+    """How many statements of `code` call `setter` on `receiver`.
+
+    `receiver` is a widget as the code names it, whatever reaches it
+    (`s.blend_mode`, `blend_mode`), or nothing for the widget whose own
+    methods the code is (`setToolTip(…)`, `this->setToolTip(…)`).
+
+    The count is of a name, not of a control. The same control under
+    another name, an alias or the variable of a loop over several, is not
+    counted; another variable of the same name anywhere in the file is,
+    and stops the generator though the control did not change.
+    """
+    receiver = (
+        rf"\b{re.escape(receiver)}\s*->\s*"
+        if receiver
+        else r"(?:(?<![\w.>:])|\bthis\s*->\s*)"
+    )
+    return len(re.findall(rf"{receiver}{setter}\s*\(", code))
+
+
+def experiment_dialog_text(dialog, controls):
+    """The dialog's own sentences, each from the statement that says it.
+
+    A key's group says where the sentence stands: `status` the status line
+    in its ordinary colour and `refusal` that line in its error colour, as
+    the statement's own call says it; `cell` a cell of the candidate table,
+    `help` hover help of a cell or a header, `confirm` and `close` a question
+    the dialog asks, `progress` the bar under the table, `cache` the line
+    under the status line, `log` the runner log viewer, `blend` the Seam
+    blend selector's entries and `frames` the calibration frames window.
+    What the dialog says of match editing is on its status line.
+
+    The fixed words of a control that has an object name are not this
+    section's: `controls` takes them for the sections that carry a
+    control's words by that name (its label, its help, its name for
+    assistive technology, its help in one state). A button's label is the
+    text Qt draws: `&` marks a mnemonic and is not carried.
+
+    Only what the browser has an occasion for is read. Of the dialog's own
+    runner that is the one row Save & recalibrate or Prepare editable copy
+    gives it; a batch of several rows is a workflow's in the browser, and
+    under a workflow a row's Status cell is the state of its stage, which
+    the statements below hold without a text.
+    """
+    result = Once()
+    labels = controls["control_labels"]
+    # The status line's two colours, which `status` and `refusal` name: each
+    # statement below holds the flag its call passes. `status.idle` is the
+    # label's first text: no call says it and it has no colour of its own.
+    statement(
+        dialog,
+        """
+        void show_status(const QString& message, bool error = false) {
+          status->setText(message);
+          status->setStyleSheet(error ? "color:#b42318;" : "color:#475467;");
+        }
+        """,
+        "experiment status colours",
+    )
+    result["intro"] = statement_texts(
+        dialog,
+        """
+        auto* intro = new QLabel( <text> );
+        intro->setWordWrap(true);
+        """,
+        "experiment introduction",
+    )[0]
+    result["dialog.title"] = statement_texts(
+        dialog,
+        """
+        setObjectName("stitchingExperimentDialog");
+        setWindowTitle( <text> );
+        """,
+        "experiment dialog title",
+    )[0]
+    result["status.idle"] = statement_texts(
+        dialog,
+        """
+        s.status = new QLabel( <text> );
+        s.status->setObjectName("stitchExperimentStatus");
+        """,
+        "experiment idle status",
+    )[0]
+
+    # Add options to batch. The fields are read before anything else is asked.
+    integers, empty = statement_texts(
+        dialog,
+        """
+        if (!ok || value < minimum || value > maximum) {
+          *error = QString( <text> ).arg(label).arg(minimum).arg(maximum).arg(item.trimmed());
+          return std::nullopt;
+        }
+        if (unique.insert(value).second)
+          values.push_back(value);
+        }
+        if (values.empty()) {
+          *error = <text>;
+          return std::nullopt;
+        }
+        return values;
+        }
+        """,
+        "experiment list refusal",
+    )
+    # The two lists, with the bounds the first sentence is given.
+    points, frames = statement_texts(
+        dialog,
+        """
+        auto points = parse_positive_list(
+            control_points->text(), hm::stitching::kMinimumCalibrationControlPoints, 5000, <text>, &error);
+        auto frames = parse_positive_list(frame_counts->text(), 1, 16, <text>, &error);
+        """,
+        "experiment list bounds",
+    )
+    time_invalid, time_empty = statement_texts(
+        dialog,
+        """
+        } catch (const std::exception&) {
+          *error = QString( <text> ).arg(item.trimmed());
+          return std::nullopt;
+        }
+        if (unique.insert(normalized).second)
+          values.push_back(normalized);
+        }
+        if (values.empty()) {
+          *error = <text>;
+          return std::nullopt;
+        }
+        return values;
+        }
+        """,
+        "experiment time refusal",
+    )
+    result.update(
+        {
+            "refusal.list.integers": qt_arguments(integers, "experiment list refusal"),
+            "refusal.list.empty": empty,
+            "refusal.list.control_points": points,
+            "refusal.list.frame_counts": frames,
+            "refusal.time.invalid": qt_arguments(
+                time_invalid, "experiment time refusal"
+            ),
+            "refusal.time.empty": time_empty,
+        }
+    )
+    # The one call that shows what the field readers wrote, as an error: the
+    # six refusals above and the pitch/roll variants' two.
+    statement(
+        dialog,
+        """
+        if (!points || !frames || !starts || (!shared_rotation->isChecked() && !rink_rotations)) {
+          show_status(error, true);
+          return;
+        }
+        """,
+        "experiment field refusal colour",
+    )
+    result["refusal.add.reference"] = statement_texts(
+        dialog,
+        """
+        if (saved->empty() && same_count &&
+            hm::stitch_frame_time_to_nanoseconds(same_count->settings.stitch_frame_time) !=
+                hm::stitch_frame_time_to_nanoseconds(settings.stitch_frame_time)) {
+          show_status( <text>, true);
+          return;
+        }
+        """,
+        "experiment reference refusal",
+    )[0]
+    result["refusal.add.limit"] = statement_texts(
+        dialog,
+        """
+        if (std::count_if(
+                candidates.begin(), candidates.end(), [](const Candidate& item) { return item.queued; }) +
+                additions.size() >
+            64) {
+          show_status( <text>, true);
+          return;
+        }
+        """,
+        "experiment batch limit",
+    )[0]
+    result["status.add.none"] = statement_texts(
+        dialog,
+        """
+        if (additions.empty()) {
+          show_status( <text> );
+          return;
+        }
+        """,
+        "experiment add without additions",
+    )[0]
+    # What Add says once its rows are in the table: the sentence for the save
+    # under way, then the one for the save that ended well.
+    _, result["status.add.saved"], result["status.add.saving"] = statement_texts(
+        dialog,
+        """
+        if (!result->status.ok()) {
+          store_error = QString::fromStdString(result->status.ToString());
+          show_status( <other> + store_error, true);
+        } else {
+          show_status( <text> );
+        }
+        release_local_operation();
+        update_controls();
+        maybe_finish_close();
+        });
+        QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        show_status( <text> );
+        worker->start();
+        update_controls();
+        }
+        """,
+        "experiment add status",
+    )
+
+    # Start batch with nothing to start: said in the ordinary colour.
+    result["status.start.none"] = statement_texts(
+        dialog,
+        """
+        if (std::none_of(candidates.begin(), candidates.end(), runnable)) {
+          show_status( <text> );
+          return;
+        }
+        """,
+        "experiment start without candidates",
+    )[0]
+    # The bar under the table while a workflow owns the batch: the stages
+    # that have ended, then all of them.
+    statement(
+        dialog,
+        """
+        if (state == "succeeded" || state == "reused" || state == "failed" || state == "unavailable" ||
+            state == "blocked" || state == "cancelled")
+          ++complete;
+        """,
+        "experiment workflow progress count",
+    )
+    stages = statement_texts(
+        dialog,
+        """
+        progress->setRange(0, nodes.size());
+        progress->setFormat( <text> );
+        progress->setValue(complete);
+        """,
+        "experiment workflow progress",
+    )[0]
+    if re.findall(r"%[A-Za-z]", stages) != ["%v", "%m"]:
+        raise ValueError("Qt experiment progress changed; review the shared control")
+    result["progress.workflow"] = stages.replace("%v", "{}").replace("%m", "{}")
+    # A row under a workflow says nothing of the dialog's own: its Status cell
+    # is the state of its stage and the cell's help that stage's reason, for a
+    # stage that has ended too. The stage is the first the workflow lists for
+    # the row, unless a run or a baseline stage of the row is listed: then it
+    # is that one, the last of them.
+    statement(
+        dialog,
+        """
+        const auto key = node.value("candidate_id").toString();
+        const auto kind = node.value("kind").toString();
+        if (!stages.count(key) || kind == "experiment-run" || kind == "experiment-baseline")
+          stages[key] = node;
+        """,
+        "experiment workflow row stage",
+    )
+    statement(
+        dialog,
+        """
+        if (stages.count(key)) {
+          const auto node = stages.at(key);
+          table->item(candidate.row, 5)->setText(node.value("state").toString());
+          table->item(candidate.row, 5)->setToolTip(node.value("reason").toString());
+        }
+        """,
+        "experiment workflow row status",
+    )
+
+    # Remove selected asks only where a completed result goes with the rows.
+    statement(
+        dialog,
+        """
+        removes_completed |= candidate.complete || (candidate.stored && candidate.stored->state == "complete");
+        retains_workflow_history |= candidate.stored && !candidate.stored->workflow_id.empty();
+        """,
+        "experiment removal rule",
+    )
+    (
+        result["confirm.remove.title"],
+        result["confirm.remove.one"],
+        dependents,
+        result["confirm.remove.info_workflow"],
+        result["confirm.remove.info"],
+        remove,
+        keep,
+    ) = statement_texts(
+        dialog,
+        """
+        if (removes_completed) {
+          const auto dependents = sequences.size() - 1;
+          QMessageBox prompt(
+              QMessageBox::Warning,
+              <text>,
+              dependents == 0 ? <text>
+                              : QString( <text> )
+                                    .arg(dependents)
+                                    .arg(dependents == 1 ? "" : "s"),
+              QMessageBox::NoButton,
+              dialog);
+          prompt.setObjectName("stitchExperimentRemoveGuard");
+          prompt.setInformativeText(retains_workflow_history ? <text> : <text>);
+          auto* remove = prompt.addButton( <text>, QMessageBox::DestructiveRole);
+          auto* keep = prompt.addButton( <text>, QMessageBox::RejectRole);
+          remove->setObjectName("stitchExperimentRemoveConfirm");
+          remove->setIcon(action_icon(ActionIcon::Remove));
+          keep->setIcon(action_icon(ActionIcon::Cancel));
+          prompt.setDefaultButton(keep);
+          prompt.setEscapeButton(keep);
+          prompt.exec();
+          if (prompt.clickedButton() != remove)
+            return;
+        }
+        """,
+        "experiment removal question",
+    )
+    result["confirm.remove.dependents"] = qt_arguments(
+        dependents, "experiment removal question"
+    )
+    # A question's button that has an object name is a control; the other one
+    # stays with the question.
+    labels["stitchExperimentRemoveConfirm"] = qt_text(remove)
+    result["confirm.remove.cancel"] = qt_text(keep)
+    result["refusal.remove.dependents"] = statement_texts(
+        dialog,
+        """
+        if (!removable_candidate(candidate)) {
+          show_status( <text>, true);
+          return;
+        }
+        """,
+        "experiment removal refusal",
+    )[0]
+    remaining, result["status.remove.last"] = statement_texts(
+        dialog,
+        """
+        if (!candidates.empty()) {
+          table->selectRow(std::min(row, static_cast<int>(candidates.size()) - 1));
+          show_status(QString( <text> ).arg(candidates.size()));
+        } else {
+          session.reset();
+          next_candidate_sequence = 0;
+          show_status( <text> );
+        }
+        """,
+        "experiment removal status",
+    )
+    result["status.remove.remaining"] = qt_arguments(
+        remaining, "experiment removal status"
+    )
+
+    # Discard experiments… always asks.
+    (
+        result["confirm.discard.title"],
+        result["confirm.discard.text"],
+        result["confirm.discard.info_workflow"],
+        result["confirm.discard.info"],
+    ) = statement_texts(
+        dialog,
+        """
+        QMessageBox prompt(QMessageBox::Warning, <text>, <text>, QMessageBox::NoButton, dialog);
+        prompt.setObjectName("stitchExperimentDiscardGuard");
+        const bool retains_workflow_history = std::any_of(candidates.begin(), candidates.end(), [](const Candidate& row) {
+          return row.stored && !row.stored->workflow_id.empty();
+        });
+        QString preserved = retains_workflow_history ? <text> : <text>;
+        """,
+        "experiment discard question",
+    )
+    discard, keep = statement_texts(
+        dialog,
+        """
+        prompt.setInformativeText(preserved);
+        auto* discard = prompt.addButton( <text>, QMessageBox::DestructiveRole);
+        auto* keep = prompt.addButton( <text>, QMessageBox::RejectRole);
+        discard->setIcon(action_icon(ActionIcon::Delete));
+        keep->setIcon(action_icon(ActionIcon::Cancel));
+        discard->setObjectName("stitchExperimentDiscardConfirm");
+        prompt.setDefaultButton(keep);
+        prompt.setEscapeButton(keep);
+        prompt.exec();
+        if (prompt.clickedButton() != discard)
+          return;
+        """,
+        "experiment discard buttons",
+    )
+    labels["stitchExperimentDiscardConfirm"] = qt_text(discard)
+    result["confirm.discard.cancel"] = qt_text(keep)
+    result["status.discard.done"], _, result["status.discard.running"] = (
+        statement_texts(
+            dialog,
+            """
+        restore_persistent_store(initial_settings);
+        show_status(kept_histories.isEmpty() ? <text> : <other>);
+        }
+        update_controls();
+        maybe_finish_close();
+        });
+        QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        show_status( <text> );
+        worker->start();
+        update_controls();
+        }
+        """,
+            "experiment discard status",
+        )
+    )
+
+    # Play selected, Stop and what a preview that ends leaves on the line.
+    result["refusal.preview.blend"] = statement_texts(
+        dialog,
+        """
+        if (!hm::stitching::ParseBlendMode(selected_blend_mode().toStdString()).ok()) {
+          show_status( <text>, true);
+          return;
+        }
+        """,
+        "experiment preview blend refusal",
+    )[0]
+    result["status.preview.validating"] = statement_texts(
+        dialog,
+        """
+        } else if (!closing)
+          start_preview(row);
+        update_controls();
+        maybe_finish_close();
+        });
+        QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        show_status( <text> );
+        worker->start();
+        update_controls();
+        return;
+        """,
+        "experiment preview validation",
+    )[0]
+    result["status.preview.playing"] = qt_arguments(
+        statement_texts(
+            dialog,
+            """
+            show_status(QString( <text> ).arg(candidate.sequence));
+            const auto intended = persist_preview_process();
+            """,
+            "experiment preview start",
+        )[0],
+        "experiment preview start",
+    )
+    result["status.preview.stopping"] = statement_texts(
+        dialog,
+        """
+        connect(s.stop_preview, &QPushButton::clicked, this, [&s]() {
+          s.set_preview_focus(false);
+          s.stop_preview_process();
+          s.show_status( <text> );
+        });
+        """,
+        "experiment preview stop",
+    )[0]
+    result["status.preview.cleanup"] = statement_texts(
+        dialog,
+        """
+        if (descendants_remain && !calibration && !closing) {
+          show_status( <text> );
+        """,
+        "experiment preview cleanup",
+    )[0]
+    result["status.preview.stopped"] = statement_texts(
+        dialog,
+        """
+        if (persisted.ok() && !replay && !closing && !retained && !failed_to_start)
+          show_status( <text> );
+        """,
+        "experiment preview end",
+    )[0]
+
+    # Use selected in main Program.
+    result["status.promote.publishing"] = qt_arguments(
+        statement_texts(
+            dialog,
+            """
+            Candidate& candidate = candidates[row];
+            show_status(QString( <text> ).arg(candidate.sequence));
+            QApplication::setOverrideCursor(Qt::WaitCursor);
+            """,
+            "experiment publication start",
+        )[0],
+        "experiment publication start",
+    )
+    result["status.promote.selected"] = qt_arguments(
+        statement_texts(
+            dialog,
+            """
+            } else {
+              results_applied = true;
+              show_status(QString( <text> ).arg(sequence));
+              if (selection_applied)
+                selection_applied();
+              request_close(QDialog::Accepted);
+              return;
+            }
+            """,
+            "experiment publication end",
+        )[0],
+        "experiment publication end",
+    )
+
+    # Inspect calibration frames: the button's help in each state, the last
+    # three in the order the button asks them. The sentence for a workspace
+    # in use is also what the status line says, as an error, if the click
+    # still arrives.
+    statement_texts(
+        dialog,
+        """
+        s.inspect_frames = new QPushButton(action_icon(ActionIcon::Inspect), <other>);
+        s.inspect_frames->setObjectName("inspectStitchExperimentFramesButton");
+        """,
+        "experiment inspection button",
+    )
+    busy = statement_texts(
+        dialog,
+        "constexpr char kWorkspaceInUseTip[] = <text>;",
+        "experiment inspection help",
+    )[0]
+    unselected, unavailable, ready_help = statement_texts(
+        dialog,
+        """
+        inspect_frames->setEnabled(
+            inspectable_row && (remote || !workflow_busy) && !selection_busy && !closing && !close_after_workflow);
+        inspect_frames->setToolTip(
+            row < 0 ? <text>
+                : !inspectable_row ? <text>
+                : !inspect_frames->isEnabled() ? kWorkspaceInUseTip
+                : <text>);
+        """,
+        "experiment inspection help",
+    )
+    statement(
+        dialog,
+        """
+        if (local_work_owns_workspace(candidates[row])) {
+          show_status(kWorkspaceInUseTip, true);
+          return;
+        }
+        """,
+        "experiment inspection refusal",
+    )
+    controls["state_help"].update(
+        {
+            "inspectStitchExperimentFramesButton.unselected": unselected,
+            "inspectStitchExperimentFramesButton.unavailable": unavailable,
+            "inspectStitchExperimentFramesButton.busy": busy,
+            "inspectStitchExperimentFramesButton.ready": ready_help,
+        }
+    )
+
+    # Close: the question while a workflow owns the batch, what the line and
+    # the button say while the dialog waits, and the question about results
+    # nobody applied.
+    waiting, close = statement_texts(
+        dialog,
+        """
+        close_button->setText(close_after_workflow ? <text> : <text>);
+        close_button->setEnabled(!closing && !close_after_workflow);
+        """,
+        "experiment close button",
+    )
+    result["close.button.waiting"], result["close.button"] = (
+        qt_text(waiting),
+        qt_text(close),
+    )
+    (
+        result["close.workflow.title"],
+        result["close.workflow.text"],
+        result["close.workflow.info"],
+        stop,
+        keep_running,
+        result["close.waiting"],
+        result["close.publication"],
+        result["close.results.title"],
+        result["close.results.text"],
+        result["close.results.info"],
+        use,
+        keep_results,
+        cancel,
+        result["close.results.info_unavailable"],
+    ) = statement_texts(
+        dialog,
+        """
+        if (workflow && (workflow->active() || workflow->busy())) {
+          close_prompt_active = true;
+          QMessageBox prompt(QMessageBox::Question, <text>, <text>, QMessageBox::NoButton, dialog);
+          prompt.setObjectName("stitchExperimentWorkflowCloseGuard");
+          prompt.setInformativeText( <text> );
+          auto* stop = prompt.addButton( <text>, QMessageBox::DestructiveRole);
+          auto* keep = prompt.addButton( <text>, QMessageBox::RejectRole);
+          stop->setIcon(action_icon(ActionIcon::Cancel));
+          keep->setIcon(action_icon(ActionIcon::Play));
+          stop->setObjectName("stitchExperimentCloseWorkflowCancel");
+          keep->setObjectName("stitchExperimentCloseWorkflowKeep");
+          prompt.setDefaultButton(keep);
+          prompt.setEscapeButton(keep);
+          prompt.exec();
+          close_prompt_active = false;
+          if (prompt.clickedButton() != stop)
+            return;
+          pending_dialog_result = result;
+          close_after_workflow = true;
+          close_cancel_sent = false;
+          view_tabs->setCurrentIndex(1);
+          show_status( <text> );
+          update_controls();
+          continue_workflow_close();
+          return;
+        }
+        if (promotion_worker) {
+          show_status( <text> );
+          return;
+        }
+        const bool unapplied_results =
+            !results_applied && std::any_of(candidates.begin(), candidates.end(), [](const Candidate& candidate) {
+              return !candidate.main_calibration && (candidate.complete || candidate.has_selected_frames);
+            });
+        if (unapplied_results) {
+          close_prompt_active = true;
+          QMessageBox prompt(QMessageBox::Question, <text>, <text>, QMessageBox::NoButton, dialog);
+          prompt.setObjectName("stitchExperimentCloseGuard");
+          prompt.setInformativeText( <text> );
+          auto* use = prompt.addButton( <text>, QMessageBox::AcceptRole);
+          auto* discard = prompt.addButton( <text>, QMessageBox::ActionRole);
+          auto* keep = prompt.addButton( <text>, QMessageBox::RejectRole);
+          use->setIcon(action_icon(ActionIcon::Apply));
+          discard->setIcon(action_icon(ActionIcon::Save));
+          keep->setIcon(action_icon(ActionIcon::Cancel));
+          use->setObjectName("stitchExperimentCloseUse");
+          discard->setObjectName("stitchExperimentCloseDiscard");
+          keep->setObjectName("stitchExperimentCloseCancel");
+          prompt.setDefaultButton(keep);
+          prompt.setEscapeButton(keep);
+          use->setEnabled(can_apply_selected());
+          if (!use->isEnabled())
+            prompt.setInformativeText( <text> );
+          prompt.exec();
+        """,
+        "experiment close questions",
+    )
+    # Both questions' buttons have object names: they are controls.
+    labels.update(
+        {
+            "stitchExperimentCloseWorkflowCancel": qt_text(stop),
+            "stitchExperimentCloseWorkflowKeep": qt_text(keep_running),
+            "stitchExperimentCloseUse": qt_text(use),
+            "stitchExperimentCloseDiscard": qt_text(keep_results),
+            "stitchExperimentCloseCancel": qt_text(cancel),
+        }
+    )
+    result["close.unconfirmed"] = (
+        "{}"
+        + statement_texts(
+            dialog,
+            """
+        void workflow_close_failed(const QString& error) {
+          close_after_workflow = false;
+          close_cancel_sent = false;
+          show_status(error + <text>, true);
+          update_controls();
+        }
+        """,
+            "experiment close failure",
+        )[0]
+    )
+    result["close.recovery"] = statement_texts(
+        dialog,
+        """
+        if (!error.isEmpty() || value.value("state").toString() == "recovery")
+          s.workflow_close_failed(error.isEmpty() ? <text> : error);
+        """,
+        "experiment close recovery",
+    )[0]
+
+    # Seam blend: the selector's three modes, and the entry it adds for a
+    # saved mode that is none of them or for settings it cannot read. Its name
+    # for assistive technology goes with the control's other words.
+    (
+        controls["accessible_names"]["stitchExperimentBlendMode"],
+        _,
+        result["blend.laplacian"],
+        result["blend.alpha"],
+        result["blend.hard_seam"],
+    ) = statement_texts(
+        dialog,
+        """
+        s.blend_mode->setObjectName("stitchExperimentBlendMode");
+        s.blend_mode->setAccessibleName( <text> );
+        s.blend_mode->setToolTip( <other> );
+        s.blend_mode->addItem( <text>, "laplacian");
+        s.blend_mode->addItem( <text>, "alpha");
+        s.blend_mode->addItem( <text>, "gpu-hard-seam");
+        """,
+        "experiment seam blend",
+    )
+    unsupported = statement_texts(
+        dialog,
+        """
+        int index = s.blend_mode->findData(mode);
+        if (index < 0) {
+          s.blend_mode->addItem(mode + <text>, mode);
+          index = s.blend_mode->count() - 1;
+        }
+        """,
+        "experiment unsupported seam blend",
+    )[0]
+    result["blend.unsupported"] = "{}" + unsupported
+    result["blend.unavailable"] = statement_texts(
+        dialog,
+        """
+        } catch (const std::exception& error) {
+          s.blend_settings_error = <other> + QString::fromUtf8(error.what());
+          s.blend_mode->addItem( <text>, QString());
+          s.blend_mode->setCurrentIndex(s.blend_mode->count() - 1);
+          s.blend_mode->setEnabled(false);
+        """,
+        "experiment seam blend failure",
+    )[1]
+
+    # The candidate table: one row's cells, in the order of its columns.
+    (
+        rotation,
+        result["cell.rotation.saved"],
+        result["cell.name.main"],
+        manual,
+        players,
+        baseline,
+        candidate,
+        result["cell.cp.edited"],
+        queued,
+        ready,
+        result["cell.status.saved_frames"],
+        result["cell.input_lens.per_camera"],
+        result["cell.input_lens.saved"],
+        result["cell.match_selection.manual"],
+        _,
+        _,
+    ) = statement_texts(
+        dialog,
+        """
+        const QString rotation = settings.rink_rotation_degrees ? QString( <text> )
+                                                                      .arg((*settings.rink_rotation_degrees)[1], 0, 'g', 6)
+                                                                      .arg((*settings.rink_rotation_degrees)[2], 0, 'g', 6)
+                                                                : <text>;
+        const QStringList columns = {
+            candidate.main_calibration           ? QString( <text> )
+                : settings.manual_control_points ? QString( <text> ).arg(candidate.sequence)
+                : candidate.has_selected_frames || candidate.selection_owner_sequence != 0 ||
+                    !candidate.saved_selection_fingerprint.empty()
+                ? QString( <text> ).arg(candidate.sequence)
+                : QString(candidate.requires_ice_mask ? <text> : <text>).arg(candidate.sequence),
+            settings.manual_control_points ? QString( <text> ) : QString::number(settings.control_points),
+            QString::number(settings.frame_count),
+            QString::fromStdString(settings.stitch_frame_time),
+            rotation,
+            candidate.queued                   ? <text>
+                : candidate.complete           ? <text>
+                : !candidate.failure.isEmpty() ? candidate.failure
+                                               : <text>,
+            frame_selection_policy(candidate).first,
+            candidate_image_size(candidate),
+            candidate_matcher_label(candidate),
+            settings.camera
+                ? (settings.camera->input_cameras.empty() ? QString::fromStdString(settings.camera->input_lens.projection)
+                                                          : QString( <text> ))
+                : QString( <text> ),
+            settings.manual_control_points                                                  ? <text>
+                : settings.control_point_selection.value_or("legacy") == "quality-coverage" ? <other>
+                                                                                            : <other>,
+        };
+        """,
+        "experiment table row",
+    )
+    # A row's name and its Status cell are written again elsewhere, and each
+    # place has to write the row's words: a row whose saved frames came with
+    # the save, a row that became a baseline, the rows left by a removal, a
+    # row that Start queued, and the cell of a calibration that ended well.
+    players_saved, queued_saved = statement_texts(
+        dialog,
+        """
+        if (candidates[row].has_selected_frames)
+          table->item(row, 0)->setText(QString( <text> ).arg(candidates[row].sequence));
+        table->item(row, 5)->setText(candidates[row].queued ? <text> : candidates[row].failure);
+        """,
+        "experiment saved row",
+    )
+    baseline_marked = statement_texts(
+        dialog,
+        """
+        baseline.requires_ice_mask = true;
+        table->item(baseline.row, 0)->setText(QString( <text> ).arg(baseline.sequence));
+        """,
+        "experiment baseline row",
+    )[0]
+    players_kept, baseline_kept, candidate_kept = statement_texts(
+        dialog,
+        """
+        table->item(index, 0)->setText(QString(
+                                           !candidate.saved_selection_fingerprint.empty() ? <text>
+                                               : candidate.requires_ice_mask              ? <text>
+                                                                                          : <text>)
+                                           .arg(candidate.sequence));
+        """,
+        "experiment renumbered row",
+    )
+    queued_started = statement_texts(
+        dialog,
+        """
+        const auto saved = persist_candidate(candidate, "queued");
+        if (!saved.ok()) {
+          candidate.queued = false;
+          show_status(QString::fromStdString(saved.ToString()), true);
+          return;
+        }
+        table->item(candidate.row, 5)->setText( <text> );
+        """,
+        "experiment queued row",
+    )[0]
+    # The end of a run of the dialog's own runner: Ready, or the first reason
+    # that applies, which becomes the Status cell's text.
+    ready_finished, _, cancelled_run, _, _, calibration_failed = statement_texts(
+        dialog,
+        """
+        if (finished.complete) {
+          finished.failure.clear();
+          table->item(pending_candidate_row, 5)->setText( <text> );
+        } else if (!continue_with_solve) {
+          if (current_candidate_workspace_unsafe)
+            finished.failure = <other>;
+          else if (cancelling || closing)
+            finished.failure = <text>;
+          else if (!pending_candidate_startup_error.isEmpty())
+            finished.failure = pending_candidate_startup_error;
+          else if (pending_candidate_exit_status != QProcess::NormalExit)
+            finished.failure = <other>;
+          else if (pending_candidate_exit_code != 0) {
+            finished.failure = candidate_process_error(finished);
+            if (finished.failure.isEmpty())
+              finished.failure = QString( <other> ).arg(pending_candidate_exit_code);
+          } else if (!configured.ok())
+            finished.failure = QString::fromStdString(configured.ToString());
+          else
+            finished.failure = <text>;
+          table->item(pending_candidate_row, 5)->setText(finished.failure);
+        """,
+        "experiment finished row",
+    )
+    what = "experiment table row"
+    result.update(
+        {
+            "cell.rotation": qt_arguments(rotation, what),
+            "cell.name.manual": qt_arguments(manual, what),
+            "cell.name.players": qt_arguments(
+                same_text(what, players, players_saved, players_kept), what
+            ),
+            "cell.name.baseline": qt_arguments(
+                same_text(what, baseline, baseline_marked, baseline_kept), what
+            ),
+            "cell.name.candidate": qt_arguments(
+                same_text(what, candidate, candidate_kept), what
+            ),
+            "cell.status.queued": same_text(what, queued, queued_saved, queued_started),
+            "cell.status.ready": same_text(what, ready, ready_finished),
+        }
+    )
+
+    # The dialog's own runner. Start batch gives it rows only where no
+    # workflow takes them, an occasion the browser does not have: its batches
+    # are workflows. Save & recalibrate and Prepare editable copy always give
+    # it the one row they make, and that occasion the browser has. Such a row
+    # is new, with the frames its source saved or none to find: it has no
+    # baseline and follows no frame owner, so nothing scans for it and
+    # nothing it waits for can have failed. What it can say is carried; the
+    # player scan's two texts and the failures of a baseline and of a shared
+    # frame selection are held with the rules that keep them from such a row
+    # (`<other>`), and are not.
+    statement(
+        dialog,
+        """
+        Candidate candidate;
+        candidate.stored = **result;
+        candidate.workspace = (**result).workspace;
+        candidate.settings = (**result).workspace.settings;
+        candidate.sequence = (**result).sequence;
+        candidate.saved_selection_fingerprint = (**result).selection_fingerprint;
+        candidate.has_selected_frames = !candidate.saved_selection_fingerprint.empty();
+        set_candidate_row(std::move(candidate));
+        const int row = static_cast<int>(candidates.size()) - 1;
+        table->selectRow(row);
+        if (!closing)
+          start_candidate_batch(candidate_key(candidates[row]), true, preparing);
+        """,
+        "experiment one-row batch",
+    )
+    statement_texts(
+        dialog,
+        """
+        if (!owner_workspace && !candidate.has_selected_frames && candidate.baseline_sequence != 0 &&
+            candidate.selection_owner_sequence == candidate.sequence) {
+          Candidate* baseline = baseline_for(candidate);
+          if (!baseline || !baseline->complete || !baseline->workspace) {
+            candidate.failure = <other>;
+            if (baseline && !baseline->failure.isEmpty())
+              candidate.failure += QString( <other> ).arg(baseline->sequence).arg(baseline->failure);
+            (void)persist_candidate(candidate, "failed");
+            (void)release_reservation(candidate);
+            table->item(candidate.row, 5)->setText(candidate.failure);
+            table->item(candidate.row, 5)->setToolTip(candidate.failure);
+            append_output_message(QString( <other> ).arg(candidate.sequence).arg(candidate.failure));
+            QTimer::singleShot(0, dialog, [this]() { launch_next_candidate(); });
+            return;
+          }
+          candidate.phase = CandidatePhase::kScan;
+        }
+        """,
+        "experiment player scan rule",
+    )
+    statement_texts(
+        dialog,
+        """
+        if (!candidate.has_selected_frames && candidate.selection_owner_sequence != 0 &&
+            candidate.selection_owner_sequence != candidate.sequence) {
+          Candidate* owner = selection_owner_for(candidate);
+          if (!owner || !owner->has_selected_frames || !owner->workspace || owner->selection_reuse_blocked) {
+            candidate.failure = <other>;
+            if (owner && !owner->failure.isEmpty())
+              candidate.failure += QString( <other> ).arg(owner->sequence).arg(owner->failure);
+        """,
+        "experiment shared selection rule",
+    )
+    # The status line and the bar from the batch's start to its end. The bar
+    # shows a percentage: of the table's rows, how far the walk over them is.
+    percent, starting = statement_texts(
+        dialog,
+        """
+        progress->setRange(0, static_cast<int>(candidates.size()));
+        progress->setFormat( <text> );
+        progress->setValue(0);
+        show_status(QString( <text> ).arg(candidates.size()));
+        update_controls();
+        launch_next_candidate();
+        """,
+        "experiment batch start",
+    )
+    if percent != "%p%":
+        raise ValueError("Qt experiment progress changed; review the shared control")
+    result["progress.batch"] = "{}%"
+    # Each row first has its saved frames checked, then its process started.
+    result["cell.status.preparing"] = statement_texts(
+        dialog,
+        """
+        preparation_worker = worker;
+        table->item(candidate.row, 5)->setText( <text> );
+        """,
+        "experiment frame preparation status",
+    )[0]
+    cancelled_prepared = statement_texts(
+        dialog,
+        """
+        if (!result->ok() || cancelling || closing) {
+          prepared.failure = result->ok() ? <text> : QString::fromStdString(result->status().ToString());
+        """,
+        "experiment frame preparation end",
+    )[0]
+    _, result["cell.status.calibrating"], _, calibrating = statement_texts(
+        dialog,
+        """
+        table->item(candidate.row, 5)->setText(scanning ? <other> : <text>);
+        progress->setValue(running_candidate);
+        show_status(
+            QString(scanning ? <other> : <text>)
+                .arg(running_candidate + 1)
+                .arg(candidates.size()));
+        """,
+        "experiment batch progress",
+    )
+    # The batch's end: the rows it did not reach, then the line's sentence.
+    cancelled_left, _, cancelled_cell, cancelled, unfinished, complete = (
+        statement_texts(
+            dialog,
+            """
+        if (cancelling || closing || running_candidate >= static_cast<int>(candidates.size())) {
+          calibration_process.reset();
+          calibration_process_group = 0;
+          calibration_process_token.clear();
+          batch_active = false;
+          for (Candidate& pending : candidates) {
+            if (!pending.queued || (batch_only_row >= 0 && pending.row != batch_only_row))
+              continue;
+            if (!pending.selection_reuse_blocked) {
+              (void)release_reservation(pending);
+              pending.queued = false;
+              pending.failure = <text>;
+              const auto saved = persist_candidate(pending, "failed");
+              if (!saved.ok())
+                show_status(QString::fromStdString(saved.ToString()), true);
+            }
+            table->item(pending.row, 5)
+                ->setText(pending.selection_reuse_blocked ? <other> : <text>);
+          }
+          progress->setValue(std::min(running_candidate, static_cast<int>(candidates.size())));
+          const auto unfinished = std::count_if(candidates.begin(), candidates.end(), retryable_candidate);
+          show_status(
+              cancelling || closing
+                  ? <text>
+                  : unfinished > 0
+                  ? QString( <text> ).arg(unfinished)
+                  : <text>);
+        """,
+            "experiment batch end",
+        )
+    )
+    result["status.batch.cancelling"] = statement_texts(
+        dialog,
+        """
+        connect(s.cancel, &QPushButton::clicked, this, [&s]() {
+          s.local_after_workflows = false;
+          if (s.workflow && s.workflow->active()) {
+            s.workflow->cancel();
+            return;
+          }
+          s.cancelling = true;
+          s.show_status( <text> );
+          s.stop_calibration_process();
+        });
+        """,
+        "experiment batch cancel",
+    )[0]
+    result.update(
+        {
+            "status.batch.starting": qt_arguments(starting, "experiment batch start"),
+            "status.batch.calibrating": qt_arguments(
+                calibrating, "experiment batch progress"
+            ),
+            "status.batch.cancelled": cancelled,
+            "status.batch.unfinished": qt_arguments(unfinished, "experiment batch end"),
+            "status.batch.complete": complete,
+            "cell.status.cancelled": same_text(
+                "experiment cancelled status",
+                cancelled_run,
+                cancelled_prepared,
+                cancelled_left,
+                cancelled_cell,
+            ),
+            "cell.status.calibration_failed": calibration_failed,
+        }
+    )
+    # A row whose record belongs to an active workflow, until that workflow's
+    # status gives the cell the state of the row's stage.
+    owner_before, owner_after = statement_texts(
+        dialog,
+        """
+        if (record.workflow_active)
+          candidate.failure = <text> + QString::fromStdString(record.workflow_id) + <text>;
+        """,
+        "experiment workflow owner",
+    )
+    result["cell.status.workflow_owner"] = owner_before + "{}" + owner_after
+    # Frame selection: the cell's word and its help, policy by policy.
+    (
+        result["cell.frame_selection.anchor"],
+        result["help.frame_selection.anchor"],
+        unavailable_selection,
+        result["cell.frame_selection.unconfirmed"],
+        result["help.frame_selection.unavailable"],
+        result["cell.frame_selection.saved"],
+        result["help.frame_selection.saved"],
+        result["help.frame_selection.saved.workflow"],
+        unavailable_pending,
+        result["cell.frame_selection.pending"],
+        result["help.frame_selection.pending"],
+        result["cell.frame_selection.baseline"],
+        result["cell.frame_selection.ordinary"],
+        result["help.frame_selection.baseline"],
+        result["help.frame_selection.ordinary"],
+    ) = statement_texts(
+        dialog,
+        """
+        static std::pair<QString, QString> frame_selection_policy(const Candidate& candidate) {
+          if (candidate.settings.frame_count == 1) {
+            return { <text>, <text> };
+          }
+          const bool frozen = candidate.has_selected_frames || !candidate.saved_selection_fingerprint.empty() ||
+              (candidate.stored && !candidate.stored->selection_fingerprint.empty());
+          const bool scan_planned =
+              candidate.baseline_sequence != 0 || (candidate.stored && !candidate.stored->baseline_workspace_key.empty());
+          const bool workflow_owned = candidate.stored && candidate.stored->workflow_active;
+          const bool workflow_lock_only = workflow_owned && candidate.stored->process_token.empty() &&
+              candidate.stored->process_session_id == 0 && candidate.stored->failure.empty() &&
+              candidate.stored->state != "failed" && candidate.stored->state != "quarantined";
+          if ((candidate.selection_reuse_blocked && !workflow_lock_only) ||
+              (candidate.main_calibration && !candidate.failure.isEmpty())) {
+            return { frozen || scan_planned ? <text> : <text>, <text> };
+          }
+          if (frozen) {
+            return { <text>, QString( <text> ) + (workflow_owned ? <text> : "") };
+          }
+          if (scan_planned || candidate.selection_owner_sequence != 0) {
+            return {
+                !candidate.queued && !candidate.failure.isEmpty() && !workflow_lock_only ? <text> : <text>,
+                <text> };
+          }
+          return {
+              candidate.requires_ice_mask ? <text> : <text>,
+              candidate.requires_ice_mask ? <text> : <text> };
+        }
+        """,
+        "experiment frame selection policy",
+    )
+    result["cell.frame_selection.unavailable"] = same_text(
+        "experiment frame selection policy", unavailable_selection, unavailable_pending
+    )
+    result["help.cp.edited"] = statement_texts(
+        dialog,
+        """
+        table->item(row, 6)->setToolTip(frame_selection_policy(candidate).second);
+        table->item(row, 5)->setToolTip(candidate.failure);
+        if (settings.manual_control_points)
+          table->item(row, 1)->setToolTip( <text> );
+        """,
+        "experiment cell help",
+    )[0]
+    # The Input lens cell's help: one camera's lines, then how the lines of
+    # several are joined, each under its source's name.
+    result["help.input_lens"] = qt_arguments(
+        statement_texts(
+            dialog,
+            r"""
+            const auto describe = [](const hm::stitching::StitchCameraSelection& camera) {
+              const auto& lens = camera.input_lens;
+              return QString( <text> )
+                  .arg(camera.horizontal_fov, 0, 'g', 12)
+                  .arg(QString::fromStdString(lens.optimization))
+                  .arg(lens.distortion[0], 0, 'g', 12)
+                  .arg(lens.distortion[1], 0, 'g', 12)
+                  .arg(lens.distortion[2], 0, 'g', 12)
+                  .arg(lens.center_offset[0] * 100, 0, 'g', 12)
+                  .arg(lens.center_offset[1] * 100, 0, 'g', 12)
+                  .arg(QString::fromStdString(lens.projection));
+            };
+            QStringList descriptions;
+            for (const auto& [source, values] : settings.camera->input_cameras)
+              descriptions << QString::fromStdString(source) + "\n" + describe(settings.camera->for_source(source));
+            table->item(row, 9)->setToolTip(descriptions.empty() ? describe(*settings.camera) : descriptions.join("\n\n"));
+            """,
+            "experiment input lens help",
+        )[0],
+        "experiment input lens help",
+    )
+    (
+        result["cell.image_size.inherited"],
+        result["cell.image_size.native"],
+        size_unavailable,
+    ) = statement_texts(
+        dialog,
+        """
+        QString candidate_image_size(const Candidate& candidate) const {
+          try {
+            const QString fixed = fixed_feature_size(candidate_matcher(candidate));
+            if (!fixed.isEmpty())
+              return fixed;
+            if (!candidate.settings.control_point_resolution)
+              return <text>;
+            const auto& resolution = *candidate.settings.control_point_resolution;
+            return resolution == "native" ? <text> : QString::fromStdString(resolution).toUpper();
+          } catch (const std::exception&) {
+            return <text>;
+          }
+        }
+        """,
+        "experiment image size",
+    )
+    (
+        result["cell.matcher.filters_off"],
+        result["cell.matcher.ransac_off"],
+        result["cell.matcher.homography_off"],
+        matcher_unavailable,
+    ) = statement_texts(
+        dialog,
+        """
+        if (candidate.settings.control_point_filtering && !candidate.settings.manual_control_points) {
+          const auto filtering = *candidate.settings.control_point_filtering;
+          if (!filtering.epipolar_ransac && !filtering.homography_consistency)
+            label += <text>;
+          else if (!filtering.epipolar_ransac)
+            label += <text>;
+          else if (!filtering.homography_consistency)
+            label += <text>;
+        }
+        return label;
+        } catch (const std::exception&) {
+          return <text>;
+        }
+        """,
+        "experiment matcher label",
+    )
+    result["cell.unavailable"] = same_text(
+        "experiment unavailable cell", size_unavailable, matcher_unavailable
+    )
+    # The table's columns, in their order, and the help of the second one.
+    *headers, result["help.cp_header"] = statement_texts(
+        dialog,
+        """
+        s.table->setObjectName("stitchExperimentCandidates");
+        s.table->setHorizontalHeaderLabels(
+            { <text>,
+             <text>,
+             <text>,
+             <text>,
+             <text>,
+             <text>,
+             <text>,
+             <text>,
+             <text>,
+             <text>,
+             <text> });
+        s.table->horizontalHeaderItem(1)->setToolTip( <text> );
+        """,
+        "experiment table header",
+    )
+    columns = (
+        "candidate",
+        "cp",
+        "frames",
+        "first_frame",
+        "rotation",
+        "status",
+        "frame_selection",
+        "image_size",
+        "matcher",
+        "input_lens",
+        "match_selection",
+    )
+    result.update(
+        {
+            f"table.header.{name}": header
+            for name, header in zip(columns, headers, strict=True)
+        }
+    )
+    # What stands in the dialog without an object name: the two view tabs,
+    # the title over the preview, the label of the row that holds the player
+    # search's two controls, and the one entry of Match selection that is no
+    # selection policy. A tab's text is what Qt draws on it.
+    _, preview_tab, _, workflow_tab = statement_texts(
+        dialog,
+        """
+        s.view_tabs->setObjectName("stitchExperimentViewTabs");
+        s.view_tabs->addTab(preview_panel, tab_icon( <other> ), <text> );
+        s.view_tabs->addTab(workflow_panel, tab_icon( <other> ), <text> );
+        splitter->addWidget(s.view_tabs);
+        """,
+        "experiment view tabs",
+    )
+    result.update(
+        {"tab.preview": qt_text(preview_tab), "tab.workflow": qt_text(workflow_tab)}
+    )
+    result["group.preview"] = statement_texts(
+        dialog,
+        """
+        auto* preview_header = new QHBoxLayout();
+        preview_header->addWidget(new QLabel( <text>, preview_panel));
+        """,
+        "experiment preview title",
+    )[0]
+    result["group.player_search"] = statement_texts(
+        dialog,
+        """
+        auto* player_options = new QHBoxLayout();
+        player_options->addWidget(s.prefer_player_frames);
+        player_options->addWidget(s.scan_duration);
+        matrix_layout->addRow( <text>, player_options);
+        """,
+        "experiment player search row",
+    )[0]
+    result["choice.match_selection.both"] = statement_texts(
+        dialog,
+        """
+        s.control_point_selection->setObjectName("stitchExperimentControlPointSelection");
+        s.control_point_selection->addItem( <other>, "quality-coverage");
+        s.control_point_selection->addItem( <other>, "legacy");
+        s.control_point_selection->addItem( <text>, "both");
+        s.control_point_selection->setToolTip(
+        """,
+        "experiment match selection entries",
+    )[2]
+
+    # View runner log, for a row: what a log that cannot be read says, the
+    # viewer's title, and the line over a log of which only the end is shown.
+    unreadable, title, truncated = statement_texts(
+        dialog,
+        """
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+          show_status( <text> + file.errorString(), true);
+          return;
+        }
+        constexpr qint64 maximum = 1024 * 1024;
+        const bool truncated = file.size() > maximum;
+        if (truncated)
+          file.seek(file.size() - maximum);
+        const QByteArray bytes = file.read(maximum);
+        QDialog viewer(dialog);
+        viewer.setObjectName("stitchExperimentRunnerLogViewer");
+        viewer.setWindowTitle(QString( <text> ).arg(candidates[row].sequence));
+        viewer.resize(1050, 650);
+        auto* layout = new QVBoxLayout(&viewer);
+        auto* location = new QLabel((truncated ? <text> : "") + path);
+        """,
+        "experiment runner log viewer",
+    )
+    result["refusal.log.unreadable"] = unreadable + "{}"
+    result["log.title"] = qt_arguments(title, "experiment runner log viewer")
+    result["log.truncated"] = truncated + "{}"
+    result["log.close"] = qt_text(
+        statement_texts(
+            dialog,
+            """
+            contents->setObjectName("stitchExperimentRetainedRunnerLog");
+            contents->setReadOnly(true);
+            layout->addWidget(contents, 1);
+            auto* close = new QPushButton(action_icon(ActionIcon::Close), <text> );
+            QObject::connect(close, &QPushButton::clicked, &viewer, &QDialog::accept);
+            """,
+            "experiment runner log viewer button",
+        )[0]
+    )
+    before, after = statement_texts(
+        dialog,
+        """
+        QString location = <text> + QString::fromStdString(store->directory.string()) + <text>;
+        """,
+        "experiment cache line",
+    )
+    result["cache.location"] = before + "{}" + after
+
+    # Inspect calibration frames opens a window on the selected row: its
+    # title, and the one button that leads to the match editor. The button has
+    # two labels, by what the row saved, and a help for each.
+    result["frames.title"] = qt_arguments(
+        statement_texts(
+            dialog,
+            """
+            viewer.setObjectName("stitchExperimentFrameInspector");
+            viewer.setWindowTitle(QString( <text> ).arg(candidates[row].sequence));
+            """,
+            "experiment frames window",
+        )[0],
+        "experiment frames window",
+    )
+    (
+        edit_matches,
+        edit_copy,
+        controls["state_help"]["stitchExperimentEditMatches.editable"],
+        controls["state_help"]["stitchExperimentEditMatches.copy"],
+    ) = statement_texts(
+        dialog,
+        """
+        bool editable = false;
+        const auto config =
+            hm::stitching::load_game_config_file(candidates[row].workspace->game_directory / "_hockeymon/config.yaml");
+        if (config.ok() && config->has_value()) {
+          const YAML::Node saved = (**config)["hstream_ui"]["stitching_calibration"]["match_snapshot"];
+          editable = saved && saved.IsScalar();
+        }
+        auto* footer = new QHBoxLayout();
+        auto* edit = new QPushButton(
+            action_icon(editable ? ActionIcon::Inspect : ActionIcon::Prepare),
+            editable ? <text> : <text>);
+        edit->setObjectName("stitchExperimentEditMatches");
+        edit->setToolTip(editable ? <text> : <text>);
+        edit->setEnabled(store && store_error.isEmpty() && !batch_active && !(workflow && workflow->active()));
+        """,
+        "experiment frames edit button",
+    )
+    result["frames.edit.matches"], result["frames.edit.copy"] = (
+        qt_text(edit_matches),
+        qt_text(edit_copy),
+    )
+
+    # What the dialog says of match editing: the three kinds of work, and the
+    # refusal while other work has the dialog.
+    result["status.matches.loading"] = statement_texts(
+        dialog,
+        """
+        editor.exec();
+        });
+        QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        show_status( <text> );
+        worker->start();
+        update_controls();
+        }
+        """,
+        "experiment match loading",
+    )[0]
+    result["status.matches.preparing"], result["status.matches.saving"] = (
+        statement_texts(
+            dialog,
+            "show_status(preparing ? <text> : <text>);",
+            "experiment match candidate",
+        )
+    )
+    result["refusal.matches.busy"] = statement_texts(
+        dialog,
+        """
+        if (report_refusal && !closing && row >= 0 && row < static_cast<int>(candidates.size()) &&
+            candidates[row].workspace)
+          show_status( <text>, true);
+        return;
+        """,
+        "experiment match refusal",
+    )[0]
+    _, saving_matches, preparing_copy, needs_idle = statement_texts(
+        dialog,
+        """
+        const QString reason = !store ? QString( <other> )
+                                      : QString(edited ? <text> : <text>) + <text>;
+        show_status(reason, true);
+        if (editor)
+          editor->setSaving(false, reason);
+        """,
+        "experiment match candidate refusal",
+    )
+    result.update(
+        {
+            "refusal.matches.saving": saving_matches + needs_idle,
+            "refusal.matches.copy": preparing_copy + needs_idle,
+        }
+    )
+    # Edit matches… on a row that saved no matches: the worker's status, which
+    # the line shows as an error behind the name of the status code.
+    result["refusal.matches.unavailable"] = statement_texts(
+        dialog,
+        """
+        const auto snapshot = (**config)["hstream_ui"]["stitching_calibration"]["match_snapshot"];
+        if (!snapshot || !snapshot.IsScalar()) {
+          result->status = absl::NotFoundError( <text> );
+          return;
+        }
+        """,
+        "experiment match snapshot refusal",
+    )[0]
+    statement(
+        dialog,
+        """
+        if (!result->status.ok()) {
+          show_status(QString::fromStdString(result->status.ToString()), true);
+          return;
+        }
+        const auto expected = result->matches.fingerprint;
+        """,
+        "experiment match snapshot refusal colour",
+    )
+    return result
+
+
+def experiment_workflow_text(workflow):
+    """The Workflow tab's sentences: what a batch that Slurm runs says of itself.
+
+    `workflow.availability.*` stand beside the execution profile and
+    `workflow.status.*` on the dialog's status line; the rest belong to the
+    monitor: its summary line, a card's name, the attempt list, the lines of
+    the stage details and the stage log.
+    """
+    result = Once()
+    (
+        result["help.workflow.availability.unconfigured"],
+        result["workflow.availability.unconfigured"],
+        result["workflow.availability.loading"],
+        loading_before,
+        loading_after,
+    ) = statement_texts(
+        workflow,
+        """
+        if (registry.isEmpty()) {
+          const QString reason = <text>;
+          profile->setToolTip(reason);
+          availability->setText( <text> );
+          availability->setToolTip(reason);
+          controls();
+          return;
+        }
+        profile->setToolTip({});
+        availability->setText( <text> );
+        availability->setToolTip( <text> + registry + <text> );
+        """,
+        "workflow availability",
+    )
+    result["help.workflow.availability.loading"] = loading_before + "{}" + loading_after
+    cannot_load, result["workflow.availability.failed"], repair = statement_texts(
+        workflow,
+        """
+        if (!error.isEmpty()) {
+          const QString reason = <text> + error;
+          notify(reason, true);
+          profile->setToolTip(reason);
+          availability->setText( <text> );
+          availability->setToolTip(reason + <text> );
+          controls();
+          return;
+        }
+        """,
+        "workflow profile failure",
+    )
+    result["help.workflow.availability.failed"] = cannot_load + "{}" + repair
+    result["workflow.status.profiles_failed"] = cannot_load + "{}"
+    (
+        entry_open,
+        entry_close,
+        result["help.workflow.availability.none"],
+        result["workflow.availability.none"],
+        result["workflow.availability.choose"],
+    ) = statement_texts(
+        workflow,
+        """
+        profile->addItem((label.isEmpty() ? id : label) + <text> + object.value("executor").toString() + <text>, id);
+        }
+        profiles_ready = true;
+        if (profile->count() == 1) {
+          const QString reason = <text>;
+          profile->setToolTip(reason);
+          availability->setText( <text> );
+          availability->setToolTip(reason);
+        } else {
+          availability->setText( <text> );
+          availability->setToolTip({});
+        }
+        """,
+        "workflow profiles",
+    )
+    result["workflow.profile"] = "{}" + entry_open + "{}" + entry_close
+    result["workflow.profile.retained"] = (
+        "{}"
+        + statement_texts(
+            workflow,
+            "profile->addItem(profile_id + <text>, profile_id);",
+            "workflow retained profile",
+        )[0]
+    )
+
+    # Start batch with a profile: the monitor's line while the request is on
+    # its way, then what the status line says of its answer.
+    result["workflow.summary.submitting"] = (
+        statement_texts(
+            workflow,
+            """
+        if (!exporting) {
+          workflow = id;
+          snapshot = {{"workflow_id", id}, {"state", "submitting"}, {"epoch", 0}, {"nodes", QJsonArray{}}};
+          showMonitor(true);
+          summary->setText( <text> + id);
+        """,
+            "workflow submission",
+        )[0]
+        + "{}"
+    )
+    unconfirmed = statement_texts(
+        workflow,
+        """
+        } else {
+          notifyUnconfirmed(error + <text>);
+          refresh();
+        }
+        """,
+        "workflow submission failure",
+    )[0]
+    result["workflow.status.unconfirmed"] = "{}" + unconfirmed
+    result["workflow.status.submitted"], result["workflow.status.unanswered"] = (
+        statement_texts(
+            workflow,
+            """
+        if (currentSnapshot(result)) {
+          render(result);
+          notify( <text> );
+        } else {
+          notifyUnconfirmed( <text> );
+          refresh();
+        }
+        """,
+            "workflow submission answer",
+        )
+    )
+    # The sentence that takes an unconfirmed one's place once the workflow's
+    # state is known again.
+    (
+        confirmed_before,
+        confirmed_after,
+        result["workflow.status.confirmed.cleanup"],
+        result["workflow.status.confirmed.succeeded"],
+        result["workflow.status.confirmed.failed"],
+        result["workflow.status.recovered"],
+    ) = statement_texts(
+        workflow,
+        """
+        QString value = <text> + state + <text>;
+        bool error = state == "failed" || state == "recovery";
+        if (terminal(state) && !snapshot.value("owner_released").toBool())
+          value += <text>;
+        else if (state == "succeeded")
+          value += <text>;
+        else if (error)
+          value += <text>;
+        else if (!terminal(state))
+          value = <text>;
+        """,
+        "workflow confirmation",
+    )
+    result["workflow.status.confirmed"] = confirmed_before + "{}" + confirmed_after
+    # Reading the workflow's state failed, or answered for an earlier one.
+    (
+        unavailable_before,
+        unavailable_state,
+        status_before,
+        status_after,
+        result["workflow.status.waiting"],
+    ) = statement_texts(
+        workflow,
+        """
+        if (!error.isEmpty()) {
+          summary->setText( <text> + workflow + <text> + error);
+          notifyUnconfirmed( <text> + error + <text> );
+          return;
+        }
+        if (!currentSnapshot(result)) {
+          notifyUnconfirmed( <text> );
+        """,
+        "workflow monitoring failure",
+    )
+    result["workflow.status.unavailable"] = status_before + "{}" + status_after
+    result["workflow.summary.unavailable"] = (
+        unavailable_before + "{}" + unavailable_state + "{}"
+    )
+
+    # A retry whose answer does not prove what became of it, and a status
+    # that is older than the retry. Each is an unconfirmed notice, which the
+    # status line shows as an error.
+    retry_unconfirmed = statement_texts(
+        workflow,
+        """
+        if (retry_epoch >= 0) {
+          notifyUnconfirmed(error + <text>);
+          refresh();
+        } else
+        """,
+        "workflow retry failure",
+    )[0]
+    result["workflow.status.retry.unconfirmed"] = "{}" + retry_unconfirmed
+    result["workflow.status.retry.waiting"] = statement_texts(
+        workflow,
+        """
+        if (retry_epoch >= 0) {
+          if (result.value("workflow_id").toString() != workflow || !result.value("epoch").isDouble() ||
+              result.value("epoch").toInt(-1) < retry_epoch) {
+            notifyUnconfirmed( <text> );
+            return;
+          }
+        """,
+        "workflow retry status",
+    )[0]
+    statement(
+        workflow,
+        """
+        void notifyUnconfirmed(const QString& value) {
+          const auto previous = transient_notice;
+          notify(value, true, previous);
+          transient_notice = value;
+        }
+        """,
+        "workflow unconfirmed notice",
+    )
+    # The monitor. Its line names the workflow and its state.
+    summary_before, summary_between, result["workflow.summary.waiting_release"] = (
+        statement_texts(
+            workflow,
+            """
+        summary->setText(
+            <text> + workflow + <text> + snapshot.value("state").toString() +
+            (terminal(snapshot.value("state").toString()) && !snapshot.value("owner_released").toBool()
+                 ? <text>
+                 : ""));
+        """,
+            "workflow summary",
+        )
+    )
+    result["workflow.summary"] = summary_before + "{}" + summary_between + "{}"
+    same_text("workflow summary", summary_before, unavailable_before)
+    result["workflow.card.name"] = (
+        "{}"
+        + statement_texts(
+            workflow,
+            "button->setAccessibleName(stageLabel(node) + <text> + stageStatus(node));",
+            "workflow card name",
+        )[0]
+        + "{}"
+    )
+    result["workflow.attempt"] = qt_arguments(
+        statement_texts(
+            workflow,
+            """
+            attempt->addItem(
+                QString( <text> )
+                    .arg(saved.value("epoch").toInt())
+                    .arg(saved.value("state").toString(), saved.value("id").toString().left(8)),
+                saved.value("id").toString());
+            """,
+            "workflow attempt label",
+        )[0],
+        "workflow attempt label",
+    )
+    # A stage's name, by its kind: as a plan names it, and as the monitor
+    # renames the stages of a plan sealed with the earlier names.
+    (
+        create,
+        retained,
+        baseline,
+        scan,
+        materialize,
+        reuse,
+        run,
+        numbered,
+    ) = statement_texts(
+        workflow,
+        """
+        QString replacement;
+        if (kind == "experiment-create" && prefix == "Prepare")
+          replacement = <text>;
+        else if (kind == "experiment-create" && prefix == "Prepare retained frames")
+          replacement = <text>;
+        else if (kind == "experiment-baseline" && prefix == "Baseline")
+          replacement = <text>;
+        else if (kind == "experiment-scan" && prefix == "Scan")
+          replacement = <text>;
+        else if (kind == "experiment-materialize" && prefix == "Materialize")
+          replacement = <text>;
+        else if (kind == "experiment-reuse-selection" && prefix == "Selection")
+          replacement = <text>;
+        else if (kind == "experiment-run" && prefix == "Solve")
+          replacement = <text>;
+        return replacement.isEmpty() ? label : replacement + (separator < 0 ? "" : <text> + label.mid(separator + 3));
+        """,
+        "workflow stage names",
+    )
+    limit_before, limit_after, *planned, planned_retained = statement_texts(
+        workflow,
+        """
+        QString label = phase == "run"   ? <text> + QString::number(row.workspace.settings.control_points) + <text>
+            : phase == "create"          ? <text>
+            : phase == "baseline"        ? <text>
+            : phase == "scan"            ? <text>
+            : phase == "materialize"     ? <text>
+            : phase == "reuse-selection" ? <text>
+                                         : phase;
+        if (phase == "create" &&
+            (!row.saved_selection_fingerprint.empty() ||
+             (!row.selection_fingerprint.empty() &&
+              (row.selection_workspace || row.result_workspace || row.state == "complete"))))
+          label = <text>;
+        """,
+        "workflow planned stage names",
+    )
+    if (
+        planned != [create, baseline, scan, materialize, reuse]
+        or planned_retained != retained
+    ):
+        raise ValueError("Qt workflow stage names changed; review the shared control")
+    if not limit_before.startswith(run):
+        raise ValueError("Qt workflow stage names changed; review the shared control")
+    result.update(
+        {
+            "workflow.stage.create": create,
+            "workflow.stage.create.retained": retained,
+            "workflow.stage.baseline": baseline,
+            "workflow.stage.scan": scan,
+            "workflow.stage.materialize": materialize,
+            "workflow.stage.reuse_selection": reuse,
+            "workflow.stage.run": run,
+            "workflow.stage.run.limit": limit_before + "{}" + limit_after,
+            "workflow.stage.numbered": "{}" + numbered + "{}",
+        }
+    )
+    (
+        result["help.workflow.stage.create.retained"],
+        result["help.workflow.stage.create"],
+        result["help.workflow.stage.baseline"],
+        result["help.workflow.stage.scan"],
+        result["help.workflow.stage.materialize"],
+        result["help.workflow.stage.reuse_selection"],
+        result["help.workflow.stage.run"],
+    ) = statement_texts(
+        workflow,
+        """
+        QString stagePurpose(const QJsonObject& node) {
+          const auto kind = node.value("kind").toString();
+          if (kind == "experiment-create")
+            return stageLabel(node).contains("retained frames") ? <text> : <text>;
+          if (kind == "experiment-baseline")
+            return <text>;
+          if (kind == "experiment-scan")
+            return <text>;
+          if (kind == "experiment-materialize")
+            return <text>;
+          if (kind == "experiment-reuse-selection")
+            return <text>;
+          if (kind == "experiment-run")
+            return <text>;
+          return {};
+        }
+        """,
+        "workflow stage purposes",
+    )
+    planned_number = statement_texts(
+        workflow,
+        """
+        {"label", label + <text> + QString::number(row.sequence)},
+        """,
+        "workflow planned stage number",
+    )[0]
+    same_text("workflow stage names", numbered, planned_number)
+    # The Stage selector lists each stage by its name and its state.
+    stage_entry = statement_texts(
+        workflow,
+        """
+        stage->addItem(stageLabel(row) + <text> + row.value("state").toString(), row.value("id").toString());
+        """,
+        "workflow stage entry",
+    )[0]
+    result["workflow.stage.entry"] = "{}" + stage_entry + "{}"
+    # The lines under a stage's purpose, on its card's help and in its details.
+    result["workflow.card.allocation.cpu"], gpus = statement_texts(
+        workflow,
+        """
+        const auto gpus = node.value("resources").toObject().value("gpus").toInt();
+        lines << (gpus == 0 ? <text> : QString( <text> ).arg(gpus));
+        """,
+        "workflow stage allocation",
+    )
+    result["workflow.card.allocation.gpu"] = qt_arguments(
+        gpus, "workflow stage allocation"
+    )
+    prerequisites, none_before, used_by, none_after = statement_texts(
+        workflow,
+        r"""
+        lines << <text> + (prerequisites.isEmpty() ? <text> : prerequisites.join(", "));
+        lines << <text> + (dependents.isEmpty() ? <text> : dependents.join(", "));
+        return lines.join("\n");
+        """,
+        "workflow stage relations",
+    )
+    result.update(
+        {
+            "workflow.card.prerequisites": prerequisites + "{}",
+            "workflow.card.used_by": used_by + "{}",
+            "workflow.card.none": same_text(
+                "workflow stage relations", none_before, none_after
+            ),
+        }
+    )
+    ran_before, ran_after, hint = statement_texts(
+        workflow,
+        """
+        QString tip = stageDescription(node, nodes_);
+        if (const auto work_time = stageWorkTime(node))
+          tip += <text> + hm::ui::elapsed_text(*work_time) + <text>;
+        button->setToolTip(tip + <text>);
+        """,
+        "workflow card help",
+    )
+    if not ran_before.startswith("\n") or not hint.startswith("\n"):
+        raise ValueError("Qt workflow card help changed; review the shared control")
+    result["workflow.card.ran"] = ran_before[1:] + "{}" + ran_after
+    result["workflow.card.log_hint"] = hint[1:]
+    result["workflow.card.log"] = (
+        statement_texts(
+            workflow,
+            "log->setToolTip( <text> + stageLabel(node));",
+            "workflow card log button",
+        )[0]
+        + "{}"
+    )
+    result["workflow.card.status"] = (
+        "{}"
+        + statement_texts(
+            workflow,
+            "return work_time ? state + <text> + hm::ui::elapsed_text(*work_time) : state;",
+            "workflow card status",
+        )[0]
+        + "{}"
+    )
+    # The stage details, line by line: each label is written before its value.
+    (
+        state_line,
+        stage_line,
+        attempt_line,
+        epoch_open,
+        epoch_close,
+        result["workflow.details.scheduler_id"],
+        result["workflow.details.host"],
+        result["workflow.details.cluster"],
+        result["workflow.details.reason"],
+        resources_line,
+    ) = statement_texts(
+        workflow,
+        r"""
+        QString value = stageLabel(node) + "\n" + stageDescription(node, snapshot.value("nodes").toArray()) +
+            <text> + node.value("state").toString() + <text> + node.value("id").toString();
+        if (!saved.isEmpty()) {
+          value += <text> + saved.value("id").toString() + <text> +
+              QString::number(saved.value("epoch").toInt()) + <text>;
+          for (const auto& item :
+               {std::pair<QString, QString>{"scheduler_id", <text>},
+                {"host", <text>},
+                {"cluster", <text>},
+                {"reason", <text>}})
+            if (!fields.value(item.first).toString().isEmpty())
+              value += "\n" + item.second + ": " + fields.value(item.first).toString();
+        }
+        if (node.contains("resources"))
+          value += <text> +
+              QString::fromUtf8(QJsonDocument(node.value("resources").toObject()).toJson(QJsonDocument::Compact));
+        """,
+        "workflow stage details",
+    )
+    lines = [state_line, stage_line, attempt_line, resources_line]
+    if any(not line.startswith("\n") or not line.endswith(": ") for line in lines):
+        raise ValueError("Qt workflow stage details changed; review the shared control")
+    result.update(
+        {
+            "workflow.details.state": state_line[1:] + "{}",
+            "workflow.details.stage": stage_line[1:] + "{}",
+            "workflow.details.attempt": attempt_line[1:]
+            + "{}"
+            + epoch_open
+            + "{}"
+            + epoch_close,
+            "workflow.details.resources": resources_line[1:] + "{}",
+        }
+    )
+    # The stage log: its window's title, and what stands in the log's place
+    # while there is none to show or it is on its way.
+    result["workflow.log.title"] = (
+        statement_texts(
+            workflow,
+            "log_view->window()->setWindowTitle( <text> + stageLabel(selectedNode()));",
+            "workflow stage log title",
+        )[0]
+        + "{}"
+    )
+    none, loading = statement_texts(
+        workflow,
+        """
+        if (!owner->hasSelection() || selected_attempt.isEmpty()) {
+          setLogContents( <text> + details->toPlainText(), source);
+          return;
+        }
+        if (changed) {
+          setLogContents(details->toPlainText() + <text>, source);
+        }
+        """,
+        "workflow stage log",
+    )
+    if not none.endswith("\n\n") or not loading.startswith("\n\n"):
+        raise ValueError("Qt workflow stage log changed; review the shared control")
+    result["workflow.log.none"] = none[:-2]
+    result["workflow.log.loading"] = loading[2:]
+    result["workflow.log.close"] = qt_text(
+        statement_texts(
+            workflow,
+            """
+            log->setObjectName("stitchWorkflowLog");
+            log->setReadOnly(true);
+            log->setMaximumBlockCount(20000);
+            layout->addWidget(log);
+            auto* close = new QPushButton(action_icon(ActionIcon::Close), <text>, dialog);
+            """,
+            "workflow stage log button",
+        )[0]
+    )
+    # The profile selector's own entry, which stands before the registry's
+    # profiles, and the title of the window the monitor expands into.
+    result["choice.profile.local"] = statement_texts(
+        workflow,
+        """
+        s.profile->setObjectName("stitchWorkflowProfile");
+        s.profile->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        s.profile->setMinimumContentsLength(12);
+        s.profile->addItem( <text>, "");
+        """,
+        "workflow local profile",
+    )[0]
+    result["workflow.window.title"] = statement_texts(
+        workflow,
+        """
+        dialog->setObjectName("stitchWorkflowExpandedWindow");
+        dialog->setWindowTitle( <text> );
+        """,
+        "workflow expanded window",
+    )[0]
+    return result
+
+
+def match_editor_text(editor, controls):
+    """The match editor: its sentences, and its fixed labels.
+
+    Its status line and what an image that cannot be shown says are
+    sentences. Of its fixed words, a control that has an object name gives
+    them to `controls`: the Frame pair selector's label, the four coordinate
+    fields' (named by number), the buttons that are named where `action`
+    builds them, the two buttons of the discard question, and a camera
+    view's help, which both views are built with. Add match and the window
+    button have two texts by state and stay here, as do the window's title,
+    which is the dialog's own text, and the words without an object name:
+    the selectors' entries, the titles over the views, the buttons under
+    each view and the discard question.
+    """
+    result = Once()
+    labels = controls["control_labels"]
+    result["editor.title"] = statement_texts(
+        editor,
+        """
+        setObjectName("matchEditorDialog");
+        setWindowTitle( <text> );
+        """,
+        "match editor title",
+    )[0]
+    result["editor.pair"] = qt_arguments(
+        statement_texts(
+            editor,
+            "s.pairs->addItem(QString( <text> ).arg(i + 1));",
+            "match editor pair entries",
+        )[0],
+        "match editor pair entries",
+    )
+    result["editor.match"] = qt_arguments(
+        statement_texts(
+            editor,
+            "selection->addItem(QString( <text> ).arg(i + 1));",
+            "match editor match entries",
+        )[0],
+        "match editor match entries",
+    )
+    # The window button: what it is built with, and its text by state.
+    maximize = statement_texts(
+        editor,
+        """
+        s.maximize->setIcon(action_icon(ActionIcon::Expand));
+        s.maximize->setText( <text> );
+        """,
+        "match editor window button",
+    )[0]
+    restore, maximize_again = statement_texts(
+        editor,
+        """
+        impl_->maximize->setText(isMaximized() ? <text> : <text>);
+        impl_->maximize->setIcon(action_icon(isMaximized() ? ActionIcon::Restore : ActionIcon::Expand));
+        """,
+        "match editor window button state",
+    )
+    right_title, left_title = statement_texts(
+        editor,
+        """
+        for (int camera = 0; camera < 2; ++camera) {
+          auto* group = new QGroupBox(camera ? <text> : <text>);
+          auto* layout = new QVBoxLayout(group);
+          auto* view = new MatchView(group);
+        """,
+        "match editor view titles",
+    )
+    # The buttons under each view have no object name.
+    zoom_out, zoom_in, actual, fit, find = statement_texts(
+        editor,
+        """
+        const auto button = [&](const QString& text, ActionIcon icon, std::function<void()> action) {
+          auto* control = new QPushButton(action_icon(icon), text);
+          control->setAutoDefault(false);
+          connect(control, &QPushButton::clicked, this, std::move(action));
+          nav->addWidget(control);
+        };
+        button( <text>, ActionIcon::ZoomOut, [view] { view->zoom(0.8); });
+        button( <text>, ActionIcon::ZoomIn, [view] { view->zoom(1.25); });
+        button( <text>, ActionIcon::ActualSize, [view] { view->actualSize(); });
+        button( <text>, ActionIcon::Fit, [view] { view->fit(); });
+        button( <text>, ActionIcon::Inspect, [&s, camera] {
+        """,
+        "match editor view buttons",
+    )
+    # The coordinate fields are named by number; each label is its side and its axis.
+    left, right, vertical, horizontal = statement_texts(
+        editor,
+        """
+        for (int i = 0; i < 4; ++i) {
+          values->addWidget(new QLabel(QString(i < 2 ? <text> : <text>).arg(i % 2 ? <text> : <text>)));
+          auto* field = new QDoubleSpinBox();
+          s.coordinates[i] = field;
+          field->setObjectName(QString("matchEditorCoordinate%1").arg(i));
+        """,
+        "match editor coordinates",
+    )
+    for index in range(4):
+        side = qt_arguments(left if index < 2 else right, "match editor coordinates")
+        if side.count("{}") != 1:
+            raise ValueError(
+                "Qt match editor coordinates changed; review the shared control"
+            )
+        labels[f"matchEditorCoordinate{index}"] = side.replace(
+            "{}", vertical if index % 2 else horizontal
+        )
+    # The buttons along the bottom take their object name where `action` builds them.
+    statement(
+        editor,
+        """
+        const auto action = [&](const QString& text, const QString& name, ActionIcon icon, std::function<void()> callback) {
+          auto* button = new QPushButton(action_icon(icon), text);
+          button->setObjectName(name);
+        """,
+        "match editor button names",
+    )
+    add = statement_texts(
+        editor,
+        's.add = action( <text>, "matchEditorAdd", ActionIcon::Add, [&s] {',
+        "match editor add button",
+    )[0]
+    cancel_adding, add_again = statement_texts(
+        editor,
+        """
+        add->setText(adding ? <text> : <text>);
+        add->setIcon(action_icon(adding ? ActionIcon::Cancel : ActionIcon::Add));
+        """,
+        "match editor add button state",
+    )
+    delete = statement_texts(
+        editor,
+        's.remove = action( <text>, "matchEditorDelete", ActionIcon::Delete, [&s] {',
+        "match editor delete button",
+    )[0]
+    undo, redo, reset = statement_texts(
+        editor,
+        """
+        s.undo = action( <text>, "matchEditorUndo", ActionIcon::Undo, [&s] { s.travel(false); });
+        s.redo = action( <text>, "matchEditorRedo", ActionIcon::Next, [&s] { s.travel(true); });
+        s.reset = action( <text>, "matchEditorReset", ActionIcon::Reset, [&s] { s.resetAutomatic(); });
+        """,
+        "match editor history buttons",
+    )
+    cancel, save = statement_texts(
+        editor,
+        """
+        actions->addStretch();
+        action( <text>, "matchEditorCancel", ActionIcon::Cancel, [this] { reject(); });
+        s.save = action( <text>, "matchEditorSave", ActionIcon::Save, [this] {
+        """,
+        "match editor closing buttons",
+    )
+    # Close with unsaved edits asks; the question's buttons have object names.
+    (
+        result["editor.discard.title"],
+        result["editor.discard.text"],
+        discard,
+        keep,
+    ) = statement_texts(
+        editor,
+        """
+        if (s.changed()) {
+          s.close_prompt_active = true;
+          QMessageBox prompt(
+              QMessageBox::Question,
+              <text>,
+              <text>,
+              QMessageBox::NoButton,
+              this);
+          prompt.setObjectName("matchEditorDiscardPrompt");
+          auto* discard = prompt.addButton( <text>, QMessageBox::DestructiveRole);
+          discard->setObjectName("matchEditorDiscardChanges");
+          discard->setIcon(action_icon(ActionIcon::Delete));
+          auto* keep = prompt.addButton( <text>, QMessageBox::RejectRole);
+          keep->setObjectName("matchEditorKeepEditing");
+        """,
+        "match editor discard question",
+    )
+    what = "match editor buttons"
+    result.update(
+        {
+            "editor.window.maximize": qt_text(
+                same_text(what, maximize, maximize_again)
+            ),
+            "editor.window.restore": qt_text(restore),
+            "editor.view.left": qt_text(left_title),
+            "editor.view.right": qt_text(right_title),
+            "editor.zoom.out": qt_text(zoom_out),
+            "editor.zoom.in": qt_text(zoom_in),
+            "editor.zoom.actual": qt_text(actual),
+            "editor.zoom.fit": qt_text(fit),
+            "editor.find": qt_text(find),
+            "editor.add": qt_text(same_text(what, add, add_again)),
+            "editor.add.cancel": qt_text(cancel_adding),
+        }
+    )
+    labels.update(
+        {
+            "matchEditorDelete": qt_text(delete),
+            "matchEditorUndo": qt_text(undo),
+            "matchEditorRedo": qt_text(redo),
+            "matchEditorReset": qt_text(reset),
+            "matchEditorCancel": qt_text(cancel),
+            "matchEditorSave": qt_text(save),
+            "matchEditorDiscardChanges": qt_text(discard),
+            "matchEditorKeepEditing": qt_text(keep),
+        }
+    )
+    statement(
+        editor,
+        """
+        auto* view = new MatchView(group);
+        s.views[camera] = view;
+        view->setObjectName(camera ? "matchEditorRight" : "matchEditorLeft");
+        """,
+        "match editor view names",
+    )
+    view_help = statement_texts(
+        editor,
+        """
+        setMouseTracking(true);
+        setToolTip( <text> );
+        }
+        """,
+        "match editor view help",
+    )[0]
+    controls["control_help"].update(
+        {"matchEditorLeft": view_help, "matchEditorRight": view_help}
+    )
+    (
+        result["editor.image.missing"],
+        result["editor.image.dimensions"],
+        decode,
+        _,
+        _,
+    ) = statement_texts(
+        editor,
+        """
+        if (!info.isFile() || info.isSymLink())
+          return <text>;
+        QImageReader reader(filename, "png");
+        const QSize size = reader.size();
+        if (size != QSize(expected.width, expected.height) || size.width() <= 0 || size.height() <= 0 ||
+            size.width() > hm::stitching::kMaximumEditableImageDimension ||
+            size.height() > hm::stitching::kMaximumEditableImageDimension ||
+            qint64(size.width()) * size.height() > kMaximumImagePixels)
+          return <text>;
+        QImage decoded = readCalibrationPng(filename, size, true);
+        if (decoded.isNull())
+          decoded = reader.read();
+        if (decoded.isNull())
+          return <text> + reader.errorString();
+        if (decoded.size() != size)
+          return <other>;
+        image_->setPixmap(QPixmap::fromImage(decoded.convertToFormat(QImage::Format_RGB32)));
+        ready_ = !image_->pixmap().isNull();
+        fit();
+        return ready_ ? QString() : QString( <other> );
+        """,
+        "match editor image",
+    )
+    result["editor.image.decode"] = decode + "{}"
+    (
+        result["editor.status.saving"],
+        result["editor.status.add.right"],
+        result["editor.status.add.left"],
+        result["editor.status.add"],
+        matches,
+        result["editor.status.none"],
+    ) = statement_texts(
+        editor,
+        """
+        if (saving)
+          status->setText( <text> );
+        else if (!image_error.isEmpty())
+          status->setText(image_error);
+        else if (adding)
+          status->setText(
+              pending[0]       ? <text>
+                  : pending[1] ? <text>
+                               : <text>);
+        else
+          status->setText(
+              validPair()
+                  ? QString( <text> )
+                        .arg(matches().size())
+                        .arg(totalMatches())
+                        .arg(set.frames.size())
+                  : <text>);
+        """,
+        "match editor status",
+    )
+    result["editor.status.matches"] = qt_arguments(matches, "match editor status")
+    error, right, left, identity = statement_texts(
+        editor,
+        """
+        if (!error.isEmpty())
+          image_error += QString( <text> ).arg(camera ? <text> : <text>, error);
+        }
+        identity->setText(QString( <text> )
+                              .arg(frame.source_seconds[0], 0, 'f', 6)
+                              .arg(frame.source_seconds[1], 0, 'f', 6));
+        """,
+        "match editor pair",
+    )
+    result.update(
+        {
+            "editor.image.error": qt_arguments(error, "match editor pair"),
+            "editor.image.left": left,
+            "editor.image.right": right,
+            "editor.identity": qt_arguments(identity, "match editor pair"),
+        }
+    )
+    return result
+
+
+def experiment_frames_text(dialog, view, controls):
+    """The calibration frames window, which Inspect calibration frames opens on the selected row.
+
+    Its title and the button that leads to the match editor are read with
+    the dialog's sentences. Here are its explanation, the table's headers
+    and cells for each kind of frame set, what stands beside the two check
+    boxes, the titles over its pictures, the coverage legend, the lines of
+    the identity pane, its Close, and what a picture that cannot be shown
+    says (`view` is the picture's own source). A picture's help and the four
+    buttons over each picture have object names and go to `controls`: a
+    button's object name is its picture's with a suffix, and its one word
+    is its help and its name for assistive technology, since it draws an
+    icon alone.
+    """
+    result = Once()
+    (
+        result["frames.explanation.players"],
+        result["frames.explanation.ordinary"],
+    ) = statement_texts(
+        dialog,
+        """
+        auto* explanation = new QLabel(
+            inspection->player_selected
+                ? <text>
+                : <text>);
+        explanation->setWordWrap(true);
+        """,
+        "experiment frames explanation",
+    )
+    (
+        pair,
+        result["frames.header.time_after_anchor"],
+        result["frames.header.people"],
+        result["frames.header.bands"],
+        result["frames.header.quality"],
+        pair_again,
+        result["frames.header.left_time"],
+        result["frames.header.right_time"],
+    ) = statement_texts(
+        dialog,
+        """
+        choices->setObjectName("stitchExperimentSelectedFrames");
+        choices->setHorizontalHeaderLabels(
+            inspection->player_selected
+                ? QStringList{ <text>, <text>, <text>, <text>, <text> }
+                : QStringList{ <text>, <text>, <text>, "", ""});
+        if (!inspection->player_selected) {
+          choices->hideColumn(3);
+          choices->hideColumn(4);
+        }
+        """,
+        "experiment frames headers",
+    )
+    anchor, bands, unavailable, seconds, unavailable_right, seconds_right = (
+        statement_texts(
+            dialog,
+            """
+        const QStringList values = inspection->player_selected ? QStringList{
+            index == 0 ? <text> : QString::number(index + 1),
+            exact_frame_time(frame.timeline_ns - inspection->frames.front().timeline_ns),
+            QString::number(frame.eligible_people),
+            QString( <text> )
+                .arg(frame.size_band_counts[0])
+                .arg(frame.size_band_counts[1])
+                .arg(frame.size_band_counts[2]),
+            QString::number(frame.quality, 'g', 6),
+        } : QStringList{
+            QString::number(index + 1),
+            frame.camera_paths[0].empty() ? <text> : QString::number(frame.source_seconds[0], 'f', 6) + <text>,
+            frame.camera_paths[1].empty() ? <text> : QString::number(frame.source_seconds[1], 'f', 6) + <text>,
+            "", ""};
+        """,
+            "experiment frames cells",
+        )
+    )
+    (
+        result["frames.matches.retained"],
+        result["frames.matches.unrecorded"],
+    ) = statement_texts(
+        dialog,
+        """
+        match_status->setText(
+            available ? <text>
+                      : <text>);
+        """,
+        "experiment frames match status",
+    )
+    # The pictures: two cameras' and the matches', each under a title, each
+    # with its object name and the four buttons that take their name from it.
+    # A group's title is the text Qt draws: `&` marks a mnemonic.
+    result["frames.group.left"], result["frames.group.right"] = map(
+        qt_text,
+        statement_texts(
+            dialog,
+            """
+            auto* group = new QGroupBox(camera == 0 ? <text> : <text>);
+            camera_groups[camera] = group;
+            """,
+            "experiment frames camera titles",
+        ),
+    )
+    left_view, right_view = statement_texts(
+        dialog,
+        """
+        camera_images[camera] = new CalibrationFrameView(group);
+        camera_images[camera]->setObjectName(
+            camera == 0 ? <name> : <name>);
+        add_image_navigation(image_layout, camera_images[camera]);
+        """,
+        "experiment frames camera pictures",
+        name=rf"({LITERAL})",
+    )
+    matches_title, matches_view = statement_texts(
+        dialog,
+        """
+        auto* match_group = new QGroupBox( <text> );
+        auto* match_layout = new QVBoxLayout(match_group);
+        auto* match_image = new CalibrationFrameView(match_group);
+        match_image->setObjectName( <name> );
+        add_image_navigation(match_layout, match_image);
+        """,
+        "experiment frames match picture",
+        name=rf"({LITERAL})",
+    )
+    result["frames.group.matches"] = qt_text(matches_title)
+    buttons = statement_texts(
+        dialog,
+        """
+        void add_image_navigation(QVBoxLayout* layout, CalibrationFrameView* view) {
+          auto* controls = new QHBoxLayout();
+          const auto add = [&](const char* name, const char* label, ActionIcon icon, auto method) {
+            auto* button = new QToolButton(view->parentWidget());
+            button->setObjectName(view->objectName() + name);
+            button->setIcon(action_icon(icon));
+            button->setText(label);
+            button->setToolTip(label);
+            button->setAccessibleName(label);
+            QObject::connect(button, &QToolButton::clicked, view, method);
+            controls->addWidget(button);
+          };
+          add( <name>, <text>, ActionIcon::ZoomOut, &CalibrationFrameView::zoomOut);
+          add( <name>, <text>, ActionIcon::ZoomIn, &CalibrationFrameView::zoomIn);
+          add( <name>, <text>, ActionIcon::ActualSize, &CalibrationFrameView::actualSize);
+          add( <name>, <text>, ActionIcon::Fit, &CalibrationFrameView::fitImage);
+          controls->addStretch();
+          layout->addLayout(controls);
+        }
+        """,
+        "experiment frames picture buttons",
+        name=rf"({LITERAL})",
+    )
+    # Two callers build them, for the two cameras' pictures and for the
+    # matches': a third would give buttons under names nothing here reads.
+    if len(re.findall(r"\badd_image_navigation\s*\(", dialog)) != 3:
+        raise ValueError(
+            "Qt experiment frames picture buttons changed; review the shared control"
+        )
+    hint = statement_texts(
+        view,
+        """
+        setResizeAnchor(QGraphicsView::AnchorViewCenter);
+        setToolTip( <text> );
+        }
+        """,
+        "calibration frame picture help",
+    )[0]
+    for picture in (left_view, right_view, matches_view):
+        controls["control_help"][picture] = hint
+        for suffix, word in zip(buttons[::2], buttons[1::2], strict=True):
+            controls["control_help"][picture + suffix] = word
+            controls["accessible_names"][picture + suffix] = word
+    coverage_title, legend = statement_texts(
+        dialog,
+        """
+        auto* coverage_group = new QGroupBox( <text> );
+        auto* coverage_layout = new QVBoxLayout(coverage_group);
+        auto* coverage = new SelectedFrameCoverage(coverage_group);
+        coverage->setObjectName("stitchExperimentSelectedCoverage");
+        coverage_layout->addWidget(coverage, 1);
+        auto* legend = new QLabel( <text> );
+        legend->setWordWrap(true);
+        coverage_layout->addWidget(legend);
+        images->addWidget(coverage_group, 1);
+        coverage_group->setVisible(inspection->player_selected);
+        """,
+        "experiment frames coverage",
+    )
+    result["frames.group.coverage"] = qt_text(coverage_title)
+    result["frames.coverage.legend"] = legend
+    # The identity pane: one text for the pair, then one for each camera.
+    (
+        identity,
+        players,
+        left,
+        right,
+        ordinary,
+        left_again,
+        right_again,
+        result["frames.identity.no_metadata"],
+        unavailable_identity,
+        seconds_identity,
+        fingerprint,
+    ) = statement_texts(
+        dialog,
+        """
+        QString identity = inspection->player_selected ? QString( <text> )
+                                                             .arg(exact_frame_time(inspection->anchor_ns))
+                                                             .arg(inspection->anchor_ns)
+                                                             .arg(frame.timeline_ns)
+                                                       : QString();
+        for (size_t camera = 0; camera < camera_images.size(); ++camera) {
+          camera_images[camera]->load(frame.thumbnails[camera]);
+          identity += inspection->player_selected
+              ? QString( <text> )
+                    .arg(camera == 0 ? <text> : <text>)
+                    .arg(QString::fromStdString(frame.camera_paths[camera]))
+                    .arg(exact_frame_time(frame.source_pts_ns[camera]))
+                    .arg(frame.source_pts_ns[camera])
+                    .arg(frame.decoded_sequences[camera])
+              : QString( <text> )
+                    .arg(camera == 0 ? <text> : <text>)
+                    .arg(
+                        frame.camera_paths[camera].empty() ? <text>
+                                                           : QString::fromStdString(frame.camera_paths[camera]))
+                    .arg(
+                        frame.camera_paths[camera].empty()
+                            ? <text>
+                            : QString::number(frame.source_seconds[camera], 'f', 9) + <text>);
+        }
+        if (inspection->player_selected)
+          identity += <text> + QString::fromStdString(inspection->fingerprint);
+        """,
+        "experiment frames identity",
+    )
+    result["frames.close"] = qt_text(
+        statement_texts(
+            dialog,
+            """
+            footer->addWidget(edit);
+            footer->addStretch();
+            auto* close = new QPushButton(action_icon(ActionIcon::Close), <text> );
+            QObject::connect(close, &QPushButton::clicked, &viewer, &QDialog::accept);
+            footer->addWidget(close);
+            """,
+            "experiment frames close",
+        )[0]
+    )
+    # What a picture says in place of an image it cannot show.
+    (
+        result["frames.image.pending"],
+        result["frames.image.no_matches"],
+        limits,
+        limits_again,
+        result["frames.image.unreadable"],
+    ) = statement_texts(
+        view,
+        """
+        if (!info.isFile()) {
+          message_->setPlainText(
+              maximum_width == 1024 ? <text>
+                                    : <text>);
+        } else if (info.isSymLink() || info.size() > 5 * 1024 * 1024) {
+          message_->setPlainText( <text> );
+        } else {
+          QImageReader reader(file);
+          const QSize size = reader.size();
+          if (!size.isValid() || size.width() > maximum_width || size.height() > 1024) {
+            message_->setPlainText( <text> );
+          } else {
+            image_->setPixmap(QPixmap::fromImage(reader.read()));
+            if (image_->pixmap().isNull())
+              message_->setPlainText( <text> );
+        """,
+        "calibration frame picture messages",
+    )
+    what = "experiment frames words"
+    result.update(
+        {
+            "frames.header.pair": same_text(what, pair, pair_again),
+            "frames.cell.anchor": anchor,
+            "frames.cell.bands": qt_arguments(bands, what),
+            "frames.unavailable": same_text(
+                what, unavailable, unavailable_right, unavailable_identity
+            ),
+            "frames.seconds": "{}"
+            + same_text(what, seconds, seconds_right, seconds_identity),
+            "frames.identity.anchor": qt_arguments(identity, what),
+            "frames.identity.players": qt_arguments(players, what),
+            "frames.identity.ordinary": qt_arguments(ordinary, what),
+            "frames.identity.left": same_text(what, left, left_again),
+            "frames.identity.right": same_text(what, right, right_again),
+            "frames.identity.fingerprint": fingerprint + "{}",
+            "frames.image.limits": same_text(what, limits, limits_again),
+        }
+    )
+    return result
+
+
+def experiment_still_words(still, dialog, controls):
+    """The saved panorama a ready row shows before Play: its name for assistive technology and its help."""
+    statement(
+        dialog,
+        """
+        s.still_preview = new StitchingStillPreview(s.video);
+        s.still_preview->setObjectName("stitchExperimentStillPreview");
+        """,
+        "saved stitching image name",
+    )
+    (
+        controls["accessible_names"]["stitchExperimentStillPreview"],
+        controls["control_help"]["stitchExperimentStillPreview"],
+    ) = statement_texts(
+        still,
+        """
+        if (!image_.isNull()) {
+          setProperty("calibrationImage", result->name);
+          setAccessibleName( <text> );
+          setToolTip( <text> );
+        """,
+        "saved stitching image",
+    )
+
+
+def experiment_opening_text(window):
+    """What the main window answers to its Stitching experiments button (`opening`), and the two lines it logs for the dialog (`window`).
+
+    The refusal for a window without a recording is held and not shared: a
+    page of the browser is a recording's. While the game's own workflow owns
+    it (`monitoring`), the button opens the dialog to follow that workflow
+    and neither the first use nor the unsaved refusal applies.
+    """
+    result = Once()
+    statement(
+        window,
+        """
+        const bool monitoring = owner.ok() && owner->has_value() && (**owner).kind == "workflow" && !owner_error &&
+            (**owner).workflow_directory == (canonical_game / "_hockeymon/workflows" / (**owner).id).string();
+        """,
+        "experiment opening while a workflow owns the game",
+    )
+    statement(
+        window,
+        """
+        const bool initialize_preset = !monitoring && !has_saved_preset(settings_path);
+        if (initialize_preset) {
+        """,
+        "experiment first use",
+    )
+    title, result["opening.pipeline"], second, _ = statement_texts(
+        window,
+        """
+        if ((pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning) || isArchiveFinalizing()) {
+          QMessageBox::information( this, <text>, <text> );
+          return;
+        }
+        const QString game_id = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
+        const QString game_directory = gameDirectory(game_id);
+        if (game_id.isEmpty() || !QFileInfo(game_directory).isDir()) {
+          QMessageBox::information( this, <text>, <other> );
+          return;
+        }
+        """,
+        "experiment opening refusal",
+    )
+    third, result["opening.cameras"], fourth, result["opening.unsaved"] = (
+        statement_texts(
+            window,
+            """
+        if (cameras != 2 && !names_left_and_right(settings_path)) {
+          QMessageBox::information( this, <text>, <text> );
+          return;
+        }
+        } else if (!monitoring && save_preset_button_ && save_preset_button_->isEnabled()) {
+          QMessageBox::information( this, <text>, <text> );
+          return;
+        }
+        """,
+            "experiment opening preset refusal",
+        )
+    )
+    # The two messages only the desktop has are held for their title.
+    fifth = statement_texts(
+        window,
+        """
+        if (!monitoring && QFileInfo(runner).isAbsolute() && !QFileInfo::exists(runner)) {
+          QMessageBox::warning( this, <text>, <other> + runner );
+          return;
+        }
+        """,
+        "experiment opening runner refusal",
+    )[0]
+    sixth = statement_texts(
+        window,
+        """
+        const QString runtime_error =
+            monitoring ? QString() : configure_pipeline_runtime_environment(env, working_directory, development_bazel_bin_);
+        if (!runtime_error.isEmpty()) {
+          QMessageBox::warning( this, <text>, runtime_error );
+          return;
+        }
+        """,
+        "experiment opening runtime refusal",
+    )[0]
+    seventh, result["opening.save_failed"], result["window.initialized"] = (
+        statement_texts(
+            window,
+            """
+        if (initialize_preset) {
+          QString error;
+          if (!savePreset(false, &error, true)) {
+            QMessageBox::warning( this, <text>, error.isEmpty() ? <text> : error );
+            return;
+          }
+          appendLog( <text> );
+        }
+        """,
+            "experiment first use save",
+        )
+    )
+    result["opening.title"] = same_text(
+        "experiment opening title", title, second, third, fourth, fifth, sixth, seventh
+    )
+    result["window.published"] = statement_texts(
+        window,
+        """
+        [this]() {
+          loadSavedControlConfig();
+          appendLog( <text> );
+        },
+        """,
+        "experiment publication log",
+    )[0]
+    return result
+
+
+def camera_input_controls(root):
+    """The controls of a camera's Input page, in their order: what `CameraSourceStartWidget` builds."""
+    return statement_texts(
+        code_of((root / (UI + "CameraOpticsWidget.cpp")).read_text()),
+        """
+        start_->setObjectName("cameraSourceStartTime");
+        start_->setDisplayFormat("HH:mm:ss.zzz");
+        start_->setKeyboardTracking(false);
+        form->addRow( <text>, start_);
+        horizontal_flip_ = new QCheckBox( <text>, this);
+        vertical_flip_ = new QCheckBox( <text>, this);
+        horizontal_flip_->setObjectName("cameraFlipHorizontal");
+        vertical_flip_->setObjectName("cameraFlipVertical");
+        """,
+        "camera source start",
+    )
+
+
+def experiment_camera_text(root, dialog, controls):
+    """The camera group's words that are not a control's fixed label or help.
+
+    The dialog builds the group and its tabs; the two widgets are the ones
+    the main window's Input tabs use, so their words are those tabs' too. A
+    group's title and the lens group's help go to `controls`, by the group's
+    object name: a title from the reader `control_labels` has for its own
+    entries, where that reader sees the group built and named. What stays
+    here has no such home: the tabs' names, which follow each source's role;
+    a status line's first text and the prefix of another; a title that
+    changes with the cameras' records; two notes; and the resolver's words
+    for a camera it reads nothing for.
+    """
+
+    def code(name, directory=UI):
+        return code_of((root / (directory + name)).read_text())
+
+    optics, lens = code("CameraOpticsWidget.cpp"), code("InputLensWidget.cpp")
+    resolver = code("AutoInputLens.cpp", "src/libs/stitching/")
+    metadata = code("VideoLensMetadata.cpp", "src/libs/stitching/")
+    built = qt_source(root / (UI + "StitchingExperimentDialog.cpp"))
+    lens_built = qt_source(root / (UI + "InputLensWidget.cpp"))
+    result = Once()
+    labels = controls["control_labels"]
+    labels["stitchExperimentCameraGroup"] = built.label("stitchExperimentCameraGroup")
+    # The group gives way to one tab a camera where the cameras have their own records.
+    statement(
+        dialog,
+        """
+        matrix_layout->addRow(camera_group);
+        if (!s.camera_settings.input_cameras.empty()) {
+          camera_group->hide();
+          auto* camera_tabs = new QTabWidget();
+          camera_tabs->setObjectName("stitchExperimentCameraTabs");
+        """,
+        "experiment camera tabs",
+    )
+    left, right, numbered = statement_texts(
+        dialog,
+        """
+        const QString label = metadata.role == "left" ? <text>
+            : metadata.role == "right"                ? <text>
+                                                      : QString( <text> ).arg(s.camera_editors.size() + 1);
+        """,
+        "experiment camera tab names",
+    )
+    # A tab's name is the text Qt draws on it.
+    result.update(
+        {
+            "camera.tab.left": qt_text(left),
+            "camera.tab.right": qt_text(right),
+            "camera.tab.numbered": qt_arguments(
+                qt_text(numbered), "experiment camera tab names"
+            ),
+        }
+    )
+    labels["stitchExperimentCameraMetadataGroup"] = built.label(
+        "stitchExperimentCameraMetadataGroup"
+    )
+    # The line in that group, before the first read writes one.
+    result["camera.metadata.unchecked"] = statement_texts(
+        dialog,
+        """
+        auto* metadata_layout = new QVBoxLayout(s.camera_metadata_group);
+        s.camera_metadata_status = new QLabel( <text> );
+        s.camera_metadata_status->setObjectName("stitchExperimentCameraMetadataStatus");
+        """,
+        "experiment camera metadata",
+    )[0]
+    # The field-of-view group has one title, in the dialog and on a camera's page.
+    labels["stitchExperimentCameraFovGroup"] = same_text(
+        "camera field of view title",
+        built.label("stitchExperimentCameraFovGroup"),
+        qt_text(
+            statement_texts(
+                optics,
+                "auto* fov = new QGroupBox( <text>, this);",
+                "camera field of view",
+            )[0]
+        ),
+    )
+    unavailable = statement_texts(
+        dialog,
+        """
+        const auto resolved = !source_config.ok()
+            ? hm::stitching::
+                  AutoInputLensResult{s.camera_settings, <text> + source_config.status().ToString()}
+            : hm::stitching::ReadAutoInputLensForGame(s.game_directory.toStdString(), effective, s.camera_settings);
+        """,
+        "experiment camera resolution",
+    )[0]
+    result["camera.auto_unavailable"] = unavailable + "{}"
+    # The lens group names itself in its constructor, where the sections'
+    # reader does not look: its title and help are read from that statement.
+    (
+        title,
+        controls["control_help"]["stitchInputLensControls"],
+        shared,
+    ) = statement_texts(
+        lens,
+        """
+        InputLensWidget::InputLensWidget(QWidget* parent) : QGroupBox( <text>, parent) {
+          setObjectName("stitchInputLensControls");
+          setToolTip( <text> );
+          auto* layout = new QFormLayout(this);
+          mismatch_group_ = new QGroupBox( <text>, this);
+          mismatch_group_->setObjectName("inputLensMismatchGroup");
+        """,
+        "camera lens group",
+    )
+    labels["stitchInputLensControls"] = qt_text(title)
+    labels["inputLensValuesGroup"] = lens_built.label("inputLensValuesGroup")
+    # The entries of the lens group's two selectors. Their labels and help
+    # are the fields', which the contract had.
+    (
+        result["camera.lens.projection.rectilinear"],
+        result["camera.lens.projection.full_frame_fisheye"],
+    ) = statement_texts(
+        lens,
+        """
+        projection_->setObjectName("inputLensProjectionCombo");
+        projection_->addItem( <text>, "rectilinear");
+        projection_->addItem( <text>, "full-frame-fisheye");
+        projection_->setToolTip(
+        """,
+        "camera lens projections",
+    )
+    (
+        result["camera.lens.optimization.auto"],
+        result["camera.lens.optimization.refine"],
+        result["camera.lens.optimization.fixed"],
+    ) = statement_texts(
+        lens,
+        """
+        optimization_->setObjectName("inputLensOptimizationCombo");
+        optimization_->addItem( <text>, "auto");
+        optimization_->addItem( <text>, "refine");
+        optimization_->addItem( <text>, "fixed");
+        optimization_->setToolTip(
+        """,
+        "camera lens fits",
+    )
+    result["camera.lens.note"] = statement_texts(
+        lens,
+        """
+        auto* calibration_help = new QLabel( <text>, this);
+        calibration_help->setWordWrap(true);
+        layout->addRow(calibration_help);
+        """,
+        "camera lens note",
+    )[0]
+    source = statement_texts(
+        lens,
+        """
+        metadata_status_->setText( <text> + message);
+        metadata_status_->setVisible(!message.isEmpty());
+        """,
+        "camera lens source",
+    )[0]
+    result["camera.lens.source"] = source + "{}"
+    # What the cameras' details are headed with: one title for cameras that
+    # share the controls, another once each has its own.
+    details_shared, result["camera.details.independent"] = statement_texts(
+        lens,
+        """
+        mismatch_group_->setTitle(input_cameras_.empty() ? <text> : <text>);
+        mismatch_status_->setText(QString::fromStdString(result.camera_details));
+        mismatch_group_->setVisible(!result.camera_details.empty());
+        """,
+        "camera details",
+    )
+    result["camera.details.shared"] = same_text(
+        "camera details", shared, details_shared
+    )
+    # A camera's Input page: its three controls are the layout's, read by
+    # `camera_input_controls`; the paragraph under them is here.
+    result["camera.start.note"] = statement_texts(
+        optics,
+        """
+        auto* description = new QLabel( <text>, this);
+        description->setWordWrap(true);
+        layout->addWidget(description);
+        """,
+        "camera source start note",
+    )[0]
+    # What the resolver says of a camera whose automatic settings are off:
+    # where a value came from, and that the recording was not checked. It
+    # writes both where an answer starts and where one ends at once, and the
+    # second place also builds the field-of-view line from the two sources.
+    fov_source, lens_source, unchecked = statement_texts(
+        resolver,
+        """
+        AutoInputLensResult result{selection, ""};
+        result.fov_message = <text>;
+        result.lens_message = <text>;
+        result.recording_message = <text>;
+        try {
+        """,
+        "camera resolver answer",
+    )
+    manual, unchecked_again, horizontal, vertical = statement_texts(
+        metadata,
+        r"""
+        const std::string manual_source = <text>;
+        std::string horizontal_source = fallback.automatic_fov() ? baseline_source : manual_source;
+        std::string vertical_source = horizontal_source;
+        std::string fov_note;
+        result.lens_message = fallback.automatic_lens() ? baseline_source : manual_source;
+        result.recording_message = <text>;
+        auto finish = [&](const std::string& warning = "") {
+          result.fov_message = <text> + horizontal_source + <text> + vertical_source;
+        """,
+        "camera resolver manual source",
+    )
+    statement(
+        metadata,
+        """
+        if (!fallback.automatic_fov() && !fallback.automatic_lens())
+          return finish();
+        """,
+        "camera resolver manual answer",
+    )
+    result.update(
+        {
+            "camera.manual.source": same_text(
+                "camera resolver manual source", fov_source, lens_source, manual
+            ),
+            "camera.manual.unchecked": same_text(
+                "camera resolver manual source", unchecked, unchecked_again
+            ),
+            "camera.manual.fov": horizontal + "{}" + vertical + "{}",
+        }
+    )
+    return result
+
+
+def experiment_fixed_controls(root, dialog, workflow, editor, controls):
+    """The fixed label and the fixed help of the named controls of the dialog, of its Workflow tab and of its windows.
+
+    Read as `control_labels` and `control_help` read their own entries: by
+    the sections' reader, which sees each control built and named and takes
+    the words Qt draws on or beside it. A label that a later statement sets
+    again stops the generator here, which that reader does not see. Two
+    controls it does not see whole are read from their statements: the
+    filtering toggle, whose text is set after it is built, and the stage
+    graph, which names itself in its constructor.
+    """
+    labels, helps = controls["control_labels"], controls["control_help"]
+    again = ("setText", "setTitle")
+    for file, code, names in (
+        (
+            "StitchingExperimentDialog.cpp",
+            dialog,
+            """
+            stitchExperimentMatrix stitchExperimentSharedRotation
+            addStitchExperimentsToBatchButton removeStitchExperimentFromBatchButton
+            startStitchExperimentBatchButton cancelStitchExperimentsButton
+            stitchExperimentPreviewStart stitchExperimentPreviewDuration
+            stitchExperimentLoop previewStitchExperimentButton
+            stopStitchExperimentPreviewButton applyStitchExperimentButton
+            inspectStitchExperimentFramesButton viewStitchExperimentRunnerLogButton
+            stitchExperimentShowMatches stitchExperimentMatchPointsOnly
+            """,
+        ),
+        ("MatchEditorDialog.cpp", editor, "matchEditorPair"),
+        (
+            "StitchingWorkflow.cpp",
+            workflow,
+            """
+            stitchWorkflowProfile configureStitchWorkflowButton
+            stitchWorkflowParallel exportStitchWorkflowButton stitchWorkflowMonitor
+            stitchWorkflowStage stitchWorkflowAttempt retryStitchWorkflowStageButton
+            retryFailedStitchWorkflowButton openStitchWorkflowDagsterButton
+            """,
+        ),
+    ):
+        source = qt_source(root / (UI + file))
+        for name in names.split():
+            member = source.widget(name)["member"]
+            if any(set_times(code, member, setter) for setter in again):
+                raise ValueError(
+                    f"Qt control {name} changed; review the shared control"
+                )
+            labels[name] = source.label(name)
+    pane = qt_source(root / (UI + "StitchingWorkflow.cpp"))
+    for name in ("configureStitchWorkflowButton", "retryFailedStitchWorkflowButton"):
+        helps[name] = pane.help(name)
+    labels["stitchExperimentGeometricFilteringToggle"] = qt_text(
+        statement_texts(
+            dialog,
+            """
+            auto* filtering_toggle = new QToolButton();
+            filtering_toggle->setObjectName("stitchExperimentGeometricFilteringToggle");
+            filtering_toggle->setText( <text> );
+            """,
+            "experiment filtering toggle",
+        )[0]
+    )
+    statement(
+        workflow,
+        """
+        explicit StageGraph(QWidget* parent) : QWidget(parent) {
+          setObjectName("stitchWorkflowGraph");
+        """,
+        "workflow graph name",
+    )
+    helps["stitchWorkflowGraph"] = statement_texts(
+        workflow,
+        """
+        s.graph = new StageGraph(scroll);
+        s.graph->setToolTip( <text> );
+        """,
+        "workflow graph help",
+    )[0]
+
+
+# How often the dialog's sources make a call on a name: (source, the widget as
+# the code names it or nothing for a bare call, the call, times). A control's
+# fixed words are fixed while one statement sets them, and a list has the
+# entries its statements give it: a statement more stops the generator.
+EXPERIMENT_SET_TIMES = (
+    ("StitchingExperimentDialog.cpp", "camera_group", "setTitle", 0),
+    ("StitchingExperimentDialog.cpp", "camera_metadata_group", "setTitle", 0),
+    ("StitchingExperimentDialog.cpp", "camera_fov_group", "setTitle", 0),
+    ("StitchingExperimentDialog.cpp", "still_preview", "setToolTip", 0),
+    ("StitchingExperimentDialog.cpp", "still_preview", "setAccessibleName", 0),
+    ("StitchingExperimentDialog.cpp", "blend_mode", "setAccessibleName", 1),
+    ("StitchingExperimentDialog.cpp", "inspect_frames", "setToolTip", 1),
+    ("StitchingExperimentDialog.cpp", "edit", "setToolTip", 1),
+    ("StitchingExperimentDialog.cpp", "remove", "setText", 0),
+    ("StitchingExperimentDialog.cpp", "discard", "setText", 0),
+    ("StitchingExperimentDialog.cpp", "stop", "setText", 0),
+    ("StitchingExperimentDialog.cpp", "keep", "setText", 0),
+    ("StitchingExperimentDialog.cpp", "use", "setText", 0),
+    ("StitchingExperimentDialog.cpp", "filtering_toggle", "setText", 1),
+    ("StitchingExperimentDialog.cpp", "start_label", "setText", 0),
+    ("StitchingExperimentDialog.cpp", "duration_label", "setText", 0),
+    ("StitchingExperimentDialog.cpp", "button", "setToolTip", 1),
+    ("StitchingExperimentDialog.cpp", "button", "setAccessibleName", 1),
+    ("StitchingExperimentDialog.cpp", "match_image", "setToolTip", 0),
+    ("StitchingExperimentDialog.cpp", "camera_images[camera]", "setToolTip", 0),
+    ("StitchingExperimentDialog.cpp", "view_tabs", "addTab", 2),
+    ("StitchingExperimentDialog.cpp", "control_point_selection", "addItem", 3),
+    ("CalibrationFrameView.cpp", "", "setToolTip", 1),
+    ("CalibrationFrameView.cpp", "message_", "setPlainText", 5),
+    ("StitchingWorkflow.cpp", "graph", "setToolTip", 1),
+    ("MatchEditorDialog.cpp", "add", "setText", 1),
+    ("MatchEditorDialog.cpp", "maximize", "setText", 2),
+    ("MatchEditorDialog.cpp", "remove", "setText", 0),
+    ("MatchEditorDialog.cpp", "undo", "setText", 0),
+    ("MatchEditorDialog.cpp", "redo", "setText", 0),
+    ("MatchEditorDialog.cpp", "reset", "setText", 0),
+    ("MatchEditorDialog.cpp", "save", "setText", 0),
+    ("MatchEditorDialog.cpp", "discard", "setText", 0),
+    ("MatchEditorDialog.cpp", "keep", "setText", 0),
+    ("MatchEditorDialog.cpp", "", "button", 5),
+    ("StitchingStillPreview.cpp", "", "setToolTip", 1),
+    ("StitchingStillPreview.cpp", "", "setAccessibleName", 1),
+    ("MatchEditorDialog.cpp", "", "setToolTip", 1),
+    ("MatchEditorDialog.cpp", "view", "setToolTip", 0),
+    ("InputLensWidget.cpp", "", "setTitle", 0),
+    ("InputLensWidget.cpp", "", "setToolTip", 1),
+    ("InputLensWidget.cpp", "values_group_", "setTitle", 0),
+    ("InputLensWidget.cpp", "projection_", "addItem", 2),
+    ("InputLensWidget.cpp", "optimization_", "addItem", 3),
+)
+
+
+def check_set_times(code):
+    """Stop unless every counted call stands as often as `EXPERIMENT_SET_TIMES` says.
+
+    `code` gives a source's code by the source's name.
+    """
+    for source, receiver, setter, times in EXPERIMENT_SET_TIMES:
+        if set_times(code(source), receiver, setter) != times:
+            raise ValueError(
+                "Qt stitching experiment text changed; review the shared control"
+            )
+
+
+def stitching_experiment_words(root):
+    """What the Stitching Experiments readers give: the section's texts, and the words that are a control's.
+
+    The second is by section: `control_labels`, `control_help`,
+    `accessible_names` and `state_help` each take what belongs to them, by
+    the control's object name. Every text is checked here: none is empty,
+    none keeps one of Qt's own marks or an escape the reader did not turn
+    into its character, and no key or name is given twice, by one reader or
+    by two.
+
+    A control's words are fixed only while one statement sets them. The
+    sections' own reader refuses a second help for a control it reads; here
+    every control word is asked the same of, by the name its statement
+    gives the widget (`EXPERIMENT_SET_TIMES`): a title, a label or a name
+    set again, or a help set more often than its statement does, stops the
+    generator. So does an entry, a tab, a button under a view of the match
+    editor or a picture's message more than the statements read here give.
+    """
+
+    read = {}
+
+    def code(name):
+        if name not in read:
+            read[name] = code_of((root / (UI + name)).read_text())
+        return read[name]
+
+    def refuse():
+        raise ValueError(
+            "Qt stitching experiment text changed; review the shared control"
+        )
+
+    controls = {
+        section: Once()
+        for section in (
+            "control_labels",
+            "control_help",
+            "accessible_names",
+            "state_help",
+        )
+    }
+    dialog = code("StitchingExperimentDialog.cpp")
+    editor = code("MatchEditorDialog.cpp")
+    still, workflow = code("StitchingStillPreview.cpp"), code("StitchingWorkflow.cpp")
+    result = Once()
+    picture = code("CalibrationFrameView.cpp")
+    for words in (
+        experiment_dialog_text(dialog, controls),
+        experiment_frames_text(dialog, picture, controls),
+        experiment_workflow_text(workflow),
+        match_editor_text(editor, controls),
+        experiment_opening_text(code("HStreamWindow.cpp")),
+        experiment_camera_text(root, dialog, controls),
+    ):
+        result.update(words)
+    experiment_still_words(still, dialog, controls)
+    experiment_fixed_controls(root, dialog, workflow, editor, controls)
+    check_set_times(code)
+    for words in (result, *controls.values()):
+        for text in words.values():
+            if (
+                not isinstance(text, str)
+                or not text.strip()
+                or re.search(r"%L?\d|\\", text)
+            ):
+                refuse()
+    return result, controls
+
+
+def experiment_control_words(root, section, words):
+    """`words`, a section of control words, with what the Stitching Experiments readers found for it."""
+    more = stitching_experiment_words(root)[1][section]
+    if words.keys() & more.keys():
+        raise ValueError(
+            "Qt stitching experiment controls changed; review the shared control"
+        )
+    return {**words, **more}
 
 
 def calibration_editor_text(root):
@@ -1988,7 +5362,7 @@ def qt_layout(root):
         "stage_tabs": {"program": program, "stitched": stitched},
         "camera_tabs": {
             "controls": ["Optics", "Input"],
-            "input_controls": ["Source start", "Flip horizontally", "Flip vertically"],
+            "input_controls": camera_input_controls(root),
             "visibility": "selected-sources",
             "order": ["left", "right"],
             "panorama_label": "Panorama",
@@ -3572,6 +6946,9 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "src/apps/hstream-ui/CameraOpticsWidget.cpp",
                 "src/apps/hstream-ui/CameraOpticsWidget.h",
                 "src/apps/hstream-ui/InputLensWidget.cpp",
+                "src/libs/stitching/AutoInputLens.cpp",
+                "src/libs/stitching/VideoLensMetadata.cpp",
+                "src/apps/hstream-ui/CalibrationFrameView.cpp",
                 "src/apps/hstream-ui/ValueControlWheel.cpp",
                 "src/apps/hstream-ui/ValueControlWheel.h",
                 "src/apps/hstream-ui/main.cpp",
@@ -3597,6 +6974,8 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "src/apps/hstream-ui/CameraExperimentDialog.cpp",
                 "src/apps/hstream-ui/CameraExperimentSource.h",
                 "src/apps/hstream-ui/StitchingWorkflow.cpp",
+                "src/apps/hstream-ui/MatchEditorDialog.cpp",
+                "src/apps/hstream-ui/StitchingStillPreview.cpp",
                 "src/apps/hstream-ui/WorkflowSetupDialog.cpp",
                 "src/apps/hstream-ui/LogTextEdit.h",
                 "src/apps/hstream-ui/ElapsedText.h",
