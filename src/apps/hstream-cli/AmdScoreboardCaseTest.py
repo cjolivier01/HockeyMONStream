@@ -171,8 +171,8 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 33 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "thirty-three cases, and the camera's two")
+        expect(len(cases.CASES) == 39 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "thirty-nine cases, and the camera's two")
         expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
                "the launcher plays the camera's two where no case is named, and the one application does not")
         # Beside the one application the launcher plays the same line, and the two are compared.
@@ -266,11 +266,75 @@ def main():
                 ("first_picture_plays", "refused_first_picture", False, ("the status",)),
                 ("first_picture_plays", "refused_first_picture", True, ("the status",)),
                 ("refused_writes", "refused_first_picture", True, ("refused before the claim changed its game",)),
+                # A first picture's page under a preview.
+                ("pairs_before_page", "select_first_preview", False, ("pairs were completed before the operator",)),
+                ("pairs_before_page", "select_first_preview", True, ("pairs were completed before the operator",)),
+                ("ready_before_page", "select_first_preview", False, (stopped,)),
+                ("ready_before_page", "select_first_preview", True, (stopped,)),
+                ("commit_other_output", "select_first_preview", True, ("the committed record does not name",)),
                 # The page behind a calibration.
                 ("restart_late", "after_calibration", False, ("the restart was not acknowledged",)),
                 ("restart_late", "after_calibration", True, ("the restart was not acknowledged",)),
                 ("corners_kept_forced", "after_calibration", False, (stopped,)),
                 ("corners_kept_forced", "after_calibration", True, (stopped,)),
+                # The page where the line's own graph calibrates.
+                ("restart_late", "own_graph", False, ("the restart was not acknowledged",)),
+                ("restart_late", "own_graph", True, ("the restart was not acknowledged",)),
+                ("page_twice", "own_graph", False, ("the pages announced",)),
+                ("page_twice", "own_graph", True, ("the pages announced",)),
+                ("page_in_retiring", "own_graph", True, ("the restart was not acknowledged",)),
+                ("remade_other_way", "own_graph", False, ("the lines of a graph that is made again",)),
+                ("remade_other_way", "own_graph", True, ("the lines of a graph that is made again",)),
+                ("remade_backwards", "own_graph", True, ("the lines of a graph that is made again",)),
+                ("completion_ignored", "own_graph", False, ("the restart was not acknowledged",)),
+                ("completion_ignored", "own_graph", True, ("the restart was not acknowledged",)),
+                ("completion_other_way", "own_graph", False, ("the stages",)),
+                ("completion_other_way", "own_graph", True, ("the stages",)),
+                # The page in a graph the application keeps.
+                ("commit_other_output", "own_graph", False, ("the committed record does not name",)),
+                ("no_commit_record", "own_graph", True, ("expected one committed record",)),
+                ("pairs_before_page", "own_graph", False, ("a pair was completed before the page",)),
+                ("remade_late", "own_graph", True, ("where the graph is made again",)),
+                ("save_elsewhere", "own_graph", False, ("the corners saved",)),
+                ("restart_other_way", "own_graph", False, ("the restart's records",)),
+                ("restart_other_way", "own_graph", True, ("the restart's records",)),
+                ("completion_new_output", "own_graph", False, ("a completion asked changed the stitched output",)),
+                ("restart_late", "kept_graph", False, ("the restart was not acknowledged",)),
+                ("save_elsewhere", "kept_graph", True, ("the corners saved",)),
+                ("restart_late", "kept_graph", True, ("the restart was not acknowledged",)),
+                ("page_twice", "kept_graph", True, ("the pages announced",)),
+                ("kept_remade", "kept_graph", True, ("the lines of a graph that is made again",)),
+                ("kept_other_way", "kept_graph", False, ("a record of a graph that is kept",)),
+                ("kept_other_way", "kept_graph", True, ("the record of a graph that is kept",)),
+                # The page behind a calibration under a preview, alone and beside an archive.
+                ("ready_under_page", "calibration_preview", False,
+                 ("a first picture was shown before the page was answered",)),
+                ("ready_under_page", "calibration_preview", True,
+                 ("a first picture was shown before the page was answered",)),
+                ("ready_under_page", "calibration_preview_archive", True,
+                 ("a first picture was shown before the page was answered",)),
+                ("ready_under_page", "select_first_preview", False, (stopped,)),
+                ("ready_under_page", "select_first_preview", True, (stopped,)),
+                ("commit_other_output", "calibration_preview", True, ("the committed record does not name",)),
+                ("pairs_before_page", "calibration_preview", True, ("a pair was completed before the page",)),
+                ("completion_new_output", "calibration_preview", True,
+                 ("a completion asked changed the stitched output",)),
+                ("archive_twice", "calibration_preview_archive", False, ("the archives written",)),
+                ("archive_twice", "calibration_preview_archive", True, ("the archives written",)),
+                ("restart_late", "calibration_preview", False, ("the restart was not acknowledged",)),
+                ("restart_late", "calibration_preview", True, ("the restart was not acknowledged",)),
+                ("ready_before_page", "calibration_preview", False, ("a first picture was shown before the page",)),
+                ("ready_before_page", "calibration_preview", True, ("a first picture was shown before the page",)),
+                ("retiring_shown", "calibration_preview", True, ("the channels that said a first picture",)),
+                ("remade_other_way", "calibration_preview", False, ("the lines of a graph that is made again",)),
+                ("remade_other_way", "calibration_preview", True, ("the lines of a graph that is made again",)),
+                ("page_twice", "calibration_preview_archive", False, ("the pages announced",)),
+                ("retiring_archived", "calibration_preview_archive", True,
+                 ("the archive's pictures and the run's pairs",)),
+                ("runner_unheard", "calibration_preview_archive", False, ("the board behind a calibration",)),
+                ("no_board", "calibration_preview_archive", False, ("the board behind a calibration",)),
+                ("no_board", "calibration_preview_archive", True, ("the board behind a calibration",)),
+                ("completion_ignored", "calibration_preview_archive", True, ("the restart was not acknowledged",)),
                 # The picture a paused run keeps.
                 ("no_frame", "layout_discard", False, ("no picture was kept",)),
                 ("no_frame", "layout_preview", True, ("no picture was kept",)),
@@ -283,6 +347,15 @@ def main():
                 ("no_frame", "layout_panorama_preview", False, ("no picture was kept",)),
                 ("tones_board", "panorama_layout", False, ("the board under an exposure",)),
                 ("tones_board", "panorama_layout", True, ("the board under an exposure",)),
+                # A pause on a line that calibrates.
+                ("pause_solve_other_way", "layout_calibration", False, ("is prepared behind the calibration",)),
+                ("pause_solve_other_way", "layout_calibration", True, ("is prepared at once",)),
+                ("pause_words_other", "layout_calibration", False, ("what a pause during a solve keeps",)),
+                ("pause_words_other", "layout_calibration", True, ("what a pause during a solve keeps",)),
+                ("no_frame", "layout_calibration", False, ("no picture was kept",)),
+                ("frame_short", "layout_calibration", True, ("the picture's pixels",)),
+                ("remade_other_way", "layout_calibration", True, ("the lines of a graph that is made again",)),
+                ("completion_other_way", "layout_calibration", False, ("the stages of a completion",)),
                 # What every launch is held to.
                 ("claim_left", "forms_discard", True, ("claimed",)),
                 ("claim_left", "select_declined", False, ("claimed",)),
@@ -346,6 +419,12 @@ def main():
                 expect(words in str(error), "%s: refused as %s: %s" % (none, words, error))
             else:
                 expect(False, "%s: refused as %s" % (none, words))
+
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = cases.harness.left_by_a_killed_test(
+        Path(__file__).with_name("AmdScoreboardCases.py"), "cases.play(args, env, patience=120)")
+    expect(not left, "a launch whose test is killed ends with it: left %s" % left)
 
     print("%d cases played, %d failed expectations" % (count[0], len(failures)))
     return 1 if failures else 0

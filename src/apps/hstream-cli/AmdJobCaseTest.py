@@ -391,6 +391,28 @@ def main(arguments):
                    "a game whose scoreboard is in use is refused by the case's own line: " + str(error)[:300])
         else:
             expect(False, "a game whose scoreboard is in use is refused by the cases")
+
+        # A test that is killed leaves no run behind: a run is a session of its own, and ends with the test
+        # that made it all the same (AmdProgramLifecycleTest.py, launched_apart). Under a finalizer the
+        # program has a group of its own and ends with its finalizer, as hstream-finalize's program does; a
+        # finalizer that gives its program no end leaves it.
+        left = module.lifecycle().left_by_a_killed_test(
+            Path(__file__).with_name("AmdJobCases.py"), "cases.run(args, env, 120)")
+        expect(not left, f"a run whose test is killed ends with it: left {left}")
+
+        def left_under(finalizer):
+            call = "\n".join([
+                "game = os.path.join(scratch, 'game')",
+                "os.makedirs(os.path.join(game, '_hockeymon'))",
+                "words = ['--game-dir', game, '--run-id', 'killed', '--']",
+                "cases.run([%r] + words + args, dict(env, HM_OUTPUT_WORK_DIR=os.path.join(scratch, 'work')), 120)"
+                % finalizer])
+            return module.lifecycle().left_by_a_killed_test(Path(__file__).with_name("AmdJobCases.py"), call)
+
+        left = left_under(program(programs, "killed-finalizer", False, None, "--finalize"))
+        expect(not left, f"a job whose test is killed leaves no program under its finalizer: left {left}")
+        left = left_under(program(programs, "killed-outlived", False, "program_outlives_finalizer", "--finalize"))
+        expect(len(left) == 1, f"a finalizer that gives its program no end leaves it when its test is killed: {left}")
         print("%d cases played" % count[0], flush=True)
 
     if failures:
