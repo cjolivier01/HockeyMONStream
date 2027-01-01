@@ -4942,9 +4942,9 @@ void TestThePicturesSizeFromTheStitcher() {
     if (one.first)
       Expect(stitcher.Say(64, 36), one.what + ": the stitcher says the cameras' size");
     graph.Play();
-    Expect(
-        Until([&] { return SaidAt(entry, "framerate") == "64x36 30/1"; }),
-        one.what + ": the first caps stand at the entry as they came: " + SaidAt(entry, "framerate"));
+    // Each wait is over before what stands then is put into words: a function's arguments have no order.
+    const bool came = Until([&] { return SaidAt(entry, "framerate") == "64x36 30/1"; });
+    Expect(came, one.what + ": the first caps stand at the entry as they came: " + SaidAt(entry, "framerate"));
     // The canvas is sized: the stitcher says its size, and the play tracker says its first size again.
     if (one.second)
       Expect(stitcher.Say(32, 18), one.what + ": the stitcher says its canvas's size");
@@ -4952,13 +4952,13 @@ void TestThePicturesSizeFromTheStitcher() {
         gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=64,height=36,framerate=25/1");
     gst_app_src_set_caps(GST_APP_SRC(graph.source), again);
     gst_caps_unref(again);
+    const bool stand = Until([&] { return SaidAt(entry, "framerate") == one.size + " 25/1"; });
     Expect(
-        Until([&] { return SaidAt(entry, "framerate") == one.size + " 25/1"; }),
+        stand,
         one.what + ": the second caps stand at the entry at " + one.size + ", with what else they say: " +
             SaidAt(entry, "framerate"));
-    Expect(
-        Until([&] { return SaidAt(read, "framerate") == one.size + " 25/1"; }),
-        one.what + ": and go on to the sink the output reads: " + SaidAt(read, "framerate"));
+    const bool sent = Until([&] { return SaidAt(read, "framerate") == one.size + " 25/1"; });
+    Expect(sent, one.what + ": and go on to the sink the output reads: " + SaidAt(read, "framerate"));
     Expect(graph.opened == 0, one.what + ": no output opens for caps");
     // The picture, which in the graph is the canvas's.
     graph.Push();
@@ -5053,9 +5053,8 @@ void TestTheFramesBehindAPlayTracker() {
             gst_pad_send_event(entry, gst_nvevent_new_update_caps(0, 640, 480, camera, id.data(), FALSE)),
         one.what + ": the entry takes a stream's start, the first caps and the mux's update-caps event");
     gst_structure_free(camera);
-    Expect(
-        Until([&] { return SaidAt(frame) == "640x480"; }),
-        one.what + ": the frame's pad has the caps the demux made: " + SaidAt(frame));
+    const bool made = Until([&] { return SaidAt(frame) == "640x480"; });
+    Expect(made, one.what + ": the frame's pad has the caps the demux made: " + SaidAt(frame));
     Expect(SaidAt(entry, "framerate") == "640x480 30/1", one.what + ": the entry keeps the first caps as they came");
     // The canvas is sized; the play tracker says its first size again.
     Expect(started && says(one.second) && caps(640, 480, 25), one.what + ": the entry takes the second caps");
@@ -5064,9 +5063,8 @@ void TestTheFramesBehindAPlayTracker() {
         one.what + ": the entry keeps the second caps at the size the stitcher says: " + SaidAt(entry, "framerate"));
     // The demux has the second caps once its own pad keeps them: what it made of them is made by then.
     GstPad* into = frames ? gst_element_get_static_pad(frames, "sink") : nullptr;
-    Expect(
-        Until([&] { return SaidAt(into, "framerate").find(" 25/1") != std::string::npos; }),
-        one.what + ": the second caps reach the demux: " + SaidAt(into, "framerate"));
+    const bool reached = Until([&] { return SaidAt(into, "framerate").find(" 25/1") != std::string::npos; });
+    Expect(reached, one.what + ": the second caps reach the demux: " + SaidAt(into, "framerate"));
     Expect(SaidAt(frame) == one.size, one.what + ": the frame's pad is at " + one.size + ": " + SaidAt(frame));
     gst_element_set_state(element, GST_STATE_NULL);
     if (into)
