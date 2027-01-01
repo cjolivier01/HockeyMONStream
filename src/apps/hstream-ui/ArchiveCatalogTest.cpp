@@ -138,7 +138,7 @@ int main() {
   archives = DiscoverArchives(directory.path(), "gse-16a");
   ok &= expect(
       archives.size() == 4 && archives.at(2).start_time_known && archives.at(2).start_time_ms == 596000 &&
-          archives.at(2).duration_ms == 172757,
+          archives.at(2).duration_ms == 172757 && archives.at(2).width == 3840 && archives.at(2).height == 2160,
       "discovery must fold a present sidecar into the entry");
   ok &= expect(
       !QFile::exists(ArchiveSidecarPath(saved.path) + ".partial"),
@@ -169,6 +169,40 @@ int main() {
   ok &= expect(
       DiscoverArchives(directory.path(), "").isEmpty() && DiscoverArchives("", "gse-16a").isEmpty(),
       "discovery without a game or directory must find nothing");
+
+  // An archive is its game's whatever the case of its extension.
+  ok &= expect(
+      write_file(path_for("game-b-program_4k_output-with-audio-3.MP4"), "a") &&
+          write_file(path_for("game-b-stitched_output-with-audio-3.Mp4"), "a"),
+      "archives with a capital extension must be writable");
+  const QVector<ArchiveEntry> upper = DiscoverArchives(directory.path(), "game-b");
+  ok &= expect(
+      upper.size() == 2 && upper.at(0).kind == "program_4k" && upper.at(0).generation == 3 &&
+          upper.at(0).path == path_for("game-b-program_4k_output-with-audio-3.MP4") && upper.at(1).kind == "stitched" &&
+          upper.at(1).generation == 3,
+      "an archive named .MP4 must be discovered like one named .mp4");
+
+  // A start that a writer spelled as a real number is the same start; one between two milliseconds is none.
+  for (const QByteArray& start : {QByteArray("350000.0"), QByteArray("3.5e5")}) {
+    ok &= expect(
+        write_file(ArchiveSidecarPath(saved.path), "{\"schema\": 1, \"start_time_ms\": " + start + "}\n"),
+        "a real-number start fixture must be writable");
+    ArchiveEntry real;
+    ok &= expect(
+        LoadArchiveSidecar(saved.path, &real, &error) && real.start_time_known && real.start_time_ms == 350000,
+        "a sidecar start written 350000.0 must read as 350000 milliseconds");
+  }
+  ok &= expect(
+      write_file(ArchiveSidecarPath(saved.path), "{\"schema\": 1, \"start_time_ms\": 350000.5}\n") &&
+          !LoadArchiveSidecar(saved.path, &rejected, &error) && !rejected.start_time_known,
+      "a sidecar start between two milliseconds must not pass as a known offset");
+
+  // A game id is trimmed before it is matched, and reported as it was asked for.
+  const QVector<ArchiveEntry> spaced = DiscoverArchives(directory.path(), "game-b ");
+  ok &= expect(
+      spaced.size() == 2 && spaced.at(0).game_id == "game-b " &&
+          spaced.at(0).path == path_for("game-b-program_4k_output-with-audio-3.MP4"),
+      "a game id with a trailing space must find the game's archives");
 
   ok &= expect(
       ArchiveKindDisplayName("program") == "Program" && ArchiveKindDisplayName("program_4k") == "4K Program" &&
