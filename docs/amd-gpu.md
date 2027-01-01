@@ -2910,9 +2910,9 @@ at another rotation of the stitched output than the saved mask's goes on
 from unit 30c on ([a turned output in the one
 application](#a-turned-output-in-the-one-application)), and its scoreboard
 is asked the same way, because a turn retires the corners too; the page
-behind a turn is played into the sink that discards alone, and a view edit
-on such a launch stays refused by name. Three lines never calibrate. The
-stitching benchmark
+behind a turn is opened into the sink that discards alone, and no launch has
+played it; a view edit on such a launch stays refused by name. Three lines
+never calibrate. The stitching benchmark
 (`--benchmark-stitching-only`) plays a saved calibration, so on a game the
 start-up sees calibrate it is refused by the game's name before the claim
 (`the stitching benchmark of a game that would be calibrated first: ...`);
@@ -3538,8 +3538,9 @@ own layer names are not the game's, which the turn retires, and a board
 drawn or read at them is refused by name ("drawing a scoreboard at corners of
 the output a turn leaves: ..."). With the layout's
 variable
-(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) a launch that turns and calibrates
-nothing, the panorama's line alone, is refused by name.
+(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) every launch that turns the saved
+output is refused by name, Program's line, which makes its mask again, as the
+panorama's line, which makes none.
 
 A rotation that was authorized while the game played and neither published
 nor taken back, whose process is gone, is settled by the configurator when
@@ -3715,8 +3716,12 @@ chosen on, and Program then asks at its first picture. Corners that such a
 launch's own layer names, which its overlay can, are not retired with the
 game's and are of no output the launch makes: where its board is drawn or
 read the launch is refused by name, for good ("drawing a scoreboard at
-corners of the output a new alignment leaves: ..."). The launcher plays it
-and draws the board at the line's corners. That page behind a
+corners of the output a new alignment leaves: ..."); over a new game, which
+names no saved output, the question before that one answers, in the words of
+the launcher's resolver, which the start-up asks of the game as it stands
+("Scoreboard requires a saved output-generation identity"). The launcher
+plays such a launch and draws the board at the line's corners. That page
+behind a
 calibration is played into the sink that discards and under a preview, alone
 or beside an archive. Where the calibration is made in passes of their own
 (a rink mask of a selected time) the page is the playing graph's. Where the
@@ -3726,9 +3731,9 @@ says the calibration complete, and the page is the cropper's of the graph
 that replaces it; from the recording's beginning, where the launch is not
 paced, it keeps the graph and that graph's own cropper asks. Both programs
 ask once in each. Into archives alone the page behind
-a calibration stays refused by name, until an archive's sink waits for no
-picture at a change of state; and behind a turn of the saved output it stays
-refused wherever the launch writes an archive or shows a preview. The
+a calibration stays refused by name, and behind a turn of the saved output it
+stays refused wherever the launch writes an archive or shows a preview: no
+launch has played either page. The
 start-up also reads
 what the application's configurator
 reads of the camera's settings on every line in no handler, the camera's
@@ -3757,8 +3762,9 @@ stricter one: it follows no link and wants the user's own directory with no
 bit for anybody else, so a launch whose variable names a link, another user's
 directory or one that others may enter is opened, pauses, and keeps no frame. A
 launch the start-up sees calibrate is opened with the variable, which the
-desktop sets for every native launch; one that turns the saved output and
-calibrates nothing is refused, and a benchmark's line, a player scan's and a
+desktop sets for every native launch; every launch that turns the saved
+output is refused, and so is one that frames a saved alignment again, and a
+benchmark's line, a player scan's and a
 materialization's with the variable are no line.
 
 **A seek while a selection is pending** is not taken
@@ -3780,9 +3786,11 @@ behaviour at the cutover. Both programs' launches show the seek while a
 selection is pending, the setting while the page is open, the restart's
 record, the overlay that names another
 output, the launch that would end at its first picture, the Stop with the page
-open into an archive, an overlay's zeros over a game with corners and the
-mapping's refusal of a scale; the other rows hold the application's answer by
-the code, and the launcher's refusal of the footer's commands is its default
+open into an archive, an overlay's zeros over a game with corners, the
+mapping's refusal of a scale, the graph the line asks for where it calibrates
+and a pause sent while a solve runs; the other rows hold the application's
+answer by the code, and so does the launcher's for corners a launch's own
+layer names; the launcher's refusal of the footer's commands is its default
 runner's, which the scoreboard's cases do not launch.
 
 | | The AMD launcher's shared graph | `hstream-cli-one` |
@@ -3792,6 +3800,9 @@ runner's, which the scoreboard's cases do not launch.
 | A setting of the cropper while the page is open (`@set-property`, `@set-player-drawing`, the Pipeline tab) | refused: `the scoreboard selector is open`; the players' drawing is held | the application's main thread waits in the cropper for the operator: no command and no Stop is read until the page is answered |
 | An output epoch while a page is open; a request while an output is turned | refused by name | set: a Save under it is refused by the selector, which ends the run; a cancel plays on |
 | `playback-restart status=complete` behind a calibration, and the page | said when the page opens | said when the pipeline plays, which no sink of it waits a picture for: before the page |
+| The graph the line asks for where it calibrates (a rink mask of the first frame; a completion the desktop asks for), with a board without corners | calibrates in passes, whatever the mask's time and the start, then plays: one page | retires the graph that calibrated and makes it again ("Destroy pipeline", "Recreate pipeline"): the page, the preview's first picture and the archive are the second graph's. From the recording's beginning, not paced, it keeps the graph (`HSTREAM_TIMING scope=calibration step=restart ... detail=kept`), and that graph's own cropper asks. One page in each |
+| A pause of the process sent while a launch's solve runs | no command is read while it calibrates: prepared behind `calibration=complete`; with the layout's variable a description alone is kept ("Select the scoreboard corners for this recording." where the board has none) | commands are read while a pass runs: prepared at once, ahead of `calibration status=complete`, and the solve goes on at the resume; with the variable the description says "Waiting for a current scoreboard frame." |
+| Four points named by the launch's own layer (its overlay), with a board in use, on a launch that makes a new alignment or turns the saved output | played: the board is drawn at them on the output the launch made (its code; no launch) | refused before the claim, by name. Final |
 | Corners by an overlay that names another stitched output | refused: `belongs to another stitched output` | no such check: the game's saved name decides |
 | The footer's two commands in a run that needs no selector | the default runner refuses both | taken in every run |
 | A launch that would end at its first picture | plays to that picture and ends there, with status 1 | refused before the claim with status 78, in the same sentence |
@@ -7480,7 +7491,12 @@ the graph far ahead of, and is captured as it plays. `amd_preview_capture_test`
 and `streaming_preview_capture_test` run
 either CLI on a real recording, offscreen: they decode the frames each receipt
 names on the CPU, put them through the game's saved maps and the receipt's
-crop, and require the captured image to be those frames and no neighbour's.
+crop, and require the captured image to be those frames and no neighbour's,
+with their levels and their colours: the comparison is made a channel at a
+time, each channel has to fit the frames' with a gain between 0.95 and 1.05
+and an offset within eight levels of 255, and each two channels' difference
+has to follow theirs. `amd_preview_capture_picture_test` holds that
+comparison to pictures it makes, without a device.
 Their case `paced`, which is not among the default cases, does the same for a
 Program preview at normal speed without sound. The launches of one run of
 either test share a state directory inside the test's temporary directory,

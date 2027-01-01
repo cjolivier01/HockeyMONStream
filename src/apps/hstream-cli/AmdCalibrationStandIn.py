@@ -733,6 +733,9 @@ class Launch:
         if self.fault == "miopen_error":
             say("MIOpen Error: unable to open database file")
         self.take()
+        if self.fault == "claim_gone":
+            # A calibration that says its records with the game given back already.
+            self.claim.unlink()
         try:
             if what == "stuck":
                 # The alignment is made again with nothing removed; its rink mask is not published.

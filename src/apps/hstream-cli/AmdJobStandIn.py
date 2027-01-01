@@ -54,13 +54,15 @@ launcher cancels, with status 143, nothing under an archive's name and the game 
 dies by the signal, and its claim and what it wrote of its archives stay.
 
 The finalizer admits a run in the game (a receipt that binds it, under the publication's lock), runs the program
-under the run's manifest in a process group of its own with what it prints kept in the working directory
+under the run's manifest in a process group of its own, which is terminated when the finalizer ends, with what
+it prints kept in the working directory
 (`pipeline.log`), hands an interrupt or a termination on to that group and then counts the run failed whatever
 the program returned, and publishes what an encoded run registered: each output under the game's name, its
 kind's, the run's label and the game's next number, a video with a sidecar, a recording and a scoreboard's
 timeline with none; then the working directory goes and the receipt says the run is complete.
 """
 
+import ctypes
 from decimal import Decimal
 from fractions import Fraction
 import hashlib
@@ -113,9 +115,28 @@ def normalized(label):
     return "_".join(part for part in re.split(r"[ _-]+", label) if part)
 
 
+def under_its_finalizer(ends_with_it):
+    """What the finalizer gives the program it starts (Publication.cpp), as Popen's `preexec_fn`: a process
+    group of its own, and the kernel's termination when the finalizer ends. A test that is killed has its
+    run's group ended (AmdProgramLifecycleTest.py, launched_apart), which is the script's and the
+    finalizer's and not the program's: with this a finalizer that is killed leaves no program playing. The
+    stand-in has one thread, which waits for the program."""
+    finalizer = os.getpid()
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+
+    def before_the_program():
+        os.setpgid(0, 0)
+        if ends_with_it:
+            prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+            if os.getppid() != finalizer:
+                os._exit(125)
+
+    return before_the_program
+
+
 def finalize(words):
     """The finalizer: a run admitted in the game, the program under its manifest, and the publication of what
-    an encoded run registered."""
+    an encoded run registered. The program ends when its finalizer does."""
     fault = json.loads(os.environ["JOB_STAND_IN"]).get("fault")
     separator = words.index("--")
     command, own = words[separator + 1:], words[:separator]
@@ -144,7 +165,7 @@ def finalize(words):
             command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(manifest), HSTREAM_ARCHIVE_RUN_ID=run_id,
                      HSTREAM_RUNTIME_CACHE_DIR=str(work / "runtime")),
-            preexec_fn=lambda: os.setpgid(0, 0))
+            preexec_fn=under_its_finalizer(fault != "program_outlives_finalizer"))
 
         def hand_on(number, _frame):
             interrupted.append(number)

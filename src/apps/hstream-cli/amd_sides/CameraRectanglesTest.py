@@ -42,6 +42,8 @@ class Recordings(unittest.TestCase):
         path = self.directory / f"recording-{self.made}.db"
         run = run or f"run-{self.made}"
         database = sqlite3.connect(path)
+        # A test's recording waits for no disk (AmdRestStandIn.py has the reason).
+        database.execute("PRAGMA synchronous = OFF")
         database.executescript(SCHEMA.read_text())
         database.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?)",
                          (run, "game", "2026-12-27T00:00:00Z", "test", "{}", "{}", completed, outcome, frames))

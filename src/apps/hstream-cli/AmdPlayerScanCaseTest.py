@@ -245,6 +245,12 @@ def main():
         status, said = started([])
         expect(status == 2 and "AmdPlayerScanCases.py CLI" in said, "a run without a program says how it is started")
 
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = module.lifecycle().left_by_a_killed_test(
+        Path(__file__).with_name("AmdPlayerScanCases.py"), "cases.play(args, env, 120)")
+    expect(not left, "a launch whose test is killed ends with it: left %s" % left)
+
     print("%d cases played against the stand-in, %d failed" % (played[0], len(failures)), flush=True)
     return 1 if failures else 0
 

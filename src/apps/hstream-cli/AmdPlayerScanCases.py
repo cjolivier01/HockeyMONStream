@@ -44,6 +44,7 @@ amd_player_scan_case_test plays every case against a stand-in program (AmdPlayer
 
 from collections import namedtuple
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -55,6 +56,17 @@ import tempfile
 import time
 
 import yaml
+
+
+def lifecycle():
+    """The lifecycle harness, whose helpers the cases share (AmdProgramLifecycleTest.py, beside this file)."""
+    if not hasattr(lifecycle, "module"):
+        spec = importlib.util.spec_from_file_location(
+            "lifecycle", Path(__file__).with_name("AmdProgramLifecycleTest.py"))
+        lifecycle.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lifecycle.module)
+    return lifecycle.module
+
 
 CASES = ["plain", "again", "replay", "stale_environment", "wrapped", "no_interval", "no_count", "cache_off",
          "cancel", "needs_calibration"]
@@ -126,9 +138,10 @@ Run = namedtuple("Run", "code log left")
 def play(args, env, patience, interrupt_at=None):
     """One launch in a session of its own: its status, what it printed, and the processes of its session that
     are left when it has ended. With `interrupt_at`, a line's beginning: an interrupt two seconds after that
-    line, as the desktop's Stop sends one."""
-    process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, env=env, start_new_session=True)
+    line, as the desktop's Stop sends one. A launch ends with the test that made it
+    (AmdProgramLifecycleTest.py, launched_apart)."""
+    process = lifecycle().launched_apart(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True, env=env)
     lines = []
     try:
         if interrupt_at is not None:
