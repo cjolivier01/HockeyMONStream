@@ -97,6 +97,25 @@ The cases:
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
                 variable that asks for the review of a saved ice mask that is not marked reviewed: a job of a
                 game the application would calibrate first, with no operator to answer its prompt
+  desktop_mask_passes  `mask_passes` with THE DESKTOP'S OWN RECIPE: the one the main window saves for its job
+                into the 4K copy, word for word and in the window's order (`desktop_recipe`, from the list of the
+                window's words), with the DriveGPT database on. The job's line then names the window's
+                settings, the synchronization method, the stitch's precision, the renderer and the tone among
+                them, on a launch that makes its rink mask. One word of the recipe is the case's: its limit
+  desktop_turned  THE DESKTOP'S OWN JOB AT A TURN: the recipe the window saves in Stitching Calibration mode
+                with the stitched archive on, which is the panorama's line with the desktop's group, the count
+                and the window's settings, and which names no rotation; the game is as the window's Save Preset
+                leaves it once the Rotation control is moved: the rotation in its settings, a whole number of
+                degrees, what depends on the rotation taken out of them (the stitched output's name, the mask's
+                frame, the ice's contours, the board's corners), the rink mask owed and its files and the
+                stitched still gone. That Save leaves the configurator's record of the rotation a saved
+                output was last dropped for as it was; the case stages a game with no such record, so the
+                launch is one that turns (with the record of the saved rotation, which a Play at that
+                rotation leaves before the Save, the start-up sees no turn, and the job is one of a game
+                short of its rink mask). The job makes nothing: it plays the turned panorama into its archive,
+                the game then holds the record of that rotation, and it has no rink mask, no stitched still
+                and no corners. The launcher takes no archive on the panorama's line, and refuses its control
+                as it refuses the flag
 
 The last three the one application refuses at its start-up, before the game is claimed, each with status 78
 and one line that names what it is; the launcher refuses the flag in each.
@@ -152,10 +171,24 @@ def lifecycle():
 
 lifecycle.module = None
 
+
+def window():
+    """The list of the desktop's main window's words beside this file (amd_sides/WindowLine.py), loaded once:
+    its builder makes the recipe the window saves for a job."""
+    if window.module is None:
+        spec = importlib.util.spec_from_file_location(
+            "WindowLine", Path(__file__).parent / "amd_sides" / "WindowLine.py")
+        window.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(window.module)
+    return window.module
+
+
+window.module = None
+
 CASES = ["bare", "archives", "capture_off", "label", "second_run", "moved", "interrupted", "terminated",
          "stitched_only", "stitched_map", "board_drawn", "board_read", "desktop_recipe", "corners_detached",
          "corners_unasked", "corners_page", "mask_passes", "turned_program", "turned_stitched", "direct", "watch",
-         "prompts"]
+         "prompts", "desktop_mask_passes", "desktop_turned"]
 
 # The job's flag, and the one line the exporter writes it on: the control is the script without that line.
 FLAG = "--encode-job"
@@ -252,6 +285,13 @@ MASK_INPUTS = "rink-mask-input/"
 # saved corners with the output they were chosen on, the four zeros among them, and the board the settings
 # draw would then be asked for at the launch's first picture.
 TURN = "--stitch-rotate-degrees=1.5"
+# The Rotation control of the desktop's main window holds whole degrees, and this is the angle its Save Preset
+# writes into a game's settings once the control is moved there. What that Save takes out of the game's `rink`
+# settings with it (hm::stitching::invalidate_rotation_dependent_artifacts), as far as a game nobody plays holds
+# them: the stitched output's name and its persisted rotation, the mask's frame and the ice's contours.
+SAVED_TURN = 2
+ROTATION_DEPENDENT = ("stitched_output_generation", "stitched_output_persisted_rotation_degrees", "mask_frame",
+                      "ice_contours_mask_count", "ice_contours_mask_centroid", "ice_contours_combined_bbox")
 BOARD_HIDDEN = "--options=pipeline.hmplaycropper.show-scoreboard=0"
 # What of a game's saved state a launch that makes a rink mask writes again, and one that turns the saved
 # output replaces or removes, which a case puts back between two runs: the settings, the rink mask's two
@@ -723,6 +763,70 @@ class Case:
         if (kept / MASK_INPUTS).is_dir():
             shutil.copytree(kept / MASK_INPUTS, self.state / MASK_INPUTS, copy_function=shutil.copy2)
 
+    def rotation_saved(self, degrees):
+        """Makes the copy the game a desktop's Save Preset leaves once its Rotation control is moved, as far as a
+        launch reads one (HStreamWindow::applySavedControlConfig and the Save that calls it): the rotation in the
+        game's settings, a whole number of degrees as the control holds one
+        (`stitching.post_stitch_rotate_degrees`); what depends on the rotation taken out of the settings
+        (hm::stitching::invalidate_rotation_dependent_artifacts: ROTATION_DEPENDENT, and the board's corners left
+        as nobody's); the rink mask marked as owed in the saved calibration's state; and the rink masks' files and
+        the stitched still removed (hm::stitching::publish_game_config_without_rink_masks). The alignment, its
+        owner and every other byte of the settings stay. Such a game names no stitched output. The Save does not
+        touch the configurator's record of the rotation a saved output was last dropped for
+        (`stitching.generated_field_mask_post_stitch_rotate_degrees`): it stays as it was. THIS STAGING IS OF A
+        GAME THAT HOLDS NO SUCH RECORD, which it asserts: a launch at the rotation then finds the game stale by
+        the configurator's rule of that record, and turns. A game that holds the record of the saved rotation,
+        as one a launch at that rotation played before the Save does, is not staged here: the start-up sees no
+        turn of it, and its job is one of a game short of its rink mask."""
+        import yaml
+        assert int(degrees) == degrees, (self.name, "the window's Rotation control holds whole degrees", degrees)
+        job, start, _ = saved_job(self.config)
+        lines, ended = settings_lines(self.config)
+        value = "  post_stitch_rotate_degrees: %d" % degrees
+        top = top_level(lines, "stitching")
+        if top is None:
+            lines += ["stitching:", value]
+        else:
+            found = [index for index in range(top + 1, block_end(lines, top))
+                     if lines[index].startswith("  post_stitch_rotate_degrees:")]
+            assert len(found) <= 1, (str(self.config), "stitching.post_stitch_rotate_degrees stands twice", found)
+            if found:
+                lines[found[0]] = value
+            else:
+                lines.insert(top + 1, value)
+        top = top_level(lines, "rink")
+        assert top is not None, (str(self.config), "the copy's settings hold no rink")
+        for key in ROTATION_DEPENDENT:
+            found = [index for index in range(top + 1, block_end(lines, top))
+                     if lines[index] == "  %s:" % key or lines[index].startswith("  %s: " % key)]
+            assert len(found) <= 1, (str(self.config), "a key of rink stands twice", key, found)
+            if found:
+                del lines[found[0]:block_end(lines, found[0])]
+        self.config.write_text("\n".join(lines) + ("\n" if ended else ""))
+        lifecycle().clear_scoreboard_corners(self.config)
+        self.config.write_text(with_scalar(self.config.read_text(),
+                                           ["hstream_ui", "stitching_calibration", "rink_mask_status"], "pending"))
+        for path in sorted(self.state.glob("rink_mask_*.png")) + [self.state / STILL]:
+            if path.exists():
+                path.unlink()
+        same_job, same_start, _ = saved_job(self.config)
+        saved = yaml.safe_load(self.config.read_text())
+        rink, state = saved.get("rink") or {}, self.calibration()
+        assert (job, start) == (same_job, same_start) and (saved.get("stitching") or {}).get(
+            "post_stitch_rotate_degrees") == degrees and not [key for key in ROTATION_DEPENDENT if key in rink] and (
+                self.corners() is None and state.get("rink_mask_status") == "pending"
+                and state.get("status") == "complete" and self.rotation_record() is None), (
+                    self.name, "the copy was not left as a Save of a moved Rotation control leaves it",
+                    sorted(rink), state)
+        self.before = lifecycle().saved_state(self.root, self.context.game)
+
+    def rotation_record(self):
+        """The rotation the copy's saved output was last dropped for, as the configurator records it in the
+        game's settings (`stitching.generated_field_mask_post_stitch_rotate_degrees`), or nothing."""
+        import yaml
+        return (yaml.safe_load(self.config.read_text()).get("stitching") or {}).get(
+            "generated_field_mask_post_stitch_rotate_degrees")
+
     def output(self):
         """The stitched output the copy's settings name (`rink.stitched_output_generation`), as text."""
         import yaml
@@ -1125,6 +1229,60 @@ def recipe(context, *more, limit=PLAYED):
     return ["--start-time=" + context.start, "-t=" + spelled(limit), *more, "--options=pipeline.hmaudio.enable=1"]
 
 
+def baseline_file(context):
+    """The baseline the desktop's window fills an untouched control from: of the configuration's directory,
+    found as the programs find it (HM_CONFIG_ROOT, a test's own files, the program's tree)."""
+    places = []
+    if os.environ.get("HM_CONFIG_ROOT"):
+        places.append(Path(os.environ["HM_CONFIG_ROOT"]))
+    if os.environ.get("TEST_SRCDIR"):
+        places.append(Path(os.environ["TEST_SRCDIR"]) / (os.environ.get("TEST_WORKSPACE") or "_main") / "configs")
+    program = Path(os.path.realpath(context.cli))
+    here = Path(__file__).resolve().parent
+    places += [directory / "configs" for directory in [program.parent, *program.parent.parents, here, *here.parents]]
+    for place in places:
+        if (place / "baseline.yaml").is_file():
+            return place / "baseline.yaml"
+    raise AssertionError(("the desktop's recipe needs the baseline", [str(place) for place in places[:4]]))
+
+
+def merged(under, over):
+    """A document with another's values over it, map by map."""
+    result = dict(under)
+    for key, value in over.items():
+        result[key] = merged(result[key], value) if isinstance(value, dict) and isinstance(result.get(key), dict) \
+            else value
+    return result
+
+
+def desktop_recipe(context, name, archives, limit=PLAYED):
+    """THE RECIPE THE DESKTOP'S MAIN WINDOW SAVES FOR A JOB of the cases' game with `archives` on, word for
+    word and in the window's order (amd_sides/WindowLine.py, `recipe`, which a test holds to the window's
+    source): every control at the value the game resolves, the DriveGPT database on, which names where the
+    window would record and the game's name there, and, for the stitched archive alone, the panorama's line
+    with the desktop's group and the count. One word is the case's own: the job's limit, behind its start, since
+    a desktop's job plays its whole game."""
+    import yaml
+    builder = window()
+    saved = yaml.safe_load((Path(os.environ["HM_GAME_DIR"]) / context.game / "_hockeymon" / "config.yaml").read_text())
+    settings = merged(yaml.safe_load(baseline_file(context).read_text()), saved or {})
+    # The one control the window still reads under its older name, where a game saves it so.
+    older = (((saved or {}).get("hstream_ui") or {}).get("camera_controls") or {}).get("Zoom_In_Aggressiveness")
+    if older is not None and "zoom_in_aggressiveness" not in (((saved or {}).get("rink") or {}).get("camera") or {}):
+        settings["rink"]["camera"]["zoom_in_aggressiveness"] = older
+    whole = round(float(context.start) * 1000)
+    start = "%02d:%02d:%02d" % (whole // 3600000, whole // 60000 % 60, whole // 1000 % 60) + (
+        ".%03d" % (whole % 1000) if whole % 1000 else "")
+    stitched_alone = list(archives) == [ARCHIVES["stitched"][0]]
+    play = builder.Play(context.game, "ds_hockey_app_config.yaml", job=True, embedded=False, render=False,
+                        archives=list(archives), calibration_mode=stitched_alone, start=start,
+                        frame_count=int(settings["stitching"]["calibration_frame_count"]),
+                        telemetry_directory=context.directory / (name + "-" + context.role) / "work" / context.game)
+    words = builder.recipe(play, settings)
+    at = next(index for index, word in enumerate(words) if word.startswith("--start-time="))
+    return words[:at + 1] + ["-t=" + spelled(limit)] + words[at + 1:]
+
+
 def bare_case(context, name):
     """A game that saves no job: `hstream-job --game-dir GAME` writes the 4K copy with the recorded sound, from
     the game's saved start to the recording's end, and the job records by the shipped switch."""
@@ -1301,7 +1459,7 @@ def refused_case(context, name):
     print(json.dumps(told), flush=True)
 
 
-def stitched_only_case(context, name, mapped=False, turned=False):
+def stitched_only_case(context, name, mapped=False, turned=False, desktop=False):
     """The stitched archive alone: the exporter writes the panorama's line for it, and the job publishes that
     archive and no recording.
 
@@ -1318,20 +1476,41 @@ def stitched_only_case(context, name, mapped=False, turned=False):
     launcher turns the saved output and makes the turned output's mask; the case then puts the game's saved
     output back, and the job turns it again: the panorama's line makes no mask, so the job leaves the game
     without its rink mask, its stitched still and its corners, and names another stitched output than before.
+
+    With `desktop` (and `turned`) the job is the desktop's own behind a moved Rotation control: the recipe is
+    the one the main window saves for Stitching Calibration mode with the stitched archive on (`desktop_recipe`:
+    the panorama's line with the desktop's group, the count and the window's settings), which names no rotation,
+    since a desktop's job resolves its rotation from the saved settings; and the game is as the window's Save
+    Preset leaves it once the control is moved (`rotation_saved`): the rotation in its settings, what depends on
+    the rotation taken out, the rink mask owed and its files gone. The settings then name no stitched output,
+    and the staged game holds no record of the rotation a saved output was dropped for (the Save leaves that
+    record as it was, and the case stages a game without one), so the launch at the rotation is one the
+    configurator finds stale by that record's rule, a launch that turns: the job plays the turned panorama and
+    makes no mask, and the game then holds the record of the rotation and still names no output, since the
+    panorama's line makes none. The job is held by itself: the launcher writes no archive on the panorama's
+    line, and the window's recipe of that mode is no line of Program's.
     """
     stitched = ["--options=pipeline.sink5.interpolation-method=default",
                 "--options=pipeline.sink5.bitrate=%d" % STITCHED_BPS]
-    case = Case(context, name, recipe(context, *stitched, *(MAP_WORDS if mapped else []),
-                                      *([TURN, BOARD_HIDDEN] if turned else [])))
+    if desktop:
+        assert turned and not mapped, (name, "the desktop's stitched-only job is played at a turn")
+        saves = desktop_recipe(context, name, [ARCHIVES["stitched"][0]])
+        assert not any(word.startswith(("--stitch-rotate-degrees", "--options=stitching.post_stitch_rotate_degrees"))
+                       for word in saves), (name, "a desktop's recipe names no rotation", saves)
+        case = Case(context, name, saves, False)
+        case.rotation_saved(SAVED_TURN)
+    else:
+        case = Case(context, name, recipe(context, *stitched, *(MAP_WORDS if mapped else []),
+                                          *([TURN, BOARD_HIDDEN] if turned else [])))
     kept, output = (case.keep(), case.output()) if turned else (None, None)
     frames = math.ceil(PLAYED * context.rate)
     told = dict(case=name, role=context.role)
     answer = context.answers["stitched_only"]
     if not context.application:
         # The launcher: its refusal of the flag, and of the control, an archive on the panorama's line.
-        job = case.export(context.cli, False, "--enable-sinks", ARCHIVES["stitched"][0])
-        control = case.export(context.cli, False, "--enable-sinks", ARCHIVES["stitched"][0],
-                              name="hstream-job-control.sh", control=True)
+        sinks = [] if desktop else ["--enable-sinks", ARCHIVES["stitched"][0]]
+        job = case.export(context.cli, False, *sinks)
+        control = case.export(context.cli, False, *sinks, name="hstream-job-control.sh", control=True)
         flag_refused(case, job)
         ran = case.run([control], False)
         failed(case, ran, answer["code"], " (the control, by the launcher)", answer["words"])
@@ -1339,7 +1518,7 @@ def stitched_only_case(context, name, mapped=False, turned=False):
         told.update(job=context.answers["job"]["words"], control=answer["words"])
     else:
         theirs = None
-        if context.launcher:
+        if context.launcher and not desktop:
             program = case.export(context.launcher, False, "--enable-sinks",
                                   ",".join(ARCHIVES[kind][0] for kind in ("program-4k", "stitched")),
                                   name="hstream-job-program.sh", control=True)
@@ -1351,7 +1530,8 @@ def stitched_only_case(context, name, mapped=False, turned=False):
                 assert case.output() != output, (name, "Program's line by the launcher did not turn the saved output")
                 case.put_back(kept)
                 assert case.output() == output, (name, "the game's saved output was not put back")
-        job = case.export(context.cli, True, "--enable-sinks", ARCHIVES["stitched"][0])
+        # The desktop's recipe names its own sinks, and the exporter is given none.
+        job = case.export(context.cli, True, *([] if desktop else ["--enable-sinks", ARCHIVES["stitched"][0]]))
         ran = case.run([job], True)
         mine, number, _ = published(case, ran, ["stitched"], False, " (the job, by the one application)",
                                     frames=frames)
@@ -1367,7 +1547,15 @@ def stitched_only_case(context, name, mapped=False, turned=False):
             left = [path for path in (MASK_FILE, STILL) if (case.state / path).exists()]
             assert not left and case.corners() is None, (
                 name, "what the stitched-only job that turns left of the saved output", left, case.corners())
-            assert case.output() != output, (name, "the job did not turn the saved output", case.output())
+            if desktop:
+                # The game named no stitched output before the job, and the panorama's line names none. What
+                # the turn leaves is the configurator's record of the rotation the saved output was dropped
+                # for, by which the next launch at that rotation keeps what the game has.
+                assert case.output() == output and case.rotation_record() == SAVED_TURN, (
+                    name, "the job left no record of the rotation it turned to", case.rotation_record(),
+                    case.output())
+            else:
+                assert case.output() != output, (name, "the job did not turn the saved output", case.output())
             told["turned"] = True
         if theirs and mapped:
             differ = context.compare(kept_apart(case, "job", mine, ["stitched"]),
@@ -1492,9 +1680,13 @@ def corners_case(context, name):
     print(json.dumps(told), flush=True)
 
 
-def mask_passes_case(context, name):
+def mask_passes_case(context, name, desktop=False):
     """A game short of its rink mask alone, whose mask is of a selected time: both programs make the mask in
     passes of their own before the graph the line asks for, and the job is then the job of a game that plays.
+
+    With `desktop` the game's recipe is the one the desktop's main window saves for its job into the 4K copy
+    (`desktop_recipe`): the job's line names the window's settings, the cameras' synchronization method and the
+    stitch's precision among them, on a launch that makes its mask.
 
     Each run says the mask's stage, started and complete, once, and no stage of a solve; the game then has
     its mask's file and a complete calibration under the owner it had, and its maps are as they were. The
@@ -1503,7 +1695,8 @@ def mask_passes_case(context, name):
     is the launcher's control's: a pass of a job has the sink that discards alone, so nothing of a pass is in
     what the job publishes.
     """
-    case = Case(context, name, recipe(context))
+    saves = desktop_recipe(context, name, [ARCHIVES["program-4k"][0]]) if desktop else recipe(context)
+    case = Case(context, name, saves, True if desktop else None)
     owner = case.unmasked()
     maps = {path: told for path, told in case.before.items() if path.startswith("mapping_") or path.endswith(".pto")}
     masks = []
@@ -1530,6 +1723,8 @@ def mask_passes_case(context, name):
     # The two programs make the mask of one frame with one model: the same file, to the byte.
     assert len(set(masks)) == 1, (name, "the job's rink mask is not the launcher's control's", masks)
     told.update(owner=owner, masks=masks)
+    if desktop:
+        told["recipe"] = len(saves)
     told["changed"] = case.close(masked=True)
     print(json.dumps(told), flush=True)
 
@@ -1560,6 +1755,10 @@ def play_case(context, name):
         stopped_case(context, name)
     elif name in ("stitched_only", "stitched_map", "turned_stitched"):
         stitched_only_case(context, name, mapped=name == "stitched_map", turned=name == "turned_stitched")
+    elif name == "desktop_turned":
+        stitched_only_case(context, name, turned=True, desktop=True)
+    elif name == "desktop_mask_passes":
+        mask_passes_case(context, name, desktop=True)
     elif name == "turned_program":
         turned_program_case(context, name)
     elif name in ("board_drawn", "board_read"):
