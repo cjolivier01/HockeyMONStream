@@ -91,7 +91,7 @@ CASES = [
     "refused_first_picture", "select_first_preview",
     # The page behind a calibration.
     "after_calibration", "own_graph", "kept_graph", "calibration_preview", "calibration_preview_archive",
-    "calibration_preview_paced", "calibration_archive",
+    "calibration_preview_paced", "calibration_archive", "page_held_archive",
     # The picture a paused run keeps for the layout's editor.
     "layout_discard", "layout_preview", "layout_preview_discard", "layout_archive", "layout_preview_archive",
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration", "layout_turned"]
@@ -117,6 +117,10 @@ TURN = "--stitch-rotate-degrees=1.5"
 # What the shared cropper says, without corners, in the description a paused run keeps for the layout's
 # editor. A launch that turns plays on the shared graph in both programs.
 NO_CORNERS = "Select the four scoreboard corners first."
+# What the shared library says in that description on the panorama's line, where the stitched output a frame
+# names is not the one the corners it was given are of, or it was given none (scoreboard/PausedLayoutFrame.cpp,
+# ObserveStitched).
+OTHER_OUTPUT = "Select the scoreboard corners for the current stitched output."
 
 PAGE = harness.SCOREBOARD_SELECTOR.search
 ASKED = "@set-property playcropper0 scoreboard-reselect=1"
@@ -288,8 +292,10 @@ ANSWERS = {
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
 # of its own; a look at a capture; the time every picture ahead of the page has been drawn in; and how long a
 # setting is watched to stay unanswered. The most a launch may take, and the most a run takes to end once
-# its cropper has refused the operator's answer. A stand-in's test gives its own.
-Pace = namedtuple("Pace", "hold look settle wait patience ends")
+# its cropper has refused the operator's answer. And how long a page behind a calibration stands open where an
+# operator answers at a person's pace: past the sixty seconds the application's watch gives a timed run that
+# says no progress. A stand-in's test gives its own.
+Pace = namedtuple("Pace", "hold look settle wait patience ends stands", defaults=(90.0,))
 PACE = Pace(hold=32.0, look=2.0, settle=1.0, wait=5.0, patience=900, ends=30.0)
 
 # How a run's files are read, where a stand-in's test gives readers of its own: an archive's pictures, their
@@ -1726,9 +1732,10 @@ def after_calibration_case(context, name):
     return dict(pages=3, frames=played)
 
 
-def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=None, archive=None):
+def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=None, archive=None, stands=0):
     """One launch that calibrates and then asks at its first picture, which the operator answers with
-    `chosen` once the restart is acknowledged. Returns the run and how many pairs it played.
+    `chosen` once the restart is acknowledged, `stands` seconds after the page opened. Returns the run and
+    how many pairs it played.
 
     The launch ends well with its one step taken, says no failed record, announces one page, says the
     restart's records as the program's role says them and the stages named, each complete. `remade` are
@@ -1755,6 +1762,11 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
         case.pages.append(found.group(0))
         code, body = ask(found, "/initial")
         assert code == 200, (name, what, "the page's draft", code, body[:200])
+        if stands:
+            # The operator answers at a person's pace, and the page is still there then.
+            time.sleep(stands)
+            code, body = ask(found, "/initial")
+            assert code == 200, (name, what, "the page did not stand", code, body[:200])
         code, body = ask(found, "/save", points=chosen)
         assert code == 200, (name, what, "the page's answer", code, body[:200])
 
@@ -1787,6 +1799,11 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
     committed_for(case, run, case.generation())
     committed = next(index for index, text in enumerate(lines) if text.startswith(COMMITTED))
     assert committed > announced[0], (name, what, "the corners were committed before the page", committed, announced)
+    # While the page stood no pair was completed, however long the operator took.
+    assert not pairs_of(run.log[announced[0]:committed]), (name, what, "a pair was completed while the page stood")
+    assert run.log[committed][0] - run.log[announced[0]][0] >= stands, (
+        name, what, "the page did not stand as long as the operator took",
+        run.log[committed][0] - run.log[announced[0]][0], stands)
     if channel:
         shown = [(index, found[1]) for index, found in
                  ((index, re.match(r"HSTREAM_PREVIEW channel=(\S+) status=ready ", text))
@@ -1810,6 +1827,29 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
 
 FIRST_FRAME = "--options=stitching.rink_mask_frame_time=auto"
 COMPLETION = {"HSTREAM_CALIBRATION_PENDING": "1"}
+
+
+def page_held_archive_case(context, name):
+    """The page behind a calibration into archives alone, answered at a person's pace.
+
+    A new game, calibrated by passes, Program into its archive: the page opens behind the restart's record,
+    and the operator answers it a minute and a half later (PACE, stands): past the sixty seconds the
+    application's watch gives a timed run that says no progress, and past the thirty seconds a launch gives
+    an operation of its own. The launch waits for its operator: the page still answers then, no pair is
+    completed while it stands, and no deadline of the run ends it. Then the corners are saved, the run plays
+    its pairs, the archive holds a picture for each and is whole, and the last record counts them.
+    """
+    case = Case(context, name, bare=True)
+    work = case.directory / "output" / "held"
+    stands = context.pace.stands
+    run, played = asked_behind(case, "a new game, by passes, its page held open", SMALL,
+                               case.calibrating(sinks="ENCODE_FILE"), SOLVE + [MASK], [],
+                               env={"HM_OUTPUT_WORK_DIR": str(work)}, archive=work, stands=stands)
+    assert len(case.pages) == 1, (name, "the pages", len(case.pages))
+    announced = next(moment for moment, text in run.log if PAGE(text))
+    committed = next(moment for moment, text in run.log if text.startswith(COMMITTED))
+    case.close()
+    return dict(pages=1, frames=played, stood=round(committed - announced, 1))
 
 
 def own_graph_case(context, name):
@@ -2168,33 +2208,45 @@ def layout_calibration_case(context, name):
 
 
 def layout_turned_case(context, name):
-    """The layout's variable on a launch that turns the saved output, into the sink that discards.
+    """The layout's variable on a launch that turns the saved output.
 
     The desktop sets the variable (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) for every native launch, and its Play
-    with the Rotation control moved is a launch at another rotation than the saved output's. Two launches of
-    a game with saved corners, its board hidden so that no page is owed, under the variable at a directory of
-    the case's own.
+    with the Rotation control moved is a launch at another rotation than the saved output's. A game with
+    saved corners, its board hidden so that no page is owed, under the variable at a directory of the case's
+    own.
 
-    Program's line at that rotation makes the turned output's rink mask in passes of its own and then plays:
-    it says the mask's stage and no stage of a solve, the restart's records as the program's role says them,
-    and no page; the launcher's first pair may stand ahead of its restart's record, and none of the
-    application's does (ANSWERS, restart_pair). The turn retires the game's corners with the output they
-    were chosen on, so a pause of the process eight pairs into the playback keeps what the shared cropper
-    keeps without corners: a description that says the corners are to be selected, and no picture. The run
-    is resumed and stopped in order. The game then names another stitched output and holds no corners, and
-    its maps are as they were.
+    Program's line at that rotation, on three sets of sinks, each on a game of its own: into the sink that
+    discards, under a preview with the desktop's channels, as the desktop's Play is, and into the Program
+    archive. It makes the turned output's rink mask in passes of its own and then plays: it says the mask's
+    stage and no stage of a solve, the restart's records as the program's role says them, and no page; the
+    launcher's first pair may stand ahead of its restart's record, and none of the application's does
+    (ANSWERS, restart_pair). The turn retires the game's corners with the output they were chosen on, so a
+    pause of the process eight pairs into the playback keeps what the shared cropper keeps without corners:
+    a description that says the corners are to be selected, and no picture. The run is resumed and stopped
+    in order. The game then names another stitched output and holds no corners, and its maps are as they
+    were; under a preview the channel says its first picture once, and the archive holds a picture for each
+    pair the run said.
 
-    The panorama's line at that rotation, on the game as it was, makes no mask and plays the turned panorama
-    to its limit; nothing is kept for the editor. What it leaves of the game's corners is each program's own
-    (ANSWERS, panorama_turn): the application's configurator retires them with the output they were chosen
-    on, and the launcher's stitched playback leaves the game as it was.
+    The panorama's line at that rotation, on the game as it was, makes no mask and plays the turned panorama:
+    into the sink that discards to its limit, where nothing is kept for the editor, and under the stitched
+    monitor with one pause. What it leaves of the game's corners is each program's own (ANSWERS,
+    panorama_turn): the application's configurator retires them with the output they were chosen on, and
+    the launcher's stitched playback leaves the game as it was. Either way the pause under the monitor
+    keeps no picture: the corners a game holds are of the stitched output the game names, and the shared
+    library keeps a picture only inside corners of the output the frame names, which is the turned one. It
+    keeps a description that says so (OTHER_OUTPUT), by either program.
     """
+    reads = context.reads
     kept = context.directory / (name + "-frame-" + context.role)
     kept.mkdir(mode=0o700, parents=True)
     variable = {"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)}
 
     def files():
         return sorted(path.name for path in kept.iterdir())
+
+    def emptied():
+        for path in kept.iterdir():
+            path.unlink()
 
     def turned(case, what):
         """What every launch at that rotation leaves: the maps as they were. Returns what to close the case
@@ -2205,42 +2257,66 @@ def layout_turned_case(context, name):
         assert not maps, (name, what, "the launch replaced the alignment's files", maps)
         return changed
 
-    case = Case(context, name)
-    case.set_corners(case.wall())
-    output = case.generation()
-    seen = {}
+    def program(tag, sinks):
+        """Program's line at the rotation on one set of sinks. Returns the pairs it played."""
+        what = "Program's line " + tag
+        case = Case(context, name + ("" if sinks == "FAKE" else "_" + tag))
+        case.set_corners(case.wall())
+        output = case.generation()
+        shown, archived = "RENDER" in sinks, "ENCODE_FILE" in sinks
+        work = case.directory / "output" / tag
+        environment = dict(variable, HM_OUTPUT_WORK_DIR=str(work))
+        if shown:
+            environment = case.preview_environment(environment)
+        seen = {}
 
-    def answered(process, _):
-        seen["files"] = files()
-        seen["described"] = json.loads((kept / "frame.json").read_text()) if (kept / "frame.json").exists() else None
-        return "@process-resume 1"
+        def answered(process, _):
+            seen["files"] = files()
+            seen["described"] = json.loads((kept / "frame.json").read_text()) if (kept / "frame.json").exists() else None
+            return "@process-resume 1"
 
-    steps = [(8, "@process-pause 1"), (prepared(1), answered), (resumed(1), None), (More(5), "q")]
-    run = case.launch(case.line("FAKE", "20", HIDDEN, TURN), steps, env=variable, runner=False)
-    case.ended(run, 0, len(steps))
-    text = text_of(run)
-    assert "runtime process pause failed" not in text, (name, "the pause failed", text[-2000:])
-    last = stages_of(run)
-    assert list(last) == [MASK] and set(last.values()) == {"complete"}, (name, "the stages of a turn", last)
-    records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
-    assert records == context.answers["restart"], (name, "the restart's records", records)
-    lines = [line for _, line in run.log]
-    restarted = next(index for index, line in enumerate(lines) if line.startswith(RESTARTED))
-    assert lines.index(prepared(1)) > restarted, (name, "the pause came ahead of the restart's record")
-    # Where the first pair stands against the restart's record is each program's own.
-    ahead = len(pairs_of(run.log[:restarted]))
-    assert ahead <= (1 if context.answers["restart_pair"] == "ahead" else 0), (
-        name, "the pairs ahead of the restart's record", ahead)
-    case.no_page(run, "a turn whose board is hidden")
-    assert seen["files"] == ["frame.json"] and seen["described"].get("error") == NO_CORNERS and (
-        "source" not in seen["described"]), (name, "what a pause behind a turn keeps", seen)
-    played = len(pairs_of(run.log))
-    assert case.generation() != output, (name, "Program's line did not turn the saved output")
-    assert case.corners() is None, (name, "the corners the turn left in the game", case.corners())
-    changed = turned(case, "Program's line")
-    for path in kept.iterdir():
-        path.unlink()
-    case.close(artifacts=changed)
+        steps = [(8, "@process-pause 1"), (prepared(1), answered), (resumed(1), None), (More(5), "q")]
+        line = case.line(sinks, "20", *([*WINDOWS, UNHEARD] if shown else []), HIDDEN, TURN)
+        run = case.launch(line, steps, env=environment, runner=False)
+        case.ended(run, 0, len(steps))
+        text = text_of(run)
+        assert "runtime process pause failed" not in text, (name, what, "the pause failed", text[-2000:])
+        last = stages_of(run)
+        assert list(last) == [MASK] and set(last.values()) == {"complete"}, (name, what, "the stages of a turn", last)
+        records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
+        assert records == context.answers["restart"], (name, what, "the restart's records", records)
+        lines = [line for _, line in run.log]
+        restarted = next(index for index, line in enumerate(lines) if line.startswith(RESTARTED))
+        assert lines.index(prepared(1)) > restarted, (name, what, "the pause came ahead of the restart's record")
+        # Where the first pair stands against the restart's record is each program's own.
+        ahead = len(pairs_of(run.log[:restarted]))
+        assert ahead <= (1 if context.answers["restart_pair"] == "ahead" else 0), (
+            name, what, "the pairs ahead of the restart's record", ahead)
+        case.no_page(run, "a turn whose board is hidden")
+        assert seen["files"] == ["frame.json"] and seen["described"].get("error") == NO_CORNERS and (
+            "source" not in seen["described"]), (name, what, "what a pause behind a turn keeps", seen)
+        played = len(pairs_of(run.log))
+        assert case.generation() != output, (name, what, "the line did not turn the saved output")
+        assert case.corners() is None, (name, what, "the corners the turn left in the game", case.corners())
+        if shown:
+            ready = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
+            assert ready == ["program"], (name, what, "the channels that said a first picture", ready)
+            assert not re.search(r"^HSTREAM_PREVIEW channel=\S+ status=failed ", text, re.M), (
+                name, what, "a channel failed", text[-3000:])
+        if archived:
+            written = archives_under(work)
+            assert len(written) == 1, (name, what, "the archives written", [str(path) for path in written])
+            frames = reads.frames(written[0])
+            assert frames == played, (name, what, "the archive's pictures and the run's pairs", frames, played)
+            reads.whole(written[0], frames)
+        changed = turned(case, what)
+        emptied()
+        case.close(artifacts=changed)
+        return played, seen["described"].get("error")
+
+    played, words = program("discarded", "FAKE")
+    under_preview, _ = program("preview", "RENDER")
+    into_archive, _ = program("archive", "ENCODE_FILE")
 
     second = Case(context, name + "_panorama")
     wall = second.wall()
@@ -2251,11 +2327,41 @@ def layout_turned_case(context, name):
     second.no_page(run, "a stitched playback at a rotation")
     assert not files(), (name, "a run that was never paused kept a file for the editor", files())
     # What the panorama's line at a rotation leaves of the game's corners is each program's own.
-    left = None if context.answers["panorama_turn"] == "retires" else wall
+    retires = context.answers["panorama_turn"] == "retires"
+    left = None if retires else wall
     assert second.corners() == left, (name, "the corners the panorama's line at a rotation left", second.corners())
     changed = turned(second, "the panorama's line")
     second.close(artifacts=changed)
-    return dict(frames=[played, len(times)], kept=seen["described"].get("error"))
+
+    # Under the stitched monitor, with one pause: a description alone, whatever corners the game holds.
+    third = Case(context, name + "_monitor")
+    third.set_corners(wall)
+    monitored = {}
+
+    def kept_under_monitor(process, _):
+        monitored["files"] = files()
+        monitored["described"] = json.loads((kept / "frame.json").read_text()) if (kept / "frame.json").exists() else None
+        return "@process-resume 1"
+
+    steps = [(8, "@process-pause 1"), (prepared(1), kept_under_monitor), (resumed(1), None), (More(5), "q")]
+    run = third.launch(third.panorama("RENDER", "20", *PANORAMA_WINDOWS, SILENT, TURN), steps,
+                       env=third.preview_environment(variable), runner=False)
+    third.ended(run, 0, len(steps))
+    text = text_of(run)
+    assert "runtime process pause failed" not in text, (name, "the pause under the monitor failed", text[-2000:])
+    assert not stages_of(run), (name, "the panorama's line under the monitor made a mask", stages_of(run))
+    third.no_page(run, "a stitched playback at a rotation under its monitor")
+    described = monitored["described"] or {}
+    assert monitored["files"] == ["frame.json"] and "source" not in described, (
+        name, "what a pause of a turned panorama keeps", monitored)
+    assert described.get("error") == OTHER_OUTPUT, (name, "the description of a turned panorama's pause", monitored)
+    assert third.corners() == left, (name, "the corners the panorama's line under the monitor left", third.corners())
+    monitor_pairs = len(pairs_of(run.log))
+    changed = turned(third, "the panorama's line under the monitor")
+    emptied()
+    third.close(artifacts=changed)
+    return dict(frames=[played, len(times)], kept=words, preview=under_preview, archive=into_archive,
+                monitor=dict(pairs=monitor_pairs, kept=sorted(monitored["files"]), error=described.get("error")))
 
 
 # The sinks of each case of the layout's picture, and whether its line is the panorama's.

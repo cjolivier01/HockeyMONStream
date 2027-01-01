@@ -29,10 +29,10 @@ START = "3"
 CANVAS = (1200, 400)
 # The operator's long look is a third of a second here, a run that has stopped answering is known in two, and
 # a run ends behind its cropper's refusal within one.
-PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30, ends=1.0)
+PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30, ends=1.0, stands=0.6)
 # The patience of a play that is to run out of it: several times what a program without a fault takes of
 # the same case, so that a play is refused for its fault and not for a slow host.
-STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8, ends=1.0)
+STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8, ends=1.0, stands=0.6)
 
 GAME = """game:
   videos:
@@ -179,9 +179,9 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 42 and cases.CAMERA_CASES == [
+        expect(len(cases.CASES) == 43 and cases.CAMERA_CASES == [
             "camera_drawn", "camera_read", "camera_stop", "camera_pause", "camera_seek", "camera_refused",
-            "camera_second", "camera_layout"], "forty-two cases, and the camera's eight")
+            "camera_second", "camera_layout"], "forty-three cases, and the camera's eight")
         expect(cases.cases_of(True) == cases.CASES + cases.CAMERA_CASES == cases.cases_of(False),
                "either program plays the camera's eight where no case is named")
         expect(cases.ANSWERS["launcher"]["camera_stop"] == "drains" and cases.ANSWERS["one"]["camera_stop"] == "unheld",
@@ -193,8 +193,15 @@ def main():
         expect(found.get("apart") == 0, "graphic_archive with a launcher beside it compares the two")
         # What each role's cases say they found, where a role's answer shows in it.
         expect(accepted("request_at_launch", False, "the launcher").get("pages") == 2 and
-               accepted("request_at_launch", True, "the one application").get("pages") == 1,
-               "a request at the launch: the launcher's two pages, the stand-in application's one")
+               accepted("request_at_launch", True, "the one application").get("pages") in (1, 2),
+               "a request at the launch: the launcher's two pages, the stand-in application's one or two")
+        # The application reads its input once its pipeline plays: a request is the selection that is open
+        # while the first picture's page stands, and a second page behind that page's answer. Which of the two
+        # a play is goes by when the reader has the input, so the row takes what the case takes, a late reader's
+        # play too.
+        expect(accepted("request_at_launch", True, "the one application whose reader has its input late",
+                        fault="slow_reader").get("pages") in (1, 2),
+               "a request at the launch that the stand-in application's reader has late: one page or two")
         # The launcher reads its input before its first picture, so its stand-in waits for an input its case
         # writes at the launch (cases.INPUT_AT_LAUNCH), however late its reader has it: two pages still.
         expect(accepted("request_at_launch", False, "the launcher whose reader has its input late",
@@ -213,6 +220,12 @@ def main():
         # The launcher's first pair may stand ahead of its restart's record; the application's may not.
         accepted("layout_turned", False, "the launcher whose first pair stands ahead of its restart's record",
                  fault="pair_before_restart")
+        # A turned panorama's pause under its monitor: a description alone by either role, in the shared
+        # library's words for corners that are not the frame's output's.
+        for application, who in ((False, "the launcher"), (True, "the one application")):
+            told = accepted("layout_turned", application, who).get("monitor", {})
+            expect(told.get("kept") == ["frame.json"] and told.get("error") == cases.OTHER_OUTPUT,
+                   "layout_turned by %s: a turned panorama's pause keeps a description alone: %s" % (who, told))
         refusal = accepted("reselect_setting", False, "the launcher").get("answer", "")
         taken = accepted("reselect_setting", True, "the one application").get("answer", "")
         expect(refusal.startswith("runtime command failed") and taken.startswith("runtime property"),
@@ -409,6 +422,30 @@ def main():
                 ("pair_before_restart", "layout_turned", True, ("the pairs ahead of the restart's record",)),
                 # A managed run's line of a new game: the application refuses it for the game's missing state.
                 ("managed_new_played", "calibration_archive", True, ("the words",)),
+                # A refusal is held by its status and its words, not by what then fails to come.
+                ("managed_refused_otherwise", "calibration_archive", True, ("the words",)),
+                ("managed_refused_otherwise", "calibration_preview_archive", True, ("the words",)),
+                ("stitched_refused_otherwise", "calibration_archive", False, ("the status",)),
+                # What a refused managed line leaves behind: the game as it was.
+                ("managed_refusal_writes", "calibration_archive", True, ("a refused managed run changed the game",)),
+                # A turn names another stitched output, and leaves the game no corners.
+                ("turn_keeps_output", "layout_turned", True, ("the line did not turn the saved output",)),
+                ("turn_keeps_output", "layout_turned", False, ("the line did not turn the saved output",)),
+                ("turn_restores_corners", "layout_turned", True, ("the corners the turn left in the game",)),
+                ("turn_restores_corners", "layout_turned", False, ("the corners the turn left in the game",)),
+                # A page that is answered at a person's pace: the run waits, and no pair comes meanwhile.
+                ("end_runs_out", "page_held_archive", True, ("the status",)),
+                ("end_runs_out", "page_held_archive", False, ("the status",)),
+                # Pairs that come while the page stands: the case refuses them, or the run they end.
+                ("pairs_while_open", "page_held_archive", True, ("page_held_archive",)),
+                # The variable on a turn under the stitched monitor: a description alone by either program,
+                # in the shared library's words for corners that are not the frame's output's.
+                ("monitor_keeps_picture", "layout_turned", True, ("what a pause of a turned panorama keeps",)),
+                ("monitor_keeps_picture", "layout_turned", False, ("what a pause of a turned panorama keeps",)),
+                ("monitor_says_cropper", "layout_turned", False,
+                 ("the description of a turned panorama's pause",)),
+                ("monitor_says_cropper", "layout_turned", True,
+                 ("the description of a turned panorama's pause",)),
                 # What every launch is held to.
                 ("claim_left", "forms_discard", True, ("claimed",)),
                 ("claim_left", "select_declined", False, ("claimed",)),
