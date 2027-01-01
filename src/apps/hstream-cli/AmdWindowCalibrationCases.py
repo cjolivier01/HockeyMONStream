@@ -595,16 +595,29 @@ class Watch:
         return [(self.sees, self.acts)] * 20
 
 
+def inside_the_canvas(case):
+    """Four corners inside the canvas the game's maps record: a rectangle of its middle. The selector's page
+    refuses a corner outside the picture it shows."""
+    made = case.record()
+    width, height = int(made["canvas-width"]), int(made["canvas-height"])
+    left, right, top, bottom = width // 4, width // 2, height // 4, 3 * height // 4
+    return [[left, top], [right, top], [right, bottom], [left, bottom]]
+
+
 def answers_page(line, chosen, seen=None):
-    """The page's operator: looks at the page's draft, and saves the corners `chosen`. Where `seen` is given,
-    what the game's file holds for the board's corners when the page is announced is kept there first."""
+    """The page's operator: looks at the page's draft, and saves the corners `chosen`, or, where `chosen` is a
+    function, the corners it gives of the case when the page is announced. Where `seen` is given, what the
+    game's file holds for the board's corners when the page is announced is kept there first, and the corners
+    the operator saves."""
     def act(_process, found):
+        points = chosen(line.case) if callable(chosen) else chosen
         if seen is not None:
             seen["corners"] = harness.scoreboard_corners(line.case.config)
+            seen["chosen"] = points
         code, body = ask(found, "/initial")
         assert code == 200, (line.name, "the page's draft", code, body[:200])
-        code, body = ask(found, "/save", points=chosen)
-        assert code == 200, (line.name, "the page's answer", code, body[:200])
+        code, body = ask(found, "/save", points=points)
+        assert code == 200, (line.name, "the page's answer", code, body[:200], points)
         return None
     return act
 
@@ -1253,7 +1266,12 @@ def view_auto(line):
     """`view_corners` on the state the desktop's own Save leaves where the framing is Auto crop: the plan
     `auto_width`, staged on a base whose file holds four real corners, which that Save keeps beside the request
     (StitchingCalibrationControls.cpp). Nothing is written into the staged game: the corners are the ones the
-    desktop left there. The page's operator chooses other ones."""
+    desktop left there. Under Auto crop the view that is framed is the content's crop, a canvas of another
+    size than the one those corners were chosen on: from the staged request on the reference game both
+    programs frame a canvas of 447 by 90, where the `width` request's is 1,418 by 464, and nothing is claimed
+    here of whether that canvas is what an operator wants. The page refuses a corner outside the picture it
+    shows, so the page's operator chooses other corners inside the canvas the game's maps record when the page
+    is announced."""
     return view_played(line, "the window's Play behind a saved view edit under Auto crop, the corners the "
                        "desktop's Save kept beside the request", plan=STAGED_AUTO, kept=True)
 
@@ -1282,8 +1300,9 @@ def view_played(line, what, held=None, plan=STAGED_PLAN, kept=False):
             line.name, "the staged game's framing is not Auto crop")
     else:
         assert not standing(case)["corners"], (line.name, "the staged game's board has corners", case.config)
-    # The page's operator chooses other corners than the game's file holds.
-    chosen = CORNERS if held != CORNERS else REPLACED_CORNERS
+    # The page's operator chooses other corners than the game's file holds: under Auto crop, inside the canvas
+    # of the view the launch framed, which the game's maps record when the page is announced.
+    chosen = inside_the_canvas if kept else CORNERS if held != CORNERS else REPLACED_CORNERS
     if held is not None and not kept:
         harness.write_scoreboard_corners(case.config, held)
         assert harness.scoreboard_corners(case.config) == held and (case.state_saved() or {}).get("reframe"), (
@@ -1303,6 +1322,8 @@ def view_played(line, what, held=None, plan=STAGED_PLAN, kept=False):
     # What the game's file holds for the board's corners when the page is announced.
     at_page = {}
     run, log, operator = launched(line, play, {}, answers_page(line, chosen, at_page), managed=True)
+    # The corners the operator saved at the page, where a page came.
+    chosen = at_page.get("chosen")
     frames = played(line, play, run, log, what)
     stages = case.stages(run)
     assert set(stages) == REFRAME | {MASK_STAGE} and set(stages.values()) == {"complete"}, (
@@ -1322,7 +1343,11 @@ def view_played(line, what, held=None, plan=STAGED_PLAN, kept=False):
         # handed none, and asked.
         assert "corners" in at_page and not at_page["corners"], (
             line.name, what, "the corners the game's file held at the page", at_page)
+        assert chosen != held, (line.name, what, "the operator chose the corners the game's file held", chosen)
         found.update(held=held, at_page=at_page["corners"])
+    if kept:
+        made = case.record()
+        found.update(chosen=chosen, canvas=[int(made["canvas-width"]), int(made["canvas-height"])])
     return dict(found, published=published(line, play, frames, what))
 
 

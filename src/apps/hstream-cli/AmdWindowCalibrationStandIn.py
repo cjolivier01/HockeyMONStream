@@ -117,6 +117,9 @@ RECORDS = "hstream_ui.job.capture_telemetry"
 BOARD = "rink.scoreboard."
 STILL = "s.png"
 ZEROS = [[0, 0]] * 4
+# The canvas of a view framed again under Auto crop, which is the content's crop: smaller than the corners a
+# page saved on the view it replaces reach.
+AUTO_CROPPED = (447, 90)
 RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete"
 READY = "HSTREAM_PREVIEW channel="
 PERIOD_NS = 16683333
@@ -146,8 +149,13 @@ class Selector:
         return dict(message="Review the corners, then save the selection.", points=[])
 
     def take(self, points):
-        # The corners saved are the ones the operator chose. A faulty program saves none, or others.
+        # The page refuses a corner outside the picture it shows: the canvas of the view the launch framed,
+        # where it framed one.
         launch = self.launch
+        width, height = launch.framed or scoreboard.CANVAS
+        if any(not (0 <= x < width and 0 <= y < height) for x, y in points):
+            return False
+        # The corners saved are the ones the operator chose. A faulty program saves none, or others.
         if launch.fault == "page_unsaved":
             return True
         saved = launch.saved()
@@ -173,8 +181,9 @@ class Launch(prompts.Launch):
         self.stopped_at_page = False
         self.scopes, self.invocation = 0, uuid.uuid4().hex
         # Whether the launch frames a saved view again before it makes its mask, and whether a faulty one left
-        # the replaced view's corners in the game's file behind that.
+        # the replaced view's corners in the game's file behind that; and the canvas of the view it framed.
         self.reframes = self.retires_late = False
+        self.framed = None
 
     def setting(self, saved, key):
         """A setting as the launch resolves it: by the line's own word, else as the game's settings name it,
@@ -283,6 +292,11 @@ class Launch(prompts.Launch):
             for name in base.MAPS:
                 (self.state / name).write_text("%s of the view framed again\n" % name)
             (self.state / "stitching_generation_id").write_text(uuid.uuid4().hex)
+            # The maps' record names the canvas of the view: under Auto crop the content's crop.
+            auto = ((saved.get("stitching") or {}).get("projection_framing") or {}).get("auto_crop") is True
+            self.framed = AUTO_CROPPED if auto else scoreboard.CANVAS
+            (self.state / "stitching_canvas_provenance").write_text(
+                "version=2\ncanvas-width=%d\ncanvas-height=%d\n" % self.framed)
         calibration = saved["hstream_ui"]["stitching_calibration"]
         if self.fault != "reframe_keeps_request":
             calibration.pop("reframe", None)

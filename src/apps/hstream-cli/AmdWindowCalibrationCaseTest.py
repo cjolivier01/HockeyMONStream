@@ -36,6 +36,8 @@ MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True],
 # calibration's own numbers.
 VARIABLES = dict(view_board=["1", "canvas", "1", "1500"], view_corners=["1", "canvas", "1", "1500"],
                  view_auto=["1", "canvas", "1", "1500"])
+# The canvas the stand-in frames a request under Auto crop to (AmdWindowCalibrationStandIn.py, AUTO_CROPPED).
+AUTO_CROPPED = (447, 90)
 # A saved request to frame an alignment again, as far as the cases and the stand-in read one the desktop
 # staged: the settings, and the calibration's files. The desktop's Save writes the Playback start its control
 # holds, the baseline's, and the board's corners as nobody's.
@@ -429,6 +431,14 @@ def main():
                 got = found.get((case, role)) or {}
                 expect(got.get("held") == held and "at_page" in got and not got["at_page"],
                        "%s in the %s's role, its corners: %s" % (case, role, got))
+            # Under Auto crop the page's operator chose inside the canvas the launch framed, which is smaller
+            # than the kept corners reach: the stand-in's page refuses a corner outside it.
+            got = found.get(("view_auto", role)) or {}
+            width, height = AUTO_CROPPED
+            expect(got.get("canvas") == list(AUTO_CROPPED) and got.get("chosen") and all(
+                0 <= x < width and 0 <= y < height for x, y in got["chosen"])
+                and not all(0 <= x < width and 0 <= y < height for x, y in got.get("held") or []),
+                "view_auto in the %s's role, the corners chosen inside the canvas: %s" % (role, got))
 
         for fault, case, application, named in (
                 # What every launch is held to.
