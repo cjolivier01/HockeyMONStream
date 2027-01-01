@@ -6121,6 +6121,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
           "calibrated; no launch of the one application has played that page under a manifest";
       refused_for(job, under_manifest, "a managed run of this game into the Program archive, which is no job");
+      // A manifest's variable that names nothing is no managed run: the same line is opened, and asks at its
+      // first picture.
+      setenv("HSTREAM_JOB_MANIFEST", "", 1);
+      opened(job, "the same line under a manifest's variable that is empty: no managed run, and its page is played");
+      Expect(asks_at_first_picture(), "which asks at its first picture");
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
       {
         const PreviewEnvironmentKept kept;
         setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
@@ -13134,11 +13140,11 @@ void TheExportedJob(const fs::path& games) {
       refused_for(
           turned,
           std::string(
-              "an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
+              "an encode job whose scoreboard has no corners behind a turn of the saved output, with nobody to ask "
               "(--encode-job with ") +
               unattended +
               "=1): the launch draws or reads a scoreboard, and Program of saved would come to its first picture "
-              "without corners once the game is calibrated; no launch has played a job there",
+              "without corners once the turned output's rink mask is made; no launch has played a job there",
           std::string("a job that turns the saved output, with nobody to ask: ") + unattended);
       opened(flagless(turned), std::string("and the same line without the flag goes on: ") + unattended);
       unsetenv(unattended);

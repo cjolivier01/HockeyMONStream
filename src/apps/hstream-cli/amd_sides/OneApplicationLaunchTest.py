@@ -241,6 +241,10 @@ JOB_NOBODY_BEHIND = ("an encode job whose scoreboard has no corners behind a cal
                      "(--encode-job with %s=1): the launch draws or reads a scoreboard, and Program of game would "
                      "come to its first picture without corners once the game is calibrated; no launch has played a "
                      "job there")
+JOB_NOBODY_BEHIND_A_TURN = ("an encode job whose scoreboard has no corners behind a turn of the saved output, with "
+                            "nobody to ask (--encode-job with %s=1): the launch draws or reads a scoreboard, and "
+                            "Program of game would come to its first picture without corners once the turned output's "
+                            "rink mask is made; no launch has played a job there")
 JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
                        "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
                        "for its corners at its first picture once the turned output's rink mask is made")
@@ -2575,6 +2579,10 @@ def main():
     # stitched-only job goes on and needs a device; here it also names a key the closed table does not open.
     job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_TURNS_TO_A_PAGE,
                 "a job that turns the saved output, whose board would be asked for at a page", running, **under)
+    # Run detached the same job would come to its first picture without corners: the job's own refusal, in
+    # the turn's words.
+    job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_NOBODY_BEHIND_A_TURN % "HSTREAM_PROGRAM_BATCH",
+                "a detached job that turns the saved output", running, **under, HSTREAM_PROGRAM_BATCH="1")
     job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.codec=2"],
                 "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a "
                 "launch that turns the saved output of game names only the settings the calibration's table opens "

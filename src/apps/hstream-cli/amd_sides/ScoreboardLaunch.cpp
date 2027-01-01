@@ -386,18 +386,21 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     std::optional<FirstPicture> behind;
     if (line.calibrates && use->unselected)
       behind = AtTheFirstPicture(use->read, environment).does;
+    // What such a launch makes before that first picture, in the two sentences below that name it: a turn
+    // of the saved output makes the turned output's rink mask, and nothing else of a calibration.
+    const std::string made = line.turns ? "a turn of the saved output" : "a calibration";
+    const std::string once = line.turns ? "once the turned output's rink mask is made" : "once the game is calibrated";
     // An exported job whose board has no corners behind a calibration, with nobody to ask: run detached it
     // would ask nobody and save nothing, and with prompts disabled its selector would save the four zeros. A
     // job of a game that plays has played both (unit 31j). Behind the mask's passes or a turn no launch with
-    // the job's flag has come to a first picture without corners: refused by the job's name.
+    // the job's flag has come to a first picture without corners: refused by the job's name. With both
+    // variables set the run is detached, as the cropper decides it, and the sentence names that variable.
     if (line.job && (behind == FirstPicture::kAsksNobody || behind == FirstPicture::kSavesTheZeros))
-      return std::string(
-                 "an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
-                 "(--encode-job with ") +
+      return "an encode job whose scoreboard has no corners behind " + made +
+          ", with nobody to ask (--encode-job with " +
           (behind == FirstPicture::kAsksNobody ? "HSTREAM_PROGRAM_BATCH=1" : "HM_NO_SCOREBOARD=1") +
           "): the launch draws or reads a scoreboard, and Program of " + game +
-          " would come to its first picture without corners once the game is calibrated; no launch has played a job "
-          "there";
+          " would come to its first picture without corners " + once + "; no launch has played a job there";
     if (behind == FirstPicture::kAsks) {
       // The selector's page behind a turn of the saved output (unit 30c), under an archive or a preview: no
       // launch of the one application has played one. Into the sink that discards it is opened.
@@ -409,8 +412,8 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
       // archive or a preview (unit 30m): the page would open at that graph's first picture, with the launch's
       // outputs on the graph that calibrated. No launch of the one application has played one: unit 30m's
       // launches of a kept graph under outputs draw and read no board, and the page on a kept graph was
-      // played into the sink that discards alone. Asked ahead of the archives' question, as unit 30b's
-      // question of a kept graph was, which answered these launches until unit 30m took it out.
+      // played into the sink that discards alone. Asked ahead of the managed run's question below; unit
+      // 30b's question of a kept graph answered these launches until unit 30m took it out.
       if (line.kept_under_outputs)
         return "selecting the scoreboard's corners behind a calibration made in a graph the application keeps, "
                "with an archive or a preview on the launch: the launch draws or reads a scoreboard, and Program of " +
@@ -422,11 +425,10 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
       // every set of sinks a launch that is no managed run may have: into the sink that discards, under a
       // preview, beside an archive and into archives alone.
       if (line.managed)
-        return "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
-               "scoreboard, and Program of " +
-            game +
-            " would ask for its corners at its first picture once the game is calibrated; no launch of the one "
-            "application has played that page under a manifest";
+        return "selecting the scoreboard's corners behind " + made +
+            " in a managed run: the launch draws or reads a scoreboard, and Program of " + game +
+            " would ask for its corners at its first picture " + once +
+            "; no launch of the one application has played that page under a manifest";
     }
   } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
              !readings.ok()) {

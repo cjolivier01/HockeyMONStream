@@ -878,13 +878,14 @@ void TheWholeQuestion() {
   // with prompts disabled. The same line without the flag is asked as before, and so is a job that plays.
   amd::ScoreboardLine job_plays = managed, job_mask = managed_mask;
   job_plays.job = job_mask.job = true;
-  const auto nobody = [](const char* variable) {
-    return std::string(
-               "an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
-               "(--encode-job with ") +
+  const auto nobody = [](const char* variable, bool turns = false) {
+    return std::string("an encode job whose scoreboard has no corners behind ") +
+        (turns ? "a turn of the saved output" : "a calibration") + ", with nobody to ask (--encode-job with " +
         variable +
         "=1): the launch draws or reads a scoreboard, and Program of game would come to its first picture "
-        "without corners once the game is calibrated; no launch has played a job there";
+        "without corners " +
+        (turns ? "once the turned output's rink mask is made" : "once the game is calibrated") +
+        "; no launch has played a job there";
   };
   Expect(Whole({kShown}, job_mask) == under_manifest, "a job's page behind a mask alone: the managed run's");
   for (const char* variable : {"HSTREAM_PROGRAM_BATCH", "HM_NO_SCOREBOARD"}) {
@@ -899,17 +900,35 @@ void TheWholeQuestion() {
         !Whole({kHidden}, job_mask), std::string("a job behind a mask alone whose board is not in use, ") + variable);
     ClearEnvironment();
   }
+  // With both variables the run is detached, as the cropper decides it: the sentence names that variable.
+  Set("HSTREAM_PROGRAM_BATCH", "1");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(
+      Whole({kShown}, job_mask) == nobody("HSTREAM_PROGRAM_BATCH"),
+      "a job behind a mask alone under both variables: " + Text(Whole({kShown}, job_mask)));
+  ClearEnvironment();
   SaveCorners(kCorners);
   // With saved corners a job behind a mask alone asks nobody for anything: the mask keeps the corners.
   Set("HSTREAM_PROGRAM_BATCH", "1");
   Expect(!Whole({kShown}, job_mask), "a detached job behind a mask alone, with saved corners");
-  // A job that turns retires its corners: detached, it would come to its first picture without them.
+  // A job that turns retires its corners: detached, it would come to its first picture without them. The
+  // sentence says what a turn makes: the turned output's rink mask.
   amd::ScoreboardLine job_turns = solves;
   job_turns.managed = job_turns.job = job_turns.turns = job_turns.turns_under_outputs = true;
   Expect(
-      Whole({kShown}, job_turns) == nobody("HSTREAM_PROGRAM_BATCH"),
+      Whole({kShown}, job_turns) == nobody("HSTREAM_PROGRAM_BATCH", true),
       "a detached job that turns the saved output: " + Text(Whole({kShown}, job_turns)));
   ClearEnvironment();
+  // A managed run that turns with no archive and no preview on its line, as one for the telemetry alone:
+  // the page there is the managed run's refusal, in the turn's words.
+  amd::ScoreboardLine managed_turn = solves;
+  managed_turn.managed = managed_turn.turns = true;
+  Expect(
+      Whole({kShown}, managed_turn) ==
+          "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws "
+          "or reads a scoreboard, and Program of game would ask for its corners at its first picture once the "
+          "turned output's rink mask is made; no launch of the one application has played that page under a manifest",
+      "a managed run that turns into no output: " + Text(Whole({kShown}, managed_turn)));
   // Behind a turn of the saved output (unit 30c) no launch has played the page: where the launch writes an
   // archive or shows a preview it is refused by name, in the turn's own sentence, whichever the sinks. Into
   // the sink that discards a turn is the line `solves` above.
