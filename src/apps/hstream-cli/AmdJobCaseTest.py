@@ -338,9 +338,9 @@ def main(arguments):
                 ("launcher_plays_the_job", "desktop_mask_passes", (False,), status),
                 # The game of the desktop's job at a turn is as the window's Save leaves it: its mask, its still
                 # and its corners are gone before the job, and a program that does not turn is known by the
-                # stitched output the game then names.
-                ("does_not_turn", "desktop_turned", (True,), ("the job did not turn the saved output",)),
-                ("turn_keeps_the_name", "desktop_turned", (True,), ("the job did not turn the saved output",)),
+                # record of the rotation the game then holds.
+                ("does_not_turn", "desktop_turned", (True,), ("the job left no record of the rotation",)),
+                ("turn_keeps_the_name", "desktop_turned", (True,), ("the job left no record of the rotation",)),
                 ("panorama_turn_says_a_stage", "desktop_turned", (True,),
                  ("the stitched-only job that turns says a stage of a calibration",)),
                 ("refuses_the_desktops_recipe", "desktop_turned", (True,), status),

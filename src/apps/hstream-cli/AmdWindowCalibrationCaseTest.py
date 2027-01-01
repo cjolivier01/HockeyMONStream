@@ -396,7 +396,7 @@ def main():
                        and bool(published.get("timeline")) == (archives and module.ANSWERS[role]["timeline"]),
                        "%s in the %s's role: %s" % (case, role, got))
             got = found.get(("whole_stop", role)) or {}
-            stopped = dict(module.ANSWERS[role]["page_stop"])
+            stopped = dict(module.PAGE_STOP)
             expect(got.get("stopped") == stopped and got.get("frames", 0) >= 30
                    and ((got.get("published") or {}).get("archives") or {}).get("program", {}).get("pictures")
                    == got.get("frames"),
@@ -532,14 +532,15 @@ def main():
                 ("binds_other", "whole_archive", True, ("the records under the binding",)),
                 # A STOP AT THE OPEN PAGE of a managed run: the role's status, nothing published, no corners
                 # saved, and what the run leaves as the table says.
-                # A finalizer that forgets it was interrupted: the application's run ended well behind the stop,
-                # so that finalizer publishes it. (The launcher's launch ends where it stands, with the
-                # interrupt's own status, which such a finalizer hands on: nothing tells the two apart there.)
+                # A finalizer that forgets it was interrupted: the program's run ended well behind the stop, so
+                # that finalizer publishes it.
                 ("finalizer:interrupt_unsaid", "whole_stop", True, ("a stopped run published",)),
+                ("finalizer:interrupt_unsaid", "whole_stop", False, ("a stopped run published",)),
                 ("finalizer:publishes_failed", "whole_stop", False, ("a stopped run published",)),
                 ("finalizer:publishes_failed", "whole_stop", True, ("a stopped run published",)),
                 ("stop_saves_corners", "whole_stop", True, ("a stopped selection saved corners",)),
                 ("stop_ignored", "whole_stop", True, ("the stop at the page was not taken",)),
+                ("stop_ignored", "whole_stop", False, ("the stop at the page was not taken",)),
                 ("claim_left", "whole_stop", False, ("the window's Play again", "the status")),
                 ("no_page", "whole_stop", True, ("the page was not reached",)),
                 ("play_takes_the_owner", "whole_stop", True, ("the calibration was touched",)),

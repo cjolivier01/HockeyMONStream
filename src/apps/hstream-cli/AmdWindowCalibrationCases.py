@@ -99,12 +99,12 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     publishes none.)
     whole_stop      the operator's Stop at the open page of `whole_archive`'s run, as the window stops a run
                     that has shown no picture yet: by an interrupt. Nothing is published and no corners are
-                    saved; the calibration, complete by then, stays the window's owner's. The run's status,
-                    what the game's record of the run and the run's own manifest say, whether its working
-                    directory stands, whether the game stays claimed and whether the program plays the pairs
-                    that were under way behind the stop are each program's own. Then the window's same Play
-                    again, which is its Play of a calibrated game: an owner reserved anew, nothing of a
-                    calibration asked, the page again, answered, and the run publishes
+                    saved; the calibration, complete by then, stays the window's owner's. The program plays
+                    the pairs that were under way and ends in order; the run ends with the interrupt's
+                    status, its own manifest says failed, the game's record of it stays as the admission
+                    wrote it, its working directory stands, and the game is not claimed (PAGE_STOP). Then the
+                    window's same Play again, which is its Play of a calibrated game: an owner reserved anew,
+                    nothing of a calibration asked, the page again, answered, and the run publishes
     view_board      the window's Play behind a saved view edit, of a game with the baseline's board: a request
                     to frame the saved alignment again, which the desktop's own Save staged (the view edit's
                     cases have the account: AmdViewEditCases.py; HSTREAM_AMD_TEST_STAGED names the staged
@@ -245,28 +245,24 @@ TEN_BITS, EIGHT_BITS = "half4-bits", "rgba8"
 #               timeline: the application keeps one; the launcher keeps none
 #   binding     whether a launch says the shared configurator's records under the failure analysis' binding:
 #               the application does; the launcher reads no such variable
-#   page_stop   the operator's Stop at the open page of a managed run, by an interrupt, as the window stops a
-#               run that has shown no picture: the status the run ends with, which is the finalizer's for a run
-#               it was interrupted in, whatever its program ended with; what the game's record of the run says
-#               (`receipt`: the finalizer writes it when it admits the run, and only a publication replaces
-#               it) and what the run's own manifest says, in its working directory (`run`); whether that
-#               directory stands; whether the game stays claimed; and whether the program plays pairs behind
-#               the stop (`plays`). The application ends a run that is interrupted at its page as
-#               it ends one at its recording's end: the page closes with nothing saved, the pairs that were
-#               under way are played with no board, its channel shows its first picture, and its last record
-#               counts them
 ANSWERS = {
     "launcher": dict(precision=None, kept=TEN_BITS, sensors_status=1, sensors_record=True,
                      named=("refuses", 1, "AMD Program does not yet support diagnostic drawing: "
                                           "pipeline.hmplaycropper.plot-player-tracking"),
-                     turn_keeps=True, timeline=False, binding=False,
-                     page_stop=dict(code=128 + signal.SIGINT, receipt="admitted", run="failed", working=True,
-                                    claimed=False, plays=False)),
+                     turn_keeps=True, timeline=False, binding=False),
     "one": dict(precision=FORCED_OFF, kept=EIGHT_BITS, sensors_status=9, sensors_record=False,
-                named=("plays",), turn_keeps=False, timeline=True, binding=True,
-                page_stop=dict(code=128 + signal.SIGINT, receipt="admitted", run="failed", working=True,
-                               claimed=False, plays=True)),
+                named=("plays",), turn_keeps=False, timeline=True, binding=True),
 }
+# What the operator's Stop at the open page of a managed run leaves, by an interrupt, as the window stops a run
+# that has shown no picture; both programs answer alike. The status the run ends with, which is the
+# finalizer's for a run it was interrupted in, whatever its program ended with; what the game's record of the
+# run says (`receipt`: the finalizer writes it when it admits the run, and only a publication replaces it)
+# and what the run's own manifest says, in its working directory (`run`); whether that directory stands;
+# whether the game stays claimed; and whether the program plays pairs behind the stop (`plays`). Either
+# program ends a run that is interrupted at its page as it ends one at its recording's end: the page closes
+# with nothing saved, the pairs that were under way are played with no board, its channel shows its first
+# picture, and its last record counts them.
+PAGE_STOP = dict(code=128 + signal.SIGINT, receipt="admitted", run="failed", working=True, claimed=False, plays=True)
 # The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
 NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
 
@@ -1087,15 +1083,16 @@ def whole_stop(line):
     """The operator's Stop at the open page of `whole_archive`'s run: the window stops a run that has shown no
     picture yet by an interrupt. The calibration is complete by then, under the window's owner. Nothing is
     published: no archive, no database and no timeline stands in the game's directory, and no corners are
-    saved. What the stopped run leaves is each program's own: its status, whether the game stays claimed, what
-    the game's record of the run and the run's own manifest say, whether its working directory stands, and
-    whether it plays the pairs that were under way behind the stop. Then the window's same Play again, which is
+    saved. What the stopped run leaves is the same by either program (PAGE_STOP): its status, whether the game
+    stays claimed, what the game's record of the run and the run's own manifest say, whether its working
+    directory stands, and that it plays the pairs that were under way behind the stop. Then the window's same
+    Play again, which is
     its Play of a calibrated game: under an owner the window reserves anew, with nothing of a calibration
     asked; the page again, answered, and the run publishes."""
     context, case = line.context, line.case
     what = "a Stop at the open page of the window's first Play with the Program archive"
     owner, play = whole(line, ["ENCODE_FILE"], what)
-    answer = context.windows["page_stop"]
+    answer = PAGE_STOP
     run, log, operator = launched(line, play, BOTH, stops_at_page(line), managed=True)
     text = calibration.text_of(run)
     assert "does not yet support" not in text, (line.name, what, "the line was refused", text[-3000:])
@@ -1130,8 +1127,8 @@ def whole_stop(line):
     marked = (yaml.safe_load(manifest.read_text()) or {}).get("state") if manifest.is_file() else None
     claimed = (case.state / "game-operation.yaml").exists()
     nothing_kept(line, what)
-    # What the stopped run leaves, which is each program's own: held once the Play that follows has been
-    # played, so that a program that answers otherwise is still shown that Play.
+    # What the stopped run leaves: held once the Play that follows has been played, so that a program that
+    # answers otherwise is still shown that Play.
     stopped = dict(code=run.code, receipt=receipt, run=marked, working=working, claimed=claimed,
                    plays=bool(behind))
     said = text[-3000:]

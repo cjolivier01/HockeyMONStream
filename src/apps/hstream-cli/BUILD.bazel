@@ -5200,7 +5200,9 @@ py_test(
 # control moved, which turns the saved output and calibrates nothing; and the window's first Play of a new
 # game as the baseline's window writes it, in one launch, without an export and with the Program archive: a
 # managed run under the finalizer, both prompts answered, the page answered, the window's owner, the layout's
-# variable and the failure analysis' binding; with the operator's Stop at that run's open page.
+# variable and the failure analysis' binding; with the operator's Stop at that run's open page; and the
+# window's Play behind a saved view edit of a game with the baseline's board, whose request the desktop's own
+# Save staged (HSTREAM_AMD_TEST_STAGED names the directory of the staged states).
 HSTREAM_AMD_WINDOW_CALIBRATION_SRCS = HSTREAM_AMD_PROMPT_SRCS + [
     "AmdPauseCommandCases.py",
     "AmdWindowCalibrationCases.py",

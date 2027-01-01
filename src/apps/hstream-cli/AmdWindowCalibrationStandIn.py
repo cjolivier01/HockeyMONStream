@@ -50,10 +50,9 @@ what the window's line adds to a line of those cases:
     game's settings and retires the corners of its board; the mask is made next. The application asks for a
     board's corners behind that as behind any calibration; with nobody to ask it refuses the launch before it
     takes the game;
-  - an interrupt at the open page of the scoreboard's selector: nothing is saved. The application ends such
-    a launch as it ends one at its recording's end: the pairs that were under way are played with no board,
-    its channel shows its first picture, and its last record counts them; the launcher's launch ends where it
-    stands;
+  - an interrupt at the open page of the scoreboard's selector: nothing is saved, and the launch ends as one
+    ends at its recording's end, by either program: the pairs that were under way are played with no board,
+    its channel shows its first picture, and its last record counts them;
   - the window's variable of its own process names the launch's parent: a launch whose parent is another
     process ends at once.
 
@@ -224,12 +223,9 @@ class Launch(prompts.Launch):
             # A selection that a stop ends saves nothing; a faulty program saves corners all the same.
             if self.fault == "stop_saves_corners":
                 Selector(self).take([[1, 1], [9, 1], [9, 5], [1, 5]])
-            # The application ends a run that is interrupted at its page as it ends one at its recording's
+            # Either program ends a run that is interrupted at its page as it ends one at its recording's
             # end: the page closes, the pairs that were under way are played with no board, and the launch
-            # ends well. A faulty one plays on as if nobody had stopped it. The launcher's launch ends where
-            # it stands.
-            if not self.application:
-                raise
+            # ends well. A faulty one plays on as if nobody had stopped it.
             self.interrupted = False
             self.stopped_at_page = self.fault != "stop_ignored"
             return

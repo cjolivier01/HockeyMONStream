@@ -110,9 +110,9 @@ The cases:
                 frame, the ice's contours, the board's corners), the rink mask owed and its files and the
                 stitched still gone. Such a game holds no record of the rotation a mask was made for, so the
                 launch is one that turns. The job makes nothing: it plays the turned panorama into its archive,
-                the game then names the turned output, and it has no rink mask, no stitched still and no
-                corners. The launcher takes no archive on the panorama's line, and refuses its control as it
-                refuses the flag
+                the game then holds the record of that rotation, and it has no rink mask, no stitched still
+                and no corners. The launcher takes no archive on the panorama's line, and refuses its control
+                as it refuses the flag
 
 The last three the one application refuses at its start-up, before the game is claimed, each with status 78
 and one line that names what it is; the launcher refuses the flag in each.
@@ -808,10 +808,17 @@ class Case:
         assert (job, start) == (same_job, same_start) and (saved.get("stitching") or {}).get(
             "post_stitch_rotate_degrees") == degrees and not [key for key in ROTATION_DEPENDENT if key in rink] and (
                 self.corners() is None and state.get("rink_mask_status") == "pending"
-                and state.get("status") == "complete"), (
+                and state.get("status") == "complete" and self.rotation_record() is None), (
                     self.name, "the copy was not left as a Save of a moved Rotation control leaves it",
                     sorted(rink), state)
         self.before = lifecycle().saved_state(self.root, self.context.game)
+
+    def rotation_record(self):
+        """The rotation the copy's saved output was last dropped for, as the configurator records it in the
+        game's settings (`stitching.generated_field_mask_post_stitch_rotate_degrees`), or nothing."""
+        import yaml
+        return (yaml.safe_load(self.config.read_text()).get("stitching") or {}).get(
+            "generated_field_mask_post_stitch_rotate_degrees")
 
     def output(self):
         """The stitched output the copy's settings name (`rink.stitched_output_generation`), as text."""
@@ -1470,9 +1477,10 @@ def stitched_only_case(context, name, mapped=False, turned=False, desktop=False)
     Preset leaves it once the control is moved (`rotation_saved`): the rotation in its settings, what depends on
     the rotation taken out, the rink mask owed and its files gone. The settings then name no stitched output
     and hold no record of a mask's rotation, so the launch at the rotation is one the configurator finds stale by
-    that record's rule, a launch that turns: the job plays the turned panorama, makes no mask, and the game then
-    names the turned output. The job is held by itself: the launcher writes no archive on the panorama's line,
-    and the window's recipe of that mode is no line of Program's.
+    that record's rule, a launch that turns: the job plays the turned panorama and makes no mask, and the game
+    then holds the record of the rotation and still names no output, since the panorama's line makes none. The
+    job is held by itself: the launcher writes no archive on the panorama's line, and the window's recipe of
+    that mode is no line of Program's.
     """
     stitched = ["--options=pipeline.sink5.interpolation-method=default",
                 "--options=pipeline.sink5.bitrate=%d" % STITCHED_BPS]
@@ -1531,7 +1539,15 @@ def stitched_only_case(context, name, mapped=False, turned=False, desktop=False)
             left = [path for path in (MASK_FILE, STILL) if (case.state / path).exists()]
             assert not left and case.corners() is None, (
                 name, "what the stitched-only job that turns left of the saved output", left, case.corners())
-            assert case.output() != output, (name, "the job did not turn the saved output", case.output())
+            if desktop:
+                # The game named no stitched output before the job, and the panorama's line names none. What
+                # the turn leaves is the configurator's record of the rotation the saved output was dropped
+                # for, by which the next launch at that rotation keeps what the game has.
+                assert case.output() == output and case.rotation_record() == SAVED_TURN, (
+                    name, "the job left no record of the rotation it turned to", case.rotation_record(),
+                    case.output())
+            else:
+                assert case.output() != output, (name, "the job did not turn the saved output", case.output())
             told["turned"] = True
         if theirs and mapped:
             differ = context.compare(kept_apart(case, "job", mine, ["stitched"]),
