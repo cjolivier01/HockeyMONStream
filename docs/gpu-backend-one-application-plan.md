@@ -39030,12 +39030,14 @@ master `a3d6160127c5`; the commits behind it change the plan alone.
   unit changes, were not run.
 - *The new rows against the sides before the mend.* With
   `PreviewChannel.cpp` and `Preview.cpp` as they were before the channel
-  asked the stitcher, and everything else as it is, the rows fail: five of
-  the 1389 checks of `amd_preview_channel_test` (the channel that asks keeps
-  the first size at its entry, sends it on and hands it to its opener; the
-  kept graph's channel keeps it at its entry and at its frame's pad) and two
-  of the 6530 of `amd_playing_sides_test` (in both graphs the entry and the
-  frame's pad keep the first size).
+  asked the stitcher, and everything else as the mend's commit has it, the
+  rows fail: five of the 1389 checks of `amd_preview_channel_test` (the
+  channel that asks keeps the first size at its entry, sends it on and hands
+  it to its opener; the kept graph's channel keeps it at its entry and at its
+  frame's pad) and two of `amd_playing_sides_test`'s (in both graphs the
+  entry and the frame's pad keep the first size). That was run at the tree
+  that held master `a6564cb585fc`, where `amd_playing_sides_test` had 6530
+  checks; the head's count above is of a later master.
 - *The kinds.* Under ROCm 1610 rules, of which a ROCm build has 1249 and
   leaves out 361 as NVIDIA-only, none wrong. Under CUDA 1610 rules at the
   head and 1609 at master, 1317 built at both, 292 and 291 left out as
