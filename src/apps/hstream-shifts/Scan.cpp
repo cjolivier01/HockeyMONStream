@@ -1,5 +1,6 @@
 // hstream-shifts scan: reads the sweater numbers of a finished run from one of its Program archives and its
-// telemetry database into the game's evidence file.
+// telemetry database into the game's evidence file. The command is the program hstream-shifts-scan
+// (ScanMain.cpp), which the tool starts (ScanProgram.cpp).
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -25,6 +26,7 @@
 #include "hstream/src/libs/shifts/ReaderCpus.h"
 #include "hstream/src/libs/shifts/ShiftEvidence.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "hstream/src/libs/shifts/ShiftRun.h"
 #include "hstream/src/libs/shifts/ShiftScan.h"
 #include "hstream/src/libs/shifts/ShiftScanSettings.h"
@@ -251,6 +253,11 @@ int Scan(const std::vector<std::string>& words) {
     request.game_start_ns = time * 1'000'000;
   }
   const auto work_named = arguments.Value("--work-dir");
+  // A directory a person names is looked at now and made use of later: the pass over the telemetry is long,
+  // and a mistyped directory is not to be named only after it.
+  if (work_named)
+    if (const absl::Status there = shifts::CheckNamedWorkDirectory(*work_named); !there.ok())
+      return Fail(there);
 
   // Every value comes from the baseline, and none has a fallback here.
   const auto baseline = baseline_config::load();
@@ -331,19 +338,16 @@ int Scan(const std::vector<std::string>& words) {
     Say("the number reader's model could not be had: " + std::string(opened.status().message()));
     return kMissing;
   }
-  Say("scanning " + scanned.archive.filename().string() + " (" + scanned.archive_route + ", paired by " +
-      scanned.pairing + ") with " + scanned.database.filename().string() + ": " +
-      Counted(static_cast<int64_t>(archive->frames.size()), "key picture") + ", " + Counted(threads.reader, "thread") +
-      " reading and " + std::to_string(threads.decoders) + " decoding");
-
+  // What the scan is bound to is known before the pass over the telemetry, and with it what the run's launch
+  // rules out: a run that is refused for its launch is refused here, whatever the command was asked.
+  const fs::path evidence_file = shifts::ShiftDirectory(request.game) / sources->evidence_name;
+  const auto bound = shifts::ScanBinding(scanned, (*run)->header(), *archive, *settings, *play, opened->model.sha256);
+  if (!bound.ok())
+    return Fail(bound.status());
   // A game that holds this scan's evidence already has nothing to scan: the same run, archive, reader and
   // settings give the same file. A scan of the same that was begun since, with --restart, goes on all the
   // same: its work is kept to be gone on with.
-  const fs::path evidence_file = shifts::ShiftDirectory(request.game) / sources->evidence_name;
   if (!arguments.Flag("--restart")) {
-    const auto bound = shifts::ScanBinding(scanned, (*run)->header(), *archive, *settings, *play, opened->model.sha256);
-    if (!bound.ok())
-      return Fail(bound.status());
     const auto held = shifts::ReadEvidenceMeta(evidence_file);
     bool current = held.ok();
     if (held.ok()) {
@@ -360,6 +364,12 @@ int Scan(const std::vector<std::string>& words) {
       return kDone;
     }
   }
+  // Said once the command knows that it goes on to the telemetry: a game that holds this scan's evidence and
+  // a launch that rules the scan out have been answered.
+  Say("scanning " + scanned.archive.filename().string() + " (" + scanned.archive_route + ", paired by " +
+      scanned.pairing + ") with " + scanned.database.filename().string() + ": " +
+      Counted(static_cast<int64_t>(archive->frames.size()), "key picture") + ", " + Counted(threads.reader, "thread") +
+      " reading and " + std::to_string(threads.decoders) + " decoding");
 
   const auto planning = std::chrono::steady_clock::now();
   const auto plan =
@@ -433,11 +443,20 @@ int Scan(const std::vector<std::string>& words) {
   waiting.told = [] { Say("waiting for another shift command that changes this game"); };
   const absl::Status published =
       shifts::PublishGameEvidence(request.game, work_file, sources->evidence_name, *patience, waiting);
-  if (!published.ok())
+  // One failure comes after the evidence has its name: the sync of its directory, which makes the name last
+  // through a power cut. The evidence is then published and is said to be, the work is kept beside it so
+  // that a scan again can publish it once more, and the command fails.
+  const bool unflushed = shifts::PublishedUnflushed(published);
+  if (unflushed) {
+    Say(std::string(published.message()) + " (the scan's work is kept too, in " + work_file.string() +
+        ": scan again to publish it once more)");
+  } else if (!published.ok()) {
     return Fail(
         published, "the scan is complete and its work is kept in " + work_file.string() + ": scan again to publish it");
-  RemoveWork(work_file);
-  (*lock)->Remove();
+  } else {
+    RemoveWork(work_file);
+    (*lock)->Remove();
+  }
   const double published_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - scanned_at).count();
 
   struct stat status {};
@@ -470,6 +489,6 @@ int Scan(const std::vector<std::string>& words) {
         std::string(evidence.status().message()));
   }
   std::cout << said << std::flush;
-  return kDone;
+  return unflushed ? kFailed : kDone;
 }
 } // namespace hm::shifts_tool

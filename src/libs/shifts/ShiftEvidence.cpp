@@ -16,6 +16,7 @@
 #include <set>
 #include <utility>
 
+#include "absl/strings/cord.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "hstream/src/libs/recording/Database.h"
@@ -976,6 +977,9 @@ absl::Status EvidenceWriter::Complete() {
 
 // ---- Publication and reading.
 
+// What marks the answer of a publication whose file is in its place: see PublishedUnflushed.
+constexpr char kPublishedUnflushed[] = "hstream-shifts/published-unflushed";
+
 absl::Status PublishEvidence(const fs::path& work_file, const fs::path& staging_file, const fs::path& destination) {
   // The staging file is made anew: it must not be the work file under another name.
   std::error_code none;
@@ -998,7 +1002,28 @@ absl::Status PublishEvidence(const fs::path& work_file, const fs::path& staging_
     fs::remove(staging_file, ignored);
     return status;
   }
-  return SyncDirectory(destination.parent_path().empty() ? fs::path(".") : destination.parent_path());
+  const fs::path directory = destination.parent_path().empty() ? fs::path(".") : destination.parent_path();
+  if (const absl::Status synced = SyncDirectory(directory); !synced.ok()) {
+    // The file has its name and every byte of it was synchronized before that: it is not this call's to take
+    // back. The sync of the directory is what makes the name itself last through a power cut.
+    std::string step(synced.message());
+    if (step.rfind("Cannot ", 0) == 0)
+      step[0] = 'c';
+    absl::Status unflushed(
+        synced.code(),
+        absl::StrCat(
+            Named(destination),
+            " holds the whole evidence and has its name, but a step after that failed: ",
+            step,
+            ". The file is left as it is"));
+    unflushed.SetPayload(kPublishedUnflushed, absl::Cord("1"));
+    return unflushed;
+  }
+  return absl::OkStatus();
+}
+
+bool PublishedUnflushed(const absl::Status& status) {
+  return status.GetPayload(kPublishedUnflushed).has_value();
 }
 
 absl::StatusOr<EvidenceMeta> ReadEvidenceMeta(const fs::path& file, const EvidenceLimits& limits) {

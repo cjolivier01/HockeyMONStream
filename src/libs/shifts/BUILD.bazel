@@ -326,17 +326,29 @@ cc_test(
 # ---- The number reader: a band of a tracked box, resized as Pillow 13 resizes and read by a text recogniser on
 # the CPU. docs/shift-detection.md.
 
+# The reader's header by itself: a band, a box, a read. A library that names those and calls nothing of the
+# reader depends on this target, and what links it loads neither ONNX Runtime nor what fetches the model:
+# both come with `number_reader`, to every program that links it.
+cc_library(
+    name = "number_reader_header",
+    hdrs = ["NumberReader.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    deps = [
+        "@com_google_absl//absl/status:status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
 cc_library(
     name = "number_reader",
     srcs = ["NumberReader.cpp"],
-    hdrs = ["NumberReader.h"],
     # The band's edges and the resize's coefficients must come out as the Python that made the reference
     # results computes them: separate IEEE operations, never a fused multiply-add. number_reader_test has four
     # bands that land a pixel off when one is fused.
     copts = ["-ffp-contract=off"],
-    include_prefix = "hstream/src/libs/shifts",
     visibility = ["//visibility:public"],
     deps = [
+        ":number_reader_header",
         "//src/libs/assets:asset_manager",
         "//src/libs/onnx:session",
         "@com_google_absl//absl/status:status",
@@ -459,6 +471,7 @@ cc_library(
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:cord",
     ],
 )
 
@@ -646,7 +659,8 @@ cc_library(
     ],
 )
 
-# `shifts.scan` and `shifts.play` of the baseline, and how a scan's threads are split.
+# `shifts.scan` and `shifts.play` of the baseline, and how a scan's threads are split. It names a band's
+# fractions and runs no reader.
 cc_library(
     name = "scan_settings",
     srcs = ["ShiftScanSettings.cpp"],
@@ -655,7 +669,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":json",
-        ":number_reader",
+        ":number_reader_header",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
         "@yaml-cpp",
@@ -692,6 +706,17 @@ cc_library(
     ],
 )
 
+# The numbers an evidence file's reads show, as a scan lists them when it ends. It reads an evidence file's
+# rows alone.
+cc_library(
+    name = "numbers_read",
+    srcs = ["ShiftNumbersRead.cpp"],
+    hdrs = ["ShiftNumbersRead.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [":evidence"],
+)
+
 # The scan: a run's telemetry and a Program archive of it into an evidence file.
 cc_library(
     name = "scan",
@@ -721,6 +746,7 @@ cc_library(
         "//src/libs/recording:published_archives",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings:cord",
         "@yaml-cpp",
     ],
 )
@@ -795,6 +821,7 @@ cc_test(
     srcs = ["ShiftScanTest.cpp"],
     deps = [
         ":colour",
+        ":numbers_read",
         ":scan",
         ":scan_game",
         "//src/libs/common:game_storage",
