@@ -2716,7 +2716,8 @@ pending, each open at the one value those sources write and at no other:
 `pipeline.hmstitcher.show=0` (`kDesktopConstants`; `amd_calibration_launch_test`
 reads `StitchingExperimentDialog.cpp` and `HStreamWindow.cpp` for them).
 Three more are what an exported job's line names: the switch of the recorded
-sound (`pipeline.hmaudio.enable`, as 0 or 1 where the line names it; a lower
+sound (`pipeline.hmaudio.enable`, as 0 or 1 where the line names it, and
+held to 1 by the window's table on a line without the job's flag; a lower
 layer's value there ends no launch and is asked nothing), and the stitched
 archive's filter and bitrate (`pipeline.sink5.interpolation-method`,
 `pipeline.sink5.bitrate`), read of whichever layer names them where that
@@ -3016,7 +3017,9 @@ window's settings that are no calibration's are a second table beside the
 calibration's closed one (`kWindowCalibrationSettings`,
 `amd_sides/WindowCalibration.*`,
 [unit 30i](gpu-backend-one-application-plan.md#unit-30i-the-desktops-line-that-calibrates)).
-The sound's switch is open at the one value the window writes. The settings
+The sound's switch is open at the one value the window writes; the closed
+table holds that key too, as 0 or 1 of the line's own word, which is the one
+rule asked of an exported job's line. The settings
 of the graph that plays are open at every value the application's own
 reader takes, and are read before the game is claimed: the outputs' label,
 which the parser makes a key of from the window's `--output-label=`; the
@@ -4220,11 +4223,15 @@ frame at another precision than the job stitches at, for which the mask would
 be made again; and Program's job of a launch whose settings, in the account's
 layer or the game's own, switch the stitcher's own rink mask off
 (`pipeline.hmstitcher.private-properties.calibrate-field-mask`): the start-up
-sees the mask made and the application would make none. A job under
-`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A job whose recipe names
-the two settings the desktop's main window writes on every line
-(`stitching.sync_method`, `pipeline.hmstitcher.properties.high-bit-depth`) is
-played where its line without the flag is.
+sees the mask made and the application would make none. A job that calibrates
+and is opened names the closed table's keys alone: the desktop's own exported
+job of a game short of its rink mask, or at a turn, whose recipe names the
+settings the main window writes on every line, is refused by the first of
+those keys. A job under `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A
+job whose recipe names the two settings the desktop's main window writes on
+every line (`stitching.sync_method`,
+`pipeline.hmstitcher.properties.high-bit-depth`) is played where its line
+without the flag is.
 
 A job whose one encoder is the stitched archive is written on the panorama's
 line (`--stitching-calibration-only` `--enable-sinks=ENCODE_STITCHED_FILE`),
