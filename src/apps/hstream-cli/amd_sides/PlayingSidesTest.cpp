@@ -9987,6 +9987,22 @@ void TheViewFramedAgain(const fs::path& games) {
         "framing a saved alignment again in a managed run: " + again +
             " before the run that is published; no launch of the one application has framed a view under a manifest",
         "a view edit in a managed run");
+    // An exported job that frames again (unit 31j, JobLaunch.h): no launch with the job's flag has played one,
+    // and the job's own name answers it, behind what the start-up sees and before the view edit's own questions,
+    // on either of a job's lines.
+    std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+    const std::string framed_job = "an encode job of a game that would be calibrated first: saved (" + seen +
+        "): a job frames no saved alignment again";
+    std::vector<std::string> job = program;
+    job.back() = "--enable-sinks=ENCODE_PROGRAM_4K_FILE";
+    refused_for(
+        with(job, {"--encode-job", narrower, undrawn}),
+        framed_job,
+        "an exported job of a game whose view would be framed again");
+    job.back() = "--enable-sinks=ENCODE_STITCHED_FILE";
+    const std::vector<std::string> stitched_only{
+        "--encode-job", "--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false", narrower};
+    refused_for(with(job, stitched_only), framed_job, "the stitched-only job of that game");
     fs::remove(manifest);
     unsetenv("HSTREAM_JOB_MANIFEST");
   }

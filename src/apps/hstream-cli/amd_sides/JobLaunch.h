@@ -202,10 +202,11 @@ std::optional<std::string> JobLineRefused(
 // A job is played of a game that plays, of a game that is short of its rink mask alone where the mask is of
 // a selected time, and at a rotation that turns the saved output (unit 31j). What a launch with the job's
 // flag does that no launch with it has played, as the words of a refusal; nothing for a launch that neither
-// makes its alignment nor calibrates in the graph it asks for. `game` is the game's name; `solves` and
-// `in_its_own_graph` are what the start-up sees of the launch (CalibrationLaunch.h, SeeCalibration), `why`
-// its few words for it; `for_another_precision` says that the launch makes its mask only because the frame
-// the game keeps of it is of another precision than the launch stitches at (StitchPrecision.h, unit 30k).
+// makes its alignment, nor frames it again, nor calibrates in the graph it asks for. `game` is the game's
+// name; `solves`, `reframes` and `in_its_own_graph` are what the start-up sees of the launch
+// (CalibrationLaunch.h, SeeCalibration), `why` its few words for it; `for_another_precision` says that the
+// launch makes its mask only because the frame the game keeps of it is of another precision than the launch
+// stitches at (StitchPrecision.h, unit 30k).
 //
 // THE MASK IN PASSES. A rink mask of a selected time is made in passes of their own, before the graph the
 // line asks for (PipelineApp.cpp, `rink_mask_preparation_`). With the flag the application's configurator
@@ -242,10 +243,16 @@ std::optional<std::string> JobLineRefused(
 //   a frame the game keeps at another precision than the launch stitches at". The pass is the one a job
 //   plays, but the launch stitches at another precision than the game's mask was made at (eight bits over a
 //   ten-bit frame, or ten over eight), and the AMD launcher, whose control a job is held to, stitches at ten
-//   bits whatever a game says: no launch has played that job.
+//   bits whatever a game says: no launch has played that job;
+//
+//   "an encode job of a game that would be calibrated first: GAME (WHY): a job frames no saved alignment
+//   again", for a launch that frames the saved alignment again (`reframes`: a pending view edit, unit 30g,
+//   ViewEditLaunch.h), whichever graph frames it and whatever the view edit's own questions answer of the
+//   line: it is asked behind a launch that makes its alignment and before every other of these.
 std::optional<std::string> JobNotPlayedYet(
     const std::string& game,
     bool solves,
+    bool reframes,
     bool in_its_own_graph,
     bool for_another_precision,
     const std::string& why);

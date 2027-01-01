@@ -549,14 +549,16 @@ void TestTheApplicationsStatements(const char* configurator, const char* applica
 // start-up's words for what it sees; nothing for a job that plays, for one whose rink mask is made in passes, and
 // for one that turns the saved output and makes neither.
 void TestAJobNotPlayedYet() {
-  Expect(!amd::JobNotPlayedYet("game", false, false, false, ""), "a job of a game that plays is asked nothing more");
-  Expect(!amd::JobNotPlayedYet("game", false, false, false, "words that say nothing"), "whatever the words");
+  Expect(
+      !amd::JobNotPlayedYet("game", false, false, false, false, ""),
+      "a job of a game that plays is asked nothing more");
+  Expect(!amd::JobNotPlayedYet("game", false, false, false, false, "words that say nothing"), "whatever the words");
   // A rink mask in passes of its own, and a turn: neither an alignment nor the launch's own graph.
   Expect(
-      !amd::JobNotPlayedYet("game", false, false, false, "no saved rink mask"),
+      !amd::JobNotPlayedYet("game", false, false, false, false, "no saved rink mask"),
       "a job whose rink mask is made in passes of its own is asked nothing more");
   Expect(
-      !amd::JobNotPlayedYet("game", false, false, false, "the saved output is of another rotation"),
+      !amd::JobNotPlayedYet("game", false, false, false, false, "the saved output is of another rotation"),
       "nor a job that turns the saved output");
   const std::string first =
       "an encode job of a game that would be calibrated first: game (WHY): a job plays a saved alignment, and makes "
@@ -566,17 +568,18 @@ void TestAJobNotPlayedYet() {
     words.replace(words.find("WHY"), 3, why);
     return std::optional<std::string>(words);
   };
-  const auto solves = amd::JobNotPlayedYet("game", true, false, false, "a pending calibration");
+  const auto solves = amd::JobNotPlayedYet("game", true, false, false, false, "a pending calibration");
   Expect(solves == said("a pending calibration"), "a job that makes its alignment: " + solves.value_or("nothing"));
-  const auto own = amd::JobNotPlayedYet("game", false, true, false, "no saved rink mask");
+  const auto own = amd::JobNotPlayedYet("game", false, false, true, false, "no saved rink mask");
   Expect(
       own == said("no saved rink mask"),
       "a job whose rink mask is made in the graph it asks for: " + own.value_or("nothing"));
-  const auto each = amd::JobNotPlayedYet("game", true, true, false, "no saved state");
+  const auto each = amd::JobNotPlayedYet("game", true, false, true, false, "no saved state");
   Expect(each == said("no saved state"), "a job that solves in the graph it asks for: " + each.value_or("nothing"));
   // A mask made again for a kept frame of another precision: the job's own sentence for it; a solve beside
   // it is said first.
-  const auto precision = amd::JobNotPlayedYet("game", false, false, true, "the saved rink mask keeps its frame at ten bits");
+  const auto precision =
+      amd::JobNotPlayedYet("game", false, false, false, true, "the saved rink mask keeps its frame at ten bits");
   Expect(
       precision == std::optional<std::string>(
                        "an encode job of a game that would be calibrated first: game (the saved rink mask keeps its "
@@ -584,8 +587,25 @@ void TestAJobNotPlayedYet() {
                        "precision than the launch stitches at"),
       "a job whose mask would be made again for another precision: " + precision.value_or("nothing"));
   Expect(
-      amd::JobNotPlayedYet("game", true, false, true, "why") == said("why"),
+      amd::JobNotPlayedYet("game", true, false, false, true, "why") == said("why"),
       "a job that makes its alignment is refused for that first");
+  // A saved alignment framed again (a pending view edit, unit 30g): the job's own sentence for it, whichever
+  // graph frames it; a solve is said first, and the view edit before a mask of another precision.
+  const std::optional<std::string> framed(
+      "an encode job of a game that would be calibrated first: game (a pending view edit): a job frames no saved "
+      "alignment again");
+  Expect(
+      amd::JobNotPlayedYet("game", false, true, false, false, "a pending view edit") == framed,
+      "a job that frames a saved alignment again, its mask made in passes");
+  Expect(
+      amd::JobNotPlayedYet("game", false, true, true, false, "a pending view edit") == framed,
+      "a job that frames a saved alignment again in the graph it asks for");
+  Expect(
+      amd::JobNotPlayedYet("game", false, true, false, true, "a pending view edit") == framed,
+      "a job that frames again over a kept frame of another precision");
+  Expect(
+      amd::JobNotPlayedYet("game", true, true, true, false, "why") == said("why"),
+      "a job that makes its alignment is refused for that before a view edit");
 }
 
 int main(int argc, char* argv[]) {
