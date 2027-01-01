@@ -36,7 +36,7 @@
 // as the reading of what the AMD launcher would play of the line, and the rule of a line that only plays
 // as what the wider rule is held against; each says so. Refused by name whatever the calibration's state
 // is what is refused of a replay of a recording (a replay itself is played: RecordingLaunch.h), a launch
-// the launcher's admission refuses, and one whose scoreboard comes from its own camera. A scoreboard in
+// the launcher's admission refuses. A scoreboard in
 // use is played on every line of Program's (unit 30d): a reading layout, saved corners at which the board
 // is drawn, and a board without corners, which the shared cropper asks for; what the start-up asks of
 // such a launch before the claim is ScoreboardLaunch.h's. A launch's
@@ -115,8 +115,8 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // the launch (a record of the maps that does not read, a rotation its settings do not resolve); the
 // admission's sentence, under "what the AMD launcher's admission refuses: ", asked as of a runner that
 // plays everything the launcher's shared graph does, a rotated stitched output included (unit 30c); a
-// replay; the scoreboard's own camera, under "what the one application does not play yet: ", and what the
-// launcher's resolvers refuse of a scoreboard's settings, in the launcher's words (ScoreboardLaunch.h,
+// replay; and what the launcher's resolvers refuse of a scoreboard's settings, the settings of the board's
+// own camera among them, in the launcher's words (ScoreboardLaunch.h,
 // ReadScoreboardUse: hm::scoreboard::ResolveReadingSettings, which reads the layout's file,
 // hm::program::ProgramScoreboardUnselected and hm::program::ResolveProgramScoreboardConfig); and "sizing
 // Program as the AMD launcher does: ..." where the launcher's size of
@@ -153,8 +153,8 @@ absl::StatusOr<std::optional<std::string>> WhyProgramCalibratesFirst(const Progr
 // What is refused of a Program launch whatever the state of its calibration, in this order: a replay's
 // selection that does not read and what is refused of a replay, which is itself played; what the launcher's
 // admission refuses; what is refused of a camera framed by the rink map; Program's size where the
-// launcher's resolver refuses it; what the launcher's resolvers refuse of a scoreboard's settings, and the
-// scoreboard's own camera, which the one application does not play yet; a size of Program the two programs
+// launcher's resolver refuses it; what the launcher's resolvers refuse of a scoreboard's settings; a size
+// of Program the two programs
 // do not give alike; and the rink map's settings. ProgramLaunchNotPlayed is "calibrating: ...", and then this.
 std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch);
 

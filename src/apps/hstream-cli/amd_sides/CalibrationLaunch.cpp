@@ -1696,8 +1696,9 @@ std::optional<std::string> CalibrationOfALaterPart(
     // off among them (hm::stitching::reframe_stitching). Unit 30d plays a board without corners behind a new
     // alignment, into the sink that discards: the selector's page, the four zeros saved, and the run that
     // asks nobody. Behind a view edit no launch of the one application has played it. Asked with that unit's
-    // reading of the launch without its corners (ScoreboardLaunch.h); the board's own camera, and settings a
-    // resolver refuses, are that unit's to refuse, in its words, of the same launch without its corners.
+    // reading of the launch without its corners (ScoreboardLaunch.h); settings a resolver refuses are that
+    // unit's to refuse, in its words, of the same launch without its corners, and the board's own camera
+    // behind a view edit is unit 31i's, in a sentence of its own (ScoreboardCameraLaunch.h).
     //
     // Such a board may have corners the edit does not retire: four points, not all nought, that the
     // launch's own layer names, which stands over the game's file (unit 30d's CornersTheLaunchNames). The

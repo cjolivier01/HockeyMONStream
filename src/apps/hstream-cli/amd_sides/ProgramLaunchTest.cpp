@@ -703,8 +703,7 @@ int main(int argc, char** argv) {
   }
   // What the launcher's shared graph plays, the one application plays: the diagnostic drawings since unit 28,
   // a detector's interval and a camera framed by the rink map since unit 31b, and a rotated stitched output
-  // since unit 30c, whose row is below. A scoreboard in use is what it does not play yet.
-  const std::string yet = "what the one application does not play yet: ";
+  // since unit 30c, whose row is below.
   // A launch's diagnostic drawings are played (unit 28): each of the three canonical switches, and all of
   // them. What the launcher's own admission refuses of a cropper that draws is refused in its words.
   for (const char* option :
@@ -1151,14 +1150,17 @@ int main(int argc, char** argv) {
   }
   // A scoreboard in use on Program's line, by the launcher's own resolvers (unit 30d): a reading layout in
   // use and saved corners at which the board is drawn are played, each and both, on every line; units 25
-  // and 26 refused both but into archives. The board's own camera stays refused, with what the launcher
-  // itself refuses of a scoreboard.
+  // and 26 refused both but into archives. The board's own camera is the scoreboard's question's (unit
+  // 31i, ScoreboardCameraLaunch.h); here is what the launcher itself refuses of a scoreboard, a camera's
+  // switch without the camera's crop among it.
   {
     fs::create_directories(configs / "scoreboard-layouts");
     fs::copy_file(
         fs::path(argv[1]).parent_path() / "scoreboard-layouts" / "vallco.json",
         configs / "scoreboard-layouts" / "vallco.json");
-    const std::string filmed = yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
+    const std::string no_crop =
+        "a Program launch the AMD launcher refuses: AMD scoreboard requires a saved polygon; select it before "
+        "playback";
     const std::string layout = "rink.scoreboard.readings.layout=vallco";
     Expect(!said_of({}), "four corners at nought and no layout: no scoreboard: " + Said(said_of({})));
     Expect(!said_of({layout}), "a layout in use, at corners that are switched off: " + Said(said_of({layout})));
@@ -1188,14 +1190,18 @@ int main(int argc, char** argv) {
                 "identity"),
         "saved corners without the output they were chosen on: " + Said(said_of({})));
     Write(settings, saved);
-    // The scoreboard's own camera, whatever else the settings say of the board.
+    // The scoreboard camera's switch alone is no camera to the launcher's resolver, which draws from the
+    // camera's own crop: where the board is drawn or read it refuses in its words. A board that is neither
+    // has no scoreboard to resolve, whatever the switch says.
     for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
-             {"rink.scoreboard.camera.enabled=true"},
-             {"rink.scoreboard.camera.enabled=true", layout},
-             {"rink.scoreboard.camera.enabled=true", "rink.scoreboard.display=none"}}) {
+             {"rink.scoreboard.camera.enabled=true"}, {"rink.scoreboard.camera.enabled=true", layout}}) {
       const auto said = said_of(options);
-      Expect(said == filmed, "the scoreboard's own camera, with " + options.back() + ": " + Said(said));
+      Expect(said == no_crop, "the scoreboard camera's switch alone, with " + options.back() + ": " + Said(said));
     }
+    Expect(
+        !said_of({"rink.scoreboard.camera.enabled=true", "rink.scoreboard.display=none"}),
+        "the camera's switch on a board that is neither drawn nor read: " +
+            Said(said_of({"rink.scoreboard.camera.enabled=true", "rink.scoreboard.display=none"})));
     // Reading settings that do not resolve, and a layout that is not there: the launcher's refusals.
     for (const char* option :
          {"rink.scoreboard.readings.per_second=0", "rink.scoreboard.readings.layout=no-such-layout"}) {

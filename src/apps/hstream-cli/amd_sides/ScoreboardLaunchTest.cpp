@@ -18,6 +18,7 @@
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "src/apps/hstream-cli/amd_sides/LaunchTestGame.h"
+#include "src/apps/hstream-cli/amd_sides/ScoreboardCameraLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 
 namespace {
@@ -30,8 +31,13 @@ constexpr char kBindHost[] = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0
 constexpr char kAllowRemote[] = "Non-loopback scoreboard binding requires HM_SCOREBOARD_ALLOW_REMOTE=1";
 constexpr char kPublicHost[] =
     "Remote scoreboard binding requires a valid, non-loopback HM_SCOREBOARD_PUBLIC_HOST hostname or IPv4 address";
-constexpr char kCamera[] =
-    "what the one application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
+// What the launcher's resolver says of a camera's switch with no crop of the camera's picture beside it: the
+// switch alone names no camera it can draw from.
+constexpr char kNoCrop[] = "AMD scoreboard requires a saved polygon; select it before playback";
+// A camera with its crop and its source's size, as an overlay names them.
+constexpr char kFilmed[] =
+    "rink: {scoreboard: {camera: {enabled: true, polygon: [[10, 10], [200, 10], [200, 100], [10, 100]], "
+    "source_dimensions: [1920, 1080]}}}";
 constexpr char kVariable[] = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR";
 constexpr char kShown[] = "pipeline.hmplaycropper.show-scoreboard=1";
 constexpr char kHidden[] = "pipeline.hmplaycropper.show-scoreboard=0";
@@ -114,14 +120,29 @@ void TheUse() {
       "the generated graphic of a board read at corners nobody chose: " +
           Use({kShown, layout_option, "rink.scoreboard.display=generated"}));
   Expect(Use({kHidden}) == "", "a board neither drawn nor read needs no corners: " + Use({kHidden}));
-  // The board's own camera, whatever the corners: it supplies the picture, and nothing else is read of it.
-  Expect(Use({kShown, camera}) == "camera ", "the board's own camera, no corners: " + Use({kShown, camera}));
+  // The board's own camera (unit 31i). Its switch alone is no camera to the launcher's resolver, which draws
+  // from the camera's own crop: refused in the launcher's words, whatever the game's corners. With its crop
+  // and its source's size the camera supplies the picture and needs no corners: nobody is asked, with
+  // corners saved or without, and a layout is read from the camera's picture.
+  const std::string no_crop = std::string("refused: ") + kNoCrop;
+  const fs::path filmed = tree.root / "filmed.yaml";
+  Write(filmed, YAML::Load(kFilmed));
+  Expect(Use({kShown, camera}) == no_crop, "the camera's switch alone, no corners: " + Use({kShown, camera}));
   Expect(
-      Use({kShown, camera, layout_option}) == "camera ",
-      "the board's own camera, read: " + Use({kShown, camera, layout_option}));
+      Use({kShown, camera, layout_option}) == no_crop,
+      "the camera's switch alone, read: " + Use({kShown, camera, layout_option}));
+  Expect(
+      Use({kShown}, false, filmed) == "camera ",
+      "the board's own camera, no corners: " + Use({kShown}, false, filmed));
+  Expect(
+      Use({kShown, layout_option}, false, filmed) == "camera read ",
+      "the board's own camera, read: " + Use({kShown, layout_option}, false, filmed));
   SaveCorners(kCorners);
-  Expect(Use({kShown, camera}) == "camera ", "the board's own camera, corners saved: " + Use({kShown, camera}));
-  Expect(Use({kShown, camera}, true) == "camera ", "and without them: " + Use({kShown, camera}, true));
+  Expect(Use({kShown, camera}) == no_crop, "the camera's switch alone, corners saved: " + Use({kShown, camera}));
+  Expect(
+      Use({kShown}, false, filmed) == "camera ",
+      "the board's own camera, corners saved: " + Use({kShown}, false, filmed));
+  Expect(Use({kShown}, true, filmed) == "camera ", "and without them: " + Use({kShown}, true, filmed));
 
   // A camera's switch that does not read is the launcher's own refusal, in its words.
   const std::string perhaps = Use({kShown, "rink.scoreboard.camera.enabled=perhaps"});
@@ -409,7 +430,8 @@ void TheFirstPicture() {
 }
 
 // Each statement of the selector's that the first picture's rule writes a second time, and each of the
-// configurator's that the timeline's does, stands once in its source.
+// configurator's that the timeline's, the camera's settings' and the camera's document's do, stands once in
+// its source.
 void TheStatements(const char* selector, const char* configurator) {
   const auto stand_once = [](const char* source, const auto& statements) {
     const std::string code = Read(source);
@@ -424,6 +446,8 @@ void TheStatements(const char* selector, const char* configurator) {
   stand_once(selector, amd::kSelectorFirstPictureStatements);
   stand_once(configurator, amd::kTimelineDirectoryStatements);
   stand_once(configurator, amd::kCameraSettingsStatements);
+  // The four that make the document the cropper reads a camera from (ScoreboardCameraLaunch.h, unit 31i).
+  stand_once(configurator, amd::kCropperDocumentStatements);
 }
 
 void TheVariable() {
@@ -756,8 +780,12 @@ void TheWholeQuestion() {
     ClearEnvironment();
   }
   Expect(!Whole({kShown}) && !Whole({kShown, layout_option}) && !Whole({kHidden}), "a board at saved corners");
-  // The board's own camera.
-  Expect(Whole({kShown, "rink.scoreboard.camera.enabled=true"}) == std::string(kCamera), "the board's own camera");
+  // The board's own camera: its switch alone is refused in the launcher's words (unit 31i; what a camera
+  // with its crop is asked is ScoreboardCameraLaunchTest's).
+  Expect(
+      Whole({kShown, "rink.scoreboard.camera.enabled=true"}) ==
+          std::string("a Program launch the AMD launcher refuses: ") + kNoCrop,
+      "the camera's switch alone: " + Text(Whole({kShown, "rink.scoreboard.camera.enabled=true"})));
   Expect(!Whole({kShown, "rink.scoreboard.camera.enabled=true"}, panorama), "which a stitched playback does not show");
   // What the launcher's resolvers refuse, in the launcher's words.
   auto unread = Whole({kShown, "rink.scoreboard.readings.per_second=0"});
@@ -770,11 +798,12 @@ void TheWholeQuestion() {
       unread && unread->rfind("a launch the application refuses once the game is claimed: ", 0) == 0 &&
           unread->find("per_second") != std::string::npos,
       "a rate that is none, on the panorama's line: " + Text(unread));
-  // The camera's refusal comes first: nothing else is read of such a launch.
+  // The readings are resolved ahead of the board, a camera's too: a rate that is none is said first.
+  unread = Whole({kShown, "rink.scoreboard.camera.enabled=true", "rink.scoreboard.readings.per_second=0"});
   Expect(
-      Whole({kShown, "rink.scoreboard.camera.enabled=true", "rink.scoreboard.readings.per_second=0"}) ==
-          std::string(kCamera),
-      "the camera before the readings");
+      unread && unread->rfind("a Program launch the AMD launcher refuses: ", 0) == 0 &&
+          unread->find("per_second") != std::string::npos,
+      "a rate that is none, with the camera's switch: " + Text(unread));
 
   // No corners.
   SaveCorners("~");

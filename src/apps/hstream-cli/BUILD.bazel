@@ -652,6 +652,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ScanGraph.h",
     "amd_sides/ScanLaunch.h",
     "amd_sides/WindowLine.h",
+    "amd_sides/ScoreboardCameraLaunch.h",
+    "amd_sides/CropperPairs.h",
     "amd_sides/ScoreboardLaunch.h",
     "amd_sides/SelectionWatch.h",
     # Eight bits (unit 30k): the kept frame's format from its manifest, and the precision a launch stitches
@@ -720,6 +722,10 @@ HSTREAM_AMD_SIDES_DEPS = [
     # the launcher's resolver of its archives.
     "//src/libs/program:rink_framing",
     "//src/libs/program:archive_config",
+] + [
+    # The scoreboard's own camera (unit 31i): the camera's reader, which the AMD launcher asks before it
+    # opens its cameras and the shared cropper when it starts.
+    "//src/libs/scoreboard:camera_config",
 ]
 
 # What the sides are linked with beyond their dependencies: the start-up tells Xlib of its threads for a
@@ -5339,7 +5345,7 @@ cc_test(
 # selector at the first picture and on request, with the operator's Save, Cancel and long look, a capture, a
 # seek, a setting, the board's place, a pause and a Stop while its page is open, a Save it refuses, a
 # detached run and one with nobody to ask; the page behind a calibration; the picture a paused run keeps for
-# the layout's editor on each set of sinks; and the board's own camera's two. The page is answered by HTTP:
+# the layout's editor on each set of sinks; and the board's own camera's eight. The page is answered by HTTP:
 # no display and no browser. A case can be named alone.
 py_test(
     name = "amd_scoreboard_cases_test",
@@ -5359,7 +5365,7 @@ py_test(
 # The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
 # alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
 # table). The launcher beside it plays the lines whose readings and pictures the two are compared by. The
-# board's own camera's two cases are not the application's until the unit that plays that camera.
+# board's own camera's eight cases are the application's too (unit 31i).
 py_test(
     name = "amd_scoreboard_cases_one_test",
     srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],
@@ -5881,4 +5887,42 @@ py_test(
         "amd_sides/LineForms.py",
     ],
     main = "AmdLineFormCaseTest.py",
+)
+
+# The scoreboard's own camera in the one application for AMD (docs/gpu-backend-one-application-plan.md, unit
+# 31i).
+
+# What the start-up reads of the board's own camera before the game is claimed
+# (amd_sides/ScoreboardCameraLaunch.h), on a game of the test's own with recordings the test makes with
+# ffmpeg on the CPU: whether a launch has a camera; the recorded camera as both programs read it; each
+# refusal of the camera's reader, in its words; a live camera; the cropper's own read of the filter; the
+# plan of a drawn board, by the library's own function, and of each camera the scoreboard's cases play; a
+# recording that has ended before the launch's start, by what asks the camera; a camera behind a
+# calibration; and that no reading makes anything. Headers are read and no codec is opened. No GPU is asked.
+cc_test(
+    name = "amd_scoreboard_camera_launch_test",
+    size = "small",
+    srcs = ["amd_sides/ScoreboardCameraLaunchTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The pairs a cropper took and does not hand on, from its own end on, and the cameras' ends that are sent
+# ahead of an end of the cropper's own (amd_sides/CropperPairs.h), against a stand-in element with a
+# cropper's two pads: nothing before the end, a pair handed on, the end that the element sends itself with
+# pairs inside, pairs it takes behind that end, a flush that begins the count anew, lists, a watch that ends
+# and an element that goes first, and two threads; each camera's end once, behind the last picture and ahead
+# of the plain end, none for an end in order or for no camera, and anew behind a flush. No cropper and no GPU.
+cc_test(
+    name = "amd_cropper_pairs_test",
+    size = "small",
+    srcs = ["amd_sides/CropperPairsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
