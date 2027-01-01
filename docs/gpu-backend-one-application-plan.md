@@ -732,8 +732,10 @@ saved alignment again stay refused. A board at corners the launch's own
   case here. A managed run that asks a prompt, which the window's default
   Play of a new game is, waits for the second part of unit 30g, and
   Stitching Calibration mode's Play of a new game from the recording's
-  beginning for the graph the application keeps there (30m). It is no cut
-  and has no seam.
+  beginning for what stays refused on the graph the application keeps
+  there, the scoreboard layout's variable under an output
+  ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) plays
+  that graph's outputs). It is no cut and has no seam.
 
 - **Unit 30j** ([the recording's length, as far as it
   decides](#unit-30j-the-recordings-length-as-far-as-it-decides)) is built.
@@ -778,15 +780,18 @@ saved alignment again stay refused. A board at corners the launch's own
   the demux of Stitched's channel. That channel stands behind the play
   tracker, whose source caps keep the size of its first negotiation: it
   gives a caps event at its entry the size the stitcher's own source caps
-  name, in every graph. The sinks' side (`deepstream_sinks.h`;
+  name, in every graph, and asks the stitcher once more at the picture that
+  opens its output. The sinks' side (`deepstream_sinks.h`;
   `amd_sides/ArchiveSinks.cpp`) hands the stitched archive's element the
   last of the caps events that came before its first panorama. The
-  preview's Rink layer asks for no mask where a kept graph is built. Two
-  things of a kept graph under an output stay refused by name, by the
-  scoreboard's own question (`amd_sides/ScoreboardLaunch.*`), because no
-  launch has played them: the selector's page at its first picture and the
-  layout's variable; `TheCalibrationKeepsItsGraph`
-  (`amd_sides/CalibrationLaunch.*`) says which graph that is.
+  preview's Rink layer asks for no mask where a kept graph is built. Three
+  things of a kept graph stay refused by name, because no launch has played
+  them: under an output the selector's page at its first picture and the
+  layout's variable, by the scoreboard's own question
+  (`amd_sides/ScoreboardLaunch.*`), and the panorama's own window, scaled
+  (`ScaledWindowOnAKeptGraph`); `TheCalibrationKeepsItsGraph`
+  (`amd_sides/CalibrationLaunch.*`) says which graph that is. The start-up
+  fills its calibrating line and the scoreboard's line by name.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -40238,20 +40243,23 @@ on NVIDIA; the AMD launcher calibrates every line in passes and plays it.
 
 **For NVIDIA nothing that is compiled changes.** The unit changes no line of
 a shared file, of a seam's header or of a source NVIDIA's build compiles.
-What a CUDA build has of it is four Python files and their rules: the
+What a CUDA build has of it is six Python files and their rules: the
 calibration cases, their stand-in and their twin
-(`amd_calibration_case_test`, portable), and the clip test's script
+(`amd_calibration_case_test`, portable); the clip test's script
 (`ClipLengthTest.py`), whose run of a game that is calibrated from the
-recording's beginning is asked of the AMD programs alone, as before. Of
-NVIDIA's runner the unit played nothing, and this section says of it only
-what the shared lines say.
+recording's beginning is asked of the AMD programs alone, as before; and two
+files of [unit 30i](#unit-30i-the-desktops-line-that-calibrates) in
+which this unit corrects words and no statement, the list of the window's
+line (`amd_sides/WindowLine.py`: three notes) and the window's cases (a
+description and a comment). Of NVIDIA's runner the unit played nothing, and
+this section says of it only what the shared lines say.
 
 **The launcher keeps its bytes.** Its two programs and the objects of their
 own four sources, ten files as shipped, were built on the RX's host under
-ROCm at master `a3d6160127c5` and at this unit's head, in one clone and one
-root, and have the same bytes. So they had at the two masters merged before
-it, `a6564cb585fc` and `55f791c1493c`, against the unit's head of that
-moment.
+ROCm at master `b0529cb36677` and at this unit's head, in one clone and one
+root, and have the same bytes. So they had at each master merged before it
+for which the pair was made, `55f791c1493c`, `a6564cb585fc`, `a3d6160127c5`
+and `96958cf93223`, against the unit's head of that moment.
 
 **Where the alignment stands, the outputs played with no mend.** A kept
 graph whose stitcher starts with the game's saved maps has its canvas there
@@ -40581,7 +40589,9 @@ are opened. The start-up fills that line by name, a member a statement
 (`Startup.cpp`): it had seven values given by their position and this unit's
 is the eighth, other units add a member and take one out, and a value given
 by position compiles in another member's place. The rows of the start-up's
-test that hold each of the eight are the check of it.
+test that hold each of the eight are the check of it. The calibrating line
+is filled the same way: master gave its thirteen members by position, the
+exported job's the last, and the rows of a launch that calibrates hold each.
 
 A third thing stays refused on a kept graph: the panorama's own window,
 scaled (`--show-scaled` with a ratio above nought on the panorama's line
@@ -48670,9 +48680,9 @@ test and the records' test keep their rules' 60.
 The calibration cases' twin has grown since the first table:
 with the cases of
 [unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps), 48 cases and
-420 plays, it takes 230 seconds alone on the Jetson and 168 by the build
-tool on the CUDA host, read at `75f3bd365955`, that unit's code behind its
-merge of master `1cc4aa0e06fd`. It has `timeout = "long"` from this unit.
+421 plays, it takes 246 seconds alone on the Jetson and 169 by the build
+tool on the CUDA host, read at `3dfafea714fc`, that unit's code behind its
+merge of master `b0529cb36677`. It has `timeout = "long"` from this unit.
 
 **A test that waited for the disk.** One time of that table was no pace of a
 test's: `amd_rest_case_test` took 807 seconds alone on `ripper` at master
