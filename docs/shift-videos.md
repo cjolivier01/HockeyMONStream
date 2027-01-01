@@ -637,7 +637,7 @@ as they are, and `list` counts the time they share once.
 
 ```
 hstream-shifts list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]
-    [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]
+    [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]] [--follow-stdin]
 ```
 
 `list` never prints a list as it was written: the game's corrections are
@@ -859,6 +859,19 @@ with status 75 and the owner's record. An owner's record outlives a run that
 died; the desktop's **Review ownership** releases such a game. The look takes
 no claim of its own.
 
+A list gets its name by one call, after every byte of it is written and
+synchronized. The flush of `_hockeymon/shifts` comes after that, and it is
+what makes the name itself last through a power cut. Where that flush fails,
+the list is there, whole, and it stays, and the inventory is refreshed for it;
+the import says so and ends with status 1:
+
+```
+hstream-shifts import: GAME/_hockeymon/shifts/imported-first.json holds the whole document and has its name, but a step after that failed: cannot synchronize GAME/_hockeymon/shifts: Input/output error. The file is left as it is
+```
+
+The same import again replaces the list. `roster` and `correct` say the same
+line of their documents ("A game's roster", "Correct a list").
+
 Two commands that change one game's shift documents take turns through
 `_hockeymon/shifts/.lock`. The second waits and says once a second that it
 does; with `--no-wait` it ends with status 75 instead. Every command takes
@@ -901,7 +914,7 @@ the output is gone, it says what the system said and ends with status 1.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the list is written; the list is printed |
-| 1 | it failed: a file could not be read or written, `list` could not write its output, or a document in the game is not JSON |
+| 1 | it failed: a file could not be read or written, `list` could not write its output, or a document in the game is not JSON. The list is not written, unless the import's line says that it is: a step that failed after the list had its name ("What the commands do to a game") |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: a line or a member of the imported file, a game id or an archive name that is not UTF-8, an archive start that is neither recorded nor given, a given start that is not the recorded one, a document of another schema, more than one list to choose from; for `list` also corrections that were made on another clock, and a player whose clips are asked for and who has none |
 | 69 | the game directory, the file to import or the list asked for is not there; for `list` also a player the list does not hold, and a video whose chapters are asked for |
@@ -1442,7 +1455,10 @@ With several players, one who is not in the list or has nothing to cut does
 not stop the others: the rest are cut, and the status is the first such
 finding's. It stays that where the inventory cannot be refreshed after the
 videos are written, which is said. With `--team` a player with nothing to cut
-is one line and no finding. Anything else ends the command at that player.
+is one line and no finding. That line is on standard output for a player who
+was named too: it is his line among the players' lines, which the line that
+sums up counts, and the status says that he was refused. Anything else ends
+the command at that player.
 
 The 75 for an archive that changed is `cut`'s: the archive's size is compared
 with the size its index was read at, when a video is planned and when its
@@ -1509,7 +1525,10 @@ away:
   typed last.
 - `--show` prints the roster after a change; `roster GAME` alone prints it.
 
-What the roster says already is not written again, and the revision stays.
+What the roster says already is not written again, and the revision stays. A
+side that is typed for the first time is written, also where it is typed
+without players: the document gains the side, and `roster GAME` shows what it
+showed.
 
 The document is one JSON object, schema `hstream-shift-roster-v1`, 64 KiB at
 most:
@@ -1550,7 +1569,16 @@ and so does what the document says of a player whose number stays.
 `roster` reads, changes and saves the roster under the game's shift lock, and
 a save is refused where the file is no longer what the edit began from
 ("Another editor saved this roster. Reopen before saving."), the rule the
-corrections have.
+corrections have. Before it takes the lock, which makes a game's private
+state, it tries the edit once on the roster as it stands: a command that is
+refused, as a copy into a game that says no own side is, leaves a game without
+private state as it was.
+
+A roster that has its name is saved, also where a step after that fails: the
+flush of its directory ("What the commands do to a game"), or the refresh of
+the inventory. The command then says which step failed, prints what it prints
+after a save, and ends with status 1. The same words again find that the
+roster says them already.
 
 A detected list records the roster it was made with as a hash over each side's
 numbers with their roles and whether they are dressed, home before away and a
@@ -1561,7 +1589,7 @@ as it is.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the roster is saved, or shown, or says that already |
-| 1 | it failed: a file could not be read or written, a roster is not JSON, or the inventory could not be refreshed after the save |
+| 1 | it failed: a file could not be read or written, a roster is not JSON, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes: a side that is not written as one among it |
 | 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none |
 | 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster |
@@ -1683,18 +1711,27 @@ next version, and `list` prints its first bytes.
 
 `correct` writes `_hockeymon/shifts/corrections.json` as `import` writes a
 list: it looks for an owner of the game first, takes the shift lock, reads,
-changes and saves under it, and refreshes the inventory once. The first
-command takes the document's `clock` from the list in use, without the list's
-origin, which is a run's; a later one adds what the list in use states and the
-document lacks. Where the two share no member, the command says that the
-clock is taken on trust. Corrections that were made on another clock than
-the list's are not applied, and nothing is written: the command says which
-member differs and by how much.
+changes and saves under it, and refreshes the inventory once. Which list it
+reads is asked before the lock as well: the lock makes a game's private state,
+and a command that is refused for the list leaves a game without that state as
+it was. The first command takes the document's `clock` from the list in use,
+without the list's origin, which is a run's; a later one adds what the list in
+use states and the document lacks. Where the two share no member, the command
+says that the clock is taken on trust. Corrections that were made on another
+clock than the list's are not applied, and nothing is written: the command
+says which member differs and by how much.
+
+Corrections that have their name are saved, also where a step after that
+fails: the flush of their directory ("What the commands do to a game"), or the
+refresh of the inventory. The command then says which step failed, prints what
+it prints after a save, and ends with status 1. Its word is written: the same
+command again finds that the list says that already, and a second `--undo`
+takes back the command before.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the statements are written, or the list said that already |
-| 1 | it failed: a file could not be read or written, a document is not JSON, or the inventory could not be refreshed after the save |
+| 1 | it failed: a file could not be read or written, a document is not JSON, or a step failed after the save, where the line says that the corrections are saved: their directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: a number the video or the player does not have, with what it has; a number that is another span in the newest video; a time that is no position, or lies over a join; a list without an archive that is given no `--clock game`; a shift given to the player who has it; a line-mate with no shift a video holds; a list on another clock; a document of another schema |
 | 69 | not there: the game directory, a list, the video's sidecar, a player the list does not hold, anything to undo or to redo |
