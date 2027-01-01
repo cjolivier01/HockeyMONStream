@@ -19,21 +19,25 @@
 //   `HSTREAM_PROGRAM_BATCH=1`): the cropper ends that run where it would ask, in its own sentence;
 // - a page the selector cannot serve: a bind host it turns down (`HM_SCOREBOARD_BIND_HOST`, with
 //   `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the selector's sentences.
-// Everything else of a selection is played: an attended launch opens the page; with nobody to ask and no
+// Everything else of a selection is played, but for an exported job behind a calibration (below): an
+// attended launch opens the page; with nobody to ask and no
 // layout the cropper saves the four zeros that switch the scoreboard off (`HM_NO_SCOREBOARD=1`) or asks
 // nobody and saves nothing (a detached run). The page behind a calibration is played into the sink that
-// discards, under a preview and under a preview beside an archive: where the calibration is
+// discards, under a preview, beside an archive and into archives alone: where the calibration is
 // made in passes of their own the page is the playing graph's, and where the line's own graph calibrates
 // the application makes that graph again and the page is the cropper's of the graph that replaces it, or,
 // from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Three
-// pages stay refused by name, because no launch has played any of them: the page behind a calibration of a
-// launch that writes archives alone (an archive's sink waits for no picture since unit 26d, which was what
-// stood in that page's way); where the launch writes an archive or shows a preview, the page behind a
-// turn of the saved output (unit 30c); and, where the launch writes an archive or shows a preview, the page
-// of a graph the application keeps (unit 30m), which is played into the sink that discards alone. A kept
+// pages stay refused by name, because no launch has played any of them: where the launch writes an archive
+// or shows a preview, the page behind a turn of the saved output (unit 30c); the page behind a calibration
+// in a managed run, whatever its sinks: the desktop's Play into archives is one, and no case of the
+// scoreboard's plays a launch under a manifest (two launch one, and are refused before the claim); and,
+// where the launch writes an archive or shows a preview, the
+// page of a graph the application keeps (unit 30m), which is played into the sink that discards alone. A kept
 // graph's outputs are that graph's own since unit 30m, and until then unit 30b's question of such a graph
 // refused these launches ahead of this one. The layout's variable on a kept graph under an output is refused
-// by name with it (LayoutFrameNotKept).
+// by name with it (LayoutFrameNotKept). One launch that asks nobody is refused too: an exported job whose
+// board is drawn and would have no corners behind a calibration, run detached or with prompts disabled
+// (unit 31j plays both of a game that plays, and no job behind a calibration).
 //
 // One state the start-up does not read as the application does: a game under a saved owner whose settings
 // name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the
@@ -75,9 +79,13 @@
 // line the start-up sees play and on one it sees calibrate (the desktop sets the variable for
 // every native launch, a new game's among them), a launch that frames a saved alignment again among the
 // latter (unit 30g's second part plays its cases with the variable, as the desktop sets it). A launch that
-// turns the saved output keeps the refusal, Program's line, which makes its mask again, as the panorama's,
-// which makes none: no launch has played a turn with the variable. So does any other value, though the
-// application takes one that does not begin with `/` for no request at all.
+// turns the saved output is opened with it too, Program's line, which makes its mask again, as the
+// panorama's, which makes none: the desktop's Play with its Rotation control moved is such a launch. A
+// turn retires the game's corners, so on Program's line a pause behind it keeps a description that says the
+// corners are to be selected, and no picture, until they are chosen on the turned output; where the game's
+// board is its own camera the pause keeps the camera's, as on any line (unit 31i). Any other value of the
+// variable is
+// refused, though the application takes one that does not begin with `/` for no request at all.
 //
 // The directory the readings' timeline is written to is the configurator's to resolve once the game is
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
@@ -248,10 +256,8 @@ std::optional<std::string> FirstPictureEndsTheLaunch(
 std::optional<std::string> ReadLayoutFrameVariable();
 
 // Why a launch with the layout's variable is not opened, as the words of a refusal; nothing where the
-// variable is not set, and nothing where its value is an absolute path of a directory. `turns`: the start-up
-// sees the launch turn the saved output (unit 30c), whether Program's line then makes the mask again for the
-// turned output or the panorama's line plays it without one: no launch has played a turn with the variable,
-// and it is refused. A launch that frames a saved alignment again (unit 30g) is asked nothing more.
+// variable is not set, and nothing where its value is an absolute path of a directory. A launch that frames
+// a saved alignment again (unit 30g) and one that turns the saved output (unit 30c) are asked nothing more.
 // `kept_under_outputs`: the start-up sees the launch calibrate in a graph the application keeps, with an
 // archive or a preview on the launch (unit 30m, ScoreboardLine::kept_under_outputs): the pause that keeps
 // the picture would be a pause of the graph that calibrated, with the launch's outputs open on it, and no
@@ -259,7 +265,6 @@ std::optional<std::string> ReadLayoutFrameVariable();
 // made again, and behind a calibration's passes, the variable is kept, as into the sink that discards.
 std::optional<std::string> LayoutFrameNotKept(
     const std::optional<std::string>& variable,
-    bool turns,
     bool kept_under_outputs = false);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
@@ -291,8 +296,9 @@ struct ScoreboardLine {
   // (unit 30c): the corners the game has saved are retired with the output they were chosen on, and the
   // launch is asked as one without them.
   bool retires_corners = false;
-  // The launch writes archives and shows no preview.
-  bool archives_alone = false;
+  // The launch is a managed run's: its environment names a manifest. No launch of the one application has
+  // played the selector's page behind a calibration under a manifest.
+  bool managed = false;
   // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
   // a preview.
   bool turns_under_outputs = false;
@@ -315,6 +321,9 @@ struct ScoreboardLine {
   // showed it draw and read no board: the selector's page at a kept graph's first picture under an output,
   // and the layout's variable on such a graph, no launch has played, and each is refused by name here.
   bool kept_under_outputs = false;
+  // The line holds the job's flag (`--encode-job`, JobLaunch.h). No launch with the flag has played a first
+  // picture without corners behind a calibration, whoever is or is not there to ask.
+  bool job = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
@@ -325,20 +334,26 @@ struct ScoreboardLine {
 // launch's own layer names on a launch
 // that makes its alignment or turns the saved output ("drawing a scoreboard at corners of the output a new
 // alignment leaves: ...", "... a turn leaves: ..."), which nothing holds to the output the launch makes
-// (CornersTheLaunchNames); a launch that would end at its first picture; the selector's page behind
+// (CornersTheLaunchNames); a launch that would end at its first picture, a board read with a layout with
+// nobody to ask among them; an exported job whose board is drawn and has no corners behind a calibration,
+// run detached or with prompts disabled ("an encode job whose scoreboard has no corners behind a
+// calibration, with nobody to ask (--encode-job with VARIABLE=1): ..."), which no launch with the job's flag
+// has played; that sentence and the managed run's below say "behind a turn of the saved output" and "once the
+// turned output's rink mask is made" of a launch that turns, which makes that mask and calibrates nothing
+// else; the selector's page behind
 // a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
 // which no launch has played; the selector's page behind
 // a calibration that is made in a graph the application keeps, where the launch writes an archive or shows a
 // preview ("selecting the scoreboard's corners behind a calibration made in a graph the application keeps,
 // with an archive or a preview on the launch: ..."), which no launch has played (unit 30m); the selector's
-// page behind a calibration where the launch writes archives alone ("selecting the scoreboard's corners
-// behind a calibration, into archives alone: ..."), which no launch has played either: behind a calibration
-// the page is played into the sink that discards, and under a preview where the graph that calibrated is
-// made again or the calibration is made in passes; the layout's variable; and the timeline's directory. The
-// panorama's line has no cropper, draws no board and opens no selector, and the configurator reads its
-// reading settings all the same: reading settings that do not resolve ("a launch the application refuses
-// once the game is claimed: ..."), the layout's variable, and the timeline's directory.
+// page behind a calibration in a managed run ("selecting the scoreboard's corners behind a calibration in a
+// managed run: ..."), which no launch has played either: behind a calibration the page is played on every
+// set of sinks of a launch that is no managed run, where the graph that calibrated is made again or the
+// calibration is made in passes; the layout's variable; and the
+// timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and the
+// configurator reads its reading settings all the same: reading settings that do not resolve ("a launch the
+// application refuses once the game is claimed: ..."), the layout's variable, and the timeline's directory.
 std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch, const ScoreboardLine& line);
 
 // Whether a launch that is opened asks for its corners at its first picture: Program's line, a board that
