@@ -27,6 +27,7 @@ refusal there.
 Every game, player and number is made up.
 """
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -954,6 +955,19 @@ def a_side_nobody_typed(made):
     assert lines[3:5] == ["warning: " + stored, "`hstream-shifts correct GAME --player SIDE:NUMBER --same-as "
                           "SIDE:NUMBER`, or `--on A-B`, gives a player without a number a shift"], lines
     assert json.loads(out.read_text())["warnings"] == [stored], out.read_text()[-600:]
+
+    # What `roster --suggest` prints is its result, as what `list` prints is: it fails where it cannot be
+    # written, and it is stopped before it prints.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(made.games.tool), "roster", str(game), "--suggest"], stdout=full, text=True,
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=made.games.environment(None),
+                                timeout=60)
+    assert (result.returncode, result.stderr) == (
+        FAILED, "hstream-shifts roster: cannot write the suggestion to the standard output: "
+        f"{os.strerror(errno.ENOSPC)}\n"), result
+    result = made.games.run("roster", game, "--suggest", "--follow-stdin")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        STOPPED, "", "hstream-shifts roster: stopped before the suggestion was printed to its end\n"), result
     assert all(player["shifts"] for player in document["players"]), "every player of both sides has a shift"
     # `list` shows the warning, and has no roster's side to check away against.
     result = made.games.run("list", game)
@@ -1233,6 +1247,13 @@ def detect_program(made):
     result = run("detect", bare)
     assert result.returncode == MISSING and result.stdout != "" and result.stderr.startswith(
         "hstream-shifts detect: the game has no roster, and shifts are found for the numbers of one: "), result
+    # That suggestion is a result: where it cannot be written the detection fails, and says which text it was.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(copied), "detect", str(bare)], stdout=full, stderr=subprocess.PIPE, text=True,
+                                stdin=subprocess.DEVNULL, env=environment, timeout=60)
+    assert (result.returncode, result.stderr) == (
+        FAILED, "hstream-shifts detect: cannot write the suggestion to the standard output: "
+        f"{os.strerror(errno.ENOSPC)}\n"), result
 
     # Under --follow-stdin the program is handed the switch and the standard input, and the tool reads that
     # input once the program has ended. Its end stops the detection there, and so does a line `q` that the

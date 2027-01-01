@@ -500,7 +500,11 @@ int PrintRosterSuggestion(
         ? "no number was read with a confidence of " + shifts::NumberText(scan->summary_confidence) + " or more\n"
         : shifts::NumbersSummary(numbers, kSummaryNumbers) + "\n";
   }
-  std::cout << said << std::flush;
+  // The suggestion is what the command was asked for: it ends well only when all of it is written.
+  if (const absl::Status printed = PrintCommandResult(said, "the suggestion"); !printed.ok()) {
+    Say(command, std::string(printed.message()));
+    return ExitStatusOf(printed);
+  }
   return kDone;
 }
 
