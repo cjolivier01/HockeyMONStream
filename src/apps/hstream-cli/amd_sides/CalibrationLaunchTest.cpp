@@ -3671,6 +3671,23 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       row(laid("rink:\n  scoreboard:\n    perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]\n", {}, Program()),
           no_corners,
           "the overlay's four at nought alone");
+      // Four at nought are every coordinate at nought. One coordinate at nought, or all but one, are corners.
+      row(laid(
+              "pipeline:\n  hmplaycropper:\n    scoreboard-perspective-polygon: \"0,10,100,10,100,60,10,60\"\n",
+              {},
+              Program()),
+          of_another_output(croppers_key),
+          "the overlay's corners with one coordinate at nought, under the cropper's key");
+      row(laid(
+              "rink:\n  scoreboard:\n    perspective_polygon: [[10, 0], [100, 10], [100, 60], [10, 60]]\n",
+              {},
+              Program()),
+          of_another_output(canonical_key),
+          "and under the canonical key");
+      row(laid(
+              "pipeline:\n  hmplaycropper:\n    scoreboard-perspective-polygon: \"0,0,0,0,0,0,0,60\"\n", {}, Program()),
+          of_another_output(croppers_key),
+          "and with every coordinate but one at nought");
       // What the line names that is no four points is no corners a cropper draws at: the board is asked for.
       for (const char* text :
            {"10,10,100,10,100,60,10",
@@ -4541,11 +4558,12 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
   // refused by name, whichever variable asks (PromptLaunch.h; amd_prompt_launch_test has each question's
   // rows). The fixture's game saves its calibration under an owner; `unowned` is that game as the application
   // leaves one it calibrated itself, with no saved state.
-  const auto prompted = [&](const amd::SeenCalibration& seen, bool managed = false) {
-    const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
-    return launch.ok() ? Said(amd::CalibrationOfALaterPart(*launch, Program(), seen, managed))
-                       : "unresolved: " + launch.status().ToString();
-  };
+  const auto prompted =
+      [&](const amd::SeenCalibration& seen, bool managed = false, const amd::CalibratingLine& line = Program()) {
+        const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+        return launch.ok() ? Said(amd::CalibrationOfALaterPart(*launch, line, seen, managed))
+                           : "unresolved: " + launch.status().ToString();
+      };
   YAML::Node unowned = YAML::Clone(saved);
   unowned["hstream_ui"].remove("stitching_calibration");
   const auto no_owner = [](const std::string& variable, const std::string& why, const std::string& ends) {
@@ -4584,14 +4602,20 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
     row(prompted(solves), "nothing", name + " on a launch that solves, under the saved calibration's owner");
     row(prompted(masks), "nothing", "and on one that makes a mask");
     row(prompted(plays), "nothing", "a launch that plays is asked for no prompt");
-    // Under an archive in the line's own graph, and in a managed run, a calibration that is asked a prompt
-    // is played: the leveling and the crop are asked of a solve, and the review of a mask that is made.
+    // Under an archive and under a preview in the line's own graph, and in a managed run, a calibration that
+    // is asked a prompt is played: the leveling and the crop are asked of a solve, and the review of a mask
+    // that is made. The question learns of an output from the line alone, so these rows' lines name one.
     amd::SeenCalibration own_and_masks = own;
     own_and_masks.masks = true;
-    row(prompted(own), "nothing", name + " in the line's own graph, as a line with an archive asks it");
-    row(prompted(own_and_masks), "nothing", "and where a mask is made too, whichever variable asks");
+    for (const char* output : {"ENCODE_FILE", "RENDER"}) {
+      const amd::CalibratingLine under = Program({output});
+      row(prompted(own, false, under), "nothing", name + " in the line's own graph, on a line with " + output);
+      row(prompted(own_and_masks, false, under), "nothing", "and where a mask is made too, whichever variable asks");
+    }
+    row(prompted(own, false, Program({"RENDER", "ENCODE_FILE"})), "nothing", "and with a preview beside an archive");
     row(prompted(solves, true), "nothing", name + " in a managed run");
     row(prompted(masks, true), "nothing", "and of a mask alone there");
+    row(prompted(own, true, Program({"ENCODE_FILE"})), "nothing", "and in the line's own graph there, into an archive");
     write(unowned);
     row(prompted(solves),
         no_owner(name, "--force-reconfigure", prompt.of_a_solve),

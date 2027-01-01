@@ -10182,28 +10182,134 @@ void TheViewFramedAgain(const fs::path& games) {
     unsetenv("HSTREAM_JOB_MANIFEST");
   }
   // ON A GRAPH THE APPLICATION KEEPS an output stays refused, of a view edit and of a calibration that is asked
-  // a prompt as of any calibration (unit 30b's question): with a mask of the first frame, from the recording's
-  // beginning and not paced, the view is framed, or the prompt asked, in the graph the line asks for, which
-  // then goes on playing. No launch has framed a view again or been asked a prompt in a kept graph under an
-  // output: the cases play both into the sink that discards (view_width_kept, desk_kept). From a second in,
-  // the graph is made again and the launch goes on.
+  // a prompt as of any calibration (unit 30b's question): with a mask of the first frame, or on the panorama's
+  // line, which makes none, from the recording's beginning and not paced, the view is framed, or the prompt
+  // asked, in the graph the line asks for, which then goes on playing. No launch has framed a view again or
+  // been asked a prompt in a kept graph under an output: the cases play both into the sink that discards
+  // (view_width_kept, desk_kept). From a later start the graph is made again and the launch goes on.
+  // Nothing else refuses these launches: the rows hold each way to a view edit (the request the configurator
+  // stages from the line's width, a saved request by the desktop's line, a saved request under its review) and
+  // a calibration under its prompts, under an archive, under a preview and on the panorama's line under the
+  // stitched monitor, so that a change which takes unit 30b's question away has to say what becomes of them.
   {
     const std::string first_frame = "--options=stitching.rink_mask_frame_time=auto";
     const std::vector<std::string> archive{
         "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"};
     const std::vector<std::string> preview{
         "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER"};
+    const std::vector<std::string> monitor{
+        "p",
+        "-g",
+        "saved",
+        "--enable-sources=URI-MULTIPLE",
+        "--enable-sinks=RENDER",
+        "--options=pipeline.hmaudio.alsa-dest-device=hstream_null",
+        "--ui-preview-windows=stitched:1002,source0:1003",
+        "--ui-preview-active=stitched",
+        "--stitching-calibration-only"};
+    const fs::path manifest = games.parent_path() / "kept-run.yaml";
+    // A view edit the configurator stages from the line's width.
     refused_for(
         with(archive, {narrower, undrawn, first_frame}),
         KeptGraph(seen),
         "a view edit under an archive, in a graph the application keeps");
     refused_for(with(preview, {narrower, undrawn, first_frame}), KeptGraph(seen), "and under a preview");
+    refused_for(with(monitor, {narrower}), KeptGraph(seen), "and on the panorama's line under the stitched monitor");
+    {
+      std::ofstream(manifest) << "state: running\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      refused_for(
+          with(archive, {narrower, undrawn, first_frame}), KeptGraph(seen), "and in a managed run into an archive");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      fs::remove(manifest);
+    }
     opened(
         with(archive, {narrower, undrawn, first_frame, "--start-time=1"}),
         "from a second in, the view edit under an archive goes on");
+    // A saved request, by the desktop's line: the completion it asks for, its stage and the request's owner.
+    const std::string hash(64, 'b');
+    const std::string request =
+        "    status: pending\n"
+        "    stale_from: canvas\n"
+        "    invalidation_id: view\n"
+        "    reframe: {version: 1, source_generation: generation, source_owner: solve, desired_owner: view, "
+        "source_diagnostics: '', source_solver: {control_point_selection: quality-coverage}, source_view: "
+        "{projection: general-panini, max_output_width: 0}, source_backend_generation: {invalidation_id: solve}, "
+        "desired_view: {projection: general-panini, max_output_width: 1536}, source_image_sha256: [" +
+        hash + ", " + hash + "]}\n";
+    const std::string pending = "a view edit is pending: the saved request to frame the alignment again";
+    const std::string views = "--clean-expected-invalidation-id=view";
+    setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+    setenv("HSTREAM_CALIBRATION_START_STAGE", "canvas", 1);
+    setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "view", 1);
+    WriteFramedGame(game, "stitching: {max_output_width: 1536}\n", request);
+    refused_for(
+        with(archive, {undrawn, views, first_frame}),
+        KeptGraph(pending),
+        "a saved request under an archive, in a graph the application keeps");
+    refused_for(with(preview, {undrawn, views, first_frame}), KeptGraph(pending), "and under a preview");
+    refused_for(with(monitor, {views}), KeptGraph(pending), "and on the panorama's line under the stitched monitor");
+    opened(
+        with(archive, {undrawn, views, first_frame, "--start-time=60"}),
+        "from a minute in, the saved request under an archive goes on");
+    // A saved request under its review: the leveling's and the crop's variables, with the two tools an answer
+    // can call for.
     setenv("HSTREAM_RINK_LEVELING_FLOW", "1", 1);
+    setenv("HSTREAM_PROJECTION_CROP_FLOW", "1", 1);
     setenv("HM_NONA", "/bin/true", 1);
     setenv("HM_ENBLEND", "/bin/true", 1);
+    WriteFramedGame(game, "stitching: {max_output_width: 1536}\n", request + "    review_pending: true\n");
+    refused_for(
+        with(archive, {undrawn, views, first_frame}),
+        KeptGraph(pending),
+        "a view under its review under an archive, in a graph the application keeps");
+    refused_for(with(preview, {undrawn, views, first_frame}), KeptGraph(pending), "and under a preview");
+    refused_for(with(monitor, {views}), KeptGraph(pending), "and on the panorama's line under the stitched monitor");
+    opened(
+        with(archive, {undrawn, views, first_frame, "--start-time=60"}),
+        "from a minute in, the view under its review goes on under an archive");
+    // A calibration under its prompts: a game the desktop left pending from its input, under its owner, with
+    // the three variables.
+    setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+    setenv("HSTREAM_CALIBRATION_START_STAGE", "input", 1);
+    setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "desk", 1);
+    WriteFramedGame(
+        game,
+        "",
+        "    status: pending\n"
+        "    stale_from: input\n"
+        "    invalidation_id: desk\n"
+        "    artifacts_invalidated: false\n"
+        "    backend_generation: {invalidation_id: desk, control_point_selection: quality-coverage}\n");
+    const std::string unsolved =
+        "the calibration is pending under its owner and its files are not yet removed (stage input)";
+    const std::string desks = "--clean-expected-invalidation-id=desk";
+    refused_for(
+        with(archive, {undrawn, desks, first_frame}),
+        KeptGraph(unsolved),
+        "a calibration under its prompts under an archive, in a graph the application keeps");
+    refused_for(with(preview, {undrawn, desks, first_frame}), KeptGraph(unsolved), "and under a preview");
+    refused_for(with(monitor, {desks}), KeptGraph(unsolved), "and on the panorama's line under the stitched monitor");
+    {
+      std::ofstream(manifest) << "state: running\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      refused_for(
+          with(archive, {undrawn, desks, first_frame}), KeptGraph(unsolved), "and in a managed run into an archive");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      fs::remove(manifest);
+    }
+    // In the launch's own graph that is made again the same calibration goes on under its archive: a prompt
+    // in the graph that plays, under an output, is played (the second part; outputs_one_pass).
+    opened(
+        with(archive, {undrawn, desks, first_frame, "--start-time=60"}),
+        "from a minute in, the calibration under its prompts goes on under an archive");
+    unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+    unsetenv("HSTREAM_PROJECTION_CROP_FLOW");
+    unsetenv("HSTREAM_CALIBRATION_PENDING");
+    unsetenv("HSTREAM_CALIBRATION_START_STAGE");
+    unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+    WriteFramedGame(game);
+    // A forced line under the leveling's variable: a new owner, and the same answers.
     refused_for(
         with(archive, {"--force-reconfigure", undrawn, first_frame}),
         KeptGraph("--force-reconfigure"),
@@ -10243,6 +10349,13 @@ void TheViewFramedAgain(const fs::path& games) {
         "file (" +
             seen + ") and leaves the line's, and nothing holds those to the stitched output the launch makes",
         "a view edit with corners by the launch's overlay");
+    // The calibration's closed table refuses the same line by the key's name, behind that sentence: with the
+    // board switched off nothing is drawn at the corners, and the table answers.
+    refused_for(
+        with(program, {narrower, undrawn, "--settings-overlay", corners.string()}),
+        "calibrating: the launch's options or overlay name rink.scoreboard.perspective_polygon, and a launch that "
+        "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "the same line with the board switched off is the closed table's to refuse");
     fs::remove(corners);
   }
   // The layout's variable on a launch that frames a view again: the desktop sets it on every launch of the
