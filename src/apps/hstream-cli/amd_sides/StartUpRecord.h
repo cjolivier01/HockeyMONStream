@@ -30,8 +30,10 @@ struct StartUpRecord {
   // pipeline with a cropper (SelectionWatch.h).
   bool asks_at_first_picture = false;
   // The launch's scoreboard is the board's own camera: the start-up opened a Program line with a recorded
-  // camera in use (ScoreboardCameraLaunch.h, unit 31i). The sources' side reads it at a stop: the cropper of
-  // such a launch ends its stream where its camera is cancelled.
+  // camera in use (ScoreboardCameraLaunch.h, unit 31i). The sources' side reads it where it makes a
+  // pipeline's sources: the cropper of such a launch ends its own stream where its camera is cancelled, which
+  // a stop does, and the pairs it then takes and does not hand on are counted for the source
+  // (CropperPairs.h). No other launch is given that count.
   bool scoreboard_camera = false;
 };
 

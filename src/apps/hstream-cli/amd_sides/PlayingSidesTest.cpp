@@ -9637,6 +9637,264 @@ void TheSelectionsWatchAtTheSources(const fs::path& games, const Chapters& chapt
   WriteMaskedGame(game);
 }
 
+// The count at the cropper of a launch whose scoreboard is the board's own camera (unit 31i,
+// CropperPairs.h), as the sources' side makes it: in such a launch alone, from the first event of the
+// pipeline's first source on, and kept across a seek. The application's stop cancels that camera, and a
+// cropper whose camera is cancelled ends its own stream and consumes the pairs that reach it: the source's
+// count of the pairs that are out has them from the cropper's end on, so that a source that is finished
+// ends in order behind the pairs it took, before a first pair too. The cropper here is a stand-in with the
+// two pads, which takes every pair and hands on what the row says.
+void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) {
+  namespace run = hm::application::amd::run;
+  const fs::path game = games / "saved";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  Application application;
+  const auto preview = application.MakePreview();
+  // The start-up's record of a launch of the saved game, with these lines of its scoreboard.
+  const auto started = [&](const std::string& board, const std::string& why) {
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) + board);
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    std::optional<int> finished = 1;
+    const std::string said = Says(why, [&] { finished = Start(program); });
+    Expect(!finished, why + ": the launch goes on: " + said);
+  };
+  // A pipeline's sources made through the seam, with a stand-in at the context's cropper.
+  struct Watched {
+    std::shared_ptr<HmApp> context;
+    GstElement* cropper = nullptr;
+    GstPad* in = nullptr;
+    GstPad* out = nullptr;
+    int probes() const {
+      return GST_PAD(in)->num_probes + GST_PAD(out)->num_probes;
+    }
+  };
+  const auto made = [&](const std::string& why) {
+    Watched watched;
+    watched.context = Context(games, "counted", chapters);
+    application.stage_contexts[0] = {watched.context};
+    watched.context->config.hmplaycropper_config.enable = TRUE;
+    watched.cropper = gst_bin_new("stand-in-cropper");
+    gst_object_ref_sink(watched.cropper);
+    watched.in = gst_pad_new("sink", GST_PAD_SINK);
+    watched.out = gst_pad_new("src", GST_PAD_SRC);
+    gst_pad_set_chain_function(
+        watched.in, +[](GstPad*, GstObject*, GstBuffer* buffer) {
+          gst_buffer_unref(buffer);
+          return GST_FLOW_OK;
+        });
+    gst_pad_set_active(watched.in, TRUE);
+    gst_pad_set_active(watched.out, TRUE);
+    gst_element_add_pad(watched.cropper, watched.in);
+    gst_element_add_pad(watched.cropper, watched.out);
+    watched.context->pipeline.common_elements.hmplaycropper_bin.playcropper = watched.cropper;
+    SilentButForTheMux(why, [&] {
+      Expect(
+          create_multi_source_bin(
+              2, watched.context->config.multi_source_config, &watched.context->pipeline.multi_src_bin),
+          why + ": the sources are made");
+    });
+    return watched;
+  };
+  // The sources go; the stand-in stays until `gone`, so that a row can look at its pads behind the release.
+  const auto released = [&](Watched& watched, const std::string& why) {
+    Silent(why + ": the sources go", [&] {
+      release_uri_playlist_generation_state(&watched.context->pipeline.multi_src_bin);
+    });
+    watched.context->pipeline.common_elements.hmplaycropper_bin.playcropper = nullptr;
+    application.stage_contexts[0].clear();
+  };
+  const auto gone = [](Watched& watched) {
+    gst_object_unref(watched.cropper);
+    watched.cropper = nullptr;
+    watched.in = watched.out = nullptr;
+  };
+  // The source's first event down its pad, as its own thread sends one: what is watched is watched from it.
+  const auto first_event = [](GstElement* source) {
+    GstPad* pad = gst_element_get_static_pad(source, "src");
+    if (!pad)
+      return false;
+    gst_pad_set_active(pad, TRUE);
+    gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+    gst_pad_set_active(pad, FALSE);
+    gst_object_unref(pad);
+    return true;
+  };
+  // What the stand-in does: takes a pair, hands a picture on, ends its own stream, takes a seek's flush.
+  const auto begin = [](const Watched& watched) {
+    gst_pad_send_event(watched.in, gst_event_new_stream_start("stand-in-pairs"));
+    GstSegment segment;
+    gst_segment_init(&segment, GST_FORMAT_TIME);
+    gst_pad_send_event(watched.in, gst_event_new_segment(&segment));
+    gst_pad_push_event(watched.out, gst_event_new_stream_start("stand-in-pictures"));
+    gst_pad_push_event(watched.out, gst_event_new_segment(&segment));
+  };
+  const auto take = [](const Watched& watched) { return gst_pad_chain(watched.in, gst_buffer_new()); };
+  const auto hand_on = [](const Watched& watched) { gst_pad_push(watched.out, gst_buffer_new()); };
+  const auto end_itself = [](const Watched& watched) { gst_pad_push_event(watched.out, gst_event_new_eos()); };
+  const auto flush = [&](const Watched& watched) {
+    gst_pad_send_event(watched.in, gst_event_new_flush_start());
+    gst_pad_send_event(watched.in, gst_event_new_flush_stop(TRUE));
+    gst_pad_push_event(watched.out, gst_event_new_flush_start());
+    gst_pad_push_event(watched.out, gst_event_new_flush_stop(TRUE));
+    begin(watched);
+  };
+  const auto pairs_out = [](const Watched& watched) -> uint64_t {
+    GstElement* source = hm::sources::Element(&watched.context->pipeline.multi_src_bin);
+    const auto* settings = source ? VaStereoSourceElement::Settings(source) : nullptr;
+    return settings && settings->pairs_out ? settings->pairs_out() : G_MAXUINT64;
+  };
+
+  // A LAUNCH WITHOUT THE CAMERA: a board at saved corners. Its cropper is given no probe, before the source's
+  // first event and behind it, and what that cropper consumes is not counted: the source's count is master's.
+  started(
+      "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n",
+      "Program of a game whose board is drawn at saved corners");
+  Expect(!hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says no camera");
+  {
+    const std::string why = "a launch without the camera, its sources made with a cropper";
+    Watched watched = made(why);
+    GstElement* source = hm::sources::Element(&watched.context->pipeline.multi_src_bin);
+    Expect(watched.probes() == 0, why + ": no probe at the cropper before the source's first event");
+    Expect(source && first_event(source), why + ": the source's first event");
+    Expect(watched.probes() == 0, why + ": and none behind it");
+    begin(watched);
+    const uint64_t before = pairs_out(watched);
+    take(watched);
+    take(watched);
+    end_itself(watched);
+    take(watched);
+    Expect(
+        pairs_out(watched) == before,
+        why + ": pairs its cropper consumed are not counted: " + std::to_string(pairs_out(watched) - before));
+    released(watched, why);
+    gone(watched);
+  }
+
+  // A LAUNCH WHOSE SCOREBOARD IS THE CAMERA: a recorded camera with its crop over one of the test's recordings.
+  started(
+      "  scoreboard: {camera: {enabled: true, files: [\"" + chapters.right.string() +
+          "\"], source_dimensions: [256, 128], polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n",
+      "Program of a game whose scoreboard is its own camera");
+  Expect(hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says the camera");
+  {
+    const std::string why = "a camera's launch, its sources made with a cropper";
+    Watched watched = made(why);
+    NvDsSrcParentBin& bin = watched.context->pipeline.multi_src_bin;
+    GstElement* source = hm::sources::Element(&bin);
+    Expect(watched.probes() == 0, why + ": no probe at the cropper before the source's first event");
+    begin(watched);
+    const uint64_t before = pairs_out(watched);
+    // Before the source's first event nothing watches the cropper: what it takes is not counted.
+    take(watched);
+    end_itself(watched);
+    Expect(pairs_out(watched) == before, why + ": before the source's first event the cropper is not watched");
+    flush(watched);
+    Expect(source && first_event(source), why + ": the source's first event");
+    Expect(
+        watched.probes() == 2, why + ": one probe at each of the cropper's pads: " + std::to_string(watched.probes()));
+    Expect(source && first_event(source) && watched.probes() == 2, why + ": a second event adds none");
+    // The run plays: every pair the cropper takes it hands on, and the count adds nothing to the pictures.
+    for (int pair = 0; pair < 3; ++pair) {
+      take(watched);
+      hand_on(watched);
+    }
+    Expect(pairs_out(watched) == before, why + ": a cropper that hands on every pair adds nothing");
+    // A STOP WHILE THE CROPPER HOLDS PAIRS. Two pairs are inside when the camera is cancelled: the cropper
+    // takes the first for its stream's end, sends the end on and hands on neither; a third reaches it behind
+    // the end. The three count as out, each from the moment it will not come.
+    take(watched);
+    take(watched);
+    Expect(pairs_out(watched) == before, why + ": two pairs inside a cropper that has not ended are not out");
+    end_itself(watched);
+    Expect(
+        pairs_out(watched) == before + 2,
+        why +
+            ": behind its own end the two pairs it holds count as out: " + std::to_string(pairs_out(watched) - before));
+    take(watched);
+    Expect(
+        pairs_out(watched) == before + 3,
+        why + ": and a pair it takes behind its end: " + std::to_string(pairs_out(watched) - before));
+    // The application's stop at the sources' seam is master's: the source is finished. This one never started.
+    Silent(why + ": the stop", [&] { stop_uri_playlist_sources_gracefully(&bin); });
+    Expect(pairs_out(watched) == before + 3, why + ": the stop's function changes no count");
+
+    // A SEEK replaces the source and keeps the pipeline, its cropper and the count; the flush begins the
+    // count anew, as the run's pictures begin anew with the seek's source.
+    if (source) {
+      GstElement* pipeline = gst_pipeline_new(nullptr);
+      Expect(gst_bin_add(GST_BIN(pipeline), source), why + ": a pipeline takes the element");
+      Silent(why + ": a seek's removal", [&] {
+        Expect(hm::sources::SeekRemove(&bin, pipeline), "the source is taken out");
+      });
+      Expect(watched.probes() == 2, why + ": the probes stay while a seek has taken the source out");
+      flush(watched);
+      SilentButForTheMux(why + ": a seek's creation", [&] {
+        Expect(
+            hm::sources::SeekCreate(&bin, pipeline, 2, watched.context->config.multi_source_config),
+            "a new source is made");
+      });
+      Expect(watched.probes() == 2, why + ": a seek's source finds the cropper watched, and adds no probe");
+      GstElement* sought = hm::sources::Element(&bin);
+      Expect(sought && first_event(sought) && watched.probes() == 2, why + ": nor does its first event");
+      const uint64_t behind = pairs_out(watched);
+      Expect(
+          behind == run::PicturesOut(),
+          why + ": behind the flush the count is the pictures alone: " + std::to_string(behind));
+      // A STOP BEFORE A FIRST PAIR of the seek's source: a finished source hands its first pair on, the
+      // cancelled cropper takes it for its end, and that one pair counts as out: the source's count closes
+      // and its end is queued, where an interrupted source would have none.
+      take(watched);
+      end_itself(watched);
+      Expect(
+          pairs_out(watched) == behind + 1,
+          why + ": a first pair that met a cancelled camera counts as out: " +
+              std::to_string(pairs_out(watched) - behind));
+      if (sought)
+        gst_bin_remove(GST_BIN(pipeline), sought);
+      gst_object_unref(pipeline);
+    }
+    released(watched, why);
+    Expect(watched.probes() == 0, why + ": the release ends the count, and its probes go");
+    gone(watched);
+  }
+  {
+    // A graph of the same launch that has no cropper, a pass of a calibration: nothing to count.
+    const std::string why = "a camera's launch, its sources made without a cropper";
+    const auto context = Context(games, "counted", chapters);
+    application.stage_contexts[0] = {context};
+    context->config.hmplaycropper_config.enable = FALSE;
+    GstElement* cropper = gst_bin_new("stand-in-cropper");
+    gst_object_ref_sink(cropper);
+    GstPad* in = gst_pad_new("sink", GST_PAD_SINK);
+    GstPad* out = gst_pad_new("src", GST_PAD_SRC);
+    gst_element_add_pad(cropper, in);
+    gst_element_add_pad(cropper, out);
+    context->pipeline.common_elements.hmplaycropper_bin.playcropper = cropper;
+    SilentButForTheMux(why, [&] {
+      Expect(
+          create_multi_source_bin(2, context->config.multi_source_config, &context->pipeline.multi_src_bin),
+          why + ": the sources are made");
+    });
+    GstElement* source = hm::sources::Element(&context->pipeline.multi_src_bin);
+    Expect(source && first_event(source), why + ": the source's first event");
+    Expect(GST_PAD(in)->num_probes + GST_PAD(out)->num_probes == 0, why + ": no probe at an element it does not use");
+    Silent(why + ": the sources go", [&] { release_uri_playlist_generation_state(&context->pipeline.multi_src_bin); });
+    context->pipeline.common_elements.hmplaycropper_bin.playcropper = nullptr;
+    gst_object_unref(cropper);
+    application.stage_contexts[0].clear();
+  }
+  WriteMaskedGame(game);
+}
+
 // An exported job (unit 31g, JobLaunch.h): the line `hstream-job` writes, which is Program's line into
 // archives in a managed run with the job's flag. The start-up opens it as it opens that line without the
 // flag, with the launcher's reading made of the line without it; what a job's line may not hold is refused
@@ -10421,6 +10679,8 @@ int main(int argc, char** argv) {
   TheScoreboardsOtherDoors(games);
   // The selection's watch as the sources' side tells it (unit 30d), behind the start-up's rows.
   TheSelectionsWatchAtTheSources(games, chapters);
+  // The count at a camera's cropper as the sources' side makes it (unit 31i), on the same records.
+  TheCountAtACamerasCropper(games, chapters);
   // The exported job's line (unit 31g), behind the lines it is read as.
   TheExportedJob(games);
   // And after it: from here on the process is a detection benchmark's launch.

@@ -649,6 +649,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ScanLaunch.h",
     "amd_sides/WindowLine.h",
     "amd_sides/ScoreboardCameraLaunch.h",
+    "amd_sides/CropperPairs.h",
     "amd_sides/ScoreboardLaunch.h",
     "amd_sides/SelectionWatch.h",
 ]
@@ -5213,4 +5214,18 @@ cc_test(
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The pairs a cropper took and does not hand on, from its own end on (amd_sides/CropperPairs.h), against a
+# stand-in element with a cropper's two pads: nothing before the end, a pair handed on, the end that the
+# element sends itself with pairs inside, pairs it takes behind that end, a flush that begins the count
+# anew, lists, a watch that ends and an element that goes first, and two threads. No cropper and no GPU.
+cc_test(
+    name = "amd_cropper_pairs_test",
+    size = "small",
+    srcs = ["amd_sides/CropperPairsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )

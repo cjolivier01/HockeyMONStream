@@ -1427,8 +1427,8 @@ std::optional<std::string> Playback(
   // The launch goes on. Whether it asks for its scoreboard's corners at its first picture is kept for the
   // selection's watch (SelectionWatch.h).
   record.asks_at_first_picture = hm::application::amd::AsksAtTheFirstPicture(*resolved, board);
-  // And whether its scoreboard is the board's own camera, for the sources' side's stop (unit 31i). The
-  // panorama's line and a scan's have no cropper and decode no camera.
+  // And whether its scoreboard is the board's own camera, for the sources' side's count at the cropper
+  // (unit 31i, CropperPairs.h). The panorama's line and a scan's have no cropper and decode no camera.
   record.scoreboard_camera =
       !board.calibration_only && hm::application::amd::HasScoreboardCamera(resolved->configuration);
   return std::string();
