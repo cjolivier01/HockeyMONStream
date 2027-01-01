@@ -127,6 +127,57 @@ SHIFT_MAP_CASE(0x1.12bd000000000p+13, 0x1.0dcc000000000p+12, 0x1.e000000000000p+
     0x1.ce90000000000p+13, 0x1.7000000000000p+1, 0x1.8000000000000p+0,  0xbfe4df9fb3a01de3,  0x4075b33ad507f317,
     0x40a1dc080dac1f5c, 0x403a136d31593ea5, 0x407942d1c7ce74b0,  0x00000000, 0x00000000, 0x00000000)
 
+// SHIFT_SHARE_CASE(box in the picture, picture width, height, part x0, x1, y0, y1, bits): the
+//   share of a part of a box inside the picture, as a double. Each box lies over two edges of its
+//   picture and is the next of a sequence that tells a side of a part no row before it tells: the
+//   share comes out as another double when that side's product is fused into the sum after it, and
+//   when all four are. The line before a row names the sides it tells. Every side of the torso and
+//   of the number band is told but the torso's bottom, which is half the height: an exact product.
+// the torso's right
+SHIFT_SHARE_CASE(-0x1.7fba2b9309c4cp+7, -0x1.04ccc62c6ca5ap+8, 0x1.60f4f0e000000p+8, 0x1.4d3970b200000p+9,  640, 360,
+    0x1.3333333333333p-3, 0x1.b333333333333p-1, 0x1.3333333333333p-3, 0x1.0000000000000p-1,  0x3fc1658c2a3fa29d)
+// the band's right and top
+SHIFT_SHARE_CASE(-0x1.7fba2b9309c4cp+7, -0x1.04ccc62c6ca5ap+8, 0x1.60f4f0e000000p+8, 0x1.4d3970b200000p+9,  640, 360,
+    0x1.999999999999ap-3, 0x1.999999999999ap-1, 0x1.5c28f5c28f5c3p-3, 0x1.ae147ae147ae1p-2,  0x3fa91827cc5811e6)
+// the band's right and bottom
+SHIFT_SHARE_CASE(-0x1.c198aacb76a71p+6, 0x1.096d7a811cc34p+8, 0x1.d1591f7800000p+7, 0x1.3876452400000p+8,  640, 360,
+    0x1.999999999999ap-3, 0x1.999999999999ap-1, 0x1.5c28f5c28f5c3p-3, 0x1.ae147ae147ae1p-2,  0x3fd1f087dba4de48)
+// the torso's top
+SHIFT_SHARE_CASE(0x1.02b5eac0eae47p+9, 0x1.c3028abff3ef7p+7, 0x1.b197a15000000p+7, 0x1.bb75d90800000p+8,  640, 360,
+    0x1.3333333333333p-3, 0x1.b333333333333p-1, 0x1.3333333333333p-3, 0x1.0000000000000p-1,  0x3fd0a241a35eaa9b)
+// the band's left and right
+SHIFT_SHARE_CASE(0x1.fc72f54ef1841p+8, 0x1.495539da073abp+6, 0x1.0510e57c00000p+8, 0x1.8f46927800000p+9,  640, 360,
+    0x1.999999999999ap-3, 0x1.999999999999ap-1, 0x1.5c28f5c28f5c3p-3, 0x1.ae147ae147ae1p-2,  0x3fd70afd7f663f85)
+// the torso's left and right
+SHIFT_SHARE_CASE(0x1.dda49929b940fp+8, 0x1.5aac4f9f88728p+8, 0x1.2774e30c00000p+8, 0x1.e545a60000000p+5,  640, 360,
+    0x1.3333333333333p-3, 0x1.b333333333333p-1, 0x1.3333333333333p-3, 0x1.0000000000000p-1,  0x3fbd18dbe245077e)
+
+// SHIFT_TURNED_CASE(box, camera, picture width, height, canvas width, edge left, edge right): a
+//   box of a turned picture, without an answer: the test holds its place to the shared mapping's.
+//   Each is the next of a sequence that tells a product no row before it tells: the place comes out
+//   as another double when that product is fused into the sum after it, and when all six are. The
+//   line before a row names the products it tells.
+// the place down by the height
+SHIFT_TURNED_CASE(0x1.100beeecb4000p+12, 0x1.d333affdf7c00p+11, 0x1.3a24198c00000p+8, 0x1.380df46a00000p+9,
+    0x1.a218000000000p+10, 0x1.35a0000000000p+10, 0x1.217a000000000p+12, 0x1.45a9400000000p+11,  3840, 2160,
+    0x1.ce90000000000p+13, -0x1.2000000000000p+0, -0x1.d000000000000p+1)
+// across by the cosine; the place across by the width
+SHIFT_TURNED_CASE(0x1.1d50953458000p+12, 0x1.0a70633b6b800p+11, 0x1.78cd203400000p+8, 0x1.b58eb72600000p+9,
+    0x1.15f4000000000p+12, 0x1.3770000000000p+10, 0x1.15a6000000000p+12, 0x1.385ac00000000p+11,  3840, 2160,
+    0x1.ce90000000000p+13, -0x1.4000000000000p-1, -0x1.b000000000000p+1)
+// down by the cosine; the place across by the width
+SHIFT_TURNED_CASE(0x1.be3545c26e000p+12, 0x1.61f89d719c400p+11, 0x1.67033e6000000p+6, 0x1.13c4e55000000p+9,
+    0x1.0de2000000000p+12, 0x1.01b0000000000p+10, 0x1.cae4000000000p+11, 0x1.0220400000000p+11,  3840, 2160,
+    0x1.ce90000000000p+13, 0x1.e000000000000p+1, 0x1.f000000000000p+1)
+// across by the sine; the place across by the width
+SHIFT_TURNED_CASE(0x1.70e9271ac8000p+12, 0x1.00589ee0d5400p+11, 0x1.6f67c4e000000p+5, 0x1.d674186400000p+8,
+    0x1.e2d8000000000p+10, 0x1.64a8000000000p+10, 0x1.336e000000000p+12, 0x1.59dbc00000000p+11,  3840, 2160,
+    0x1.ce90000000000p+13, -0x1.0000000000000p+2, 0x0.0p+0)
+// down by the sine
+SHIFT_TURNED_CASE(0x1.eba997c980000p+10, 0x1.15001e7cf8000p+11, 0x1.494aead000000p+6, 0x1.c0191e9800000p+7,
+    0x1.7880000000000p+9, 0x1.c810000000000p+9, 0x1.6740000000000p+11, 0x1.9428000000000p+10,  3840, 2160,
+    0x1.ce90000000000p+13, -0x1.a000000000000p+1, 0x1.1000000000000p+1)
+
 // SHIFT_VELOCITY_CASE(earlier box, its time in ns, later box, its time in ns, the look's box,
 //   velocity x, y, seconds between, speed in heights: single-precision bits)
 SHIFT_VELOCITY_CASE(0x1.9e6e000000000p+13, 0x1.94c0000000000p+10, 0x1.6440000000000p+8, 0x1.8d50000000000p+9,
@@ -585,3 +636,11 @@ SHIFT_QUANTILE_CASE(6036, 1001, 0x1.3333333333333p-2, 0x400b9a4aa0000000)
 SHIFT_QUANTILE_CASE(6037, 1001, 0x1.6666666666666p-1, 0xc00c0d8cdffffffe)
 SHIFT_QUANTILE_CASE(6038, 1001, 0x1.0000000000000p+0, 0xc023fc9e60000000)
 SHIFT_QUANTILE_CASE(6039, 1001, 0x1.999999999999ap-5, 0x4021bfe558000000)
+// Six that were looked for: the product of the interpolation, fused into the sum after it, gives
+//   another double.
+SHIFT_QUANTILE_CASE(6112, 2, 0x1.3333333333333p-2, 0x3fc9dd8dffffffe0)
+SHIFT_QUANTILE_CASE(6102, 2, 0x1.6666666666666p-1, 0xbfe1efc67ffffff8)
+SHIFT_QUANTILE_CASE(6101, 4, 0x1.3333333333333p-2, 0x3ff6f7613ffffff4)
+SHIFT_QUANTILE_CASE(6110, 4, 0x1.6666666666666p-1, 0xc0193920e0000000)
+SHIFT_QUANTILE_CASE(6112, 10, 0x1.3333333333333p-2, 0x400a0b5070000000)
+SHIFT_QUANTILE_CASE(6125, 10, 0x1.6666666666666p-1, 0xc005f2b220000000)

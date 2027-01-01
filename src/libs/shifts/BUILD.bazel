@@ -532,7 +532,9 @@ py_test(
 # ---- The scan: a run's Program archive and its telemetry into an evidence file. docs/shift-detection.md.
 # No Qt and no GPU: every target here builds for both GPU backends and in the plain Jetson build. What is
 # a port of the scanner that was measured is compiled without fused multiply-adds, as the reader is, so
-# that a number comes out as that program's numpy computed it.
+# that a number comes out as that program's numpy computed it. shift_looks_test and shift_gate_test have
+# rows that come out otherwise where a product of ShiftLooks.cpp or of ShiftGate.cpp is fused into the sum
+# after it: testdata/shift_scan_cases.py looks for them.
 
 # Where a tracked box lies in the Program picture, how much of it the picture shows, how fast it moves.
 cc_library(
@@ -602,6 +604,9 @@ cc_test(
     name = "shift_looks_test",
     size = "small",
     srcs = ["ShiftLooksTest.cpp"],
+    # The test turns a box with the shared mapping itself, a product and a sum each, and holds the library
+    # to that to the bit.
+    copts = ["-ffp-contract=off"],
     deps = [
         ":looks",
         ":scan_cases",
@@ -845,7 +850,8 @@ genrule(
 )
 
 # The solver is a port of a program written with numpy and is held to that program's results: each product
-# and each sum is one IEEE operation, as there, never a fused multiply-add.
+# and each sum is one IEEE operation, as there, never a fused multiply-add. The tests that work a case out
+# by hand to the bit hold it: they fail where a product of a library is fused into the sum after it.
 SOLVER_COPTS = ["-ffp-contract=off"]
 
 # The conventions of rounding and of time, the roster as numbers, the evidence as the decoders walk it.

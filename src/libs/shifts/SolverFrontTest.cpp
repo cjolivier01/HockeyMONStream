@@ -2,9 +2,14 @@
 // which looks label the two teams' colour, when a colour model is fitted, whose reads count for a player.
 // To arithmetic that can be done by hand: a colour model of one number. And to the program it was ported
 // from: the colour model of each made-up game of solver_cases.py comes out as that program's did.
+// TheColourArithmetic holds the library's -ffp-contract=off: it works a colour model of three numbers out
+// once more, a product and a sum each, and the library's values are those to the bit, which a product fused
+// into the sum after it does not give.
 // usage: solver_front_test BASELINE.yaml
 #include "hstream/src/libs/shifts/SolverFront.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -543,6 +548,159 @@ void TheLabels() {
 
 // ---- The front end as a whole, and whose reads are a player's.
 
+// ---- The colour model's arithmetic.
+
+// The colour model of looks whose first three colour numbers vary and whose others are 0, worked out as
+// SolverColourOf works it out, each product and each sum by itself and in its order: each number's mean and
+// deviation over the labelled looks, in the looks' order; the two teams' means; the scatter about them and
+// the ridge; the scatter's Cholesky factor and the direction it gives; the offset; and each look's score,
+// times the temper and inside the bound. A number that is 0 for every look has the smallest deviation and a
+// standard value of 0 and adds nothing to a sum, so three numbers are the whole model. `team` is 1 for a
+// look that labels team A, -1 for team B and 0 for a look without a label.
+std::vector<double> ColourByHand(
+    const std::vector<std::array<float, 3>>& x,
+    const std::vector<int>& team,
+    const SolverFrontSettings& settings) {
+  constexpr size_t n = 3;
+  std::vector<size_t> rows, rows_a, rows_b;
+  for (size_t look = 0; look < x.size(); ++look) {
+    if (team[look] == 0)
+      continue;
+    rows.push_back(look);
+    (team[look] > 0 ? rows_a : rows_b).push_back(look);
+  }
+  const double count = static_cast<double>(rows.size());
+  double mean[n] = {}, deviation[n] = {};
+  for (const size_t look : rows)
+    for (size_t j = 0; j < n; ++j)
+      mean[j] += static_cast<double>(x[look][j]);
+  for (size_t j = 0; j < n; ++j)
+    mean[j] /= count;
+  for (const size_t look : rows)
+    for (size_t j = 0; j < n; ++j) {
+      const double off = static_cast<double>(x[look][j]) - mean[j];
+      deviation[j] += off * off;
+    }
+  for (size_t j = 0; j < n; ++j)
+    deviation[j] = std::sqrt(deviation[j] / count) + 1e-6;
+  const auto standard = [&](size_t look, size_t j) {
+    return (static_cast<double>(x[look][j]) - mean[j]) / deviation[j];
+  };
+  double mean_a[n] = {}, mean_b[n] = {};
+  for (const size_t look : rows_a)
+    for (size_t j = 0; j < n; ++j)
+      mean_a[j] += standard(look, j);
+  for (const size_t look : rows_b)
+    for (size_t j = 0; j < n; ++j)
+      mean_b[j] += standard(look, j);
+  for (size_t j = 0; j < n; ++j) {
+    mean_a[j] /= static_cast<double>(rows_a.size());
+    mean_b[j] /= static_cast<double>(rows_b.size());
+  }
+  // The scatter, its lower half: team A's looks about team A's mean, then team B's about team B's.
+  double m[n][n] = {};
+  for (const bool a : {true, false})
+    for (const size_t look : a ? rows_a : rows_b) {
+      double centred[n];
+      for (size_t j = 0; j < n; ++j)
+        centred[j] = standard(look, j) - (a ? mean_a[j] : mean_b[j]);
+      for (size_t j = 0; j < n; ++j)
+        for (size_t k = 0; k <= j; ++k)
+          m[j][k] += centred[j] * centred[k];
+    }
+  for (size_t j = 0; j < n; ++j)
+    for (size_t k = 0; k <= j; ++k)
+      m[j][k] = m[j][k] / count + (j == k ? settings.colour_ridge : 0.0);
+  double direction[n];
+  for (size_t j = 0; j < n; ++j)
+    direction[j] = mean_a[j] - mean_b[j];
+  // The factor, column by column, and the two substitutions.
+  for (size_t j = 0; j < n; ++j) {
+    double diagonal = m[j][j];
+    for (size_t k = 0; k < j; ++k)
+      diagonal -= m[j][k] * m[j][k];
+    const double root = std::sqrt(diagonal);
+    m[j][j] = root;
+    for (size_t i = j + 1; i < n; ++i) {
+      double value = m[i][j];
+      for (size_t k = 0; k < j; ++k)
+        value -= m[i][k] * m[j][k];
+      m[i][j] = value / root;
+    }
+  }
+  for (size_t i = 0; i < n; ++i) {
+    for (size_t k = 0; k < i; ++k)
+      direction[i] -= m[i][k] * direction[k];
+    direction[i] /= m[i][i];
+  }
+  for (size_t i = n; i-- > 0;) {
+    for (size_t k = i + 1; k < n; ++k)
+      direction[i] -= m[k][i] * direction[k];
+    direction[i] /= m[i][i];
+  }
+  double offset = 0.0;
+  for (size_t j = 0; j < n; ++j)
+    offset += (mean_a[j] + mean_b[j]) * direction[j];
+  offset *= -0.5;
+  std::vector<double> z(x.size());
+  for (size_t look = 0; look < x.size(); ++look) {
+    double score = 0.0;
+    for (size_t j = 0; j < n; ++j)
+      score += standard(look, j) * direction[j];
+    score += offset;
+    z[look] = std::min(std::max(settings.colour_temper * score, -settings.colour_look_cap), settings.colour_look_cap);
+  }
+  return z;
+}
+
+void TheColourArithmetic() {
+  SolverFrontSettings settings = Settings();
+  settings.colour_min_labels = 2;
+  settings.colour_look_cap = 1000.0;
+  const auto identities = Listed({17, 21}, {44, 21});
+  // Twelve looks: five read 17, which only team A lists, four read 44, which only team B lists, three read a
+  // number both list or nobody does. Their three numbers are whole tenths of a sequence, team A's higher in
+  // the first and the third and team B's lower. The sequence was looked for: it is the first of 30,000 on
+  // which each of the model's eight products, fused alone into the sum after it, gives some look another
+  // value (the factor's two, the two substitutions', the deviation's, the scatter's, the offset's, the
+  // score's).
+  const std::vector<const char*> text = {"17", "17", "17", "17", "44", "44", "21", "44", "17", "44", "99", "21"};
+  SolverCaseRng sequence(10649);
+  std::vector<std::array<float, 3>> x;
+  std::vector<int> team;
+  Hand hand;
+  hand.Know("stock", "band");
+  hand.Know("", "torso");
+  for (size_t i = 0; i < text.size(); ++i) {
+    team.push_back(std::string(text[i]) == "17" ? 1 : std::string(text[i]) == "44" ? -1 : 0);
+    std::array<float, 3> values;
+    for (size_t j = 0; j < 3; ++j)
+      values[j] = static_cast<float>(sequence.Below(31) - 15 + (j != 1 ? 12 * team[i] : 0)) / 10.0f;
+    x.push_back(values);
+    const size_t look = hand.Look(i, values[0]);
+    hand.evidence.look_colour[look * kEvidenceColourValues + 1] = values[1];
+    hand.evidence.look_colour[look * kEvidenceColourValues + 2] = values[2];
+    hand.Read(look, "stock", "band", text[i], 0.9);
+  }
+  const auto colour = Take(
+      SolverColourOf(hand.evidence, Take(SolverReadsOf(hand.evidence, settings), "reads"), identities, settings),
+      "a colour model of three numbers");
+  const std::vector<double> by_hand = ColourByHand(x, team, settings);
+  Expect(
+      colour.report.fitted && colour.report.labelled_a == 5 && colour.report.labelled_b == 4,
+      "Five looks label team A and four team B");
+  bool same = colour.z.size() == by_hand.size(), inside = true;
+  for (size_t look = 0; same && look < by_hand.size(); ++look) {
+    same = colour.z[look] == by_hand[look];
+    inside = inside && std::fabs(by_hand[look]) < settings.colour_look_cap && by_hand[look] != 0.0;
+    if (!same)
+      std::cerr << "  look " << look << ": " << std::hexfloat << colour.z[look] << " against " << by_hand[look]
+                << std::defaultfloat << '\n';
+  }
+  Expect(same, "Every look's value is the colour model's worked out by hand, to the bit");
+  Expect(inside, "And none of them is at the bound or nothing");
+}
+
 void TheFront() {
   SolverFrontSettings settings = Settings();
   settings.colour_min_labels = 2;
@@ -730,6 +888,7 @@ int main(int argc, char** argv) {
       Take(ResolveSolverFrontSettings(YAML::LoadFile(argv[1])), "the baseline's front block");
   TheReads();
   TheLabels();
+  TheColourArithmetic();
   TheFront();
   TheMeasuredColour(baseline);
   if (failures) {
