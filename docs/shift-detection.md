@@ -33,7 +33,7 @@ scan lists when it ends). The command is `src/apps/hstream-shifts/Scan.cpp`. Non
 
 A scan needs a software decoder for the archive's codec, and the Jetson's libavcodec has hardware decoders
 alone. There `scan` ends with status 69 before its pass over the telemetry, and says that a scan reads
-published files and runs on a desktop that holds the game. `import`, `list` and `cut` work there.
+published files and runs on a desktop that holds the game. The tool's commands that scan nothing work there.
 
 ### A program of its own
 
@@ -289,7 +289,10 @@ is what a roster is typed from. Warnings and refusals go to standard error, and 
 the pass over the telemetry, which says what the scan took: the archive, its kind and how it was paired, the
 database, the key pictures and the threads. It is said by a scan that goes on to the telemetry. A game that
 holds the scan's evidence already is answered in one line on standard output, and a launch that rules the
-scan out in one line of refusal: neither says that it scans.
+scan out in one line of refusal: neither says that it scans. A scan also shows lines that the libraries under
+it say. The number reader's session says `ONNX CPU inference threads=N` on standard error when the reader is
+opened, which is before the look at the game's evidence, so both of those scans say it too; and a reader that
+has to fetch its model says `Downloading pretrained asset: ` with the file on standard output before that.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -321,22 +324,53 @@ of at most 40 instants, the recogniser, and the plan, which is every look and ev
 of the run. The process that scanned that game held 859 MB at its peak, with 98,602 looks and 467,536 track
 rows in its plan; a game of an hour and a half has about 160,000 and 750,000.
 
+### What the settings were measured against
+
+`shifts.scan` of `configs/baseline.yaml` holds the values a scan runs with. These are the measurements behind
+them, which the baseline's comments give beside each key:
+
+- `routes`, the 4K copy and then the master: the 4K copy holds 94% of the reads the run's stitched archive
+  gives, and it is the kind whose whole-game scans were measured. The master is the same picture at four
+  times the decoding.
+- `minimum_look_interval_ms`, 250: every key picture of an NVIDIA run's archive is taken, also the one that
+  comes 267 ms after the last ("What it takes of a run").
+- `warn_below_looks_per_second`, 1.9, and `refuse_below_looks_per_second`, 0.75: with every second key
+  picture of an NVIDIA run's archive, 1.05 looks a second, a solver's score was 3 to 4 points lower; with
+  every fourth, 0.53 looks a second, it was 9 to 11 points lower.
+- `bands`: both are read and a solver takes the surer answer. With the torso alone its score was 4 to 7
+  points lower, with the narrower band alone about one.
+- `gate.share`, 0.5: the better half of the looks holds about nine in ten of the reads that count, 90.7 to
+  94% in six games, and cost a solver nothing, at half the reader's work.
+- `batch`, 8, the bands that go through the recogniser in one run, and `cpu_fraction` and `maximum_threads`,
+  a half and eight ("Threads and memory"): the reader's own timings, under "The number reader" below ("What
+  it costs").
+- `summary_confidence`, 0.65: the confidence from which a solver was measured to take a read.
+
+`gate.model` and `shifts.play.model` name models that are built into the library: "Which looks are read"
+above and "Play and periods" below say what each is.
+
 ### What it costs
 
-One recorded game of an hour, scanned by the tool as it is built, on the desktop above, from a local disk,
-with the shipped settings. The run has 219,532 samples at 59.94 a second; its telemetry database is 1.8 GB
-and its 4K Program copy, HEVC, 13.5 GB with 7,718 key pictures.
+One recorded game of an hour, scanned on the desktop above, from a local disk, with the shipped settings,
+by the tool as it was built while the scan still ran in the tool's own process. The run has 219,532 samples
+at 59.94 a second; its telemetry database is 1.8 GB and its 4K Program copy, HEVC, 13.5 GB with 7,718 key
+pictures.
 
 | | |
 | --- | --- |
 | instants, looks | 7,718 and 98,602 |
 | looks the gate kept, bands read | 49,301 and 98,602 |
-| the pass over the telemetry | 13 s, with the database in the host's memory |
+| the pass over the telemetry | 13 s |
 | the scan | 997 s: 99 bands a second; 7,717 pictures decoded in 384 s of the two decoding threads |
 | publishing | 0.1 s |
 | in all | 17 minutes of wall time, 7,321 s of CPU |
 | peak memory | 859 MB |
 | the evidence | 83 MB |
+
+Two later builds scanned the same game whole and wrote the same evidence, byte for byte. One took 14 minutes
+16 s of wall time, 11.4 s of them for the pass over the telemetry, 6,264 s of CPU and 766 MB at its peak. The
+other, with the scan in the program the tool starts, took 15 minutes 50 s, 1.0 s of them for that pass,
+7,005 s of CPU and 763 MB.
 
 Publishing is a copy of the evidence into the game, with one sync of the copy: 0.1 s onto the local disk
 above. Onto a network share, the desktop's home on a file server, over NFS, the same 83 MB were published in
