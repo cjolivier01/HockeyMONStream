@@ -21,8 +21,13 @@ verifies the three downloaded checkpoint digests before writing the graph.
 import argparse
 import hashlib
 import io
+import os
 from pathlib import Path
 import types
+
+# Kornia 0.8.3 imports ONNX Runtime's package where it is installed, and that package makes an event client
+# when it is imported. This, set before the import, leaves the client unmade (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 import torch
 import torch.nn.functional as F
