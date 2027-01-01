@@ -169,10 +169,12 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 37 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "thirty-seven cases, and the camera's two")
+        expect(len(cases.CASES) == 37 and cases.CAMERA_CASES == ["camera_drawn", "camera_read", "camera_stop"],
+               "thirty-seven cases, and the camera's three")
         expect(cases.cases_of(True) == cases.CASES + cases.CAMERA_CASES == cases.cases_of(False),
-               "either program plays the camera's two where no case is named")
+               "either program plays the camera's three where no case is named")
+        expect(cases.ANSWERS["launcher"]["camera_stop"] == "drains" and cases.ANSWERS["one"]["camera_stop"] == "drops",
+               "what each program does with the pairs under way at a Stop of a camera's run")
         # Beside the one application the launcher plays the same line, and the two are compared.
         found = accepted("forms_discard", True, "the one application with a launcher beside it", launcher=True)
         expect(found.get("control") is True, "forms_discard with a launcher beside it compares the two")

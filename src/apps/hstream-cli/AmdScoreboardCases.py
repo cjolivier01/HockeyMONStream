@@ -31,9 +31,11 @@ its input once its pipeline plays, so no request can be put before that picture.
 The page is the selector's local page, which the desktop's dialog and a browser open. The run prints its
 address and the case answers it by HTTP as they do: no display and no browser.
 
-CAMERA_CASES are the board's own camera's two (`scoreboard_camera`, `scoreboard_readings`), by role: the one
-application plays that camera from unit 31i on, and either role is asked for them. `camera_read` holds the
+CAMERA_CASES are the board's own camera's (`scoreboard_camera`, `scoreboard_readings`, and a Stop), by role: the
+one application plays that camera from unit 31i on, and either role is asked for them. `camera_read` holds the
 readings of the four displays, and not the archive's pictures, which the lifecycle harness's case holds too.
+`camera_stop` stops a run twenty pairs in, into each of three sets of sinks; how many pairs come out behind the
+Stop is each program's own (ANSWERS, camera_stop).
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR that has its rink mask and its stitched snapshot, with two seconds and more of recording
@@ -84,7 +86,10 @@ CASES = [
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration"]
 # The board's own camera, which either program plays (unit 31i). No stand-in makes a recording's colours:
 # the cases are a device's, and the cases' own test plays none of them.
-CAMERA_CASES = ["camera_drawn", "camera_read"]
+CAMERA_CASES = ["camera_drawn", "camera_read", "camera_stop"]
+# The stitched archive's file, and its scaling filter, which the launcher asks a launch to name.
+STITCHED_OUTPUT = "--options=pipeline.sink5.output-file="
+STITCHED_FILTER = "--options=pipeline.sink5.interpolation-method=default"
 
 # The desktop's channels of a Program launch and of a stitched playback, and a launch that plays no sound.
 WINDOWS = ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program"]
@@ -196,6 +201,12 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  again: the run stands paused until its limit's watch of the position ends it a minute
 #                  later, short of its pairs, with status 0 (`stands`). A run without a limit would stand
 #                  until a Stop
+#   camera_stop    a Stop in a run whose scoreboard is the board's own camera, beside a stitched archive,
+#                  whose pictures are taken before the cropper. The launcher drains the pairs under way:
+#                  every pair it stitched comes out of Program too, and the two archives hold as many
+#                  pictures (`drains`). The application's stop cancels the camera first, and its cropper
+#                  hands on none of the pairs it has not handed on by then: the stitched archive holds
+#                  those pairs and Program's does not (`drops`), as on NVIDIA
 ANSWERS = {
     "launcher": dict(
         first=1, seek="HSTREAM_SEEK status=failed generation=%d reason=scoreboard-selection\n", setting="refused",
@@ -206,7 +217,8 @@ ANSWERS = {
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
         remade=[], completion=[], kept=False,
         pause_solve=("behind", "Select the scoreboard corners for this recording."),
-        pause_page=("HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n", "plays")),
+        pause_page=("HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n", "plays"),
+        camera_stop="drains"),
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         setting="waits", stale_overlay=("plays",), zeros_overlay="game", hidden_scale=("ends", 3),
@@ -215,7 +227,8 @@ ANSWERS = {
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
         remade=["Destroy pipeline", "Recreate pipeline"], completion=["rink-mask"], kept=True,
         pause_solve=("at once", "Waiting for a current scoreboard frame."),
-        pause_page=("runtime process pause failed: paced pipeline did not quiesce", "stands")),
+        pause_page=("runtime process pause failed: paced pipeline did not quiesce", "stands"),
+        camera_stop="drops"),
 }
 
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
@@ -2079,6 +2092,55 @@ def camera_read_case(context, name):
             found[mode] = readings[0]["time_ns"]
         else:
             assert not readings, (name, mode, readings)
+    case.close()
+    return found
+
+
+def camera_stop_case(context, name):
+    """A Stop in a run whose scoreboard is the board's own camera, twenty pairs into two and a half seconds:
+    into the sink that discards, into an archive, and into Program's archive beside the stitched archive,
+    whose sink does not stand behind the cropper and has its end from the cameras' source alone. Each run
+    ends in order: status 0 and its last record, short of its limit's pairs, within the five seconds a
+    program gives a Stop. Program's archive holds a picture for every pair the run says, whole, and the
+    stitched archive is whole and holds no fewer. How many pairs the stitched archive holds that Program's
+    does not is each program's own (ANSWERS, camera_stop): none by the launcher, which drains the pairs
+    under way; by the application the pairs its cropper had not handed on when the Stop cancelled the
+    camera."""
+    case, reads = Case(context, name), context.reads
+    settings = harness.scoreboard_camera_settings(case.directory, context.start)
+    whole = -(-Fraction("2.5") * 10**9 // context.period)
+    found = {}
+    for tag, sinks in (("discard", "FAKE"), ("archive", "ENCODE_FILE"),
+                       ("beside", "ENCODE_FILE,ENCODE_STITCHED_FILE")):
+        program = case.directory / ("stopped-%s.mp4" % tag)
+        stitched = case.directory / ("stopped-%s-stitched.mp4" % tag)
+        words = ["--settings-overlay", str(settings)]
+        if "ENCODE_FILE" in sinks:
+            words.append(output(program))
+        if "ENCODE_STITCHED_FILE" in sinks:
+            words += [STITCHED_OUTPUT + str(stitched), STITCHED_FILTER]
+        run = case.launch(case.line(sinks, "2.5", *words), [(20, "q")])
+        played = len(case.held(run, 1))
+        sent, _, before = run.taken[0]
+        behind = round(run.log[-1][0] - sent, 2)
+        assert before <= played < whole, (name, tag, "a run that was stopped short of its limit", before, played, whole)
+        assert behind < 5.0, (name, tag, "the run's end behind its Stop", behind)
+        told = dict(frames=played, before=before, behind_the_stop=behind)
+        if "ENCODE_FILE" in sinks:
+            frames = reads.frames(program)
+            assert frames == played, (name, tag, "the archive's pictures and the run's pairs", frames, played)
+            reads.whole(program, frames)
+        if "ENCODE_STITCHED_FILE" in sinks:
+            assert stitched.exists(), (name, tag, "no stitched archive", text_of(run)[-2000:])
+            panoramas = reads.frames(stitched)
+            reads.whole(stitched, panoramas)
+            dropped = panoramas - played
+            if context.answers["camera_stop"] == "drains":
+                assert dropped == 0, (name, tag, "a program that drains left pairs out of Program", panoramas, played)
+            else:
+                assert dropped >= 0, (name, tag, "the stitched archive holds fewer pictures", panoramas, played)
+            told.update(stitched=panoramas, dropped=dropped)
+        found[tag] = told
     case.close()
     return found
 
