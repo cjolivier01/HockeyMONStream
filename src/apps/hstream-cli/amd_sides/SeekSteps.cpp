@@ -88,8 +88,9 @@ gboolean SeekSteps::Stop(NvDsSrcParentBin* sources) {
     g_printerr("Source seek could not stop the cameras' source\n");
     return FALSE;
   }
-  // The element's own change of state has joined its thread, and the reader went with the thread: there
-  // is no decoder left to release, as NVIDIA's step has.
+  // The element's own change of state has joined its thread, which left its reader with the element or
+  // ended it (unit 29d): this step has no decoder to release, as NVIDIA's step has. The reader that was
+  // left is the sources' side's to carry to the new source, where it lets go of this one.
   return TRUE;
 }
 
@@ -165,8 +166,9 @@ gboolean SeekSteps::Start(NvDsSrcParentBin* sources) {
     g_printerr("Source seek could not start the new cameras' source\n");
     return FALSE;
   }
-  // The element's thread has started and makes its reader. The step waits for it here, where the sources'
-  // side holds the source back, so that the application publishes a source that has only to be let go.
+  // The element's thread has started and places the reader it was given, or makes its own. The step waits
+  // for it here, where the sources' side holds the source back, so that the application publishes a source
+  // that has only to be let go.
   if (owner_.ready) {
     if (const absl::Status stands = owner_.ready(sources); !stands.ok()) {
       g_printerr("Source seek's new cameras' source is not ready: %s\n", std::string(stands.message()).c_str());

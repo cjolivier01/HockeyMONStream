@@ -15,9 +15,9 @@ and the builder to each other, and runs no program but the recorder:
   - every word of a record's line is a word of the list, and the list's builder makes the record's line from
     the record's state, word for word, over the baseline and the record's settings;
   - every variable of a record is a variable of the list; the builder's environment for the state is the
-    record's, value for value; and what a record has beyond it is what the list says the window gives a
-    launch the builder does not: a managed run's four, the failure analysis's binding, the desktop's own
-    claim, and the scoreboard layout's directory;
+    record's, value for value, the scoreboard layout's directory among them; and what a record has beyond
+    it is what the list says the window gives a launch the builder does not: a managed run's four, the
+    failure analysis's binding and the desktop's own claim;
   - a record's settings hold the calibration pending under the owner the line names, from the stage the
     variables name, with the two numbers the variables give;
   - every key a record's line names by its own words is a line of a table of the start-up on that line
@@ -139,7 +139,7 @@ def the_record(path, baseline, both_tables):
         expect(known or control, "%s: %s is a word of the window's list" % (name, word[:80]))
     resolved = merged(baseline, yaml.safe_load(filled(yaml.safe_dump(settings))))
     # With the word startPipeline writes behind the line for a managed run that records: the run's directory.
-    built = window.words(play, resolved, held_back={}) + window.started_words(
+    built = window.words(play, resolved) + window.started_words(
         play, filled("{OUTPUT}/{GAME}/runs/{RUN}"))
     expect(built == words, "%s: the builder makes the record's line: %s" % (
         name, [pair for pair in zip(built + [None] * len(words), words + [None] * len(built))
@@ -154,7 +154,7 @@ def the_record(path, baseline, both_tables):
              for entry in names}
     for variable in variables:
         expect(variable in names, "%s: the variable %s is the list's" % (name, variable))
-    made = window.environment(play, "/games", "/configuration", 7, held_back={})
+    made = window.environment(play, "/games", "/configuration", 7, layout_frames="/frames")
     for variable, value in made.items():
         if variable in window.INHERITED:
             continue
@@ -163,8 +163,7 @@ def the_record(path, baseline, both_tables):
                    name, variable, value, variables.get(variable)))
     beyond = sorted(set(variables) - set(made))
     managed = ["HM_OUTPUT_WORK_DIR", "HSTREAM_ARCHIVE_RUN_ID", "HSTREAM_JOB_MANIFEST", "HSTREAM_RUNTIME_CACHE_DIR"]
-    desktops = ["HSTREAM_FAILURE_BINDING", "HSTREAM_GAME_OPERATION_GAME", "HSTREAM_GAME_OPERATION_TOKEN",
-                "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"]
+    desktops = ["HSTREAM_FAILURE_BINDING", "HSTREAM_GAME_OPERATION_GAME", "HSTREAM_GAME_OPERATION_TOKEN"]
     expect(beyond == sorted((managed if play.managed() else []) + desktops),
            "%s: what the record has beyond the builder's is a managed run's and the desktop's own: %s" % (name, beyond))
     expect(variables.get("HSTREAM_CALIBRATION_INVALIDATION_ID") == play.owner == "owner"

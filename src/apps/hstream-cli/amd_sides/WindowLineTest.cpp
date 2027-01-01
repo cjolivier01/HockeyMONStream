@@ -290,6 +290,14 @@ void ThePrecision(Tree& tree) {
   Expect(!asked({}), "a line that names no precision is not asked: " + Text(asked({})));
   Expect(!asked(option("auto")), "the baseline's `auto` by the line, and nothing read: " + Text(asked(option("auto"))));
   Expect(!asked(option("AUTO")), "of any case: " + Text(asked(option("AUTO"))));
+  // Whether the line's word moves the mode, as the start-up's own question of every line asks it
+  // (StitchPrecision.h): a word that names no mode is asked as one that does, and is refused below.
+  Expect(!amd::LaunchMovesTheStitchPrecision(Resolved({})), "a line that names no precision moves no mode");
+  Expect(!amd::LaunchMovesTheStitchPrecision(Resolved(option("auto"))), "the baseline's `auto` by the line moves none");
+  Expect(amd::LaunchMovesTheStitchPrecision(Resolved(option("1"))), "the line's 1 over `auto` moves the mode");
+  Expect(amd::LaunchMovesTheStitchPrecision(Resolved(option("0"))), "the line's 0 over `auto` moves the mode");
+  Expect(
+      amd::LaunchMovesTheStitchPrecision(Resolved(option("2"))), "a word that names no mode is asked as one that does");
   // The window's Save Preset writes a forced mode as a boolean, and its line says 1 or 0.
   SaveWithKeptFrame(tree, none, [](YAML::Node& settings) {
     settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = true;
@@ -327,24 +335,25 @@ void ThePrecision(Tree& tree) {
       "the game's controls' key over the account's stitcher's key: the line at the game's mode, and nothing read: " +
           Text(asked(option("1"))));
   Expect(
-      Says(asked(option("0")), "and the settings of game under the launch's own give true;"),
-      "and the line at the account's mode is another mode than the launch's: " + Text(asked(option("0"))));
+      Says(asked(option("0")), "making the rink mask again at another precision: ") &&
+          Says(asked(option("0")), "the frame the rink mask of game keeps does not read ("),
+      "and the line at the account's mode is another mode than the launch's, so the frame is read: " +
+          Text(asked(option("0"))));
   Write(tree.home / ".hstream" / "hstream.yaml", YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}"));
 
-  // RULE (ii): another mode. EIGHT BITS by the launch's own word is refused on every line, whatever a kept
-  // frame is of, in a sentence of its own with the key, its value and the mode under the launch's.
-  const std::string by_the_word =
-      "stitching at eight bits by the launch's own word: the launch's options or overlay name "
-      "pipeline.hmstitcher.properties.high-bit-depth=0, which stitches at eight bits, and the settings of game under "
-      "the launch's own give auto; a stitch at eight bits that a launch's own word asks for is not played yet";
+  // RULE (ii): another mode. The precision the word gives is held to the frame the mask keeps, EIGHT BITS as
+  // ten (unit 30k: an eight-bit stitch plays, and the word at eight bits is opened as the word at ten is).
+  const std::string lower =
+      "making the rink mask again at another precision: the launch's options or overlay name "
+      "pipeline.hmstitcher.properties.high-bit-depth=0, which stitches at eight bits, and the rink mask of game "
+      "keeps the frame it was made from at ten bits (half4-bits): the application's configurator makes the mask "
+      "again for another precision, which a line that plays does not";
   SaveWithKeptFrame(tree, ten);
-  Expect(asked(option("0")) == by_the_word, "eight bits forced over a frame kept at ten: " + Text(asked(option("0"))));
+  Expect(asked(option("0")) == lower, "eight bits forced over a frame kept at ten: " + Text(asked(option("0"))));
   SaveWithKeptFrame(tree, eight);
+  Expect(!asked(option("0")), "eight bits forced over a frame kept at eight: " + Text(asked(option("0"))));
   Expect(
-      asked(option("0")) == by_the_word,
-      "eight bits forced over a frame kept at eight too: " + Text(asked(option("0"))));
-  Expect(
-      asked(option("false"), Panorama()) && Says(asked(option("false"), Panorama()), "=false, which stitches at eight"),
+      !asked(option("false"), Panorama()),
       "eight bits forced on the panorama alone, which makes no mask: " + Text(asked(option("false"), Panorama())));
   // TEN BITS by another mode's word, against the frame the mask keeps.
   SaveWithKeptFrame(tree, ten);
@@ -356,7 +365,7 @@ void ThePrecision(Tree& tree) {
           Says(higher, "=true, which stitches at ten bits") && Says(higher, "at eight bits (rgba8)"),
       "ten bits forced over a frame kept at eight: " + Text(higher));
   // What compares nothing: the panorama's line without its mask, a mask of the first frame, a game that names
-  // no kept frame. Ten bits are opened there, and eight bits refused as everywhere.
+  // no kept frame. Either precision is opened there.
   Expect(
       !asked(option("true"), Panorama()),
       "the panorama alone makes no mask: " + Text(asked(option("true"), Panorama())));
@@ -368,20 +377,19 @@ void ThePrecision(Tree& tree) {
     settings["rink"]["mask_frame"]["selection"] = "auto";
   });
   Expect(!asked(option("true")), "a mask of the first frame keeps no frame to compare: " + Text(asked(option("true"))));
-  Expect(asked(option("0")) == by_the_word, "eight bits over a mask of the first frame: " + Text(asked(option("0"))));
+  Expect(!asked(option("0")), "eight bits over a mask of the first frame: " + Text(asked(option("0"))));
   Save(tree);
   Expect(!asked(option("1")), "ten bits on a game that names no kept frame: " + Text(asked(option("1"))));
-  Expect(
-      asked(option("0")) == by_the_word, "eight bits on a game that names no kept frame: " + Text(asked(option("0"))));
+  Expect(!asked(option("0")), "eight bits on a game that names no kept frame: " + Text(asked(option("0"))));
   Save(tree, [](YAML::Node& settings) { settings["rink"]["mask_frame"]["input_id"] = YAML::Load("[a]"); });
   Expect(!asked(option("1")), "a kept frame's name that is no text names none: " + Text(asked(option("1"))));
   // A value under the launch's own that is no mode is no mode to be equal to: the line is asked as of
-  // another mode, eight bits refused and ten bits held to the kept frame.
+  // another mode, and its precision held to the kept frame.
   SaveWithKeptFrame(
       tree, ten, [](YAML::Node& settings) { settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = 2; });
   Expect(
-      Says(asked(option("0")), "and the settings of game under the launch's own give no mode that reads;"),
-      "eight bits over a saved value that is no mode: " + Text(asked(option("0"))));
+      asked(option("0")) == lower,
+      "eight bits over a saved value that is no mode and a frame kept at ten: " + Text(asked(option("0"))));
   Expect(!asked(option("1")), "ten bits over that value and a frame kept at ten: " + Text(asked(option("1"))));
   SaveWithKeptFrame(
       tree, none, [](YAML::Node& settings) { settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = 2; });
@@ -419,20 +427,14 @@ void ThePrecision(Tree& tree) {
       Says(asked(option("auto")), "=auto, which stitches at ten bits") &&
           Says(asked(option("auto")), "at eight bits (rgba8)"),
       "`auto` on ten-bit cameras over a frame kept at eight: " + Text(asked(option("auto"))));
-  const char kCamerasEight[] =
-      "stitching at eight bits by the launch's own word: the launch's options or overlay name "
-      "pipeline.hmstitcher.properties.high-bit-depth=auto, which stitches at the cameras' eight bits, and the settings "
-      "of game under the launch's own give true; a stitch at eight bits that a launch's own word asks for is not "
-      "played yet";
   forced(ten, true, {"left10.mp4", "left8.mp4"});
   Expect(
-      asked(option("auto")) == std::string(kCamerasEight),
-      "one eight-bit chapter makes the cameras eight bits, which `auto` over a forced launch is refused for: " +
-          Text(asked(option("auto"))));
+      Says(asked(option("auto")), "=auto, which stitches at eight bits") &&
+          Says(asked(option("auto")), "at ten bits (half4-bits)"),
+      "one eight-bit chapter makes the cameras eight bits, over a frame kept at ten: " + Text(asked(option("auto"))));
   forced(eight, true, {"left10.mp4", "left8.mp4"});
   Expect(
-      asked(option("auto")) == std::string(kCamerasEight),
-      "`auto` on eight-bit cameras over a frame kept at eight too: " + Text(asked(option("auto"))));
+      !asked(option("auto")), "`auto` on eight-bit cameras over a frame kept at eight: " + Text(asked(option("auto"))));
   // Both cameras' chapters are read; a header that reads and states no depth is the decoder's to answer, once
   // the game is claimed; and a game that saves no cameras has none to read.
   SaveWithKeptFrame(tree, ten, [](YAML::Node& settings) {
@@ -441,7 +443,8 @@ void ThePrecision(Tree& tree) {
     settings["game"]["videos"]["right"] = std::vector<std::string>{"left8.mp4"};
   });
   Expect(
-      Says(asked(option("auto")), "=auto, which stitches at the cameras' eight bits"),
+      Says(asked(option("auto")), "=auto, which stitches at eight bits") &&
+          Says(asked(option("auto")), "at ten bits (half4-bits)"),
       "an eight-bit chapter of the right camera: " + Text(asked(option("auto"))));
   Chapter(tree.game / "other.mp4", false, "mpeg4");
   forced(ten, true, {"left10.mp4", "other.mp4"});
@@ -471,7 +474,7 @@ void ThePrecision(Tree& tree) {
       "`auto` on the panorama alone over ten-bit cameras: " + Text(asked(option("auto"), Panorama())));
   forced(ten, true, {"left10.mp4", "left8.mp4"});
   Expect(
-      asked(option("auto"), Panorama()) == std::string(kCamerasEight),
+      !asked(option("auto"), Panorama()),
       "`auto` on the panorama alone over eight-bit cameras: " + Text(asked(option("auto"), Panorama())));
 
   // The stitched archive takes the stitcher's ten-bit panorama: eight bits are refused in the sinks' words.
@@ -565,8 +568,9 @@ void TheLine(Tree& tree) {
       Says(asked(method, plays), "synchronizing the cameras again: "), "another method: " + Text(asked(method, plays)));
   const std::vector<std::string> precision{std::string(kMethod) + "=audio", std::string(kPrecision) + "=0"};
   Expect(
-      Says(asked(precision, plays), "stitching at eight bits by the launch's own word: "),
-      "eight bits by the line's word: " + Text(asked(precision, plays)));
+      Says(asked(precision, plays), "making the rink mask again at another precision: ") &&
+          Says(asked(precision, plays), "at ten bits (half4-bits)"),
+      "eight bits by the line's word over a frame kept at ten: " + Text(asked(precision, plays)));
   const std::vector<std::string> both{std::string(kMethod) + "=imu", std::string(kPrecision) + "=0"};
   Expect(
       Says(asked(both, plays), "synchronizing the cameras again: "),

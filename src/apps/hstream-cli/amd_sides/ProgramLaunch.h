@@ -75,6 +75,16 @@ struct ProgramLaunch {
   const hm::config::ProgramConfiguration& Restored() const {
     return restored ? *restored : configuration;
   }
+  // The layers below the line (unit 30g): the same resolution over the game's settings as they are saved,
+  // with neither the line's options nor its overlay. The application's configurator compares a launch with
+  // them, and not with the saved maps, where it decides whether a calibration that is complete is framed
+  // again (ViewEditLaunch.h). Resolved where the line has options or an overlay and the game saves its
+  // calibration as complete: nothing reads it of another game, and a line with neither is its own layers.
+  std::optional<hm::config::ProgramConfiguration> below;
+  // The layers below the line: `below`, and `configuration` itself for a line with no options and no overlay.
+  const hm::config::ProgramConfiguration& BelowTheLine() const {
+    return below ? *below : configuration;
+  }
 
   // The settings the line's `--options` name: the leaves of the options' own layer, made and recorded as the
   // resolver makes and records it (hm::set_node_value for each key, which drops an empty component, so that
@@ -153,16 +163,17 @@ std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramL
 //
 // ProgramLaunchNotPlayed says the same of Program's line. A stitched playback of such a game is the same
 // game: the AMD launcher makes the calibration again for it from the saved matches, and the application's
-// configurator asks for the saved alignment to be framed again, which the one application for AMD does not
-// do yet (a view edit, unit 30g). The reading is the launcher's own of the maps' record
+// configurator asks for the saved alignment to be framed again, a view edit, which the one application
+// for AMD frames since unit 30g (ViewEditLaunch.h). The reading is the launcher's own of the maps' record
 // (hm::program::SavedProgramCanvasMatchesLaunch), which reads the width whichever layer names it: an
 // account's settings name it where a line cannot. "calibrating: ..." where the record reads and is of
 // another canvas. Nothing for a record that does not read: such a game is one the configurator takes for
 // stale.
 //
-// From unit 30a the start-up does not ask this (CalibrationOfALaterPart of CalibrationLaunch.h refuses
-// either line for such maps where the alignment is kept): it is kept as the reading of what the AMD
-// launcher would do with the same line, which amd_program_launch_test holds.
+// From unit 30a the start-up does not ask this. What it makes of such maps is SeeCalibration's and
+// CalibrationOfALaterPart's (CalibrationLaunch.h): a view edit, a solve at the launch's width on a game
+// that saves no state, or a refusal by name. This is kept as the reading of what the AMD launcher would
+// do with the same line, which amd_program_launch_test holds.
 std::optional<std::string> SavedMapsAreOfAnotherCanvas(const ProgramLaunch& launch);
 
 // Why a resolved launch of either playback line is not opened for a setting its options or its overlay
@@ -195,10 +206,11 @@ std::optional<std::string> SavedMapsAreOfAnotherCanvas(const ProgramLaunch& laun
 // It does not see a game that is stale with no option named. One whose files are newer than what was made
 // from them: the configurator invalidates it, and the application calibrates it once the game is claimed.
 // And one for which a lower layer names a setting of the view that the game does not name itself: the
-// configurator asks for the saved alignment to be framed again. Of those the canvas width is refused
-// before the claim, by the saved maps (CalibrationOfALaterPart of CalibrationLaunch.h); the others are not
-// looked for. A choice the game names itself is the game's: another matcher in the account's settings
-// changes nothing for it.
+// configurator asks for the saved alignment to be framed again. This rule looks for neither. Since unit
+// 30g the start-up reads the configurator's comparison of the launch with the layers below its line
+// before the claim, the width and the rest of the view alike, and asks such a launch as a view edit
+// (CompareLaunchWithItsLayers of ViewEditLaunch.h). A choice the game names itself is the game's: another
+// matcher in the account's settings changes nothing for it.
 //
 // From unit 30a the start-up does not ask this but the wider rule of a line that may calibrate, which
 // every line it opens is (CalibratingLineNamesMore of CalibrationLaunch.h: this rule's table and what
@@ -269,17 +281,16 @@ inline constexpr OpenSetting kOpenPlaybackSettings[] = {
     // of a selected time again. So neither is open for whatever it holds: on a line the start-up sees play,
     // a question of its own holds each to what the launch resolves without the line's word for it
     // (WindowLine.h, WindowLineNotPlayed). Another method is refused there by name. Of the precision, where
-    // the operator moved it: eight bits by the line's own word is refused on every line, which no launch of
-    // the application has stitched at; ten bits is opened where nothing compares it (the panorama alone, a
-    // mask of the first frame, a game that names no kept frame) or the frame the game's rink mask keeps is of
-    // ten bits, and refused over a frame kept at eight.
+    // the operator moved it: the precision the line's word gives is opened where nothing compares it (the
+    // panorama alone, a mask of the first frame, a game that names no kept frame) or the frame the game's rink
+    // mask keeps is of that precision, eight bits as ten (unit 30k), and refused over a kept frame of the
+    // other precision.
     {"stitching.sync_method",
      "the cameras' synchronization method, which the desktop names on every line: WindowLineNotPlayed holds it to "
      "the method the launch resolves without the line's word"},
     {"pipeline.hmstitcher.properties.high-bit-depth",
      "the stitcher's precision, which the desktop names on every line: WindowLineNotPlayed holds its mode to the "
-     "one the launch resolves without the line's word, or else its precision to ten bits and to the frame the "
-     "rink mask keeps"},
+     "one the launch resolves without the line's word, or else its precision to the frame the rink mask keeps"},
 };
 
 // Whether a playback line's options and overlay may name the setting at `path`, a dotted path as the

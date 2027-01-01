@@ -22,9 +22,10 @@ column to them, both ways:
     timeline's word, which a Play without an archive of a game that keeps a timeline has on every line;
   - every key such a line names by its own words is a line of a table on that line, the scoreboard's apart:
     the keys of its options, and the keys the parser makes of its typed words (the window's `--output-label=`
-    is the key `output.label`). Those typed words are the list's TYPED_KEYS, held here to the statements of the
-    parser the start-up reads a line with: a word the parser turns into an option, which the list has not,
-    fails this test.
+    is the key `output.label`). Those typed words are the list's PARSERS_KEYS, held here to the statements of
+    the parser the start-up reads a line with: a word the parser turns into an option, which the list has
+    not, fails this test. The window's own typed word, as the list's TYPED_KEYS writes it with its key, is
+    one of them.
 
 The list is held to the window's source by amd_window_line_statements_test; this test reads no source of the
 desktop. It runs nothing.
@@ -76,7 +77,10 @@ def the_parsers_typed_words(source):
     added = re.findall(r"result\.options\.emplace_back\(.*?\);", text)
     expect(sorted(added) == sorted(PARSERS_OPTIONS),
            "the parser adds the options the list knows and no other: %s" % sorted(set(added) ^ set(PARSERS_OPTIONS)))
-    expect(set(window.TYPED_KEYS) == set(PARSERS_WORDS), "the list's typed words are the parser's three")
+    expect(set(window.PARSERS_KEYS) == set(PARSERS_WORDS), "the list's typed words are the parser's three")
+    expect(all(word.endswith("=") and (key,) == tuple(window.PARSERS_KEYS.get(word[:-1], ()))
+               for word, key in window.TYPED_KEYS.items()),
+           "the window's typed word and its key are the parser's: %s" % window.TYPED_KEYS)
     for word, line in PARSERS_WORDS.items():
         expect(text.count(line) == 1, "the parser's table has %s once, for its value" % word)
     for value, count in (("&raw.output_label,", 2), ("&raw.rotation,", 1)):
@@ -87,7 +91,7 @@ def the_parsers_typed_words(source):
     }
     for word, line in PARSERS_WORDS.items():
         value = "raw.output_label" if "raw.output_label" in line else "raw.rotation"
-        expect(list(window.TYPED_KEYS[word]) == written[value],
+        expect(list(window.PARSERS_KEYS[word]) == written[value],
                "%s makes the keys the parser's statement writes: %s" % (word, written[value]))
 
 
@@ -143,7 +147,7 @@ def main(windows_header, closed_header, baseline_file, parser_source):
         if word.key is not None:
             placed[word.key] = window.CALIBRATING[word.literal]
         # A typed word the parser makes a key of is placed by that key.
-        for key in window.TYPED_KEYS.get(word.literal.rstrip("="), ()):
+        for key in window.PARSERS_KEYS.get(word.literal.rstrip("="), ()):
             placed[key] = window.CALIBRATING[word.literal]
     placed.update((key, place) for key, place in window.CALIBRATING_CONTROLS.items() if not key.startswith("--"))
     for key, (kind, by) in sorted(placed.items()):
@@ -198,7 +202,7 @@ def main(windows_header, closed_header, baseline_file, parser_source):
     order = [word.literal for word in window.WORDS]
     on_the_panorama, on_program = set(), set()
     for name, play in states.items():
-        whole = window.words(play, sided, held_back={})
+        whole = window.words(play, sided)
         line = window.words(play, sided)
         expect("--clean-expected-invalidation-id=OWNER" in line, "%s: the owner's word" % name)
         expect(("--force-reconfigure" in line) == play.forced, "%s: Restart Stage's word" % name)
@@ -228,7 +232,7 @@ def main(windows_header, closed_header, baseline_file, parser_source):
         named = window.launch_keys(whole)
         expect("output.label" in named, "%s: the window's word of the label is the label's key" % name)
         (on_the_panorama if play.calibration_mode else on_program).update(
-            key for key in named if key in window.TYPED_KEYS["--output-label"])
+            key for key in named if key in window.PARSERS_KEYS["--output-label"])
         boards = [key for key in named if placed.get(key) == window.SCOREBOARDS]
         refused = tables.outside(both_tables, [key for key in named if key not in boards], not play.calibration_mode)
         expect(refused is None, "%s: the tables hold every key the line names: %s is outside them" % (name, refused))

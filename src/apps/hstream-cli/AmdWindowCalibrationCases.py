@@ -64,8 +64,8 @@ program's own, the case names what each says (ANSWERS).
 
 What a case's line leaves out of the window's is one variable (LEFT_OUT): the directory of the scoreboard
 layout's frame, which the window gives every launch and for which a launch that calibrates first is refused
-until the first picture behind a calibration is played with it. No case is a desktop, so none hands the launch
-a claim of the game, and none is a managed run.
+until the first picture behind a calibration is played with it; a case gives the list's builder no directory
+for it. No case is a desktop, so none hands the launch a claim of the game, and none is a managed run.
 
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for the recording the cases' games are made of,
 HSTREAM_AMD_TEST_START_SECONDS, and PyYAML. Every preview draws into no window, and the default sound device
@@ -276,15 +276,14 @@ class Line:
                            **switched)
 
     def words(self, play):
-        return [self.context.cli, *window.words(play, self.settings(), held_back=LEFT_OUT)]
+        return [self.context.cli, *window.words(play, self.settings())]
 
     def environment(self, play):
         """The window's environment for the launch, with a runtime cache of the case's own, a preview that
         draws into no window and a default sound device that plays nothing."""
         case, context = self.case, self.context
         cache = context.directory / (self.name + "-" + context.role + "-runtime")
-        env = window.environment(play, case.root, self.structural.parent, os.getpid(), held_back=LEFT_OUT,
-                                 runtime_cache=cache)
+        env = window.environment(play, case.root, self.structural.parent, os.getpid(), runtime_cache=cache)
         if window.RUNTIME_CACHE in env:
             cache.mkdir(exist_ok=True)
         devices = context.directory / (self.name + "-" + context.role + "-asound.conf")

@@ -34,6 +34,12 @@ source part.
   - The lines the cases build hold listed words alone, in the window's order, with the words the window
     writes in a line's state: Keep timeline's on a Play without an archive, a side's where the settings name
     one, the database's directory a second time behind a managed run that records.
+  - Every typed word the list calls played or open is a word of the start-up's own lists of a line's words
+    (Startup.cpp, RecordingLaunch.h), as a value or as a flag, one it calls refused is a word of none, and the
+    two letters are the start-up's; the one
+    typed word both parsers turn into a setting, the label's, is turned so by a statement that stands once in
+    each parser (AmdPipelineOptions.cpp, PipelineApp.cpp); and every setting a built line names, by an option
+    or by that word, is a line of one of the two tables wherever it is a setting of the calibration's.
 
 What it does not see is what is made anywhere else, and what a statement is filled with: the value a word or
 a variable is given, the condition a variable of the environment is set under, a statement of a control's
@@ -190,7 +196,8 @@ def keys_of_the_calibration(path):
     return any(path == root or path.startswith(root + ".") for root in roots)
 
 
-def main(source, framing, analytics, replay, program_launch, calibration_launch, baseline_file):
+def main(source, framing, analytics, replay, program_launch, calibration_launch, baseline_file, startup,
+         recording_launch, launcher_options, application):
     main_window = code(open(source).read())
     arguments = body(main_window, "QStringList HStreamWindow::pipelineArguments(")
     expect(arguments, "the window's source has pipelineArguments")
@@ -445,7 +452,51 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
         expect(word.plays != window.OPEN or keys_of_the_calibration(word.key),
                "only a setting of the calibration's needs a table's line: %s" % word.key)
 
-    # The cases' lines: listed words alone, in the window's order, with nothing held back but what is named.
+    # The typed words. The start-up's own lists hold every one the list calls played or open, as a value or
+    # as a flag; the two letters are the start-up's; and the label's word is a setting by a statement of each
+    # parser, which stands there once.
+    lists = code(open(startup).read()) + code(open(recording_launch).read())
+
+    def strings_of(name):
+        many = re.search(r"constexpr const char\* %s\[\] = \{(.*?)\};" % name, lists, re.S)
+        one = re.search(r'constexpr char %s\[\] = "([^"]+)";' % name, lists)
+        return re.findall(r'"([^"]+)"', many.group(1)) if many else [one.group(1)] if one else []
+
+    values = {name: strings_of(name) for name in window.STARTUP_VALUES}
+    flags = {name: strings_of(name) for name in window.STARTUP_FLAGS}
+    expect(all(values.values()) and all(flags.values()),
+           "each of the start-up's lists is read: %s" % sorted(
+               name for name, found in {**values, **flags}.items() if not found))
+    takes_a_value = {word for found in values.values() for word in found}
+    stands_bare = {word for found in flags.values() for word in found}
+    typed = [(word.literal, word.plays) for word in window.WORDS + window.START_WORDS
+             if not word.literal.startswith("--options=")]
+    typed += [(literal, window.CONTROLS[2].plays) for literal in window.CONTROLS[2].literals
+              if not literal.startswith("--options=")]
+    expect(len(typed) >= 14, "the list's typed words are read: %s" % [literal for literal, _ in typed])
+    for literal, plays in typed:
+        if literal in window.STARTUP_LETTERS:
+            # The letter's branch with the option's name as the statement behind it: one pattern over both.
+            expect(re.search(r'\} else if \(word == "%s"\) \{\s*name = "%s";' % (
+                       re.escape(literal), re.escape(window.STARTUP_LETTERS[literal])), lists),
+                   "the letter %s is the start-up's, for %s" % (literal, window.STARTUP_LETTERS[literal]))
+            continue
+        name = literal[2:].split("=", 1)[0]
+        # A word the list calls never sent on a line that plays is a calibrating line's, and may be either.
+        listed_so = name in (takes_a_value if "=" in literal else stands_bare)
+        if plays != window.NEVER:
+            expect(listed_so == (plays in (window.PLAYED, window.OPEN)),
+                   "the typed word %s is a word of the start-up's lists where the list calls it played or open, "
+                   "and none where it calls it refused (%s)" % (literal, plays))
+    for file, text in (("AmdPipelineOptions.cpp", open(launcher_options).read()),
+                       ("PipelineApp.cpp", open(application).read())):
+        expect(code(text).count(window.TYPED_STATEMENTS[file]) == 1,
+               "%s turns the label's word into its setting by one statement" % file)
+    expect(all(any(word.literal == literal for word in window.WORDS) and not keys_of_the_calibration(key)
+               for literal, key in window.TYPED_KEYS.items()),
+           "a typed word that is a setting is a word of the list, and no setting of the calibration's")
+
+    # The lines the list's builder makes: listed words alone, each in the window's order.
     import yaml
     baseline = yaml.safe_load(open(baseline_file))
     stems = [unescaped(word.literal).split("%1")[0] for word in window.WORDS]
@@ -469,8 +520,7 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
         "Stitching Calibration mode": "RENDER",
     }
     for name, play in plays.items():
-        whole = window.words(play, baseline, held_back={})
-        line = window.words(play, baseline)
+        whole = line = window.words(play, baseline)
         expect("--enable-sinks=" + expected_sinks[name] in whole, "%s: the line's sinks: %s" % (name, whole))
         position = -1
         for word in whole:
@@ -487,18 +537,22 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
             expect(known or switch or replayed, "%s: the word %s is a word of the list" % (name, word))
             if known and not switch and not replayed:
                 best = max(known, key=lambda index: len(stems[index]))
-                expect(best >= position or word == "--show", "%s: %s stands in the window's order" % (name, word))
+                expect(best >= position, "%s: %s stands in the window's order" % (name, word))
                 position = max(position, best)
-        left_out = [word for word in whole if word not in line]
-        changed = [word for word in line if word not in whole]
+        # Every setting the line names, by an option or by the typed word both parsers make one of: where it
+        # is a setting of the calibration's it is a line of a table, at whatever value; any other is asked
+        # nothing on a line that plays.
+        named = [item.split("=", 1)[0] for word in line if word.startswith("--options=")
+                 for item in word[len("--options="):].split(",")]
+        named += [key for literal, key in window.TYPED_KEYS.items() if any(word.startswith(literal) for word in line)]
+        expect("output.label" in named and len(named) > 10, "%s: the line's settings are read: %s" % (name, named))
+        closed = sorted(key for key in set(named) if keys_of_the_calibration(key) and '{"%s",' % key not in tables)
+        expect(not closed, "%s: every setting of the calibration's the line names is a line of a table: %s"
+               % (name, closed))
         group = "--options=" + window.CONSTANT_GROUP
-        without = "--options=" + ",".join(
-            item for item in window.CONSTANT_GROUP.split(",") if item != window.GROUPS_CALIBRATION_KEY)
-        expect(set(left_out) <= {"--show", group} and changed == ([without] if group in whole else []),
-               "%s: what is held back is what is named: %s, %s" % (name, left_out, changed))
         expect(("--show" in whole) == (play.render or play.embedded), "%s: --show with a window" % name)
-        expect(not any(window.GROUPS_CALIBRATION_KEY in word for word in line),
-               "%s: the group's setting of the calibration is held back" % name)
+        expect((group in line) == play.calibration_mode,
+               "%s: the constant group, whole, on the stitched line and on no other" % name)
         expect(("--stitching-calibration-only" in line) == play.calibration_mode, "%s: the stage's word" % name)
         expect(("--render-realtime" in line) == (play.render and play.realtime), "%s: the pace's word" % name)
         expect(any(word.startswith("--ui-preview-windows=") for word in line) == play.embedded,
@@ -519,14 +573,18 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
                "%s: the run's own directory behind the line, where a managed run records: %s" % (name, behind))
         expect(not behind or sum(word.startswith(behind[0].rsplit("=", 1)[0] + "=") for word in line + behind) == 2,
                "%s: the database's directory stands twice on that line, the run's own last" % name)
-        environment = window.environment(play, "/games", "/configs", 7, runtime_cache="/cache")
+        environment = window.environment(play, "/games", "/configs", 7, runtime_cache="/cache",
+                                         layout_frames="/frames")
         expect((environment.get(window.RUNTIME_CACHE) == "/cache") == (not play.managed()),
                "%s: a runtime cache of the launch's own where the launch is no managed run" % name)
         expect(set(environment) <= {variable.name for variable in window.VARIABLES}
                | {name for _, name, _, _, _ in window.OTHER_VARIABLES} | set(window.INHERITED),
                "%s: the environment holds listed variables alone: %s" % (name, sorted(environment)))
-        expect("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR" not in environment and environment["HM_NO_SCOREBOARD"] == "0",
-               "%s: the layout's variable is held back" % name)
+        expect(environment["HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"] == "/frames"
+               and window.LAYOUT_FRAMES == "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
+               and window.LAYOUT_FRAMES not in window.environment(play, "/games", "/configs", 7)
+               and environment["HM_NO_SCOREBOARD"] == "0",
+               "%s: the layout's variable at the directory its caller names, and the selector switched on" % name)
     off = dict(baseline, rink=dict(baseline["rink"], scoreboard=dict(
         baseline["rink"]["scoreboard"], readings=dict(baseline["rink"]["scoreboard"]["readings"], record=False))))
     record = lambda document, **switched: [
@@ -565,7 +623,7 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
            and "--options=hstream_ui.job.capture_telemetry=true" in default
            and default[-1] == "--options=pipeline.hmaudio.enable=1",
            "the default Play names the baseline's method and precision, records, and ends with the sound: %s" % default)
-    stitched = window.words(plays["Stitching Calibration mode"], baseline, held_back={})
+    stitched = window.words(plays["Stitching Calibration mode"], baseline)
     expect("--options=" + window.CONSTANT_GROUP in stitched
            and "--options=pipeline.hmstitcher.calibration-frame-count=4" in stitched
            and "--ui-preview-windows=stitched:1001,source0:1003,source1:1004" in stitched
@@ -580,9 +638,10 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 8:
+    if len(sys.argv) != 12:
         print("usage: WindowLineStatementsTest.py HStreamWindow.cpp RinkFramingControls.cpp "
               "PlayerAnalyticsControls.cpp TelemetryReplayControls.cpp amd_sides/ProgramLaunch.h "
-              "amd_sides/CalibrationLaunch.h baseline.yaml")
+              "amd_sides/CalibrationLaunch.h baseline.yaml amd_sides/Startup.cpp amd_sides/RecordingLaunch.h "
+              "AmdPipelineOptions.cpp PipelineApp.cpp")
         sys.exit(2)
     sys.exit(main(*sys.argv[1:]))
