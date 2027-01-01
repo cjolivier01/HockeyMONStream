@@ -2937,7 +2937,7 @@ line stays no line: it writes no archive and records nothing. A scoreboard
 whose saved corners a new alignment retires is played into the sink that
 discards: the page comes behind the calibration
 ([below](#a-scoreboard-in-the-one-application)), under a preview and into
-archives alone; in a managed run that page stays refused by name, on a graph
+archives alone; in a managed run that page is refused by name, on a graph
 the application keeps it is refused by name under an archive or a preview,
 and so is a scoreboard that would find no corners behind a view framed again.
 A launch
@@ -3952,7 +3952,9 @@ asked for. A launch that draws or reads a board whose cropper would find no
 corners is opened where an operator can answer: the cropper asks at Program's
 first picture. With nobody to ask, the cropper saves the four zeros that
 switch the board off (`HM_NO_SCOREBOARD=1`) or asks nobody and saves nothing
-(a detached run, `HSTREAM_PROGRAM_BATCH=1`), and both are played. Two
+(a detached run, `HSTREAM_PROGRAM_BATCH=1`), and both are played, but for an
+exported job behind a calibration, which is refused by the job's name
+(below). Two
 launches would end at that picture, behind the claim, and are refused by name
 instead: a reading layout in use with either variable, in the cropper's
 sentence, and a bind host the selector turns down (`HM_SCOREBOARD_BIND_HOST`,
@@ -3991,10 +3993,12 @@ a kept graph is refused by name, in a sentence of its own. Program's line into t
 alone, of a game that is calibrated first, is each program's own: the
 application calibrates, asks and writes the panorama's file, and the launcher
 refuses the line as written, because its own choice of graph there has no
-stitched archive. An exported job whose board has no corners behind its
-mask's passes or a turn, run detached or with prompts disabled, is refused by
-the job's name: no launch with the job's flag has come to a first picture
-without corners behind a calibration. The
+stitched archive. An exported job whose board is drawn and has no corners
+behind its mask's passes or a turn, run detached or with prompts disabled, is
+refused by the job's name: no launch with the job's flag has come to a first
+picture without corners behind a calibration; one whose board is read with a
+layout is refused there as on every line, in the first picture's sentence.
+The
 start-up also reads
 what the application's configurator
 reads of the camera's settings on every line in no handler, the camera's
@@ -4107,6 +4111,10 @@ runner's, which the scoreboard's cases do not launch.
 | A launch that would end at its first picture | plays to that picture and ends there, with status 1 | refused before the claim with status 78, in the same sentence |
 | The four zeros for the corners by an overlay or by the account's settings | handed to the cropper: the board is off and nobody is asked | the cropper is handed none and reads the game's own file: the game's board over a game with corners; a page at the first picture over a game without, or the refusal before the claim of a launch that page would end |
 | A setting the configurator's mapping refuses of every scoreboard, on a launch whose board is neither drawn nor read (a scale that is not positive; a size, a position, a flip or corners that do not read) | not asked: the launch plays | ends once the game is claimed, with the mapping's status and sentence and the claim given back; corners with a fraction or as one scalar in the canonical key differ so for a board in use too |
+| Program's line into the stitched archive alone, of a game that is calibrated first | refuses the line as written, with status 1 ("AMD Program has no stitched archive sink"): its own choice of graph there has no stitched archive | calibrates, opens the page at its first picture and writes the panorama's file |
+| The first pair and the restart's record, behind a calibration with no page | acknowledges the restart at its first pair: the first frame record stands ahead of `playback-restart status=complete` | says the restart's record first |
+| The panorama's line at another rotation than the saved output's | leaves the game its corners | retires the corners with the output they were chosen on |
+| The selector's page behind a calibration in a managed run | played, by its code | refused before the claim by name |
 | A Stop with the page open in a run that writes | drains | the pairs behind the cropper have the application's five seconds: in the case's launches the archive was whole and the last record said 0.73 s behind the Stop on the Radeon RX 9060 XT and 0.79 s behind it on the Radeon 780M |
 
 `amd_scoreboard_cases_test` plays the cases on a Radeon with the launcher
