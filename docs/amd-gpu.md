@@ -2712,6 +2712,14 @@ pending, each open at the one value those sources write and at no other:
 `.frame-num-reset-on-stream-reset=0`, `.frame-num-reset-on-eos=0` and
 `pipeline.hmstitcher.show=0` (`kDesktopConstants`; `amd_calibration_launch_test`
 reads `StitchingExperimentDialog.cpp` and `HStreamWindow.cpp` for them).
+Three more are what an exported job's line names: the switch of the recorded
+sound (`pipeline.hmaudio.enable`, as 0 or 1 where the line names it; a lower
+layer's value there ends no launch and is asked nothing), and the stitched
+archive's filter and bitrate (`pipeline.sink5.interpolation-method`,
+`pipeline.sink5.bitrate`), read of whichever layer names them where that
+archive is among the line's sinks, the filter as a name the application's
+parser knows and the bitrate as a whole number above nought that an int
+holds.
 Each value is read before the game is claimed with the reader the
 application reads it with: a filter spelled `1` is no YAML boolean, a
 reference has to be `[-]HH:MM:SS` with an optional `.mmm`, a blend the live
@@ -4087,20 +4095,24 @@ variable it would ask at a page behind the mask's passes, which is refused
 by name.
 
 Refused by name before the game is claimed (`an encode job of a game that
-would be calibrated first`): a job that makes its alignment (a game that is
-new or pending, a forced line); a job whose rink mask is made in the graph it
-asks for, a mask of the first frame; and a job of a game whose rink mask
-keeps its frame at another precision than the job stitches at, for which the
-mask would be made again. The application never takes the settings' pace for
-a job, so where a job with a first-frame mask plays from the recording's
-beginning its graph is kept whatever `playback.realtime` says, and the job is
-refused there in the sentence of an output on a kept graph; from a later
-start it is refused by the job's name. A job under
-`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A
-job whose recipe names the two settings the desktop's main window writes on
-every line (`stitching.sync_method`,
-`pipeline.hmstitcher.properties.high-bit-depth`) is played where its line
-without the flag is.
+would be calibrated first`): a job that would calibrate while a prompt's
+variable asks for its prompt (`HSTREAM_RINK_LEVELING_FLOW`,
+`HSTREAM_PROJECTION_CROP_FLOW` or `HSTREAM_RINK_MASK_PAINT_FLOW` at `1`,
+which a job exported with `--calibration-prompts` keeps: under the finalizer
+nobody answers); a job that makes its alignment (a game that is new or
+pending, a forced line); a job of a game with a pending view edit, which
+would frame the saved alignment again; a job whose rink mask is made in the
+graph it asks for, a mask of the first frame, whether the application would
+keep that graph or make it again; a job of a game whose rink mask keeps its
+frame at another precision than the job stitches at, for which the mask would
+be made again; and Program's job of a launch whose settings, in the account's
+layer or the game's own, switch the stitcher's own rink mask off
+(`pipeline.hmstitcher.private-properties.calibrate-field-mask`): the start-up
+sees the mask made and the application would make none. A job under
+`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A job whose recipe names
+the two settings the desktop's main window writes on every line
+(`stitching.sync_method`, `pipeline.hmstitcher.properties.high-bit-depth`) is
+played where its line without the flag is.
 
 A job whose one encoder is the stitched archive is written on the panorama's
 line (`--stitching-calibration-only` `--enable-sinks=ENCODE_STITCHED_FILE`),
