@@ -9,7 +9,9 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -24,8 +26,13 @@ void Check(bool value, const char* message) {
     throw std::runtime_error(message);
 }
 std::string output;
+// Called when the application prints its runtime commands: playPipelines does that once its pipelines are
+// started and before it runs its loop, and a test has no other place to stand between the two.
+std::function<void()> at_runtime_commands;
 void Capture(const gchar* text) {
   output += text;
+  if (at_runtime_commands && std::strstr(text, "Runtime commands:"))
+    at_runtime_commands();
 }
 // What the application says on its error stream: kept for the checks, and passed on to the test's log.
 std::string errors;
@@ -645,10 +652,12 @@ struct PipelineSeekAdmissionTestAccess {
   // The watchdog's minute and the stage's loop, made as run() makes them: createMainLoop, which arms the
   // watchdog and then pauses each pipeline for its models, where a detector's missing engine is built for
   // minutes, and playPipelines, whose loop has the timer that looks. The minute is of the loop's time. A run
-  // that comes to its loop with its minute long gone plays on: here until its operator's q. A minute that goes
-  // by while the loop runs still stops the run, at the timer's next look, and so it does where an earlier loop
-  // left a pause by the key p noted: the stage's pipelines play, and that pause is over. The stage has one
-  // context with no pipeline, which keeps its loop turning, and playPipelines is given no pipeline to start.
+  // that comes to its loop with its minute long gone plays on: here until its operator's q. The minute is
+  // spent twice there: before playPipelines, as in the pause for the models, and inside it once the pipelines
+  // are started, where an engine is built on a device that gets no such pause. A minute that goes by while the
+  // loop runs still stops the run, at the timer's next look, and so it does where an earlier loop left a pause
+  // by the key p noted: the stage's pipelines play, and that pause is over. The stage has one context with no
+  // pipeline, which keeps its loop turning, and playPipelines is given no pipeline to start.
   void CheckWatchdogAndLoop() {
     using Clock = std::chrono::steady_clock;
     const int stdin_before = dup(STDIN_FILENO);
@@ -709,14 +718,25 @@ struct PipelineSeekAdmissionTestAccess {
           stage.timed_run_last_progress_wall_ != Clock::time_point{},
           "createMainLoop did not arm a limited run's watchdog");
       stage.key_pause_active_ = test.key_pause_left;
-      if (test.minute_gone_before_loop)
+      bool spent_behind_the_start = false;
+      if (test.minute_gone_before_loop) {
         stage.timed_run_last_progress_wall_ = Clock::now() - std::chrono::seconds(61);
+        at_runtime_commands = [&] {
+          std::lock_guard<std::mutex> lock(stage.playback_timing_mu_);
+          stage.timed_run_last_progress_wall_ = Clock::now() - std::chrono::seconds(61);
+          spent_behind_the_start = true;
+        };
+      }
       Turn turn{&stage, ends[1]};
       const guint act = test.minute_gone_before_loop ? g_timeout_add(500, look_then_quit, &turn)
                                                      : g_timeout_add(100, minute_goes_by, &turn);
       const guint guard = g_timeout_add_seconds(20, give_up, &turn);
       errors.clear();
       const absl::Status played = stage.playPipelines(nothing_to_start, cleanup);
+      at_runtime_commands = nullptr;
+      Check(
+          spent_behind_the_start == test.minute_gone_before_loop,
+          "playPipelines did not print its runtime commands between its pipelines' start and its loop");
       if (!turn.acted)
         g_source_remove(act);
       if (!turn.gave_up)
