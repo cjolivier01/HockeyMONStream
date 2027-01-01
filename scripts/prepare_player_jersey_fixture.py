@@ -3,7 +3,13 @@
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
+
+# strhub can load ONNX Runtime's package (through pytorch_lightning and torchmetrics, where librosa and
+# requests are installed too), and that package makes an event client when it is imported. This, set before
+# the import, leaves the client unmade (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 
 def main():

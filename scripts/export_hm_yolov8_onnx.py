@@ -11,6 +11,11 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+# MMDetection can load ONNX Runtime's package (through an mmcv that imports kornia), and that package makes an
+# event client when it is imported. This, set before the import, leaves the client unmade
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 DEFAULT_CHECKPOINT_URL = (
     "https://github.com/cjolivier01/HockeyMONStream/releases/download/pretrained-assets-v1/"
     "hm_crowdhuman_yolov8_m_1984_736_epoch90-47e63395bb36353e.pth"
