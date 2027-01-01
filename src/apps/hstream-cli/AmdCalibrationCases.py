@@ -68,7 +68,7 @@ CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "s
          # Outputs on a graph the application keeps (unit 30m): where the alignment stands, and where the
          # launch makes it.
          "kept_completed", "kept_owed", "kept_monitor", "monitor_kept_plain", "kept_stitched", "kept_program",
-         "kept_preview", "kept_channels", "kept_commands"]
+         "kept_preview", "kept_channels", "kept_camera", "kept_commands"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
@@ -235,7 +235,8 @@ NOT_PLAYED = {
                                     "graph of its that frames it calibrates such a game and then ends at the "
                                     "map's load, which this case does not play",
                      kept_stitched="the launcher's own runner writes no stitched archive",
-                     kept_channels="the launcher's own runner shows no channel of Stitched's on Program's line"),
+                     kept_channels="the launcher's own runner shows no channel of Stitched's on Program's line",
+                     kept_camera="the launcher's own runner shows no channel of a camera's on Program's line"),
 }
 
 # The maps a launch that makes the alignment writes: two of them tell a new solve by their times.
@@ -1600,12 +1601,17 @@ def layered(case, run, what, channel):
     """A preview that is launched with the Rink layer says once the mask the layer of the channel it shows
     loaded, the game's own as the launch leaves it, and says of no mask that it could not be read: a graph
     the application keeps is built before its calibration, and its layer asks for no mask until a frame of
-    that graph names its output."""
+    that graph names its output. A camera's channel has no such layer: its picture is the camera's, and no
+    mask is said for it."""
     if not case.context.answers["layers"]:
         return
     text = text_of(run)
     mask = "HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=loaded" % (channel, case.state / "rink_mask_0.png")
-    assert text.count(mask + "\n") == 1, (case.name, what, "the Rink layer's mask", text[-3000:])
+    if channel.startswith("source"):
+        own = re.findall(r"^HSTREAM_PREVIEW_OVERLAY channel=%s .*$" % re.escape(channel), text, re.M)
+        assert not own, (case.name, what, "a mask is said for a camera's channel", own)
+    else:
+        assert text.count(mask + "\n") == 1, (case.name, what, "the Rink layer's mask", text[-3000:])
     unread = re.findall(r"^HSTREAM_PREVIEW_OVERLAY .* status=(?:validation-failed|texture-upload-failed).*$", text, re.M)
     assert not unread, (case.name, what, "the Rink layer says a mask it could not read", unread)
 
@@ -1630,7 +1636,8 @@ def kept_with(case, what, sinks, active="program"):
     is sized, and the outputs behind a batch demux are handed them. Held: the calibration, made once; the
     pairs against the line's limit, as each program counts them; an archive for each one the line names, with
     a picture for each pair; and, with the render sink, the channel `active` shown once under the desktop's
-    channels, with the Rink layer's mask where the role's preview is launched with its layers."""
+    channels, with the Rink layer's mask where the role's preview is launched with its layers and the
+    channel has that layer."""
     answers = case.context.answers
     preview = "RENDER" in sinks.split(",")
     more, environment = [], None
@@ -1684,11 +1691,22 @@ def kept_preview(case):
 
 def kept_channels(case):
     """That launch under a preview alone, with Stitched's channel shown: the channel behind the tracked
-    panorama, which has a batch demux of its own."""
+    panorama, which has a batch demux of its own. The caps that come to it are the play tracker's, which
+    keep the cameras' size when the stitcher sizes its canvas: the channel takes the size of its pictures
+    from the stitcher's own caps."""
     assert case.name not in NOT_PLAYED.get(case.context.role, {}), (
         case.name, "not played by this program: " + NOT_PLAYED[case.context.role][case.name])
     return kept_with(case, "a first-frame mask at the start under a preview, Stitched shown", "RENDER",
                      active="stitched")
+
+
+def kept_camera(case):
+    """That launch under a preview alone, with a camera's channel shown: the channel behind the sources,
+    before the stitcher, whose caps are the camera's own and are said once."""
+    assert case.name not in NOT_PLAYED.get(case.context.role, {}), (
+        case.name, "not played by this program: " + NOT_PLAYED[case.context.role][case.name])
+    return kept_with(case, "a first-frame mask at the start under a preview, a camera shown", "RENDER",
+                     active="source0")
 
 
 def completion_with_outputs(case, what, start=None):

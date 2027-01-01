@@ -1308,6 +1308,18 @@ GstPadProbeReturn AtEntry(GstPad* pad, GstPadProbeInfo* info, gpointer channel) 
       state->Flushed(GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP);
       return GST_PAD_PROBE_OK;
     }
+    // A caps event is given the size of the channel's pictures where the channel's parts say who names it
+    // (PreviewChannelParts::picture_size, unit 30m): the event that takes its place is the one the pad
+    // keeps, the one the opener is handed at the first picture and the one that goes on. No lock of the
+    // channel's is held here, and the parts are as they were set before the probe was.
+    if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS && state->parts().picture_size) {
+      int width = 0, height = 0;
+      if (state->parts().picture_size(&width, &height))
+        if (GstEvent* sized = CapsEventAtSize(event, width, height)) {
+          gst_event_unref(event);
+          GST_PAD_PROBE_INFO_DATA(info) = event = sized;
+        }
+    }
     // An event of the stream goes on to the sink, for the output to read. Where nobody reads, it is
     // dropped here, and the pad answers that it was taken: the sink keeps what it is given for a reader
     // only up to its bound, and one that was ended takes nothing. The channel then answers the stream's

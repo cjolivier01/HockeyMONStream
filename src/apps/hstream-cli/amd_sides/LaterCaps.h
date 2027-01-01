@@ -37,11 +37,35 @@
 // Program's line the application's demux stands behind the cropper, whose caps are Program's from the
 // start. The stitched archive's branch is the AMD launcher's element with a demux of its own inside, which
 // no side reaches into: the sinks' side gives that element one caps event, the last (ArchiveSinks.cpp).
+//
+// Behind the play tracker the stitcher's later size does not come by itself. The play tracker's element
+// says the size of its first caps again when the stitcher's caps change: an element of the shared video
+// plugin whose output size nothing names takes it from its input once, at its first negotiation, and keeps
+// it (gstvideoprep.cpp, gst_videoprep_fixate_caps), unless its algorithm sizes its output while it runs,
+// as the stitcher's and the cropper's do and the play tracker's does not. So behind the play tracker of a
+// graph that calibrates and is kept the caps name the cameras' size, twice, for pictures of the canvas's.
+// The channel of Stitched's stands there. It asks the stitcher itself: a caps event at its entry is given
+// the size the stitcher's own source caps name (SizeSaidAt, CapsEventAtSize; PreviewChannel.h,
+// PreviewChannelParts::picture_size), and the demux inside the channel then gets the two sizes, the second
+// of which the probe hands on. Nothing of the shared plugin is changed for it. Nothing else behind the
+// play tracker takes a size from its caps on AMD: the cropper's converter passes a picture through on caps
+// that are equal on its two sides, and the stitched archive's copy is taken before the play tracker.
 // docs/gpu-backend-one-application-plan.md, unit 30m.
 namespace hm::application::amd {
 
 // Hands the later caps of `demux` on from now on: one probe at its pad `sink`, which stays for as long as
 // the pad does. False, and nothing added, where the element is null or has no pad of that name.
 bool HandOnLaterCaps(GstElement* demux);
+
+// The size the caps name that `pad` has now. False, with the two numbers as they were, where the pad is
+// null, has said no caps yet, or has caps that name no size. It takes the pad's own lock for the read and
+// waits for nothing else.
+bool SizeSaidAt(GstPad* pad, int* width, int* height);
+
+// A caps event at another size: `event`'s own caps with `width` and `height` in the place of theirs, as a
+// new event under `event`'s sequence number, for the caller to put in `event`'s place. Null, and nothing
+// made, where `event` is no caps event, its caps name no size, the size asked for is none, or they name it
+// already.
+GstEvent* CapsEventAtSize(GstEvent* event, int width, int height);
 
 } // namespace hm::application::amd

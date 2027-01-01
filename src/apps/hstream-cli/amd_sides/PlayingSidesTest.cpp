@@ -373,6 +373,104 @@ std::string FrameSizeBehindTwoCaps(GstElement* demux) {
   return size;
 }
 
+// Stitched's channel as a graph that calibrates and is kept gives it its stream (unit 30m). `stitcher` is the
+// source pad of the graph's stitcher, which says 640 by 480 where it starts and 320 by 96 once its canvas
+// is sized. The caps that come to the channel are the play tracker's, which says its first size both
+// times: the channel's entry is given the stream's start, caps of 640 by 480, the mux's update-caps event
+// for the batch's one frame, and caps of 640 by 480 again. Returns the size the entry keeps then and the
+// size the caps of the channel's frame's pad name, with a space between: the stitcher's second size at the
+// entry where the channel asks the stitcher (PreviewChannel.h, PreviewChannelParts::picture_size), and at
+// the frame's pad too where later caps are handed on there (LaterCaps.h).
+std::string SizesBehindAPlayTracker(GstElement* channel, GstPad* stitcher) {
+  GstElement* demux = channel ? gst_bin_get_by_name(GST_BIN(channel), "stitched_gpu_preview_frames") : nullptr;
+  GstPad* entry = channel ? gst_element_get_static_pad(channel, "sink") : nullptr;
+  GstPad* in = demux ? gst_element_get_static_pad(demux, "sink") : nullptr;
+  GstPad* frame = demux ? gst_element_get_static_pad(demux, "src_0") : nullptr;
+  std::string sizes = "no pads";
+  // The size a pad's caps name, and their rate.
+  const auto said_at = [](GstPad* pad) {
+    std::string text;
+    if (GstCaps* has = gst_pad_get_current_caps(pad)) {
+      const GstStructure* fields = gst_caps_get_structure(has, 0);
+      int width = 0, height = 0, rate = 0, per = 0;
+      gst_structure_get_int(fields, "width", &width);
+      gst_structure_get_int(fields, "height", &height);
+      gst_structure_get_fraction(fields, "framerate", &rate, &per);
+      text = std::to_string(width) + "x" + std::to_string(height) + "@" + std::to_string(rate);
+      gst_caps_unref(has);
+    }
+    return text;
+  };
+  if (entry && in && frame && stitcher) {
+    const auto picture = [](int width, int height, int rate) {
+      GstCaps* said = gst_caps_new_simple(
+          "video/x-raw",
+          "format",
+          G_TYPE_STRING,
+          "RGBA",
+          "width",
+          G_TYPE_INT,
+          width,
+          "height",
+          G_TYPE_INT,
+          height,
+          "framerate",
+          GST_TYPE_FRACTION,
+          rate,
+          1,
+          "batch-size",
+          G_TYPE_UINT,
+          1u,
+          nullptr);
+      gst_caps_set_features(said, 0, gst_caps_features_new("memory:NVMM", nullptr));
+      return said;
+    };
+    const auto says = [&](int width, int height) {
+      GstCaps* said = picture(width, height, 25);
+      const bool kept = gst_pad_store_sticky_event(stitcher, gst_event_new_caps(said)) == GST_FLOW_OK;
+      gst_caps_unref(said);
+      return kept;
+    };
+    const auto comes = [&](int rate) {
+      GstCaps* said = picture(640, 480, rate);
+      const bool taken = gst_pad_send_event(entry, gst_event_new_caps(said));
+      gst_caps_unref(said);
+      return taken;
+    };
+    // The channel's queue hands an event on from a thread of its own: each step waits for the demux's pad.
+    const auto reaches = [&](const std::string& rate) {
+      for (int waited = 0; waited < 10000; waited += 5) {
+        const std::string has = said_at(in);
+        if (has.size() > rate.size() && has.compare(has.size() - rate.size(), rate.size(), rate) == 0)
+          return true;
+        g_usleep(5000);
+      }
+      return false;
+    };
+    GstStructure* camera = gst_structure_new_empty("video/x-raw");
+    const bool first = gst_pad_store_sticky_event(stitcher, gst_event_new_stream_start("a-stitcher")) == GST_FLOW_OK &&
+        says(640, 480) && gst_pad_send_event(entry, gst_event_new_stream_start("a-batch")) && comes(25) &&
+        gst_pad_send_event(
+            entry, gst_nvevent_new_update_caps(0, 640, 480, camera, const_cast<gchar*>("camera-0"), FALSE)) &&
+        reaches("@25");
+    gst_structure_free(camera);
+    const bool second = first && says(320, 96) && comes(24) && reaches("@24");
+    sizes = !first ? "the first caps did not pass"
+        : !second  ? "the second caps did not pass"
+                   : said_at(entry).substr(0, said_at(entry).find('@')) + " " +
+                         said_at(frame).substr(0, said_at(frame).find('@'));
+  }
+  if (frame)
+    gst_object_unref(frame);
+  if (in)
+    gst_object_unref(in);
+  if (entry)
+    gst_object_unref(entry);
+  if (demux)
+    gst_object_unref(demux);
+  return sizes;
+}
+
 // The sources' functions asked of a bin no source was made for: no, none, nothing, and nothing said.
 void TheSourcesOfABinNeverMade() {
   using namespace hm::sources;
@@ -3850,10 +3948,12 @@ void ThePreviewOfAGraphThatFollowsNone(const fs::path& games, const Chapters& ch
 // The preview of a graph that calibrates and is kept (unit 30m), beside the same build of a graph that plays.
 // A kept graph is built before its calibration: what the game's saved settings name then is the output
 // whose mask the launch is about to make again, or none. So its Rink layer asks for no mask at the build and
-// says nothing of one, where a graph that plays reads the output its document names; and its channel of
-// Stitched's hands later caps on at its demux (LaterCaps.h), where a graph that plays places nothing there.
-// The game's saved settings name an output that holds no size: a layer that asked for its mask would say
-// that it cannot be read.
+// says nothing of one, where a graph that plays reads the output its document names. The channel of
+// Stitched's is given its stream the way a kept graph gives it, behind a play tracker that says its first
+// size again: in either graph the channel asks the graph's stitcher for the size of its pictures, and in
+// the kept one it hands the later size on at its demux (LaterCaps.h), where a graph that plays places
+// nothing. The game's saved settings name an output that holds no size: a layer that asked for its mask
+// would say that it cannot be read.
 void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapters) {
   using namespace hm::application::amd;
   for (const bool kept : {true, false}) {
@@ -3889,14 +3989,17 @@ void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapter
       made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
     });
     Expect(made.ok(), what + ": the sinks are made, open: " + made.ToString());
-    // Something the tracked panorama leaves, and something that takes it: the play tracker's place.
+    // Something the tracked panorama leaves, and something that takes it: the play tracker's place. And the
+    // graph's stitcher: something whose source pad says sizes.
     GstElement* tracked = gst_element_factory_make("identity", "the_tracked_panorama");
     GstElement* taken = gst_element_factory_make("fakesink", "behind_the_tracked_panorama");
-    if (made.ok() && tracked && taken) {
+    GstElement* stitcher = gst_element_factory_make("identity", "the_stitcher");
+    if (made.ok() && tracked && taken && stitcher) {
       gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
-      gst_bin_add_many(GST_BIN(pipeline.pipeline), tracked, taken, nullptr);
+      gst_bin_add_many(GST_BIN(pipeline.pipeline), tracked, taken, stitcher, nullptr);
       Expect(gst_element_link(tracked, taken), what + ": something stands behind the tracked panorama");
       pipeline.dsplaytracker_bin.bin = tracked;
+      pipeline.hmstitcher_bin.elem_hmstitcher = stitcher;
       absl::Status built;
       std::string printed;
       const std::string said = Written(STDERR_FILENO, [&] {
@@ -3923,22 +4026,25 @@ void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapter
               what + ": its Rink layer asks for no mask at the build, whatever the game names: " + layered);
         else
           Expect(reads, what + ": its Rink layer reads the mask of the output its document names: " + layered);
-        // Stitched's channel: its demux, given a stitcher's two sizes.
-        GstElement* frames = gst_bin_get_by_name(GST_BIN(stitched->second.sink), "stitched_gpu_preview_frames");
-        Expect(frames != nullptr, what + ": Stitched's channel has its batch demux");
-        if (frames) {
-          Expect(
-              gst_element_set_state(stitched->second.sink, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE,
-              what + ": Stitched's channel takes events");
-          const std::string size = FrameSizeBehindTwoCaps(frames);
-          Expect(
-              size == (kept ? "320x96" : "640x480"),
-              what +
-                  (kept ? ": Stitched's frame is handed the stitcher's second size: "
-                        : ": Stitched's frame keeps the size its demux gave it: ") +
-                  size);
-          gst_element_set_state(stitched->second.sink, GST_STATE_NULL);
-          gst_object_unref(frames);
+        // Stitched's channel, given at its entry what comes behind a play tracker while the graph's
+        // stitcher says two sizes.
+        GstPad* says = gst_element_get_static_pad(stitcher, "src");
+        Expect(
+            says && gst_pad_set_active(says, TRUE) &&
+                gst_element_set_state(stitched->second.sink, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE,
+            what + ": the stitcher's pad says caps, and Stitched's channel takes events");
+        const std::string sizes = SizesBehindAPlayTracker(stitched->second.sink, says);
+        Expect(
+            sizes == (kept ? "320x96 320x96" : "320x96 640x480"),
+            what +
+                (kept ? ": Stitched's entry keeps the stitcher's second size and its frame is handed it: "
+                      : ": Stitched's entry keeps the size the stitcher says, and its frame the size its demux "
+                        "gave it: ") +
+                sizes);
+        gst_element_set_state(stitched->second.sink, GST_STATE_NULL);
+        if (says) {
+          gst_pad_set_active(says, FALSE);
+          gst_object_unref(says);
         }
       }
       Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
@@ -3947,6 +4053,7 @@ void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapter
     application.channels.clear();
     Silent(what + ": the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
     pipeline.dsplaytracker_bin.bin = nullptr;
+    pipeline.hmstitcher_bin.elem_hmstitcher = nullptr;
     gst_object_unref(pipeline.pipeline);
     pipeline.pipeline = nullptr;
     application.stage_contexts[0].clear();

@@ -3694,7 +3694,8 @@ cc_test(
 # before an output opens, the capture, the hold, the mute and the window, the watch's life, and a whole
 # channel in a pipeline: its output opened at the first picture, held back by a paused process, an output
 # that cannot be opened, the element going down with and without its stream's end, and an output that
-# follows its pipeline to PAUSED and back, a lent one as an owned one. No GPU.
+# follows its pipeline to PAUSED and back, a lent one as an owned one; and the size of Stitched's pictures,
+# asked of the stitcher behind a play tracker that says its first size again. No GPU.
 cc_test(
     name = "amd_preview_channel_test",
     size = "small",
@@ -4075,7 +4076,8 @@ cc_test(
 
 # A batch demux's later caps, handed on to its source pads: the batch demux itself, given events alone.
 # What it makes of a caps event behind its update-caps event by itself (nothing), a later size handed on as
-# the pad's own caps, the same size, a caps event ahead of the update-caps event, two source pads. No GPU.
+# the pad's own caps, the same size, a caps event ahead of the update-caps event, two source pads; and the
+# size a pad's caps name, and a caps event at another size. No GPU.
 cc_test(
     name = "amd_later_caps_test",
     size = "small",

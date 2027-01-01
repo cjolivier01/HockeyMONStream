@@ -677,8 +677,16 @@ class Launch:
         return total
 
     def first_picture(self):
+        # A faulty program's channel of Stitched's or of a camera's on Program's line fails at its first
+        # picture, in the words of an output that is given a picture of another size than its caps, and the
+        # run goes on without it.
+        channel = self.shown_first()
+        if self.fault == "channel_fails" and channel != "program" and "stitching-calibration-only" not in self.flags:
+            say("HSTREAM_PREVIEW channel=%s status=failed generation=2 message=Program surface disagrees with "
+                "its negotiated caps" % channel)
+            return
         say("HSTREAM_PREVIEW channel=%s status=ready generation=1 message=First GPU frame presented "
-            "resolution=1280x720" % self.shown_first())
+            "resolution=1280x720" % channel)
 
     def restart(self, saved, before):
         """The playback's restart: the detector's file is opened, which a case can hold, and the game is read
@@ -911,9 +919,11 @@ class Launch:
             channel = self.shown_first()
             if channel:
                 self.first_picture()
-                # The Rink layer of the channel shown, on Program's line: the panorama's monitor draws none.
+                # The Rink layer of the channel shown, on Program's line: the panorama's monitor draws none,
+                # and a camera's channel has none. A faulty program says a mask for a camera's channel.
                 layers = os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")
-                if ("rink" in layers and "stitching-calibration-only" not in self.flags and
+                layer = not channel.startswith("source") or self.fault == "layer_camera"
+                if ("rink" in layers and "stitching-calibration-only" not in self.flags and layer and
                         self.fault != "layer_unloaded"):
                     say("HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=loaded" % (channel, self.state / MASK))
             if self.commanded():
@@ -928,7 +938,7 @@ class Launch:
             # runner says no count and its shared graph says one, which the cases do not read: none is said here.
             if channel and self.application and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1":
                 say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (
-                    channel, 0 if self.fault == "no_draw" else min(said, PAIRS)))
+                    channel, 0 if self.fault in ("no_draw", "channel_fails") else min(said, PAIRS)))
             tracks = 0 if "stitching-calibration-only" in self.flags else 247
             if self.fault == "tracks_in_panorama":
                 tracks = 247

@@ -9,9 +9,10 @@
 // and the element going down with and without its stream's end; and an output that follows its pipeline to
 // PAUSED and back, a lent one as an owned one, beside the process's pause, and not for a seek; and a seek
 // across a channel: its output's beginning, the timeline counted from nought, the answer owed again, the
-// capture's wait, the first pair. A stand-in reads the element its branch ends in as an output of the AMD
+// capture's wait, the first pair; and the size of Stitched's pictures, asked of the stitcher where the
+// play tracker's caps keep another. A stand-in reads the element its branch ends in as an output of the AMD
 // launcher's does, on a thread of its own. No device is needed.
-// docs/gpu-backend-one-application-plan.md, units 28, 28b, 29 and 29b.
+// docs/gpu-backend-one-application-plan.md, units 28, 28b, 29, 29b and 30m.
 #include <sys/resource.h>
 
 #include <gst-nvevent.h>
@@ -33,6 +34,7 @@
 #include <vector>
 
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewOutputs.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
@@ -68,6 +70,7 @@ using hm::application::amd::PreviewWatch;
 using hm::application::amd::RunSeek;
 using hm::application::amd::SetPreviewChannelFirstPair;
 using hm::application::amd::SetPreviewChannelWindow;
+using hm::application::amd::SizeSaidAt;
 using hm::application::amd::ShowPreviewChannelFromTheStart;
 using hm::application::amd::TakeBackPreviewOutput;
 using hm::application::amd::preview_test::Controls;
@@ -1503,12 +1506,17 @@ struct Graph {
   // How many pictures reached the element the channel's branch ends in (CountAtTheEnd).
   std::atomic<int> at_the_end{0};
 
-  explicit Graph(const PreviewChannelName& name = kStitched) {
+  // `picture_size`: who names the size of the channel's pictures, where the test has somebody
+  // (PreviewChannelParts::picture_size).
+  explicit Graph(
+      const PreviewChannelName& name = kStitched,
+      std::function<bool(int* width, int* height)> picture_size = nullptr) {
     PreviewChannelParts parts;
     parts.channel = name;
     parts.pending_events = 10;
     parts.say = records.Say();
     parts.rink_mask = masks.Provider();
+    parts.picture_size = std::move(picture_size);
     parts.frames = [](GstPad** src) {
       GstElement* identity = gst_element_factory_make("identity", nullptr);
       *src = gst_element_get_static_pad(identity, "src");
@@ -4861,6 +4869,218 @@ void TestTheFramesOfABatch() {
   }
 }
 
+// A stand-in for a stitcher's source pad: it has said the caps the test had it say, and no others.
+struct SaysSizes {
+  GstPad* pad = gst_pad_new("src", GST_PAD_SRC);
+  SaysSizes() {
+    gst_pad_set_active(pad, TRUE);
+    (void)gst_pad_store_sticky_event(pad, gst_event_new_stream_start("a-stitcher"));
+  }
+  ~SaysSizes() {
+    gst_object_unref(pad);
+  }
+  bool Say(int width, int height) {
+    GstCaps* caps = gst_caps_new_simple(
+        "video/x-raw", "format", G_TYPE_STRING, "RGBA", "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, nullptr);
+    gst_caps_set_features(caps, 0, gst_caps_features_new("memory:NVMM", nullptr));
+    const bool kept = gst_pad_store_sticky_event(pad, gst_event_new_caps(caps)) == GST_FLOW_OK;
+    gst_caps_unref(caps);
+    return kept;
+  }
+  std::function<bool(int*, int*)> Size() {
+    return [pad = pad](int* width, int* height) { return SizeSaidAt(pad, width, height); };
+  }
+};
+
+// The size a pad's caps name now, and one more field of them, as text; nothing for a pad without caps.
+std::string SaidAt(GstPad* pad, const char* field = nullptr) {
+  GstCaps* has = pad ? gst_pad_get_current_caps(pad) : nullptr;
+  if (!has)
+    return "";
+  const GstStructure* fields = gst_caps_get_structure(has, 0);
+  int width = 0, height = 0;
+  gst_structure_get_int(fields, "width", &width);
+  gst_structure_get_int(fields, "height", &height);
+  std::string text = std::to_string(width) + "x" + std::to_string(height);
+  int numerator = 0, denominator = 0;
+  if (field && gst_structure_get_fraction(fields, field, &numerator, &denominator))
+    text += " " + std::to_string(numerator) + "/" + std::to_string(denominator);
+  gst_caps_unref(has);
+  return text;
+}
+
+// Stitched's channel as a graph that calibrates and is kept gives it its stream (unit 30m, LaterCaps.h).
+// The stitcher says the cameras' size and, once its canvas is sized, the canvas's. The caps that come to
+// the channel are the play tracker's, and the play tracker says the cameras' size both times. The picture
+// that follows is the canvas's. A channel that asks the stitcher (PreviewChannelParts::picture_size) keeps
+// the canvas's size at its entry from the second caps on, hands its opener that size at the first picture
+// and sends it on to the sink its output reads. A channel that asks nobody is the fault this was made for:
+// its opener is handed the cameras' size for a picture of the canvas's. A stitcher that has said no caps
+// yet answers nothing, and the caps that come stand.
+void TestThePicturesSizeFromTheStitcher() {
+  struct One {
+    std::string what;
+    // Whether the channel asks the stitcher, and what the stitcher says before each of the two caps that
+    // come to the channel: a size, or nothing.
+    bool asks;
+    bool first, second;
+    // The size the entry keeps after the second caps, the opener is handed and the sink is sent.
+    std::string size;
+  };
+  for (const One& one :
+       {One{"a channel that asks a stitcher which sized its canvas later", true, true, true, "32x18"},
+        One{"a channel that asks nobody", false, true, true, "64x36"},
+        One{"a channel that asks a stitcher which has said no caps yet", true, false, false, "64x36"}}) {
+    SaysSizes stitcher;
+    Graph graph(kStitched, one.asks ? stitcher.Size() : nullptr);
+    GstPad* entry = gst_element_get_static_pad(graph.channel, "sink");
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    GstPad* read = handoff ? gst_element_get_static_pad(handoff, "sink") : nullptr;
+    Expect(entry && read, one.what + ": the channel's entry and the sink its output reads");
+    // The cameras' size at the stitcher, and the play tracker's first caps: the test's source says them
+    // when it starts.
+    if (one.first)
+      Expect(stitcher.Say(64, 36), one.what + ": the stitcher says the cameras' size");
+    graph.Play();
+    Expect(
+        Until([&] { return SaidAt(entry, "framerate") == "64x36 30/1"; }),
+        one.what + ": the first caps stand at the entry as they came: " + SaidAt(entry, "framerate"));
+    // The canvas is sized: the stitcher says its size, and the play tracker says its first size again.
+    if (one.second)
+      Expect(stitcher.Say(32, 18), one.what + ": the stitcher says its canvas's size");
+    GstCaps* again =
+        gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=64,height=36,framerate=25/1");
+    gst_app_src_set_caps(GST_APP_SRC(graph.source), again);
+    gst_caps_unref(again);
+    Expect(
+        Until([&] { return SaidAt(entry, "framerate") == one.size + " 25/1"; }),
+        one.what + ": the second caps stand at the entry at " + one.size + ", with what else they say: " +
+            SaidAt(entry, "framerate"));
+    Expect(
+        Until([&] { return SaidAt(read, "framerate") == one.size + " 25/1"; }),
+        one.what + ": and go on to the sink the output reads: " + SaidAt(read, "framerate"));
+    Expect(graph.opened == 0, one.what + ": no output opens for caps");
+    // The picture, which in the graph is the canvas's.
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), one.what + ": the first picture is taken");
+    const std::string width = "width=(int)" + one.size.substr(0, one.size.find('x'));
+    const std::string height = "height=(int)" + one.size.substr(one.size.find('x') + 1);
+    Expect(
+        graph.opened == 1 && graph.opened_caps.find(width) != std::string::npos &&
+            graph.opened_caps.find(height) != std::string::npos &&
+            graph.opened_caps.find("framerate=(fraction)25/1") != std::string::npos,
+        one.what + ": the opener is handed caps of " + one.size + ": " + graph.opened_caps);
+    if (read)
+      gst_object_unref(read);
+    if (handoff)
+      gst_object_unref(handoff);
+    if (entry)
+      gst_object_unref(entry);
+  }
+}
+
+// The same stream given to a channel that has the batch's own element inside, at the channel's entry and
+// with events alone: what comes out at the pad of the channel's frame, which the sink reads. The channel of
+// a graph that calibrates and is kept asks the stitcher and hands later caps on (LaterCaps.h): its frame's
+// pad ends at the canvas's size. With the hand-on alone, which is what the channel had before it asked the
+// stitcher, the two caps that come name one size and there is nothing to hand on: the frame's pad keeps the
+// cameras' size. A channel of a graph that plays asks too, of a stitcher that said its canvas's size from
+// the start: nothing changes.
+void TestTheFramesBehindAPlayTracker() {
+  struct One {
+    std::string what;
+    bool asks, later_caps;
+    // What the stitcher has said before each of the two caps that come to the channel: a width, or none.
+    int first, second;
+    std::string size;
+  };
+  for (const One& one :
+       {One{"a kept graph's channel, which asks the stitcher and hands later caps on", true, true, 640, 320, "320x96"},
+        One{"a channel that hands later caps on and asks nobody", false, true, 640, 320, "640x480"},
+        One{"a kept graph's channel whose stitcher has said no caps yet", true, true, 0, 0, "640x480"},
+        One{"a channel of a graph that plays", true, false, 640, 640, "640x480"}}) {
+    SaysSizes stitcher;
+    PreviewChannelParts parts;
+    parts.channel = kStitched;
+    parts.pending_events = 10;
+    parts.later_caps = one.later_caps;
+    if (one.asks)
+      parts.picture_size = stitcher.Size();
+    parts.open = [](const GstCaps*, GstElement*, PreviewPictureTaken) {
+      return absl::StatusOr<std::unique_ptr<PreviewOutput>>(absl::InternalError("the test opens none here"));
+    };
+    GstElement* element = MakePreviewChannel(std::move(parts));
+    Expect(element != nullptr, one.what + ": the channel is made with the batch's own element");
+    if (!element)
+      continue;
+    gst_object_ref_sink(element);
+    GstElement* frames = gst_bin_get_by_name(GST_BIN(element), "stitched_gpu_preview_frames");
+    GstPad* frame = frames ? gst_element_get_static_pad(frames, "src_0") : nullptr;
+    GstPad* entry = gst_element_get_static_pad(element, "sink");
+    Expect(frame && entry, one.what + ": the channel's entry and the pad of its frame");
+    const auto caps = [&](int width, int height, int rate) {
+      GstCaps* said = gst_caps_new_simple(
+          "video/x-raw",
+          "format",
+          G_TYPE_STRING,
+          "RGBA",
+          "width",
+          G_TYPE_INT,
+          width,
+          "height",
+          G_TYPE_INT,
+          height,
+          "framerate",
+          GST_TYPE_FRACTION,
+          rate,
+          1,
+          "batch-size",
+          G_TYPE_UINT,
+          1u,
+          nullptr);
+      gst_caps_set_features(said, 0, gst_caps_features_new("memory:NVMM", nullptr));
+      const bool taken = gst_pad_send_event(entry, gst_event_new_caps(said));
+      gst_caps_unref(said);
+      return taken;
+    };
+    const auto says = [&](int width) { return width == 0 || stitcher.Say(width, width == 640 ? 480 : 96); };
+    const bool started = frame && entry && gst_element_set_state(element, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
+        gst_pad_send_event(entry, gst_event_new_stream_start("a-batch"));
+    GstStructure* camera = gst_structure_new_empty("video/x-raw");
+    std::string id = "camera-0";
+    Expect(
+        started && says(one.first) && caps(640, 480, 30) &&
+            gst_pad_send_event(entry, gst_nvevent_new_update_caps(0, 640, 480, camera, id.data(), FALSE)),
+        one.what + ": the entry takes a stream's start, the first caps and the mux's update-caps event");
+    gst_structure_free(camera);
+    Expect(
+        Until([&] { return SaidAt(frame) == "640x480"; }),
+        one.what + ": the frame's pad has the caps the demux made: " + SaidAt(frame));
+    Expect(SaidAt(entry, "framerate") == "640x480 30/1", one.what + ": the entry keeps the first caps as they came");
+    // The canvas is sized; the play tracker says its first size again.
+    Expect(started && says(one.second) && caps(640, 480, 25), one.what + ": the entry takes the second caps");
+    Expect(
+        SaidAt(entry, "framerate") == (one.asks && one.second == 320 ? "320x96 25/1" : "640x480 25/1"),
+        one.what + ": the entry keeps the second caps at the size the stitcher says: " + SaidAt(entry, "framerate"));
+    // The demux has the second caps once its own pad keeps them: what it made of them is made by then.
+    GstPad* into = frames ? gst_element_get_static_pad(frames, "sink") : nullptr;
+    Expect(
+        Until([&] { return SaidAt(into, "framerate").find(" 25/1") != std::string::npos; }),
+        one.what + ": the second caps reach the demux: " + SaidAt(into, "framerate"));
+    Expect(SaidAt(frame) == one.size, one.what + ": the frame's pad is at " + one.size + ": " + SaidAt(frame));
+    gst_element_set_state(element, GST_STATE_NULL);
+    if (into)
+      gst_object_unref(into);
+    if (entry)
+      gst_object_unref(entry);
+    if (frame)
+      gst_object_unref(frame);
+    if (frames)
+      gst_object_unref(frames);
+    gst_object_unref(element);
+  }
+}
+
 // What is asked of an element that is no channel is nothing, and so is an output that is none.
 void TestWhatIsNoChannel() {
   Records records;
@@ -5138,6 +5358,8 @@ int main(int argc, char** argv) {
   TestBeforeTheFirstPicture();
   TestPropertiesOneAtATime();
   TestTheFramesOfABatch();
+  TestThePicturesSizeFromTheStitcher();
+  TestTheFramesBehindAPlayTracker();
   TestWhatIsNoChannel();
   TestAPictureThatLacksOneThing();
   TestAnOutputThatCannotSayWhatItDrew();

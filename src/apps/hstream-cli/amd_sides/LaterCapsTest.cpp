@@ -1,6 +1,7 @@
 // A batch demux's later caps, handed on to its source pads (LaterCaps.h): the batch demux itself, given
 // events alone. What the demux makes of a caps event behind its `update-caps` event by itself, which is
-// nothing, is held first: the hand-on stands on it. No picture and no device.
+// nothing, is held first: the hand-on stands on it. Then the two functions Stitched's channel sizes a caps
+// event with: the size a pad's caps name, and a caps event at another size. No picture and no device.
 // docs/gpu-backend-one-application-plan.md, unit 30m.
 #include <gst/gst.h>
 
@@ -15,7 +16,9 @@
 #include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
 
 namespace {
+using hm::application::amd::CapsEventAtSize;
 using hm::application::amd::HandOnLaterCaps;
+using hm::application::amd::SizeSaidAt;
 
 int failures = 0;
 int checks = 0;
@@ -297,6 +300,76 @@ void TestNothingToHandOn() {
 }
 } // namespace
 
+// The size a pad's caps name now, which Stitched's channel asks of the stitcher's source pad: none before
+// the pad has said caps, the size of the caps it said last from then on, and none for caps without a size.
+void TestTheSizeAPadSays() {
+  int width = 11, height = 12;
+  Expect(!SizeSaidAt(nullptr, &width, &height) && width == 11 && height == 12, "no pad says no size");
+  GstPad* pad = gst_pad_new("src", GST_PAD_SRC);
+  gst_pad_set_active(pad, TRUE);
+  Expect(
+      !SizeSaidAt(pad, &width, &height) && width == 11 && height == 12,
+      "a pad that has said no caps yet says no size, and the numbers stand");
+  const auto say = [&](GstCaps* caps) {
+    const bool kept = gst_pad_store_sticky_event(pad, gst_event_new_caps(caps)) == GST_FLOW_OK;
+    gst_caps_unref(caps);
+    return kept;
+  };
+  Expect(gst_pad_store_sticky_event(pad, gst_event_new_stream_start("a-stitcher")) == GST_FLOW_OK, "the start");
+  Expect(say(Nvmm(Picture(kCameraWidth, kCameraHeight))), "the pad says the cameras' size");
+  Expect(
+      SizeSaidAt(pad, &width, &height) && Size(width, height) == Size(kCameraWidth, kCameraHeight),
+      "the size of the caps it said: " + Size(width, height));
+  Expect(say(Nvmm(Picture(kCanvasWidth, kCanvasHeight))), "the pad says the canvas's size");
+  Expect(
+      SizeSaidAt(pad, &width, &height) && Size(width, height) == Size(kCanvasWidth, kCanvasHeight),
+      "the size of the caps it said last: " + Size(width, height));
+  Expect(say(gst_caps_new_empty_simple("audio/x-raw")), "the pad says caps without a size");
+  Expect(
+      !SizeSaidAt(pad, &width, &height) && Size(width, height) == Size(kCanvasWidth, kCanvasHeight),
+      "caps without a size say none, and the numbers stand");
+  gst_object_unref(pad);
+}
+
+// A caps event at another size: the event's own caps with the size replaced and nothing else, under the
+// event's number; nothing for an event that is no caps event, for caps without a size, for no size, and
+// for the size the event has.
+void TestACapsEventAtAnotherSize() {
+  GstCaps* said = Nvmm(Picture(kCameraWidth, kCameraHeight));
+  GstEvent* event = gst_event_new_caps(said);
+  GstEvent* sized = CapsEventAtSize(event, kCanvasWidth, kCanvasHeight);
+  Expect(sized != nullptr && sized != event, "an event of another size is made");
+  if (sized) {
+    GstCaps* has = nullptr;
+    gst_event_parse_caps(sized, &has);
+    GstCaps* expected = Nvmm(Picture(kCanvasWidth, kCanvasHeight));
+    gchar* text = gst_caps_to_string(has);
+    Expect(gst_caps_is_equal(has, expected), std::string("the event's own caps at the size asked for: ") + text);
+    g_free(text);
+    gst_caps_unref(expected);
+    Expect(gst_event_get_seqnum(sized) == gst_event_get_seqnum(event), "under the event's number");
+    gst_event_unref(sized);
+  }
+  GstCaps* still = nullptr;
+  gst_event_parse_caps(event, &still);
+  Expect(gst_caps_is_equal(still, said), "the event it was made from is as it was");
+  Expect(CapsEventAtSize(event, kCameraWidth, kCameraHeight) == nullptr, "nothing for the size the event has");
+  Expect(
+      CapsEventAtSize(event, 0, kCanvasHeight) == nullptr && CapsEventAtSize(event, kCanvasWidth, -1) == nullptr,
+      "nothing for a size that is none");
+  Expect(CapsEventAtSize(nullptr, kCanvasWidth, kCanvasHeight) == nullptr, "nothing for no event");
+  gst_event_unref(event);
+  gst_caps_unref(said);
+  GstEvent* start = gst_event_new_stream_start("a-stream");
+  Expect(CapsEventAtSize(start, kCanvasWidth, kCanvasHeight) == nullptr, "nothing for an event that is no caps event");
+  gst_event_unref(start);
+  GstCaps* sound = gst_caps_new_empty_simple("audio/x-raw");
+  GstEvent* unsized = gst_event_new_caps(sound);
+  gst_caps_unref(sound);
+  Expect(CapsEventAtSize(unsized, kCanvasWidth, kCanvasHeight) == nullptr, "nothing for caps that name no size");
+  gst_event_unref(unsized);
+}
+
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
   // A critical of GLib's or of GStreamer's ends this test: an event pushed on a pad that is none, or out of
@@ -308,6 +381,8 @@ int main(int argc, char** argv) {
   TestBeforeTheUpdate();
   TestTwoPads();
   TestNothingToHandOn();
+  TestTheSizeAPadSays();
+  TestACapsEventAtAnotherSize();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

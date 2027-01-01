@@ -155,20 +155,22 @@ def main():
 
         # A program that calibrates and plays as each of the two does is accepted by every case its role
         # plays. One case is not the application's: what it says of a game edited while its playback restarts
-        # is not written. Three are not the launcher's, whose own runner takes no framed camera, writes no
-        # stitched archive and shows no channel of Stitched's on Program's line. Each says so for that role.
+        # is not written. Four are not the launcher's, whose own runner takes no framed camera, writes no
+        # stitched archive and shows no channel of Stitched's or of a camera's on Program's line. Each says
+        # so for that role.
         for case in module.CASES:
             if case not in module.NOT_PLAYED["launcher"]:
                 accepted(case, False, "the launcher's role")
             if case not in module.NOT_PLAYED["one"]:
                 accepted(case, True, "the one application's role")
         expect({role: list(cases) for role, cases in module.NOT_PLAYED.items()} ==
-               {"one": ["restart_edit"], "launcher": ["framed_refused", "kept_stitched", "kept_channels"]},
+               {"one": ["restart_edit"],
+                "launcher": ["framed_refused", "kept_stitched", "kept_channels", "kept_camera"]},
                "the cases a role does not play")
         refused(None, "restart_edit", True, "not played by this program")
         for case in module.NOT_PLAYED["launcher"]:
             refused(None, case, False, "not played by this program")
-        expect(len(module.CASES) == 44, "forty-four cases")
+        expect(len(module.CASES) == 45, "forty-five cases")
         # The case that solves from an edited match set needs the program that makes one, and says so.
         count[0] += 1
         bare = module.Context(program(programs, "one-bare", answers_of("one"), True), True, source, START,
@@ -429,6 +431,7 @@ def main():
                 ("kept_outputs_refused", "kept_program", True, ("the status", "78")),
                 ("kept_outputs_refused", "kept_preview", False, ("the status", "78")),
                 ("kept_outputs_refused", "kept_channels", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_camera", True, ("the status", "78")),
                 ("kept_outputs_refused", "kept_commands", True, ("the status", "78")),
                 ("kept_outputs_refused", "kept_completed", True, ("the status", "78")),
                 ("kept_outputs_refused", "kept_owed", True, ("the status", "78")),
@@ -445,6 +448,14 @@ def main():
                 ("monitor_archives", "monitor_kept_plain", True, ("an archive was written",)),
                 ("no_draw", "kept_preview", True, ("the pictures the channel drew",)),
                 ("no_draw", "kept_channels", True, ("the pictures the channel drew",)),
+                ("no_draw", "kept_camera", True, ("the pictures the channel drew",)),
+                # Stitched's channel stands behind the play tracker, whose caps keep the cameras' size when
+                # the stitcher sizes its canvas: an application whose channel goes by those caps fails at its
+                # first picture, and its run goes on and ends well without the channel. A camera's channel
+                # is held the same way, and says no mask.
+                ("channel_fails", "kept_channels", True, ("the channels that said a first picture",)),
+                ("channel_fails", "kept_camera", True, ("the channels that said a first picture",)),
+                ("layer_camera", "kept_camera", True, ("a mask is said for a camera's channel",)),
                 ("no_draw", "monitor_kept_plain", True, ("the pictures the channel drew",)),
                 ("layer_unloaded", "kept_outputs", True, ("the Rink layer's mask",)),
                 ("layer_unloaded", "kept_preview", True, ("the Rink layer's mask",)),

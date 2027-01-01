@@ -66,4 +66,33 @@ bool HandOnLaterCaps(GstElement* demux) {
   return probe != 0;
 }
 
+bool SizeSaidAt(GstPad* pad, int* width, int* height) {
+  GstCaps* said = pad ? gst_pad_get_current_caps(pad) : nullptr;
+  int said_width = 0, said_height = 0;
+  const bool sized = SizeOf(said, &said_width, &said_height);
+  if (said)
+    gst_caps_unref(said);
+  if (sized) {
+    *width = said_width;
+    *height = said_height;
+  }
+  return sized;
+}
+
+GstEvent* CapsEventAtSize(GstEvent* event, int width, int height) {
+  if (!event || GST_EVENT_TYPE(event) != GST_EVENT_CAPS || width <= 0 || height <= 0)
+    return nullptr;
+  GstCaps* said = nullptr;
+  gst_event_parse_caps(event, &said);
+  int said_width = 0, said_height = 0;
+  if (!SizeOf(said, &said_width, &said_height) || (said_width == width && said_height == height))
+    return nullptr;
+  GstCaps* sized = gst_caps_copy(said);
+  gst_caps_set_simple(sized, "width", G_TYPE_INT, width, "height", G_TYPE_INT, height, nullptr);
+  GstEvent* made = gst_event_new_caps(sized);
+  gst_caps_unref(sized);
+  gst_event_set_seqnum(made, gst_event_get_seqnum(event));
+  return made;
+}
+
 } // namespace hm::application::amd

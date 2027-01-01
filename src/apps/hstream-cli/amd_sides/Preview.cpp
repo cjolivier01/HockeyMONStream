@@ -83,6 +83,7 @@
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
+#include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
@@ -162,6 +163,8 @@ struct Built {
   int rate_n = 0, rate_d = 0;
   // The graph calibrates and is kept: its outputs are open and it was not calibrated when it was made.
   bool kept = false;
+  // The source pad of the graph's stitcher, where it has one: whose caps name the size of the panoramas.
+  std::shared_ptr<GstPad> panorama;
 };
 
 class AmdPreview final : public hm::application::Preview {
@@ -577,6 +580,9 @@ class AmdPreview final : public hm::application::Preview {
     built->rate_n = camera.camera_fps_n;
     built->rate_d = camera.camera_fps_d;
     built->kept = outputs.open && !outputs.calibrated_when_made;
+    if (GstElement* stitcher = context.pipeline.hmstitcher_bin.elem_hmstitcher)
+      if (GstPad* source = gst_element_get_static_pad(stitcher, "src"))
+        built->panorama = std::shared_ptr<GstPad>(source, [](GstPad* pad) { gst_object_unref(pad); });
     const std::filesystem::path directory =
         GameDirectory(application_.game_id && *application_.game_id ? *application_.game_id : "");
     // The desktop's rink map, where its checkbox asks for it: prepared before anything plays.
@@ -711,9 +717,16 @@ class AmdPreview final : public hm::application::Preview {
     parts.pending_events = built ? built->launch.pending_events : 0;
     if (name.picture == PreviewPicture::kStitched && built)
       parts.rink_mask = built->rink_mask;
-    // Stitched's stream is the stitcher's, which in a graph that calibrates and is kept can say its caps a
-    // second time (unit 30m).
+    // Stitched's pictures are the stitcher's panoramas, and in a kept graph the stitcher says its caps a
+    // second time, at its canvas's size (unit 30m): the channel's demux hands later caps on.
     parts.later_caps = name.picture == PreviewPicture::kStitched && built && built->kept;
+    // The caps that come to the channel are the play tracker's, which keep the play tracker's first size
+    // (LaterCaps.h): the later size reaches the demux only where the channel takes it from the stitcher's
+    // own source caps. It asks in every graph with a stitcher: with saved maps the two sizes agree.
+    if (name.picture == PreviewPicture::kStitched && built && built->panorama)
+      parts.picture_size = [panorama = built->panorama](int* width, int* height) {
+        return SizeSaidAt(panorama.get(), width, height);
+      };
     parts.open = [this, built, name](const GstCaps* picture, GstElement* handoff, PreviewPictureTaken taken)
         -> absl::StatusOr<std::unique_ptr<PreviewOutput>> {
       if (!built)

@@ -241,6 +241,19 @@ struct PreviewChannelParts {
   // caps a second time, at its canvas's size, and the batch demux makes nothing of the later ones by
   // itself. The channel then hands them on at the element that takes its frame (LaterCaps.h).
   bool later_caps = false;
+  // Stitched's (unit 30m): the size of the channel's pictures as the stitcher's own source caps name it.
+  // The channel's pictures are the stitcher's panoramas, and the caps that come to its entry are the play
+  // tracker's, which keep the size of the play tracker's first negotiation (LaterCaps.h): behind a
+  // stitcher that sizes its canvas after it has started they name the cameras' size for pictures of the
+  // canvas's. So each caps event at the entry is given the size this answers, before anything of the
+  // channel reads it: the entry's own caps, which the opener is handed, and what goes on to the element
+  // that takes the frame. Asked in every graph, because the answer is right in every graph: where the
+  // stitcher starts with the game's maps its first caps are its canvas's, the play tracker's name the same
+  // size, and the event passes as it came. Asked where the event is handled, on the thread that brings it,
+  // with no lock of the channel's held; it may wait for nothing and post nothing. False where the stitcher
+  // has said no caps yet, or caps without a size: the event's own size stands. None: the caps at the entry
+  // name the size, as for a camera's channel, whose caps are the sources' own.
+  std::function<bool(int* width, int* height)> picture_size;
 };
 
 // Stitched's or a camera's channel, whole, with the pad `sink`: named `stitched_gpu_preview_sink` or
