@@ -44,6 +44,10 @@ ZEROS = [[0, 0]] * 4
 UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
               "disabled.")
 BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
+# The page behind a calibration in a managed run, which no launch of the one application has played.
+MANAGED_PAGE = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or "
+                "reads a scoreboard, and Program of %s would ask for its corners at its first picture once the game "
+                "is calibrated; no launch of the one application has played that page under a manifest")
 SNAPSHOT_CHANGED = ("Stitched snapshot changed while the scoreboard selector was open; reopen it on the current "
                     "canvas")
 RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n"
@@ -283,6 +287,14 @@ class Run:
 
     def generation(self):
         return dig(self.saved, "rink.stitched_output_generation") or ""
+
+    def calibrates_first(self):
+        """Whether the launch calibrates before it plays, as `calibrate` decides it."""
+        time_asked = self.options.get("stitching.rink_mask_frame_time")
+        mask_time = "auto" if time_asked == "auto" else whole_time(time_asked) if time_asked else None
+        return (not self.config.exists() or self.forced or
+                (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection")) or
+                (os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and self.fault != "completion_ignored"))
 
     def calibrate(self):
         new = not self.config.exists()
@@ -723,6 +735,17 @@ class Run:
                 self.refuse(UNSELECTED)
             if not (no_prompts or detached) and self.bind_refused():
                 self.refuse(BIND_HOST)
+            # The page behind a calibration in a managed run: refused by name before the claim.
+            if (not (no_prompts or detached) and self.environment.get("HSTREAM_JOB_MANIFEST") and
+                    self.calibrates_first() and self.fault != "managed_page_played"):
+                self.refuse(MANAGED_PAGE % self.name)
+        # The launcher admits a launch as its default runner does, which has no stitched archive: Program's
+        # line with that archive is refused as written unless the launch asks for the shared graph by name.
+        if (not self.application and not self.panorama and "ENCODE_STITCHED_FILE" in self.sinks and
+                self.environment.get("HSTREAM_AMD_PROGRAM_RUNNER") != "streaming" and
+                self.fault != "stitched_admitted"):
+            sys.stderr.write("hstream-cli: INVALID_ARGUMENT: AMD Program has no stitched archive sink\n")
+            self.leave(1)
         stale = dig(self.overlay, "rink.stitched_output_generation")
         if not self.application and stale is not None and stale != self.generation() and self.fault != "stale_played":
             sys.stderr.write("hstream-cli: FAILED_PRECONDITION: The launch's scoreboard corners belongs to another "

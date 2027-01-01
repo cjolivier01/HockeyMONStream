@@ -24,9 +24,11 @@
 // discards, under a preview, beside an archive and into archives alone: where the calibration is
 // made in passes of their own the page is the playing graph's, and where the line's own graph calibrates
 // the application makes that graph again and the page is the cropper's of the graph that replaces it, or,
-// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. One
-// page stays refused by name, because no launch has played it: where the launch writes an archive or shows
-// a preview, the page behind a turn of the saved output (unit 30c).
+// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Two
+// pages stay refused by name, because no launch has played either: where the launch writes an archive or
+// shows a preview, the page behind a turn of the saved output (unit 30c); and the page behind a calibration
+// in a managed run, whatever its sinks: the desktop's Play into archives is one, and no case of the
+// scoreboard's launches under a manifest.
 //
 // One state the start-up does not read as the application does: a game under a saved owner whose settings
 // name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the
@@ -267,6 +269,9 @@ struct ScoreboardLine {
   // (unit 30c): the corners the game has saved are retired with the output they were chosen on, and the
   // launch is asked as one without them.
   bool retires_corners = false;
+  // The launch is a managed run's: its environment names a manifest. No launch of the one application has
+  // played the selector's page behind a calibration under a manifest.
+  bool managed = false;
   // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
   // a preview.
   bool turns_under_outputs = false;
@@ -287,7 +292,9 @@ struct ScoreboardLine {
 // (CornersTheLaunchNames); a launch that would end at its first picture; the selector's page behind
 // a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
-// which no launch has played: behind any other calibration the page is played on every set of sinks; the
+// which no launch has played; the selector's page behind a calibration in a managed run ("selecting the
+// scoreboard's corners behind a calibration in a managed run: ..."), which no launch has played either:
+// behind a calibration the page is played on every set of sinks of a launch that is no managed run; the
 // layout's variable; and
 // the timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and
 // the configurator reads its reading settings all the same: reading settings that do not resolve ("a launch

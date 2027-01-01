@@ -196,6 +196,14 @@ def main():
         expect(accepted("request_at_launch", False, "the launcher whose reader has its input late",
                         fault="slow_reader").get("pages") == 2,
                "a request at the launch that the stand-in's reader has half a second late is the launcher's first")
+        # The stitched archive alone behind a calibration, and the page in a managed run, by role.
+        told = accepted("calibration_archive", False, "the launcher")
+        expect(told.get("pages") == 3 and told.get("stitched") == "refused" and "managed" not in told,
+               "calibration_archive by the launcher: three pages, the stitched archive alone refused, and no "
+               "managed run: %s" % told)
+        told = accepted("calibration_archive", True, "the one application")
+        expect(told.get("pages") == 4 and "stitched" not in told and told.get("managed") == "refused",
+               "calibration_archive by the one application: four pages, and the managed run's page refused: %s" % told)
         refusal = accepted("reselect_setting", False, "the launcher").get("answer", "")
         taken = accepted("reselect_setting", True, "the one application").get("answer", "")
         expect(refusal.startswith("runtime command failed") and taken.startswith("runtime property"),
@@ -339,7 +347,6 @@ def main():
                 ("no_board", "calibration_archive", False, ("the board behind a calibration",)),
                 ("no_board", "calibration_archive", True, ("the board behind a calibration",)),
                 ("restart_late", "calibration_archive", True, ("the restart was not acknowledged",)),
-                ("stitched_unwritten", "calibration_archive", False, ("the archives written",)),
                 ("stitched_unwritten", "calibration_archive", True, ("the archives written",)),
                 ("restart_late", "calibration_preview", False, ("the restart was not acknowledged",)),
                 ("restart_late", "calibration_preview", True, ("the restart was not acknowledged",)),
@@ -411,7 +418,14 @@ def main():
             ("stop_ignored_at_page", "stop_first_archive", False),
             ("stop_ignored_at_page", "stop_first_archive", True),
             ("detached_asks", "detached", True), ("pause_page_fails", "layout_pause_page", False),
-            ("pause_page_fails", "layout_pause_page", True))
+            ("pause_page_fails", "layout_pause_page", True),
+            # The stitched archive alone behind a calibration is each program's own answer: a launcher that
+            # plays the line the launcher refuses asks at its first picture, and nobody answers.
+            ("stitched_admitted", "calibration_archive", False),
+            # The page behind a calibration in a managed run, which the application refuses by name: one that
+            # plays it asks, and nobody answers.
+            ("managed_page_played", "calibration_archive", True),
+            ("managed_page_played", "calibration_preview_archive", True))
         # A program without a fault ends well inside that patience, in each of those cases and roles.
         for case, application in sorted({(case, application) for _, case, application in stalled}):
             accepted(case, application, "a program without a fault, under the patience a stalled one runs out",

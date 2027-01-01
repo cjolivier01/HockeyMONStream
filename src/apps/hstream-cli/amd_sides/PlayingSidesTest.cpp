@@ -5708,15 +5708,28 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // None of these launches is an exported job's (unit 31g, JobLaunch.h). A job's sinks are file encoders
     // alone, so it has no preview to ask under; and a job of this game, which would be calibrated first, is
     // refused by the job's name ahead of the scoreboard's question, where the same line without the flag
-    // is a managed run's and goes on to its page.
+    // is a managed run's and is refused for its page under a manifest.
     {
       const fs::path manifest = games.parent_path() / "page-job-run.yaml";
       std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
       std::vector<std::string> job = unselected;
       job.back() = "--enable-sinks=ENCODE_FILE";
-      opened(job, "a managed run of this game into the Program archive, which is no job");
-      Expect(asks_at_first_picture(), "which asks at its first picture, behind the mask");
+      // Under a manifest no launch has played the page behind a calibration: the desktop's Play into archives
+      // of a new game is such a run, and it is refused by name, into archives alone and under a preview beside
+      // an archive.
+      const std::string under_manifest =
+          "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
+          "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+          "calibrated; no launch of the one application has played that page under a manifest";
+      refused_for(job, under_manifest, "a managed run of this game into the Program archive, which is no job");
+      {
+        const PreviewEnvironmentKept kept;
+        setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+        std::vector<std::string> shown = job;
+        shown.back() = "--enable-sinks=RENDER,ENCODE_FILE";
+        refused_for(shown, under_manifest, "a managed run of this game under a preview beside the Program archive");
+      }
       job.push_back("--encode-job");
       refused_for(
           job,

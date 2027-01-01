@@ -1421,6 +1421,19 @@ def main():
     program_refused(["--enable-sinks=RENDER"], managed + "Archive publication requires a video sink",
                     "a managed run into archives whose line has a preview alone", run_of, line=PROGRAM_OF,
                     HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    # The selector's page behind a calibration in a managed run: no launch has played one under a manifest,
+    # and it is refused by name before the game is claimed, into archives alone and under a preview beside
+    # an archive. The desktop's Play into archives of a new game is such a run.
+    under_manifest = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws "
+                      "or reads a scoreboard, and Program of game would ask for its corners at its first picture "
+                      "once the game is calibrated; no launch of the one application has played that page under a "
+                      "manifest")
+    run_of = dict(complete)
+    run_of["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
+    for sinks in ("ENCODE_FILE", "RENDER,ENCODE_FILE"):
+        program_refused(["--enable-sinks=" + sinks], under_manifest,
+                        f"a managed run into {sinks} of a game without a rink mask, with an operator to ask", run_of,
+                        line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml", HSTREAM_AMD_PREVIEW_OFFSCREEN="1")
     recorded = beside + "beside a recording the launch names (a telemetry directory with RENDER and FAKE)"
     named = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"
     program_refused([named], recorded,

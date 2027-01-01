@@ -830,6 +830,31 @@ void TheWholeQuestion() {
   Expect(!Whole({kShown}, plays), "no corners, on a line that plays: the page at the first picture");
   Expect(!Whole({kShown}, calibrates), "no corners, behind a mask alone: the page behind the mask");
   SaveCorners(kCorners);
+  // In a managed run no launch has played the page behind a calibration: refused by name, whatever the sinks.
+  // A managed run that plays asks at its first picture as any launch, and one that asks nobody owes no page.
+  amd::ScoreboardLine managed = plays, managed_mask = calibrates, managed_solve = solves;
+  managed.managed = managed_mask.managed = managed_solve.managed = true;
+  const std::string under_manifest =
+      "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
+      "scoreboard, and Program of game would ask for its corners at its first picture once the game is "
+      "calibrated; no launch of the one application has played that page under a manifest";
+  Expect(
+      Whole({kShown}, managed_solve) == under_manifest,
+      "a solve in a managed run retires the corners: " + Text(Whole({kShown}, managed_solve)));
+  Expect(Whole({kHidden, layout_option}, managed_solve) == under_manifest, "the same for a board that is read");
+  Expect(!Whole({kHidden}, managed_solve), "a solve in a managed run, of a launch without a board");
+  Expect(!Whole({kShown, layout_option}, managed_mask), "a mask alone in a managed run keeps the saved corners");
+  Expect(!Whole({kShown}, managed), "a managed run that plays, with saved corners");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!Whole({kShown}, managed_solve), "a solve in a managed run with nobody to ask: the zeros, and no page");
+  ClearEnvironment();
+  Set("HSTREAM_PROGRAM_BATCH", "1");
+  Expect(!Whole({kShown}, managed_solve), "a detached managed run: nobody is asked");
+  ClearEnvironment();
+  SaveCorners("~");
+  Expect(!Whole({kShown}, managed), "no corners, in a managed run that plays: the page at the first picture");
+  Expect(Whole({kShown}, managed_mask) == under_manifest, "no corners, behind a mask alone, in a managed run");
+  SaveCorners(kCorners);
   // Behind a turn of the saved output (unit 30c) no launch has played the page: where the launch writes an
   // archive or shows a preview it is refused by name, in the turn's own sentence, whichever the sinks. Into
   // the sink that discards a turn is the line `solves` above.

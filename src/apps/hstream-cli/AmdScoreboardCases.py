@@ -192,6 +192,17 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  once its pipeline plays, which no sink of its waits a picture for: the line stands
 #                  before a first picture's page on every set of sinks. The launcher reads its input from
 #                  the launch on and says none
+#   stitched_alone Program's line into the stitched archive alone on a game that is calibrated first. The
+#                  cases ask the launcher for its shared graph on a line that plays and for no graph on one
+#                  that calibrates first; the launcher's own choice there has no stitched archive, and it
+#                  refuses the line as written before it calibrates anything (`refuses`, with its status and
+#                  its words). The application has the one graph: it calibrates, opens the page and writes
+#                  the panorama's file (`plays`)
+#   managed_page   the page behind a calibration in a managed run (`HSTREAM_JOB_MANIFEST`), on a launch that
+#                  writes an archive. No launch of the one application has played that page under a manifest:
+#                  its start-up refuses the launch before it claims the game (`refuses`, with its status and
+#                  its words). The launcher is given no such launch here: a managed run of the launcher's is
+#                  its finalizer's, which these cases do not start (None)
 ANSWERS = {
     "launcher": dict(
         first=1, seek="HSTREAM_SEEK status=failed generation=%d reason=scoreboard-selection\n", setting="refused",
@@ -202,7 +213,8 @@ ANSWERS = {
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
         remade=[], completion=[], kept=False,
         pause_solve=("behind", "Select the scoreboard corners for this recording."),
-        commands=None),
+        commands=None, stitched_alone=("refuses", 1, "AMD Program has no stitched archive sink"),
+        managed_page=None),
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         setting="waits", stale_overlay=("plays",), zeros_overlay="game", hidden_scale=("ends", 3),
@@ -211,7 +223,8 @@ ANSWERS = {
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
         remade=["Destroy pipeline", "Recreate pipeline"], completion=["rink-mask"], kept=True,
         pause_solve=("at once", "Waiting for a current scoreboard frame."),
-        commands="Runtime commands:"),
+        commands="Runtime commands:", stitched_alone=("plays",),
+        managed_page=("refuses", 78, "selecting the scoreboard's corners behind a calibration in a managed run")),
 }
 
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
@@ -1853,7 +1866,15 @@ def under_outputs_case(context, name):
 
     Into an archive alone (`calibration_archive`) the same three launches have no channel: the line names no
     window and no sound device, the page opens behind the restart's record all the same, and the archive is
-    the one output. A fourth launch, of a third new game, writes the stitched archive alone.
+    the one output. A fourth launch, of a third new game, names the stitched archive alone, and what comes of
+    it is each program's own (ANSWERS, stitched_alone): the application calibrates, opens the page and writes
+    the panorama's file; the launcher refuses the line as written, calibrates nothing and opens no page.
+
+    Where the launch writes an archive, one more launch, of a new game again, is a managed run's: the same
+    line under a manifest's variable. No launch of the one application has played the page under a manifest,
+    and its start-up refuses that launch before it claims the game (ANSWERS, managed_page): nothing is
+    calibrated, no page is opened, nothing is written and the new game has no state. The launcher is given
+    no such launch.
     """
     sinks, reads = UNDER[name], context.reads
     archived, shown = "ENCODE_FILE" in sinks, "RENDER" in sinks
@@ -1912,18 +1933,46 @@ def under_outputs_case(context, name):
     launch(second, "own", "a mask of the first frame on a new game", SMALL, SOLVE + [MASK], remade, FIRST_FRAME)
     assert len(second.pages) == 1, (name, "the pages", len(second.pages))
     second.close()
+    more = {}
+    managed = context.answers["managed_page"] if archived else None
+    if managed:
+        # A managed run's line of a new game: refused before the claim, by the page's name.
+        under = Case(context, name + "_managed", bare=True)
+        work, environment = beneath(under, "managed", {"HSTREAM_JOB_MANIFEST": str(under.directory / "run.yaml")})
+        run = under.launch(under.calibrating(*windows, sinks=sinks), env=environment, runner=False)
+        under.refused(run, managed[1], managed[2], "the page behind a calibration in a managed run")
+        under.no_page(run, "a managed run's line that is refused")
+        assert not stages_of(run) and not archives_under(work) and not under.pages, (
+            name, "a refused managed run calibrated, wrote or asked", stages_of(run), archives_under(work))
+        assert not under.state.exists(), (name, "a refused managed run left the new game a state")
+        under.close()
+        more["managed"] = "refused"
     if name == "calibration_archive":
         # Program's line with the stitched archive alone: the cropper's pictures go to a sink that drops
         # them, the page opens at the first of them all the same, and the one file is the panorama's.
         third = Case(context, name + "_stitched", bare=True)
         work, environment = beneath(third, "stitched")
+        line = third.calibrating(sinks="ENCODE_STITCHED_FILE")
+        answer = context.answers["stitched_alone"]
+        if answer[0] == "refuses":
+            # The line as written, refused before anything is calibrated: no stage is said, no page is
+            # opened, no file is written and the new game has no alignment.
+            run = third.launch(line, env=environment, runner=False)
+            third.refused(run, answer[1], answer[2], "the stitched archive alone behind a calibration")
+            third.no_page(run, "a line that is refused")
+            assert not stages_of(run), (name, "a refused line calibrated", stages_of(run))
+            assert not archives_under(work), (name, "a refused line wrote an archive", archives_under(work))
+            assert not third.pages and not list(third.state.glob("*.pto")), (
+                name, "a refused line calibrated the new game", len(third.pages), sorted(third.state.glob("*.pto")))
+            third.close()
+            return dict(pages=3, frames=found, stitched="refused", **more)
         _, found["stitched"] = asked_behind(
-            third, "a new game, by passes, into the stitched archive alone", SMALL,
-            third.calibrating(sinks="ENCODE_STITCHED_FILE"), SOLVE + [MASK], [], env=environment, archive=work)
+            third, "a new game, by passes, into the stitched archive alone", SMALL, line, SOLVE + [MASK], [],
+            env=environment, archive=work)
         assert len(third.pages) == 1, (name, "the pages", len(third.pages))
         third.close()
-        return dict(pages=4, frames=found)
-    return dict(pages=3, frames=found)
+        return dict(pages=4, frames=found, **more)
+    return dict(pages=3, frames=found, **more)
 
 
 def layout_calibration_case(context, name):
