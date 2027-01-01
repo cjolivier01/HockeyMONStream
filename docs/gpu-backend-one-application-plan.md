@@ -37631,8 +37631,23 @@ plays in 776 s, the rotation's its 134 invocations in 565 s, the view edit's
 292 in 268 s and the window's calibrating twin 298 in 385 s; the list's test
 made 928 checks, the records' 8,250 and the statements' 1,126; and the job's
 twin played its 322 with the board's installed exporter, a package of master
-`6b8ccb4b7`, which this head holds: no line of the exporter, of the libraries
+`6b8ccb4b7`, which that commit holds: no line of the exporter, of the libraries
 its rule names or of the baseline differs between the two.
+
+Master `6f70eb1d2` came behind that check: the desktop's sources and tests and
+one document, none of them a file of the part's and none a source of either
+role's programs. The part holds it by git's own merge, `f96dd799c`, and the
+one application's two programs are the same bytes at `bd89e8597` and at
+`f96dd799c`. What that master can change of the part's tests is the text of
+the desktop's sources that two of them read (`HStreamWindow.cpp` and
+`StitchingExperimentDialog.cpp`: the start-up's calibration test, for the
+desktop's constants, and the statements' test). At `f96dd799c`, on the Radeon
+780M's host under ROCm, by hand with no GPU's device file in reach:
+`amd_calibration_launch_test` 5,489 checks, the statements' test 1,126, the
+list's 928 and the records' 8,250, none failed; and the three portable ones
+passed by the build tool under CUDA on x86-64 and by `python3` on the Jetson,
+with the same counts. Everything else above ran at `bd89e8597`, on master
+`6b8ccb4b7`.
 
 **What other units meet.** `ProgramNotPlayedWhateverItsCalibration` and
 `ProgramLaunchNotPlayed` have one parameter: `into_archives` is gone, since
