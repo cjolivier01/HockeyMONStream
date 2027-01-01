@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """The view edit, as cases for the AMD launcher and for the one application.
 
-    AmdViewEditCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [CASE...]
+    AmdViewEditCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [--finalizer=FINALIZER] [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one
 application (`hstream-cli-one`). SNAPSHOT, LAUNCHER and the environment are the calibration's cases' own
 (AmdCalibrationCases.py), with two variables more: HSTREAM_AMD_TEST_STAGED, a directory that holds the saved
 requests the desktop staged, each as PLAN/_hockeymon, and HSTREAM_AMD_TEST_CONTROL, a file of the lines the
-launcher's run of these cases printed.
+launcher's run of these cases printed. FINALIZER is the build's `hstream-finalize`, through which a case that
+is a managed run starts its line (the prompts' Case.managed); such a case asks for it by name where it is not
+given.
 
 A view is the panorama's projection, its framing and its width limit. On a completed calibration whose
 mapping is Hugin's, a change of the view alone is saved as a request beside the calibration
@@ -565,7 +567,8 @@ def view_stop(case, sinks=None):
     wrapper.chmod(0o755)
     unsolving, called = case.unsolving()
     line = case.view_line("--clean-expected-invalidation-id=" + owner)
-    stopped_env, env = case.desk_view(owner, HM_PANO_MODIFY=str(wrapper), **unsolving), case.desk_view(owner, **unsolving)
+    stopped_env = case.desk_view(owner, HM_PANO_MODIFY=str(wrapper), **unsolving)
+    env = case.desk_view(owner, **unsolving)
     if sinks:
         _, stopped_env = with_outputs(case, line, sinks, env=stopped_env)
         line, env = with_outputs(case, line, sinks, env=env)
@@ -599,7 +602,8 @@ def view_tool_fails(case, sinks=None):
     failing.chmod(0o755)
     unsolving, called = case.unsolving()
     line = case.view_line("--clean-expected-invalidation-id=" + owner)
-    failing_env, env = case.desk_view(owner, HM_PANO_MODIFY=str(failing), **unsolving), case.desk_view(owner, **unsolving)
+    failing_env = case.desk_view(owner, HM_PANO_MODIFY=str(failing), **unsolving)
+    env = case.desk_view(owner, **unsolving)
     if sinks:
         _, failing_env = with_outputs(case, line, sinks, env=failing_env)
         line, env = with_outputs(case, line, sinks, env=env)
@@ -1018,7 +1022,8 @@ def view_review_outputs(case):
 
 def view_width_managed(case):
     """The desktop's Play with an export on is a managed run: the window makes a run and its manifest whenever
-    an archive is enabled. Another canvas width by the line on the base, under a manifest, with the role's
+    an archive is enabled (and for the telemetry alone where it records and no export is on, which no case of
+    the view edit's is). Another canvas width by the line on the base, under a manifest, with the role's
     archives and a preview on the line: the application frames the saved alignment again in two passes into
     nothing and the launcher solves in passes of its own; the launch's own graph then writes and shows, and
     the run publishes. Its receipt says complete, its working directory is gone, and the game holds one file

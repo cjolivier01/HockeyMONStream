@@ -824,9 +824,9 @@ std::optional<std::string> PipelineMadeAgainOnATimer(
 std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& launch);
 
 // Why a launch is not opened for the calibration the start-up sees it make, as the words of a refusal;
-// nothing where it is opened. A bullet that names a part (30c, a later part of 30d, 30g) is that part's
-// of the plan's unit 30; what a saved frame plan and a manual set are refused for is no later part's,
-// and a bullet that is final says so:
+// nothing where it is opened. A bullet that names a part (30c, a later part of 30d) is that part's of the
+// plan's unit 30; what a saved frame plan and a manual set are refused for is no later part's, and a bullet
+// that is final says so:
 //   - a view edit that is not this launch's to play (unit 30g opens the one that is; ViewEditLaunch.h): a
 //     saved request on a line of another reference or on one that names the canvas width; a request that
 //     does not read, whose owner is not the launch's, whose settings the library would not frame, or one of
@@ -919,12 +919,16 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 // OPENED (units 30b and 30g), and so asked nothing here: an archive or a preview on a launch that calibrates
 // in the graph it asks for, and a managed run of Program's line that calibrates; a view framed again under
 // either (with a mask of a selected time in two passes into nothing, the outputs the third graph's alone);
-// and a calibration that is asked a prompt under either. Where the application retires
-// that graph for the calibration and makes it again, the outputs of the first one are closed and those of
-// the second are the launch's (CalibrationRecord.h, OutputsOf); where it keeps the graph, the launch is
-// refused by a question of its own (OutputsOnAGraphTheCalibrationKeeps). What a line's outputs ask of its
-// settings is asked of every Program line, a calibrating one included, by the questions of the outputs
-// themselves (Startup.cpp).
+// and a calibration that is asked a prompt under either. Where the application retires that graph for the
+// calibration and makes it again, the outputs of the first one are closed and those of the second are the
+// launch's (CalibrationRecord.h, OutputsOf). Where it keeps the graph (a launch that is not paced, with its
+// start and its reference at the recording's beginning), an output STAYS REFUSED for a view framed again
+// and for a calibration that is asked a prompt, as for any calibration: no launch has played either in a
+// graph that goes on playing under an output, and into the sink that discards both are played. The refusal
+// is the one the start-up asks of every calibration behind this question
+// (OutputsOnAGraphTheCalibrationKeeps), and rows of amd_playing_sides_test hold it for the two through the
+// whole start-up. What a line's outputs ask of its settings is asked of every Program line, a calibrating
+// one included, by the questions of the outputs themselves (Startup.cpp).
 // `managed` says that the launch is a managed run (HSTREAM_JOB_MANIFEST): refused of the panorama's line.
 // Without the job's flag that line writes no archive and records nothing, so that a run of it has nothing
 // to publish, and the start-up takes it under a manifest for no line before it asks this. With the flag it

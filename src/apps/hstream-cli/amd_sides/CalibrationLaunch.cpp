@@ -1540,8 +1540,10 @@ std::optional<std::string> CalibrationOfALaterPart(
     // is (unit 30b). With a mask of a selected time the view is framed and the mask made in two passes into
     // nothing, and the outputs are the third graph's alone. With the first frame's mask it is framed in the
     // launch's own graph: where the application makes that graph again its outputs are closed and the second
-    // graph's are the launch's (CalibrationRecord.h, OutputsOf); where it keeps it, an output is refused by
-    // the question every calibration is asked (OutputsOnAGraphTheCalibrationKeeps).
+    // graph's are the launch's (CalibrationRecord.h, OutputsOf). Where it keeps that graph, an output stays
+    // refused for a view framed again and for a calibration that is asked a prompt, as for any calibration
+    // (OutputsOnAGraphTheCalibrationKeeps, which the start-up asks behind this question): no launch has
+    // played either in a graph that goes on playing under an output.
     // A view framed again on a launch that turns the saved output (unit 30c). The configurator asks its
     // rotation rule only of a launch that finds no request to frame again, and the request it stages itself
     // stands in its document by then: the turn is left to the request's passes, whose commit drops the

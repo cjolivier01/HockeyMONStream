@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The prompts of a calibration, as cases for the AMD launcher and for the one application.
 
-    AmdPromptCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [CASE...]
+    AmdPromptCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [--finalizer=FINALIZER] [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one
 application (`hstream-cli-one`). SNAPSHOT, LAUNCHER and the environment are the calibration's cases' own
 (AmdCalibrationCases.py), and so is each case's game: a private recording that holds the two cameras and
-nothing else, made of links.
+nothing else, made of links. FINALIZER is the build's `hstream-finalize`, through which a case that is a
+managed run starts its line (Case.managed); such a case asks for it by name where it is not given.
 
 A calibration can stop for its operator three times: for the rink's leveling, for the crop, and for the review
 of the ice mask, which is painted. Each is asked where a variable of the launch's environment says 1
@@ -726,7 +727,8 @@ def desk_outputs(case):
 
 def desk_managed(case):
     """The desktop's Play with an export on is a managed run: the window makes a run and its manifest whenever
-    an archive is enabled. The same calibration under its prompts with Program's archive and a preview on its
+    an archive is enabled (and for the telemetry alone where it records and no export is on:
+    desk_telemetry_managed). The same calibration under its prompts with Program's archive and a preview on its
     line, under a manifest: the finalizer runs the launch, the operator answers each prompt as it is asked,
     and the run publishes. Its receipt says complete, its working directory is gone, and the game holds one
     file for the archive, with a picture for each pair the run said."""
