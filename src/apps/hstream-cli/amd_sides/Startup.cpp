@@ -117,7 +117,8 @@
 //    would be asked, and the board would be drawn at corners nothing holds to the output the launch made
 //    (ScoreboardLaunch.h, CornersTheLaunchNames, has what the graph the line asks for would do). The page
 //    behind a calibration is played into the sink that discards, under a preview, beside an archive and
-//    into archives alone; in a managed run it is refused by name, whatever the sinks, behind a turn of the
+//    into archives alone; in a managed run it is played under a preview behind a calibration made in
+//    passes (unit 30n) and refused by name on every other managed run, behind a turn of the
 //    saved output (item 16) it is refused by name under an archive or a preview, and so is the page of a
 //    graph the application keeps under an archive or a preview (unit 30m: the outputs of a kept graph are
 //    that graph's own, and the launches that showed it draw no board): no launch has played any of the
@@ -386,7 +387,8 @@
 //    other precision, for which the configurator makes that mask again. Eight bits with
 //    the stitched archive on the line is refused in the sinks' own words first. On a launch the start-up
 //    sees calibrate both keys are asked by item 20's rules; on one it sees turn the saved output with
-//    nothing calibrated (item 16) both are refused, by the closed table. The AMD launcher reads neither key
+//    nothing calibrated (item 16) both are keys of the window's table (item 20) and are asked by this
+//    item's rule, as on a line that plays: such a launch keeps its calibration. The AMD launcher reads neither key
 //    on a line that plays: it synchronizes nothing there and stitches at ten bits whatever the line says.
 //    What else the window's line holds is the items' above; amd_sides/WindowLine.py lists it word by word,
 //    held to the window's source, in the places it reads, by a test.
@@ -562,16 +564,30 @@
 //    own function (CalibrationLaunch.h, SavedSolveInputsRefused). Another clock is refused in the stitcher's
 //    words; a plan that names no clock stays refused by name. A still's decode cannot be asked: one that
 //    fails ends the launch once the game is written.
-//    A launch that only turns the saved output (item 16) names the closed table's keys alone: no launch of
-//    the window's line has turned an output and calibrated nothing. An exported job that calibrates (item 17)
+//    The scoreboard's settings are lines of this table too (unit 30n): Keep timeline's word, which the
+//    window writes as `false` on every Program Play that writes no archive, and each control of the board
+//    the operator can move (the scale, the two flips, the position, the display, the reading layout, the
+//    rate, the generated graphic's two sides). Each is read as the configurator's mapping of the
+//    scoreboard's settings reads it (Configurator::apply_scoreboard_perspective: the library's reader of
+//    the readings' settings, and the mapping's own statements for the scale, the position and the flips,
+//    written here a second time), where Program's line names one; the AMD launcher's resolvers are asked of
+//    the same launch by item 12's scoreboard's question, ahead of the tables.
+//    A launch that only turns the saved output (item 16) may name this table's keys beside the closed
+//    table's (unit 30n): the window's Stitching Calibration mode with its Rotation control moved is such a
+//    line. It is asked every playing setting, the memory profile and the renderer as a launch that
+//    calibrates is, in a turn's words, because the configurator drops the saved rink mask, the still and the
+//    corners of such a launch before it reads the tone; the window's constant is not asked of it: the
+//    sound's switch there stays the closed table's, 0 or 1. The method and the precision its line names are
+//    item 15's rule's, as on a line that plays, and that the method it resolves reads is asked here,
+//    whichever layer holds it. An exported job that calibrates (item 17)
 //    is refused by the job's name before either table is asked, but for the two that unit 31j opens, a job
-//    whose rink mask is made in passes and Program's job that turns: a job that calibrates and is opened is
-//    asked the closed table alone. What this table opens by name is not opened for a job's line, and the
-//    sound's switch there is the closed table's, 0 or 1; what only refuses here (a playing setting that does
-//    not read, the memory profile, the three rules, the two settings the parsers refuse) is asked of a job's
-//    line as of any.
-// docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30g, 30h, 30i, 30k, 31a,
-// 31b, 31c, 31e, 31f, 31g, 31h and 31j.
+//    whose rink mask is made in passes and Program's job that turns: a job that calibrates and is opened
+//    may name this table's keys beside the closed table's (unit 30n: the recipe the window saves for a job
+//    names the window's settings), and the sound's switch there is the closed table's, 0 or 1; everything
+//    else here (a playing setting that does not read, the memory profile, the three rules, the two settings
+//    the parsers refuse) is asked of a job's line as of any.
+// docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30g, 30h, 30i, 30k, 30n,
+// 31a, 31b, 31c, 31e, 31f, 31g, 31h and 31j.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -1693,14 +1709,18 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
   // 30c), is asked without the corners the game has saved: the configurator retires them with the output
   // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
-  // that Program is not played yet, and was refused above. A player scan's graph (unit 31f) has no cropper
-  // either: it draws no board and asks for no corners, and is asked as the panorama's line is. Three
+  // unit 30n plays the selector's page, and a launch with nobody to ask was refused above. A player scan's
+  // graph (unit 31f) has no cropper either: it draws no board and asks for no corners, and is asked as the
+  // panorama's line is. Three
   // members are the board's own camera's (unit 31i, ScoreboardCameraLaunch.h): whether the launch writes an
   // archive or shows a preview, where the line says it plays from, and whether the launch frames a saved
   // alignment again, behind which no launch has played a camera. One is the kept graph's (unit 30m):
   // whether the launch calibrates in a graph the application keeps, with an archive or a preview on it.
-  // Two are the page's and the job's behind a calibration: whether the launch is a managed run's, in which
-  // that page is refused, and whether the line holds the job's flag, by which a job with nobody to ask is.
+  // Four are the page's and the job's behind a calibration: whether the launch is a managed run's, in which
+  // that page is refused but where the line has the render sink and the calibration is made in passes, each
+  // a member of its own (unit 30n plays the window's first Play of a new game and its Play behind a saved
+  // view edit, which are such runs); and whether the line holds the job's flag, by which a job with nobody
+  // to ask is.
   // The line is filled by name, member by member: all but one of its members are truth values, and a value
   // given by position can land in another member unseen.
   hm::application::amd::ScoreboardLine board;
@@ -1708,6 +1728,8 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   board.calibrates = seen->Calibrates();
   board.retires_corners = seen->solves || seen->reframes || seen->turns;
   board.managed = manifest && *manifest;
+  board.preview = renders;
+  board.in_passes = (seen->solves || seen->masks || seen->reframes) && !seen->in_its_own_graph;
   board.turns_under_outputs = seen->turns && (archives || renders || stitched_job);
   board.turns = seen->turns;
   board.outputs = archives || renders || stitched_job;
@@ -1774,8 +1796,8 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // held to the kept frame as ten is (unit 30k). A launch the start-up sees calibrate was asked for both
   // just above, by the window's table of such a line (unit 30i, WindowCalibration.h), the line at the game's
   // own mode over a kept frame of another precision among them (the precision's question, above); one it
-  // sees turn the saved output with nothing calibrated (unit 30c) was refused for either, by its closed
-  // table.
+  // sees turn the saved output with nothing calibrated (unit 30c) keeps its calibration and is asked here,
+  // both keys being lines of the window's table on such a line too (unit 30n).
   if (const auto window = hm::application::amd::WindowLineNotPlayed(*resolved, calibrating, *seen))
     return *window;
   // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a

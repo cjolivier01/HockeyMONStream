@@ -227,6 +227,12 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
     for statement, count in window.GUARDS:
         expect(arguments.count(statement) == count,
                "the statement stands %d times in pipelineArguments: %s" % (count, statement))
+    # The keys a pattern's word can name: the flips' full names stand in the window's source, once each.
+    for name in window.FLIP_NAMES:
+        expect(main_window.count(name) == 1, "the window's source names the flip once: %s" % name)
+    expect(sorted(key for key in window.PATTERN_KEYS["--options=rink.scoreboard.%1=%2"])
+           == sorted(name.strip('",') for name in window.FLIP_NAMES),
+           "a flip's word names the two flips the source names")
 
     # When a word is sent: every statement a word stands under, and every declaration those read.
     stood_under = under(arguments)
@@ -421,6 +427,24 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
            "the process is given its working directory once and is prepared for its guard once, behind its "
            "arguments and before it starts")
 
+    # THE LINE THE WINDOW EXPORTS AS A JOB, and the recipe it saves of it (unit 30n): the statements by which
+    # a line that stands alone has no window, no pace, no owner, no rotation's word and no switch of the job's
+    # recording stand in pipelineArguments, and the four the recipe leaves out stand once each in the window's
+    # source, in the function that saves the preset.
+    for statement in window.JOB_STATEMENTS:
+        expect(arguments.count(statement) >= 1, "pipelineArguments has the job's statement: %s" % statement)
+    saves = body(main_window, "bool HStreamWindow::applySavedControlConfig(")
+    for statement in window.RECIPE_STATEMENTS:
+        expect(main_window.count(statement) == 1 and saves.count(statement) == 1,
+               "the function that saves a preset has the recipe's statement, once in the source: %s" % statement)
+    # The rotation's word is a whole number of degrees: the function its value comes from answers an integer,
+    # and the statement that writes a moved control into a game writes the same number.
+    turn = body(main_window, window.ROTATION_FUNCTION)
+    for statement in window.ROTATION_STATEMENTS:
+        expect(turn.count(statement) == 1, "the function of the rotation's word has the statement once: %s" % statement)
+    expect(main_window.count(window.ROTATION_SAVED) == 1,
+           "a moved Rotation control is saved as ninety less the control's whole number, once in the source")
+
     # Restart Stage forces a calibration for a run in Stitching Calibration mode alone (unit 30i): the member
     # pipelineArguments writes its word under is given that one value and `false`, and the request it is made
     # of comes from the button's function, for that mode.
@@ -510,6 +534,12 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
             "game", "/c.yaml", embedded=False, render=False, archives=["ENCODE_FILE"], telemetry_directory="/o/g"),
         "nothing at all": window.Play("game", "/c.yaml", embedded=False, render=False, drivegpt=False),
         "Stitching Calibration mode": window.Play("game", "/c.yaml", calibration_mode=True),
+        "the job of the 4K copy": window.Play(
+            "game", "/c.yaml", job=True, embedded=False, render=False, archives=["ENCODE_PROGRAM_4K_FILE"],
+            telemetry_directory="/out/game"),
+        "the job of the stitched archive alone": window.Play(
+            "game", "/c.yaml", job=True, embedded=False, render=False, archives=["ENCODE_STITCHED_FILE"],
+            calibration_mode=True),
     }
     expected_sinks = {
         "the default Play": "RENDER",
@@ -518,10 +548,26 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
         "exports without the embedding": "ENCODE_FILE",
         "nothing at all": "FAKE",
         "Stitching Calibration mode": "RENDER",
+        "the job of the 4K copy": "ENCODE_PROGRAM_4K_FILE",
+        "the job of the stitched archive alone": "ENCODE_STITCHED_FILE",
     }
     for name, play in plays.items():
         whole = line = window.words(play, baseline)
         expect("--enable-sinks=" + expected_sinks[name] in whole, "%s: the line's sinks: %s" % (name, whole))
+        if play.job:
+            # A job's line has no word of a window, a pace, an owner, a rotation or the job's own recording,
+            # and its recipe is the line less the game, the structural file and the sources' word.
+            absent = ("--show", "--ui-preview-", "--render-realtime", "--clean-expected-invalidation-id=",
+                      "--force-reconfigure", "--options=stitching.post_stitch_rotate_degrees=",
+                      "--options=hstream_ui.job.capture_telemetry=")
+            expect(not any(word.startswith(absent) for word in whole), "%s: a job's line: %s" % (name, whole))
+            expect(("--stitching-calibration-only" in whole) == (expected_sinks[name] == "ENCODE_STITCHED_FILE"),
+                   "%s: a job into the stitched archive alone is the panorama's line" % name)
+            saved = window.recipe(play, baseline)
+            left_out = ["-g", play.game, "--enable-sources=URI-MULTIPLE", "-c", play.structural]
+            expect(saved == [word for word in whole if word not in left_out] and len(saved) == len(whole) - 5,
+                   "%s: the recipe is the job's line less the game, the structural file and the sources' word: %s"
+                   % (name, saved))
         position = -1
         for word in whole:
             if word == play.game or word == play.structural:
@@ -531,6 +577,9 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
                 continue
             known = [index for index, stem in enumerate(stems) if word.startswith(stem)
                      and (stem.endswith("=") or stem == word or not stem.startswith("--options="))]
+            # A word that names its key by a pattern (a flip's, a side's) is the pattern's word.
+            known += [index for index, listed_word in enumerate(window.WORDS)
+                      if word[len("--options="):].split("=", 1)[0] in window.PATTERN_KEYS.get(listed_word.literal, ())]
             switch = word.startswith("--options=") and any(
                 word.split("=")[1] in pair for pair in window.ANALYTICS_SWITCHES + [window.ANALYTICS_SIDE])
             replayed = any(word.startswith(literal) for literal in window.CONTROLS[2].literals)

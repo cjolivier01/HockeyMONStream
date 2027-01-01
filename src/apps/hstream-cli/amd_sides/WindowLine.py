@@ -53,8 +53,9 @@ WORDS = [
     Word("--clean-expected-invalidation-id=%1", 1, "the window holds a calibration's owner", OPEN,
          "every Play: the window makes an owner and, where no calibration is required, reserves it in the game's "
          "settings before it launches. The start-up takes the word where the line's owner is the saved "
-         "calibration's (unit 30a) and opens the line: two launches with no device. No launch on a device has "
-         "played a line that plays with it, and no case's line has it"),
+         "calibration's (unit 30a) and opens the line: two launches with no device, and on a device the Play "
+         "again of unit 30n's case `whole_stop`, a line that plays under an owner reserved as the window "
+         "reserves one"),
     Word("--stitching-calibration-only", 1, "Stitching Calibration mode", PLAYED, "units 24, 29b"),
     Word("--stitching-calibration-with-ice-mask", 1, "that mode with the ice mask's review switched on", PLAYED,
          "unit 30a, where the game has its mask; under the stitched monitor since unit 30b; no case sets it"),
@@ -301,7 +302,27 @@ GUARDS = [
     ("if (!calibration_only) {", 1),
     ("if (capture_telemetry) {", 1),
     ("if (!job_export) {", 1),
+    ('args << QString("--options=rink.scoreboard.%1=%2").arg(flip.key, flip.check->isChecked() ? "true" : "false");',
+     1),
+    ('const QString prefix = QString("--options=rink.scoreboard.teams.%1.").arg(hm::ui::kScoreboardSides[i]);', 1),
+    ('args << prefix + "name=" + scoreboard_teams_[i].name << prefix + "color=" + scoreboard_teams_[i].color', 1),
+    ('<< prefix + "icon=" + scoreboard_teams_[i].icon;', 1),
 ]
+# TWO WORDS OF THE SCOREBOARD NAME THEIR KEYS BY A PATTERN, and the keys each can name are these: a flip's, by
+# the control's own key (the window's two flips: `scoreboard_flips_`, declared in HStreamWindow.h with the keys
+# `flip_horizontal` and `flip_vertical`, whose full names stand in HStreamWindow.cpp once each, FLIP_NAMES),
+# and a side's three fields, by the side's name (hm::ui::kScoreboardSides of ScoreboardTeamsDialog.h: `home`
+# and `away`, the two the library's reader takes, scoreboard/Reading.cpp, ReadScoreboardTeams) and the three
+# strings the statements above write. The two headers are not read: the desktop's package gives a test of
+# this one its five sources alone. A flip or a side the window gained would be a key of neither of the
+# start-up's tables, and a line that calibrates with it would be refused by the key's name.
+PATTERN_KEYS = {
+    "--options=rink.scoreboard.%1=%2": ("rink.scoreboard.flip_horizontal", "rink.scoreboard.flip_vertical"),
+    "--options=rink.scoreboard.teams.%1.": tuple(
+        "rink.scoreboard.teams.%s.%s" % (side, field) for side in ("home", "away")
+        for field in ("name", "color", "icon")),
+}
+FLIP_NAMES = ['"rink.scoreboard.flip_horizontal",', '"rink.scoreboard.flip_vertical",']
 
 # WHEN A WORD IS SENT, as the window's own text. Every statement of pipelineArguments that a word stands under,
 # in the function's order: each `if`, `else` and `for` around a statement that writes the arguments, and
@@ -395,13 +416,15 @@ Variable = namedtuple("Variable", "name inserted removed when plays by")
 # HStreamWindow::startPipeline, from the process's environment to the launch.
 VARIABLES = [
     Variable("hm::stitching::failure::kBindingEnvironment", 1, 1, "always: the failure analysis' binding", PLAYED,
-             "the shared configurator's context record; no case sets it"),
+             "the shared configurator's context record; set on a line that plays by the Play again of unit "
+             "30n's case `whole_stop`, and by no other case of a line that plays"),
     Variable("HM_GAME_DIR", 1, 0, "always", PLAYED, "unit 24"),
     Variable("HM_CONFIG_ROOT", 1, 0, "where the window has a configuration root", PLAYED,
              "unit 24, where it gives the program's own structural file"),
     Variable("HM_OUTPUT_WORK_DIR", 2, 0, "an archive or the DriveGPT database is asked for", PLAYED,
              "a managed run: units 26, 31a, 31e; a case's supervisor, the finalizer, does not give it, and no "
-             "case sets it"),
+             "case of the window's line that plays (unit 30h) sets it; every launch of unit 30n's cases is "
+             "given an output root of the case's own by it"),
     Variable("HSTREAM_ARCHIVE_RUN_ID", 1, 1, "the same", PLAYED, "a managed run: units 26, 31a, 31e"),
     Variable("HSTREAM_JOB_MANIFEST", 1, 1, "the same", PLAYED,
              "a managed run: units 26, 31a, 31e; on the stitched line refused by both programs"),
@@ -421,8 +444,8 @@ VARIABLES = [
              "a line that calibrates: unit 30i"),
     Variable("HSTREAM_CALIBRATION_INVALIDATION_ID", 1, 0, "the window holds a calibration's owner", OPEN,
              "every Play, with the line's word: the start-up takes it where it is the line's owner (unit 30a) and "
-             "opens the line: two launches with no device. No launch on a device has played a line that plays "
-             "with it, and no case sets it"),
+             "opens the line: two launches with no device, and on a device the Play again of unit 30n's case "
+             "`whole_stop`"),
     Variable("HSTREAM_RENDER_AUDIO_MUTED", 1, 0, "always", PLAYED, "unit 28"),
     Variable("HSTREAM_UI_PREVIEW_OVERLAYS", 1, 0, "always", PLAYED, "unit 28"),
     Variable("HSTREAM_UI_PREVIEW_RINK_MAP", 1, 0, "always", PLAYED, "unit 28; not drawn on the stitched line"),
@@ -515,9 +538,8 @@ RESTART_VALUES = {
 # from, each under a rule of its own). A word of the first list, by its literal; the controls' words by the key
 # each names.
 CLOSED_TABLE, WINDOWS_TABLE = "kOpenCalibrationSettings", "kWindowCalibrationSettings"
-SCOREBOARDS = (REFUSED, "a line of no table: the window names the scoreboard's settings where the game's board is "
-                        "in use, and on a line that calibrates the start-up refuses the line for the first of them; "
-                        "the page behind a calibration is played on lines that name none (unit 30d)")
+SCOREBOARDS = (OPEN, WINDOWS_TABLE + ": a setting of the board the graph that plays draws and reads, read before "
+                     "the claim as the configurator's mapping reads it (unit 30n)")
 CALIBRATING = {
     "--output-label=": (OPEN, WINDOWS_TABLE + ": the parser makes the key output.label of the word, also where it "
                                               "has no text (TYPED_KEYS)"),
@@ -625,15 +647,16 @@ def launch_keys(args):
     return keys
 
 
-PROMPTED = (PLAYED, "unit 30f: asked of a calibration that has an owner, where no output stands on the graph that "
-                    "calibrates and under no manifest")
+PROMPTED = (PLAYED, "unit 30f: asked of a calibration that has an owner; under outputs and under a manifest "
+                    "since the second part of unit 30g, where the calibration is made in passes or its graph is "
+                    "made again")
 MANAGED = (PLAYED, "unit 30b: a managed run whose calibration is made in passes before the run that is published; "
-                   "with a prompt asked, refused (unit 30f)")
+                   "with a prompt asked, the second part of unit 30g")
 PREVIEWED = (PLAYED, "unit 30b: a calibration under a preview, where the graph is made again behind it")
 CALIBRATING_VARIABLES = {
     "hm::stitching::failure::kBindingEnvironment": (
-        OPEN, "the shared configurator's context record, as on a line that plays; no launch on a device has "
-              "calibrated with it, and no case sets it"),
+        PLAYED, "the shared configurator's context record, as on a line that plays: the launches of the "
+                "window's line whole calibrate with it (unit 30n)"),
     "HM_GAME_DIR": (PLAYED, "as on a line that plays"),
     "HM_CONFIG_ROOT": (PLAYED, "as on a line that plays"),
     "HM_OUTPUT_WORK_DIR": MANAGED,
@@ -672,6 +695,9 @@ CALIBRATING_VARIABLES = {
 
 # The variable the window names its own directory for the scoreboard layout's picture by.
 LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
+# The variable of the failure analysis' binding, which the window names by the stitching library's constant
+# (hm::stitching::failure::kBindingEnvironment, CalibrationFailureProtocol.h).
+BINDING = "HSTREAM_FAILURE_BINDING"
 
 # A typed word of the line that both option tables turn into a setting, with the statement of each parser that
 # does: the label's, which the window writes on every line, also with no text. A line names that setting as it
@@ -726,6 +752,32 @@ class Play:
         self.keep_timeline = None
         # The session's memory profile, where the operator chose one.
         self.memory_profile = None
+        # THE SCOREBOARD'S CONTROLS (unit 30n), each as the operator left it, or nothing for a control that
+        # was not touched: the window writes a word for a control whose value is not the saved one. The scale
+        # (a number), the flips (`flip_horizontal`, `flip_vertical`: a switch each), the position, the display
+        # (`real`, `generated`, `both`, `none`), the reading layout (a name, or an absolute path), the rate (a
+        # whole number), and the generated graphic's sides (`home`, `away`: each a name, a colour and a logo).
+        self.scoreboard_scale = None
+        self.flips = {}
+        self.scoreboard_position = None
+        self.display = None
+        self.layout = None
+        self.reading_rate = None
+        self.teams = {}
+        # The Rotation control, where the operator moved it: the stitched output's rotation, a whole number of
+        # degrees, which is what the control holds (HStreamWindow::stitchRotationOverride answers an integer,
+        # and only where the control is not the saved one).
+        self.rotation = None
+        # The players' boxes, where the operator moved the box (ANALYTICS_UNTOUCHED: its two words are left
+        # out while it is untouched), and a changed detector selection: the inference file's name and the
+        # path of the compiled detector, which the window writes together.
+        self.player_boxes = None
+        self.detector = None
+        # THE LINE THE WINDOW EXPORTS AS A JOB (unit 30n): pipelineArguments(true, true), a line that stands
+        # alone. It has no window, no pace, no owner and no rotation's word, its sinks are the archives the
+        # window has on (the baseline's export routes where it has none), a line into the stitched archive
+        # alone is the panorama's, and it names no switch of the job's recording (JOB_STATEMENTS).
+        self.job = False
         # A CALIBRATION THE WINDOW HAS STILL TO MAKE (unit 30i). The window plans it before it launches: it
         # makes the calibration's owner, publishes the game pending under it from the plan's stage and cleans
         # for that owner in its own process; the line then names the owner by a word and a variable. `pending`
@@ -785,6 +837,10 @@ def side_of(document):
 
 def sinks(play):
     """HStreamWindow::enabledSinkNames for a launch, then what pipelineArguments makes of it."""
+    if play.job:
+        # A job's sinks are the archives the window has on, whatever its mode.
+        assert play.archives, "a job's state names its archives: the baseline's export routes where the window has none"
+        return [sink for sink in ARCHIVES if sink in play.archives]
     named = [sink for sink in ARCHIVES if sink in play.archives
              and (not play.calibration_mode or sink == "ENCODE_STITCHED_FILE")]
     if play.render and "RENDER" not in named:
@@ -802,6 +858,13 @@ def words(play, baseline):
     """The words of the window's line for `play`, in the window's order, with every control at the value the
     `baseline` document gives it: the window loads its controls from the launch's settings, so an untouched
     control names what the launch resolves without it."""
+    if play.job:
+        # A job's line stands alone: what a running launch alone has is not the job's, and a job into the
+        # stitched archive alone is the panorama's line.
+        assert not (play.render or play.embedded or play.realtime or play.owner or play.forced or play.pending), (
+            "a job's line has no window, no pace, no owner and no pending calibration")
+        assert play.calibration_mode == (sinks(play) == ["ENCODE_STITCHED_FILE"]) or play.calibration_mode, (
+            "a job into the stitched archive alone is the panorama's line")
     args = ["--output-label=" + play.label, "-g", play.game, "--enable-sources=URI-MULTIPLE"]
     if play.render and play.realtime:
         args.append("--render-realtime")
@@ -833,6 +896,11 @@ def words(play, baseline):
         args.append("--ui-preview-active=" + (first if play.render else "none"))
     precision = play.precision or text(setting(baseline, "pipeline.hmstitcher.properties.high-bit-depth"))
     args.append("--options=pipeline.hmstitcher.properties.high-bit-depth=" + precision)
+    if play.rotation is not None and not play.job:
+        # A whole number of degrees, as the control holds one. A job's line has no such word: an exported job
+        # resolves its rotation from the saved settings.
+        assert int(play.rotation) == play.rotation, "the window's Rotation control holds whole degrees"
+        args.append("--options=stitching.post_stitch_rotate_degrees=%d" % play.rotation)
     for key in ("stitching.canvas_renderer", "stitching.blend_mode"):
         args.append("--options=%s=%s" % (key, text(setting(baseline, key))))
     if play.memory_profile:
@@ -844,10 +912,12 @@ def words(play, baseline):
         for key in RINK_FRAMING_KEYS:
             args.append("--options=pipeline.ds-playtracker.private-properties.%s=%d" % (key, int(framing[key])))
         for key, second in ANALYTICS_SWITCHES:
-            if key == ANALYTICS_UNTOUCHED:
+            if key == ANALYTICS_UNTOUCHED and play.player_boxes is None:
                 continue
             # A switch the baseline does not name is off, but for the one the control has on.
             value = text(bool(setting(baseline, key, key == ANALYTICS + "pose.continuous-drawing")))
+            if key == ANALYTICS_UNTOUCHED:
+                value = text(bool(play.player_boxes))
             args.append("--options=%s=%s" % (key, value))
             if second:
                 args.append("--options=%s=%s" % (second, value))
@@ -856,6 +926,10 @@ def words(play, baseline):
                 side = side_of(baseline)
                 if side is not None:
                     args += ["--options=%s=%s" % (name, side) for name in ANALYTICS_SIDE]
+        if play.detector:
+            inference, compiled = play.detector
+            args.append("--options=pipeline.primary-gie.config-file=" + inference)
+            args.append("--options=pipeline.primary-gie.model-engine-file=" + compiled)
         tiled = setting(baseline, "pipeline.primary-gie.tiled-inference.enable", 0)
         args.append("--options=pipeline.primary-gie.tiled-inference.enable=%d" % int(tiled))
         args.append("--options=telemetry.reuse.mode=" + setting(baseline, "telemetry.reuse.mode"))
@@ -869,17 +943,108 @@ def words(play, baseline):
             private = "--options=pipeline.ds-playtracker.private-properties."
             args.append(private + "telemetry-db-dir=" + str(play.telemetry_directory))
             args.append(private + "telemetry-game-id=" + play.game)
-    args.append("--options=hstream_ui.job.capture_telemetry=" + text(play.capture_telemetry()))
+    if not play.job:
+        args.append("--options=hstream_ui.job.capture_telemetry=" + text(play.capture_telemetry()))
     if not play.calibration_mode:
+        board = "--options=rink.scoreboard."
+        # The board's placement, each control where it is not the saved value (GOVERNING).
+        if play.scoreboard_scale is not None and float(play.scoreboard_scale) != float(
+                setting(baseline, "rink.scoreboard.scoreboard_scale")):
+            args.append(board + "scoreboard_scale=" + text(float(play.scoreboard_scale)))
+        for key in ("flip_horizontal", "flip_vertical"):
+            if key in play.flips and bool(play.flips[key]) != bool(setting(baseline, "rink.scoreboard." + key)):
+                args.append(board + "%s=%s" % (key, text(bool(play.flips[key]))))
+        if play.scoreboard_position is not None and play.scoreboard_position != (
+                setting(baseline, "rink.scoreboard.position") or "upper-left"):
+            args.append(board + "position=" + play.scoreboard_position)
+        display = play.display or setting(baseline, "rink.scoreboard.display")
+        # A job that draws the generated graphic names the display, the layout and both sides whatever is
+        # saved: it can run on a host with other defaults.
+        graphic = play.job and display in ("generated", "both")
+        if graphic or display != setting(baseline, "rink.scoreboard.display"):
+            args.append(board + "display=" + display)
+        saved_layout = setting(baseline, "rink.scoreboard.readings.layout") or ""
+        assert not graphic or play.layout, "a job that draws the graphic names the layout it resolves"
+        if graphic or (play.layout is not None and play.layout != saved_layout):
+            # An absolute path goes as a local URI, whole, with the two characters an option's value cannot hold.
+            encoded = play.layout
+            if encoded.startswith("/"):
+                from urllib.parse import quote
+                encoded = "file://" + quote(encoded, safe="/")
+            args.append(board + "readings.layout=" + encoded)
+        if play.reading_rate is not None and int(play.reading_rate) != int(
+                setting(baseline, "rink.scoreboard.readings.per_second")):
+            args.append(board + "readings.per_second=%d" % int(play.reading_rate))
         # Keep timeline (DECIDED_BY: keeps_timeline, archives): a timeline is kept with a run's archives, so the
         # word is `false` on every Play without one of a game whose settings keep a timeline.
         saved = bool(setting(baseline, "rink.scoreboard.readings.record", False))
         box = saved if play.keep_timeline is None else play.keep_timeline
         keeps = box and any(sink.startswith("ENCODE_") for sink in sinks(play))
         if keeps != saved:
-            args.append("--options=rink.scoreboard.readings.record=" + text(keeps))
+            args.append(board + "readings.record=" + text(keeps))
+        if display in ("generated", "both"):
+            # The generated graphic's sides, each where it is not the saved one: its three words.
+            for side in ("home", "away"):
+                saved_side = setting(baseline, "rink.scoreboard.teams." + side)
+                chosen = dict(saved_side, **play.teams.get(side, {}))
+                if play.job or chosen != saved_side:
+                    args += [board + "teams.%s.%s=%s" % (side, field, chosen[field])
+                             for field in ("name", "color", "icon")]
     args.append("--options=pipeline.hmaudio.enable=1")
     return args
+
+
+# THE RECIPE THE WINDOW SAVES FOR A JOB (HStreamWindow::applySavedControlConfig, `hstream_ui.job.arguments`):
+# the words of pipelineArguments(true, true) less four, as these statements of the window leave them out: the
+# game and the structural file, each with its letter, the sources' word, and the session's memory profile.
+RECIPE_STATEMENTS = [
+    "const QStringList standalone_arguments = pipelineArguments(true, true, &telemetry_error, validate_telemetry);",
+    'if (argument == "-g" || argument == "-c") {',
+    'if (argument == "--enable-sources=URI-MULTIPLE")',
+    'if (argument.startsWith("--options=runtime.gpu_memory_profile="))',
+    'config["hstream_ui"]["job"]["arguments"] = job_arguments;',
+]
+# THE ROTATION'S WORD names a whole number of degrees: the function the word's value comes from answers an
+# integer, ninety less the control's, and only where the control is not the saved one; a Save writes the same
+# number into the game.
+ROTATION_FUNCTION = "std::optional<int> HStreamWindow::stitchRotationOverride() const {"
+ROTATION_STATEMENTS = [
+    "if (saved == saved_camera_controls_.end() || saved->second == selected)",
+    "return 90 - selected;",
+]
+ROTATION_SAVED = 'config["stitching"]["post_stitch_rotate_degrees"] = 90 - slider_value("Stitch_Rotate_Degrees");'
+# What a line that stands alone and is exported leaves out or writes otherwise, as the window's statements say:
+# no window and no picture, no pace, no forced calibration and no owner, the panorama's line for the stitched
+# archive alone, no rotation's word, and no switch of the job's recording. (Each is a statement of GOVERNING or
+# DECIDED_BY too, where a word stands under it.)
+JOB_STATEMENTS = [
+    "const bool render_video = !job_export && (!render_video_toggle_ || render_video_toggle_->isChecked());",
+    "const bool embed_render_window = !standalone &&",
+    "if (!standalone && render_video && realtime_playback_toggle_ && realtime_playback_toggle_->isChecked())",
+    "if (!standalone && active_force_reconfigure_)",
+    "if (!standalone && !active_calibration_invalidation_id_.isEmpty())",
+    "isCalibrationRun() || (job_export && enabledSinkNames(true) == QStringList{\"ENCODE_STITCHED_FILE\"});",
+    "if (calibration_only || (!standalone && calibration_pending_)) {",
+    "if (!job_export && stitch_rotation.has_value()) {",
+    "if (!job_export) {",
+]
+
+
+def recipe(play, baseline):
+    """The recipe the window saves for the job of `play`, a state whose `job` is set: the job's words less the
+    four the window leaves out of a recipe."""
+    assert play.job, "a recipe is a job's"
+    words_of_the_job, kept, index = words(play, baseline), [], 0
+    while index < len(words_of_the_job):
+        word = words_of_the_job[index]
+        index += 1
+        if word in ("-g", "-c"):
+            index += 1
+            continue
+        if word == "--enable-sources=URI-MULTIPLE" or word.startswith("--options=runtime.gpu_memory_profile="):
+            continue
+        kept.append(word)
+    return kept
 
 
 def started_words(play, run_directory):
@@ -891,17 +1056,18 @@ def started_words(play, run_directory):
     return []
 
 
-def environment(play, games, configuration, parent, run=1, runtime_cache=None, layout_frames=None):
+def environment(play, games, configuration, parent, run=1, runtime_cache=None, layout_frames=None, binding=None):
     """What the window gives the launch's process beside what it inherits, for `play`: the games' root, the
     window's configuration root, the launching process's number, the window's count of its runs, the directory
     of the window's own that a paused run keeps the scoreboard layout's picture in (`layout_frames`) and, for a
     launch that is no managed run, a runtime cache (`runtime_cache`, a directory). Of a managed run's four
     variables its supervisor gives three, the manifest, the run's number and the runtime cache: a case's
     supervisor is the finalizer, which does not give the output root's (HM_OUTPUT_WORK_DIR), and neither does
-    this. Nor does this give the failure analysis' binding, which the window sets for every launch. The
-    calibration's owner, which the window reserves in the game's settings before every Play and names in a
-    variable and by a word, is given where the state holds one (`play.owner`), which the cases' states do
-    with a pending calibration alone; and the desktop's claim of the game is no case's."""
+    this: a case gives it where its launches are given one. The failure analysis' binding, which the window
+    sets for every launch, is given where the caller has one (`binding`: 64 hexadecimal digits, as the window
+    makes it of two identifiers). The calibration's owner, which the window reserves in the game's settings
+    before every Play and names in a variable and by a word, is given where the state holds one
+    (`play.owner`); and the desktop's claim of the game is no case's."""
     env = {
         "HM_GAME_DIR": str(games),
         "HM_CONFIG_ROOT": str(configuration),
@@ -932,5 +1098,7 @@ def environment(play, games, configuration, parent, run=1, runtime_cache=None, l
         env[RUNTIME_CACHE] = str(runtime_cache)
     if layout_frames is not None:
         env[LAYOUT_FRAMES] = str(layout_frames)
+    if binding is not None:
+        env[BINDING] = binding
     env.update(INHERITED)
     return env

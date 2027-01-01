@@ -93,6 +93,7 @@ absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& conf
     // and nobody is asked; none there, and the cropper asks.
     if (*board && (*board)->corners != hm::program::ScoreboardCorners::kSaved)
       use.unselected = !game_holds_corners;
+    use.handed = *board && (*board)->corners == hm::program::ScoreboardCorners::kSaved;
     // A camera's cropper never asks for corners.
     if (use.camera)
       use.unselected = false;
@@ -420,15 +421,24 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
             game +
             " would ask for its corners at the first picture of the graph that calibrated, with the launch's "
             "outputs on it";
-      // The selector's page behind a calibration in a managed run: no launch of the one application has
-      // played one under a manifest, whatever the run's sinks. Behind a calibration the page is played on
-      // every set of sinks a launch that is no managed run may have: into the sink that discards, under a
-      // preview, beside an archive and into archives alone.
-      if (line.managed)
+      // The selector's page behind a calibration in a managed run. Under a manifest the page is played under
+      // a preview, alone or beside the Program archive and with a channel shown or none, behind a calibration
+      // made in passes: the window's first Play of a new game and its Play behind a saved view edit (unit
+      // 30n). No launch of the one application has played it under a manifest anywhere else: into archives
+      // alone, into the sink that discards alone, or behind a calibration made in the graph the launch asks
+      // for. Behind a calibration the page is played on every set of sinks a launch that is no managed run
+      // may have: into the sink that discards, under a preview, beside an archive and into archives alone.
+      // The sentence says which of the two it refuses: a launch with no preview, or one that calibrates in
+      // the graph it asks for.
+      if (line.managed && !(line.preview && line.in_passes))
         return "selecting the scoreboard's corners behind " + made +
             " in a managed run: the launch draws or reads a scoreboard, and Program of " + game +
             " would ask for its corners at its first picture " + once +
-            "; no launch of the one application has played that page under a manifest";
+            (line.preview
+                 ? "; the launch calibrates in the graph it asks for, and no launch of the one application has "
+                   "played that page under a manifest behind such a calibration"
+                 : "; the launch has no preview, and no launch of the one application has played that page under a "
+                   "manifest without one");
     }
   } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
              !readings.ok()) {
