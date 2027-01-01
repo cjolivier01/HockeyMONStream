@@ -22,7 +22,8 @@ up; SOMEBODY stands where a sheet holds a person's name.
 
 `video` on games with an archive written by hand and an imported list: a video a player and its sidecar under
 the game's `shifts/`, which the inventory does not list; the game's root gains that directory and no file; a
-second run writes nothing, and neither does `--dry-run`; which shifts a video holds, which archive it is cut
+second run writes nothing, and neither does `--dry-run`, whose plan is its result as the text of `list` is and
+which refuses what the cut refuses before it stages a video; which shifts a video holds, which archive it is cut
 from, what a person's statements take out of it, and each exit status the command can give.
 
 What `import`, `roster` and `correct` say and leave where the flush of the shift directory fails, which comes
@@ -377,6 +378,8 @@ def main(tool, maker, baseline, schema, part):
         video_reports(games, maker)
         video_usage(games, maker)
         video_refusals(games, maker)
+        video_dry_run_refusals(games, maker)
+        video_dry_run_output(games, maker)
         video_stops(games, maker)
         video_waits(games, maker)
         video_after_the_name(games, maker)
@@ -3242,6 +3245,174 @@ def video_refusals(games, maker):
     assert not (game / "shifts").exists()
 
 
+def video_dry_run_refusals(games, maker):
+    """A dry run refuses what the cut refuses before it stages a video, in the cut's words and with its status.
+
+    A `shifts` that is no directory of the game, and an archive whose name is not UTF-8, which a video's sidecar
+    cannot name. The plan of such a video is not printed, and nothing is written.
+    """
+    game = video_game(games, maker)
+    before = tree(game)
+    # GAME/shifts has to be a directory of the game itself: a link elsewhere, or a file.
+    no_directory = (f"hstream-shifts video: {game / 'shifts'} is a symbolic link or no directory: players' videos "
+                    "are written into a directory of the game itself\n")
+    elsewhere = games.root / "dry-videos-elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, game / "shifts")
+    result = games.run("video", game, "--player", "home:17")
+    assert (result.returncode, result.stderr) == (REFUSED, no_directory), result
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (REFUSED, INTRODUCED, no_directory), result
+    (game / "shifts").unlink()
+    (game / "shifts").write_text("a file")
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (REFUSED, INTRODUCED, no_directory), result
+    (game / "shifts").unlink()
+    assert os.listdir(elsewhere) == [], "nothing is written through the link"
+    # An archive whose name is not UTF-8. A video's sidecar names its archive, and a sidecar is text: the cut
+    # refuses when it makes the sidecar, before anything is staged, and so does the dry run.
+    archive = os.fsencode(game) + b"/game-\xe9-program.mp4"
+    with open(archive, "wb") as copy:
+        copy.write((game / ARCHIVE).read_bytes())
+    with open(archive + b".hstream-archive.json", "w") as sidecar:
+        sidecar.write('{"schema": 1, "start_time_ms": 300000}\n')
+    named = [os.fsencode(games.tool), b"video", os.fsencode(game), b"--player", b"home:17", b"--archive",
+             b"game-\xe9-program.mp4"]
+    statuses = []
+    for words in ((), (b"--dry-run",)):
+        result = subprocess.run([*named, *words], env=games.environment(None), capture_output=True, timeout=60,
+                                stdin=subprocess.DEVNULL)
+        statuses.append((result.returncode, result.stderr.splitlines()[-1:]))
+        assert b"would write" not in result.stdout and b"home:17: wrote" not in result.stdout, (words, result)
+    assert statuses == [(REFUSED, [b"hstream-shifts video: archive.name must be UTF-8"])] * 2, statuses
+    os.unlink(archive)
+    os.unlink(archive + b".hstream-archive.json")
+    assert not (game / "shifts").exists()
+    # The cuts that were refused asked who owns the game, which leaves that look's lock; no dry run did.
+    assert tree(game) == sorted(before + ["_hockeymon/.game-operation.lock"]), tree(game)
+    # A video that is current is no plan to refuse: the cut writes nothing for it, whatever stands in its way.
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    written = tree(game)
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert result.returncode == DONE and ": current: " in result.stdout and tree(game) == written, result
+
+
+def video_dry_run_output(games, maker):
+    """What a dry run prints is its result: it ends well when all of it is written, and it is stopped as `list` is.
+
+    A write that fails is the command's failure, at whichever piece of the plan. A stop is a signal, and under
+    --follow-stdin a line `q` or the end of the input: it is looked for before anything is printed and while
+    the output takes nothing. A cut prints its lines for whoever reads them and goes on where nobody does. And
+    a synopsis that was asked for is a result as a plan is.
+    """
+    game = video_game(games, maker)
+    before = tree(game)
+    command = [str(games.tool), "video", str(game), "--player", "home:17", "--dry-run"]
+    stopped = "hstream-shifts video: stopped before the plan was printed to its end\n"
+
+    def not_written(code):
+        return f"hstream-shifts video: cannot write the plan to the standard output: {os.strerror(code)}\n"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([*command, *words], env=games.environment(None), stderr=subprocess.PIPE, timeout=60,
+                              **options)
+
+    def plan(text):
+        """A plan without the free space its last line names, which any process of the host changes."""
+        return re.sub(rb"; \d+ bytes are free\n", b"; some bytes are free\n", text)
+
+    whole = run(stdout=subprocess.PIPE)
+    assert whole.returncode == DONE and whole.stderr == b"", whole
+    assert whole.stdout.decode().startswith(INTRODUCED) and b"home:17: would write " in whole.stdout, whole.stdout
+    assert plan(whole.stdout).endswith(b"; some bytes are free\n"), whole.stdout
+
+    # An output that takes nothing, as a full disk: the plan is not printed, which is said, and the command fails.
+    with open("/dev/full", "wb") as full:
+        result = run(stdout=full)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), result
+    # An output that takes the plan's first line and no more, as a disk that fills while the plan is printed:
+    # the command fails at the piece that is not taken. The file the plan goes into may be as long as that line.
+
+    def as_long_as_the_first_line():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (len(INTRODUCED), len(INTRODUCED)))
+
+    into = games.root / "dry-run-plan.txt"
+    with open(into, "wb") as file:
+        result = run(stdout=file, preexec_fn=as_long_as_the_first_line)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EFBIG)), result
+    assert into.read_text() == INTRODUCED, into.read_text()
+    # A reader that is gone: the tool takes no signal for it, and says what the write said.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    result = run(stdout=write_end)
+    os.close(write_end)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EPIPE)), result
+    # A player with nothing to cut is a line of the plan like any other.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(games.tool), "video", str(game), "--player", "home:22", "--dry-run"], stdout=full,
+                                env=games.environment(None), stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                timeout=60)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), result
+
+    # The end of a followed input is a stop, and so is a line `q` on it: both are seen before anything is
+    # printed. A line that is no command, with the input still open, stops nothing.
+    result = run("--follow-stdin", stdout=subprocess.PIPE)
+    assert (result.returncode, result.stdout, result.stderr.decode()) == (STOPPED, b"", stopped), result
+    for line, status, printed, said in ((b"q\n", STOPPED, b"", stopped), (b"quit\r\n", STOPPED, b"", stopped),
+                                        (b"x\nqq\n", DONE, plan(whole.stdout), "")):
+        read_end, write_end = os.pipe()
+        os.write(write_end, line)
+        result = run("--follow-stdin", stdin=read_end, stdout=subprocess.PIPE)
+        os.close(read_end)
+        os.close(write_end)
+        assert (result.returncode, plan(result.stdout), result.stderr.decode()) == (status, printed, said), (line, result)
+    # A line `q` while the output waits, where no signal wakes the tool: it looks for a stop while it waits,
+    # and the pipe has none of its text.
+    read_end, write_end = full_pipe()
+    input_read, input_write = os.pipe()
+    process = subprocess.Popen([*command, "--follow-stdin"], env=games.environment(None), stdin=input_read,
+                               stdout=write_end, stderr=subprocess.PIPE)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: handles(process.pid, signal.SIGTERM) and sleeps(process.pid),
+               "the dry run to wait for its output")
+    os.write(input_write, b"q\n")
+    try:
+        status = process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise AssertionError("a dry run that was asked to stop did not end") from None
+    assert (status, process.stderr.read().decode()) == (STOPPED, stopped)
+    process.stderr.close()
+    os.close(input_write)
+    held = b""
+    while piece := os.read(read_end, 1 << 16):
+        held += piece
+    os.close(read_end)
+    assert held.strip(b"x") == b"", held[-400:]
+    assert tree(game) == before, "none of these dry runs wrote anything"
+
+    # The cut itself goes on where nobody takes its lines: its result is the video.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(games.tool), "video", str(game), "--player", "home:4"], stdout=full,
+                                env=games.environment(None), stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                timeout=60)
+    assert (result.returncode, result.stderr) == (DONE, b"") and (game / "shifts" / video_name(4)).is_file(), result
+
+    # A synopsis that was asked for is what the command is for: it fails where it cannot be written.
+    for words, what in ((("--help",), "hstream-shifts"), (("-h",), "hstream-shifts"),
+                        (("video", "--help"), "hstream-shifts video"),
+                        (("list", str(game), "-h"), "hstream-shifts list"), (("cut", "--help"), "hstream-shifts cut")):
+        with open("/dev/full", "wb") as full:
+            result = subprocess.run([str(games.tool), *words], stdout=full, env=games.environment(None),
+                                    stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
+        said = f"{what}: cannot write the usage to the standard output: {os.strerror(errno.ENOSPC)}\n"
+        assert (result.returncode, result.stderr.decode()) == (FAILED, said), (words, result)
+
+
 def video_stops(games, maker):
     """What makes `video` wait and what stops it: another shift command, an owner, a signal, a line on its input."""
     game = video_game(games, maker)
@@ -3283,8 +3454,8 @@ def video_stops(games, maker):
     out, errors = waiting.communicate(timeout=60)
     assert waiting.returncode == DONE and (game / "shifts" / video_name(17)).is_file(), (waiting.returncode, errors)
     assert errors.splitlines(keepends=True) and set(errors.splitlines(keepends=True)) == {waiting_line}, errors
-    # A stop is looked for before each player's plan, in a dry run too, which waits for nothing: here the
-    # command cannot say its first line before the stop is on its way, and no plan follows that line.
+    # A dry run, which waits for nothing, is stopped where it prints: here the command cannot say its first line
+    # before the stop is on its way, so it says none, and what it says it was stopped before is its plan.
     read_end, write_end = full_pipe()
     stopping = subprocess.Popen([str(games.tool), "video", str(game), "--player", "home:4", "--dry-run"],
                                 env=games.environment(None), text=True, stdin=subprocess.DEVNULL, stdout=write_end,
@@ -3297,8 +3468,9 @@ def video_stops(games, maker):
         said += piece
     os.close(read_end)
     errors = stopping.stderr.read()
-    assert stopping.wait(timeout=60) == STOPPED and errors == stopped_line, (stopping.returncode, errors)
-    assert said.lstrip(b"x").decode() == INTRODUCED, said[-400:]
+    assert stopping.wait(timeout=60) == STOPPED, (stopping.returncode, errors)
+    assert errors == "hstream-shifts video: stopped before the plan was printed to its end\n", errors
+    assert said.strip(b"x") == b"", said[-400:]
     # The archive changes between the command's reading of it and a player's plan: the plan is refused, and
     # that ends the command with the refusal's own status, not as a player who is missing. Held the same way:
     # once the command has said what it found of the game's corrections it has read the archive, and it cannot
@@ -5129,6 +5301,25 @@ def own_team(games, maker):
     assert games.run("roster", game, "--set", "home=4,17", "--set", "away=").returncode == DONE
     checks = games.run("list", game).stdout
     assert ("  home:22 has a shift and is not on the roster\n" in checks) and "away:9" not in checks, checks
+    # A dry run's plan is its result (`video_dry_run_output`), and a roster's skater without a shift is a line of
+    # it like any other: two of them, into an output that takes the plan's first line alone.
+    assert games.run("roster", game, "--set", "home=44,45").returncode == DONE
+    result = games.run("video", game, "--own", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        DONE, INTRODUCED + "home:44 has no shift\nhome:45 has no shift\n", ""), result
+
+    def as_long_as_the_first_line():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (len(INTRODUCED), len(INTRODUCED)))
+
+    into = games.root / "own-plan.txt"
+    with open(into, "wb") as file:
+        result = subprocess.run([str(games.tool), "video", str(game), "--own", "--dry-run"], stdout=file,
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=games.environment(None),
+                                timeout=60, preexec_fn=as_long_as_the_first_line, text=True)
+    assert (result.returncode, result.stderr) == (
+        FAILED, "hstream-shifts video: cannot write the plan to the standard output: File too large\n"), result
+    assert into.read_text() == INTRODUCED, into.read_text()
     # A roster whose own side has no dressed skater, and one that does not read.
     assert games.run("roster", game, "--set", "home=g31,x9").returncode == DONE
     result = games.run("video", game, "--own")
