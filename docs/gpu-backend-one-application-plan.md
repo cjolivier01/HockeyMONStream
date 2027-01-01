@@ -35105,7 +35105,8 @@ graph refused every output on one, whatever its board asked;
 [unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) took that
 question out and plays a kept graph's outputs, with launches that draw and
 read no board, so no launch has played the page at a kept graph's first
-picture under an output. Into archives alone the page behind a calibration is played too, since the
+picture under an output.
+Into archives alone the page behind a calibration is played too, since the
 unit's third change (`calibration_archive`): into Program's archive behind
 passes, behind a completion asked and where the line's own graph calibrates,
 and behind passes into the stitched archive alone, with no channel and no
@@ -35251,7 +35252,8 @@ line makes the mask again in passes and plays the turned output, whose
 corners the turn retired: a pause there keeps a description alone, in the
 shared cropper's words ("Select the four scoreboard corners first."), and no
 picture, until corners are chosen on the turned output. The panorama's line
-makes no mask and plays the turned panorama. A launch the start-up sees frame a saved alignment again ([unit
+makes no mask and plays the turned panorama.
+A launch the start-up sees frame a saved alignment again ([unit
 30g](#unit-30g-the-view-edit)) was refused it too, on either line, in a
 sentence of its own, until the second part of that unit played a view edit
 with the variable: it is kept there since, as on any line that calibrates.
@@ -38326,8 +38328,8 @@ is [unit 32](#unit-32-cutover)'s.
 which the window sets for every native Play, and a scoreboard in use were
 [unit 30d](#unit-30d-the-scoreboards-selection)'s, which plays both on a
 line the start-up sees play; the variable is kept on a line that calibrates
-too, since December 31, 2026, and stays refused on a launch that turns the
-saved output. A rotation:
+too, since December 31, 2026, and on a launch that turns the saved output
+since that unit's third change. A rotation:
 [unit 30c](#unit-30c-a-turned-output)'s. `--show-scaled`, the window's
 word where it embeds no preview in Stitching Calibration mode: a later
 unit's, [unit 31h](#unit-31h-the-lines-remaining-forms), which opens it.
@@ -39767,7 +39769,8 @@ lines:
   picture asks for them. [Unit 30d](#unit-30d-the-scoreboards-selection)
   keeps the variable on a launch that calibrates, and plays the page behind
   a calibration into the sink that discards, under a preview and into
-  archives alone; in a managed run the page stays refused there. The cases' lines carry the
+  archives alone; in a managed run the page stays refused there. The cases'
+  lines carry the
   variable, at a directory of the case's own that every launch has to leave
   empty. Their games have the scoreboard switched off, as a game whose
   operator switched it off has. So no case of this unit meets the page: the
