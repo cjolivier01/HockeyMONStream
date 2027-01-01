@@ -32,11 +32,11 @@ the owner it had; nothing of it is in an archive.
 
 A launch at a rotation (`--stitch-rotate-degrees`, or the rotation the game's settings name where the line
 names none) that is not the one the game's saved output is of turns that output, by both programs: the saved
-rink mask, the stitched still and the scoreboard's corners go, and the settings name the turned output and hold
-the record of the rotation the saved output was dropped for. So does a rotated launch of a game whose settings
-name no stitched output and hold no such record, as a desktop's Save of a moved Rotation control leaves one:
-the settings then hold the record, and name no output the launch did not make. Program's line then makes
-the turned output's mask first, as above; the panorama's line makes none and leaves the game without the three.
+rink mask, the stitched still and the scoreboard's corners go, the saved output's name goes out of the
+settings, and the settings hold the record of the rotation the saved output was dropped for. So does a rotated
+launch of a game whose settings name no stitched output and hold no such record, or another rotation's.
+Program's line then makes the turned output's mask first, as above, and its settings name the turned output;
+the panorama's line makes none: its settings name no output, and the game is left without the three.
 An archive says the rotation its pictures are of. A line that hides the board
 (`pipeline.hmplaycropper.show-scoreboard=0`) draws and reads none and asks for no corners.
 
@@ -530,16 +530,16 @@ def program(words):
         (state / "left-behind.txt").write_text("x\n")
 
     # A launch at another rotation than the game's saved output turns it, by both programs: the saved rink mask,
-    # the stitched still and the scoreboard's corners go, and the settings name the turned output. Program's
-    # line then makes the turned output's mask, below; the panorama's line makes none.
+    # the stitched still and the scoreboard's corners go, with the saved output's name. Program's line then
+    # makes the turned output's mask, below, and its settings name the turned output; the panorama's line makes
+    # none, and its settings name no output.
     saved_text = (state / "config.yaml").read_text()
     named = re.search(r"^  stitched_output_generation: (.*)$", saved_text, re.M)
     output = "unturned" if rotation == 0 else "turned by %s%s" % (
         rotation, ", in its own words" if fault == "names_another_output" else "")
-    # A game that names no saved output, as a desktop's Save of a moved Rotation control leaves it, is stale for
-    # a rotated launch by the record of the rotation the saved output was last dropped for
-    # (`stitching.generated_field_mask_post_stitch_rotate_degrees`): where the game holds none, or another
-    # rotation's, the launch turns, and writes the record.
+    # A game that names no saved output is stale for a rotated launch by the record of the rotation the saved
+    # output was last dropped for (`stitching.generated_field_mask_post_stitch_rotate_degrees`): where the game
+    # holds none, or another rotation's, the launch turns, and writes the record.
     recorded = re.search(r"^  generated_field_mask_post_stitch_rotate_degrees: *(\S+)", saved_text, re.M)
     stale = rotation != 0 and (recorded is None or Decimal(recorded.group(1)) != rotation)
     turns = (named.group(1) != output if named is not None else stale) and fault != "does_not_turn"
@@ -548,9 +548,12 @@ def program(words):
             if (state / gone).exists() and not (fault == "turn_keeps_the_mask" and gone == "rink_mask_0.png"):
                 (state / gone).unlink()
         if fault != "turn_keeps_the_name":
-            # The settings name the turned output where they named one, and hold the record of the turn.
+            # The saved output's name goes, and the settings hold the record of the turn. Where the line makes
+            # the turned output's mask, Program's, the settings then name the turned output; the panorama's
+            # line makes none and names none.
             if named is not None:
-                saved_text = saved_text.replace(named.group(0), "  stitched_output_generation: " + output)
+                saved_text = (saved_text.replace(named.group(0) + "\n", "") if stage else
+                              saved_text.replace(named.group(0), "  stitched_output_generation: " + output))
             record = "  generated_field_mask_post_stitch_rotate_degrees: %s" % rotation
             if recorded is not None:
                 saved_text = saved_text.replace(recorded.group(0), record)
