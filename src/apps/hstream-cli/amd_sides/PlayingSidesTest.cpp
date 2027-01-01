@@ -11650,9 +11650,40 @@ void TheViewFramedAgain(const fs::path& games) {
         std::string("a view edit before a scoreboard with nobody to ask: ") + variable);
     unsetenv(variable);
   }
-  opened(
-      with({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"}, {narrower}),
-      "a view edit into an archive alone before a scoreboard that asks for its corners");
+  // The page behind a view framed again in passes, by the launch's sinks. With no manifest it is opened on
+  // each set: into the sink that discards (above), into an archive alone, under a preview, and under a
+  // preview beside the Program archive. Under a manifest it is opened where the line has the render sink,
+  // and is the managed run's own refusal into an archive alone and into the sink that discards alone.
+  {
+    const std::vector<std::string> archive{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"};
+    const std::vector<std::string> shown{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER"};
+    const std::vector<std::string> beside{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER,ENCODE_FILE"};
+    const std::string under_manifest =
+        "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
+        "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+        "calibrated; no launch of the one application has played that page under a manifest but under a preview "
+        "behind a calibration made in passes";
+    opened(
+        with(archive, {narrower}), "a view edit into an archive alone before a scoreboard that asks for its corners");
+    const PreviewEnvironmentKept kept;
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+    opened(with(shown, {narrower}), "a view edit under a preview before a scoreboard that asks for its corners");
+    opened(with(beside, {narrower}), "and under a preview beside the Program archive");
+    const fs::path run = games.parent_path() / "view-page-run.yaml";
+    std::ofstream(run) << "state: running\ntelemetry_only: false\n";
+    setenv("HSTREAM_JOB_MANIFEST", run.c_str(), 1);
+    opened(with(beside, {narrower}), "in a managed run under a preview beside the Program archive");
+    refused_for(with(archive, {narrower}), under_manifest, "in a managed run into an archive alone");
+    std::ofstream(run) << "state: running\ntelemetry_only: true\n";
+    refused_for(
+        with(program, {narrower}),
+        under_manifest,
+        "in a managed run for the telemetry alone into the sink that discards");
+    unsetenv("HSTREAM_JOB_MANIFEST");
+    fs::remove(run);
+  }
   // Corners the launch's own layer names behind a view edit (unit 30d, CornersTheLaunchNames): they are not
   // the game's, which the view edit retires, and the board would be drawn at them on the view the launch
   // leaves. Refused in that unit's wording for a view edit, not as a board without corners.
