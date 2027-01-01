@@ -6,6 +6,7 @@
 #include <cmath>
 #include <string>
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/recording/ProgramView.h"
 #include "hstream/src/libs/recording/PublishedArchives.h"
 
 namespace hm::ui {
@@ -19,7 +20,8 @@ std::string string(const QString& s) {
   return s.toStdString();
 }
 // Mirrors the recorded Program crop's rotation about its camera center. The
-// Program camera and edge rotations come from the same saved frame/run.
+// Program camera and edge rotations come from the same saved frame/run. The
+// mapping itself is the recording library's (ProgramView.h), which has no Qt.
 QPointF map(
     double x,
     double y,
@@ -32,17 +34,15 @@ QPointF map(
     double edge_left,
     double edge_right,
     const QString& route) {
-  if (route == "stitched")
-    return QPointF(x / width, y / height);
-  const double cx = left + cw / 2, cy = top + ch / 2;
-  const double angle =
-      (cx < width / 2 ? edge_left * (1 - cx / (width / 2)) : edge_right * ((width / 2 - cx) / (width / 2))) * M_PI /
-      180;
-  const double rx = cx + (x - cx) * std::cos(angle) - (y - cy) * std::sin(angle);
-  const double ry = cy + (x - cx) * std::sin(angle) + (y - cy) * std::cos(angle);
-  if (route == "program-full")
-    return QPointF(rx / width, ry / height);
-  return QPointF((rx - left) / cw, (ry - top) / ch);
+  using hm::recording::ProgramRoute;
+  const auto fraction = hm::recording::ProgramFraction(
+      {width, height, left, top, cw, ch, edge_left, edge_right},
+      route == "stitched"           ? ProgramRoute::kStitched
+          : route == "program-full" ? ProgramRoute::kProgramFull
+                                    : ProgramRoute::kProgram,
+      x,
+      y);
+  return QPointF(fraction.x, fraction.y);
 }
 const char* kRows =
     "SELECT f.pts_ns/1000000,t.tracking_id,t.left,t.top,t.width,t.height,"
