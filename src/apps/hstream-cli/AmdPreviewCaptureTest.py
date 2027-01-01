@@ -7,8 +7,11 @@ The game's two cameras must not be flipped. The previews draw offscreen, so the 
 Each capture is checked twice. Its records: the three the NVIDIA application gives, under the request that
 showed the channel, with a receipt that names the two camera frames and, on Program, the crop. And its picture:
 the camera frames the receipt names are decoded here on the CPU, with the frames before and after them, put
-through the game's saved maps and the receipt's crop, and compared with the captured image. The picture must
-be the named frames', and no neighbour's. Video readback here is solely an offline output verifier.
+through the game's saved maps and the receipt's crop, and compared with the captured image, a channel at a
+time. The picture must be the named frames', and no neighbour's, with their levels and their colours: each
+channel fits theirs with a gain and an offset no further off than two decoders of one frame are, and each two
+channels' difference follows theirs (compare, judge). Video readback here is solely an offline output
+verifier.
 
 Cases, taken from the command line after the runner, or by default both:
   program      Program, and with --streaming also Stitched and the first camera; a seek with a capture
@@ -38,9 +41,10 @@ Cases, taken from the command line after the runner, or by default both:
 The launches of one run of this test share a state directory inside the test's temporary directory, so that
 a launch's diagnostics session does not take the place of one of the account's.
 HSTREAM_AMD_CAPTURE_KEEP names a directory that keeps every capture, its records and the comparison's numbers;
-`--compare DIRECTORY` in the runner's place compares kept captures again, with no runner and no GPU. With
-HSTREAM_AMD_CAPTURE_DEFER_COMPARE=1 as well, the run checks the records and leaves the pictures to that later
-comparison, which decodes on the CPU and needs no turn at the GPU.
+`--compare DIRECTORY` in the runner's place compares kept captures, with no runner and no GPU: again, or for
+the first time where their run left it. With HSTREAM_AMD_CAPTURE_DEFER_COMPARE=1 as well, the run checks the
+records and leaves the pictures to that later comparison, which decodes on the CPU and needs no turn at the
+GPU.
 """
 
 from fractions import Fraction
@@ -280,10 +284,10 @@ def compare(image, references, covered):
     named reference's by a gain and an offset, since the two were made by different decoders, and the fit is
     part of the answer: a picture whose levels are another's fits only with a gain or an offset no decoder
     accounts for (judge). Returns the least of the three channels' correlations with the named reference, the
-    three gains and offsets (in levels of 255), how well the picture's colour is the named frames' (the
-    correlation of red less blue, which is what an exchange of the two turns round), and each candidate's
-    error over the pixels in which the candidates differ, which are the ones that move: there the right frame
-    has the least error.
+    three gains and offsets (in levels of 255), how well the picture's colours are the named frames' (COLOURS:
+    for each two channels, how the one less the other follows the named frames', which is what an exchange of
+    the two turns round), and each candidate's error over the pixels in which the candidates differ, which are
+    the ones that move: there the right frame has the least error.
     """
     import numpy
     named = references[0]
@@ -307,7 +311,8 @@ def compare(image, references, covered):
         gains.append(gain)
         offsets.append(offset)
         fitted[..., channel] = image[..., channel] * gain + offset
-    colour = correlated(fitted[..., 0] - fitted[..., 2], named[..., 0] - named[..., 2])[0]
+    colour = [correlated(fitted[..., one] - fitted[..., other], named[..., one] - named[..., other])[0]
+              for one, other in COLOURS]
     spread = numpy.zeros(image.shape[:2], numpy.float32)
     for place, reference in references.items():
         if place:
@@ -318,7 +323,7 @@ def compare(image, references, covered):
         for place, reference in references.items():
             errors[place] = float(numpy.abs(fitted - reference)[moving].mean())
     return {"correlation": round(min(correlations), 4), "gains": [round(gain, 3) for gain in gains],
-            "offsets": [round(offset, 1) for offset in offsets], "colour": round(colour, 3),
+            "offsets": [round(offset, 1) for offset in offsets], "colour": [round(value, 3) for value in colour],
             "moving": int(moving.sum()),
             "errors": {str(place): round(error, 2) for place, error in sorted(errors.items())}}
 
@@ -418,20 +423,28 @@ class Verifier:
 # What a channel's fit to the named frames may be: two decoders of one frame differ by little, and a picture
 # whose levels are another's needs more. A gain between these two, and an offset of at most so many levels of
 # 255. In the 68 kept pictures of the launcher's captures that are their named frames, on both Radeons, a
-# channel's gain is 0.993 to 1.009 and its offset -1.3 to +2.9; a picture of the other range (full for
+# channel's gain is 0.996 to 1.009 and its offset -1.3 to +2.1; a picture of the other range (full for
 # limited, or the reverse) fits with 1.16 or 0.86 and an offset of 16 and more.
 GAIN = (0.95, 1.05)
 OFFSET = 8.0
-# How well red less blue must follow the named frames': 0.93 to 0.99 in those pictures, and -0.86 to -0.98 with
-# the two channels exchanged.
-COLOUR = 0.8
+# The colours, each as one channel of the fitted picture less another: red less blue, red less green, green
+# less blue. An exchange of two channels turns their own difference round, and one difference does not tell
+# every exchange: on ice green follows red, so with green and red exchanged red less blue still follows the
+# named frames' (at 0.800 to 0.940 in the kept pictures) while red less green turns round (-0.987 to -0.676).
+COLOURS = ((0, 2), (0, 1), (1, 2))
+# How well each must follow the named frames'. In the 106 kept pictures that are their named frames (the 68
+# above, and 38 that both programs' captures of this test left on both Radeons) red less blue follows at
+# 0.918 to 0.994, red less green at 0.830 to 0.987 and green less blue at 0.964 to 0.989. With two channels of such a
+# picture exchanged, whichever two, their own difference follows at -0.653 at the most; with green given red's
+# values or blue's, the difference that is then none, at 0.354 at the most.
+COLOUR = (0.8, 0.6, 0.8)
 
 
 def judge(numbers, report_only):
     """The picture is the named frames': every channel correlates with them, and where pictures move the named
     frames are half again nearer than any neighbour; its levels are theirs, each channel fitting with a gain
-    and an offset inside the bounds above; and its colours are theirs. Says which of the four it is not, and
-    returns them."""
+    and an offset inside the bounds above; and its colours are theirs, each two channels' difference following
+    the named frames' as its bound asks. Says which of the four it is not, and returns them."""
     errors = {int(place): error for place, error in numbers["errors"].items()}
     wrong = []
     if not (numbers["correlation"] >= 0.97 and errors and
@@ -441,7 +454,7 @@ def judge(numbers, report_only):
         wrong.append("gain")
     if not all(abs(offset) <= OFFSET for offset in numbers["offsets"]):
         wrong.append("offset")
-    if not numbers["colour"] >= COLOUR:
+    if not all(value >= least for value, least in zip(numbers["colour"], COLOUR, strict=True)):
         wrong.append("colour")
     print(json.dumps(dict(numbers, good=not wrong, wrong=wrong)), flush=True)
     assert not wrong or report_only, ("the captured picture is not the frames its records name", wrong, numbers)
