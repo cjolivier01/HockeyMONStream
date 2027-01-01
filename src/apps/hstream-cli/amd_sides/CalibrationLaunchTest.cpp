@@ -2265,8 +2265,9 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       // The sound's switch stands in both tables, and each rule is asked where its table is. The closed
       // table's reader takes 0 and 1 of the line's own word. The window's table holds it as its one constant
       // (unit 30i), which a launch that calibrates is asked behind the closed table's values where its line
-      // is not an exported job's: switched off there it is that constant at another value. A job's line is
-      // asked the closed table alone for it, and goes on at 0.
+      // is not an exported job's: switched off there it is that constant at another value. A job's line may
+      // name the window's table's other keys (unit 30n) and is still asked the closed table's rule alone for
+      // this one key (unit 31j): it goes on at 0, with the window's settings beside it too.
       if (const auto launch = with("pipeline.hmaudio.enable=0")) {
         Expect(
             !amd::CalibrationValueDoesNotRead(*launch, Program()),
@@ -2284,6 +2285,18 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             !calibrating({"pipeline.hmaudio.enable=0"}, a_job),
             "a job's line with the sound switched off goes on: " +
                 Said(calibrating({"pipeline.hmaudio.enable=0"}, a_job)));
+        const std::vector<std::string> windows_and_off = {
+            "video_out.tone.exposure=0", "playback.realtime=false", "pipeline.hmaudio.enable=0"};
+        Expect(
+            !calibrating(windows_and_off, a_job),
+            "a job's line with the window's settings and the sound switched off goes on: " +
+                Said(calibrating(windows_and_off, a_job)));
+        Expect(
+            Said(calibrating(windows_and_off, Program())) ==
+                "a constant of the desktop's lines at another value: the launch's options or overlay name "
+                "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+            "and the same line without the flag is held to the window's constant: " +
+                Said(calibrating(windows_and_off, Program())));
       }
       // The window's table is opened by name for a line that calibrates, and for a job's line too (unit 30n):
       // the recipe the desktop's main window saves for a job names the window's settings. A key of neither

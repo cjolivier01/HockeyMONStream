@@ -2479,11 +2479,20 @@ def main():
                 "a job of a game without its rink mask, with a key outside its two tables", unmasked,
                 **under)
     # The window's table (unit 30i) is a job's line's too (unit 30n): the recipe the window saves for a job
-    # names the window's settings. The tone's key goes on with such a job; a tone that does not read is
-    # refused before the claim, as the application would read it behind the mask's passes.
-    job_refused([*job, "--options=video_out.tone.exposure=9"],
-                "calibrating with a setting that does not read: video_out.tone.exposure must be from 0 through 1.3",
-                "a job of a game without its rink mask whose line names a tone that does not read", unmasked,
+    # names the window's settings. The tone's key goes on with such a job and needs a device; a tone past its
+    # bounds is the AMD launcher's own resolver's to refuse, of every line and ahead of the tables, and the
+    # synchronization method the window names is the window's table's own question of a job's line: another
+    # than the saved game's is refused by name.
+    not_taken_at_the_start(
+        [*job, "--options=video_out.tone.exposure=9"],
+        "settings the AMD launcher ends a launch for (Program tone controls exceed their supported range)",
+        "correct the setting that sentence names", game=unmasked, **under)
+    job_refused([*job, "--options=stitching.sync_method=imu"],
+                "naming another synchronization method on a launch that keeps the cameras' offsets: the launch's "
+                "options or overlay name stitching.sync_method as imu and game resolves audio without it: the "
+                "application takes a game's generated camera roles for expired where the method is not the one they "
+                "were made with",
+                "a job of a game without its rink mask whose line names another method than the game's", unmasked,
                 **under)
     job_refused([*job_of("ENCODE_PROGRAM_4K_FILE"), "--options=pipeline.hmaudio.enable=true"],
                 "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the "

@@ -5462,14 +5462,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               "--options=video_out.tone.exposure=0",
               "--options=pipeline.hmaudio.enable=1"}),
         "a turn by the window's line of Stitching Calibration mode");
-    // Each is read before the claim as a launch that calibrates has it read, in a turn's words: the
-    // configurator drops the saved mask, the still and the corners of a launch that turns before it reads
-    // the tone.
-    refused_for(
+    // Each is read before the claim as a launch that calibrates has it read: the configurator drops the
+    // saved mask, the still and the corners of a launch that turns before it reads the tone. A tone past
+    // its bounds is the AMD launcher's own resolver's to refuse, of every line and ahead of the tables
+    // (unit 31h's form of words); the window's readers of a turn are held on plain inputs
+    // (amd_window_calibration_test).
+    not_taken(
         with({turn, "--options=video_out.tone.exposure=9"}),
-        "turning the stitched output with a setting that does not read: video_out.tone.exposure must be from 0 "
-        "through 1.3",
-        "a turn whose line names a tone that does not read");
+        "settings the AMD launcher ends a launch for (Program tone controls exceed their supported range)",
+        "correct the setting that sentence names",
+        "a turn whose line names a tone past its bounds");
     refused_for(
         with({turn, "--options=pipeline.hmaudio.enable=0"}),
         "a constant of the desktop's lines at another value: the launch's options or overlay name "
@@ -12544,12 +12546,21 @@ void TheExportedJob(const fs::path& games) {
     const std::vector<std::string> toned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=0"});
     opened(toned, "a job of a game without its rink mask whose line names the tone");
     opened(flagless(toned), "and the same line without the flag: the tone is a key of the window's table");
+    // A tone past its bounds is the AMD launcher's own resolver's to refuse, of every line and ahead of the
+    // tables (unit 31h's form of words): with the flag as without it.
     const std::vector<std::string> mistoned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=9"});
-    const std::string unread_tone =
-        "calibrating with a setting that does not read: video_out.tone.exposure must be from 0 through 1.3";
-    refused_for(
-        mistoned, unread_tone, "a job of a game without its rink mask whose line names a tone that does not read");
-    refused_for(flagless(mistoned), unread_tone, "and the same line without the flag, in the same sentence");
+    const std::string past_its_bounds =
+        "The AMD application does not take settings the AMD launcher ends a launch for (Program tone controls exceed "
+        "their supported range): correct the setting that sentence names (hm::application::StartUp)\n";
+    for (const auto& [line, why] :
+         {std::pair<std::vector<std::string>, std::string>{
+              mistoned, "a job of a game without its rink mask whose line names a tone past its bounds"},
+          {flagless(mistoned), "and the same line without the flag, in the same sentence"}}) {
+      std::optional<int> finished;
+      const std::string said = Says(why, [&] { finished = Start(line); });
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(said == past_its_bounds, why + ": " + said);
+    }
     // The method and the precision are the window's table's own questions of a line that calibrates, asked
     // of a job's line as of any: another method than the saved game's is refused by name.
     refused_for(
