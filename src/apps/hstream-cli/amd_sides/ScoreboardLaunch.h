@@ -69,11 +69,11 @@
 // variable the application pauses its pipeline at a pause of the process and keeps the board of the frame
 // its preview presents. A launch is opened with it where its value is an absolute path of a directory, on a
 // line the start-up sees play and on one it sees calibrate (the desktop sets the variable for
-// every native launch, a new game's among them). A launch that turns the saved output keeps the refusal,
-// Program's line, which makes its mask again, as the panorama's, which makes none: no launch has played a
-// turn with the variable. So does a launch that frames a saved alignment again (unit 30g), which no launch
-// has played with the variable either, and any other value, though the application takes one that does not
-// begin with `/` for no request at all.
+// every native launch, a new game's among them), a launch that frames a saved alignment again among the
+// latter (unit 30g's second part plays its cases with the variable, as the desktop sets it). A launch that
+// turns the saved output keeps the refusal, Program's line, which makes its mask again, as the panorama's,
+// which makes none: no launch has played a turn with the variable. So does any other value, though the
+// application takes one that does not begin with `/` for no request at all.
 //
 // The directory the readings' timeline is written to is the configurator's to resolve once the game is
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
@@ -247,12 +247,8 @@ std::optional<std::string> ReadLayoutFrameVariable();
 // variable is not set, and nothing where its value is an absolute path of a directory. `turns`: the start-up
 // sees the launch turn the saved output (unit 30c), whether Program's line then makes the mask again for the
 // turned output or the panorama's line plays it without one: no launch has played a turn with the variable,
-// and it is refused. `reframes`: the start-up sees the launch frame a saved alignment again (unit 30g): no
-// launch has played a view edit with the variable either, and it is refused in a sentence of its own.
-std::optional<std::string> LayoutFrameNotKept(
-    const std::optional<std::string>& variable,
-    bool turns,
-    bool reframes = false);
+// and it is refused. A launch that frames a saved alignment again (unit 30g) is asked nothing more.
+std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool turns);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
 // refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the
@@ -291,14 +287,16 @@ struct ScoreboardLine {
   // The start-up sees the launch turn the saved output (unit 30c), whatever else it does: Program's line,
   // which makes the mask again for the turned output, and the panorama's, which makes none.
   bool turns = false;
-  // The start-up sees the launch frame a saved alignment again (unit 30g), on either line.
-  bool reframes = false;
-  // The launch writes an archive or shows a preview: a camera behind a calibration is refused there in the
-  // sentence of a calibration under outputs (ScoreboardCameraLaunch.h).
+  // The board's own camera's three (unit 31i, ScoreboardCameraLaunch.h). The launch writes an archive or
+  // shows a preview: a camera behind a calibration is refused there in the sentence of a calibration under
+  // outputs.
   bool outputs = false;
   // Where the launch plays from, in nanoseconds, where the line names it (`--start-time`): a camera's
-  // recording has to reach it (ScoreboardCameraLaunch.h).
+  // recording has to reach it.
   std::optional<uint64_t> start_ns;
+  // The start-up sees the launch frame a saved alignment again (unit 30g): no launch has played a camera
+  // behind a view edit.
+  bool reframes = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a

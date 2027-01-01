@@ -303,7 +303,19 @@ class Launch(prompted.Launch):
             return super().run()
         if what not in ("reframe", "restage"):
             return super().run()
+        # The application plays a view edit with the scoreboard layout's variable, which the desktop sets on
+        # every launch of the native runner. A faulty one refuses it there.
+        frames = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
+        if self.application and self.fault == "layout_refused" and frames:
+            say("The AMD application does not yet support the picture a paused run keeps for the scoreboard's "
+                "layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a launch that frames the saved alignment again "
+                "(hm::application::StartUp)")
+            return 78
         self.take()
+        # A graph that frames a view again has every output closed. A faulty one writes an archive there, which
+        # a stop or a failing tool then leaves.
+        if self.fault == "reframe_writes" and "ENCODE_FILE" in self.sinks():
+            self.archive("retired_output.mkv", 0)
         try:
             if what == "restage":
                 # The configurator publishes the request itself: the game pending from the stage that frames.
@@ -358,7 +370,12 @@ class Launch(prompted.Launch):
 
 def main():
     told = json.loads(os.environ["VIEW_STAND_IN"])
-    return Launch(sys.argv[1:], told).run()
+    launch = Launch(sys.argv[1:], told)
+    status = launch.run()
+    if status == 0:
+        prompted.recorded(launch)
+    prompted.kept_frame(launch)
+    return status
 
 
 if __name__ == "__main__":
