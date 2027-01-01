@@ -417,6 +417,8 @@ def main():
                 ("layout_keeps_nothing", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
                 ("layout_keeps_picture", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
                 ("layout_other_sentence", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_other_number", "view_width_kept_preview", (True,),
+                 ("the pause the kept description names",)),
                 ("pause_fails", "view_width_kept_preview", (True,), ("the pause failed",)),
                 ("pause_says_pairs", "view_width_kept_preview", (True,),
                  ("a pair was said while the process was paused",)),

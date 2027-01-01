@@ -1352,9 +1352,9 @@ def view_width_kept_preview(case):
     no picture. (Over four real corners the launch is refused before the game is claimed: the cropper would
     keep the picture inside the corners of the view the launch replaces. CalibrationLaunch.h,
     CornersOfTheViewReplaced.) Held of it beside the rest: the pause and its resume acknowledged, each once;
-    no pair said between the acknowledgment and the request of the resume; and the directory empty behind the
-    run. The launcher's launch is as it was, a quarter of a second with no variable and no pause (the table's
-    `paused_layout`)."""
+    no pair said between the acknowledgment and the request of the resume; the pause the description names;
+    and the directory empty behind the run. The launcher's launch is as it was, a quarter of a second with no
+    variable and no pause (the table's `paused_layout`)."""
     case.based(start="0", mask_time="auto")
     what = "another canvas width by the line, in the graph that goes on playing, under Program's preview"
     line, env = with_outputs(case, case.base_line(start="0", mask_time="auto", width=1536), "RENDER")
@@ -1398,6 +1398,9 @@ def view_width_kept_preview(case):
         assert files == ["frame.json"] and size is None and (described or {}).get("error") == sentence, (
             case.name, what, "what the pause kept of a game without corners: the cropper's sentence and no picture",
             files, described, size)
+        # A description names the pause it was kept at, by the number its command gave.
+        assert described.get("generation") == "1", (
+            case.name, what, "the pause the kept description names", described.get("generation"))
         assert not sorted(kept.iterdir()), (case.name, what, "the launch kept more behind its pause",
                                            sorted(path.name for path in kept.iterdir()))
     names, drew = under(case, case.last_run, what, found["frames"], "RENDER")

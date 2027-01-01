@@ -294,7 +294,10 @@ std::optional<std::string> ReadLayoutFrameVariable();
 
 // Why a launch with the layout's variable is not opened, as the words of a refusal; nothing where the
 // variable is not set, and nothing where its value is an absolute path of a directory. A launch that frames
-// a saved alignment again (unit 30g) and one that turns the saved output (unit 30c) are asked nothing more.
+// a saved alignment again (unit 30g) and one that turns the saved output (unit 30c) are asked nothing more
+// here. (One launch that frames a view again is refused the variable before this is asked: Program's line
+// that frames the view in the graph it asks for over four real corners, whose cropper would keep the picture
+// inside the corners of the view the launch replaces. CalibrationLaunch.h, CornersOfTheViewReplaced.)
 // `kept_archived_or_managed`: the start-up sees the launch calibrate in a graph the application keeps, with
 // an archive on the line or in a managed run (unit 30m, ScoreboardLine::kept_archived_or_managed): refused in
 // a sentence of its own. Under the variable a pause of the process asks each pipeline that plays to wait

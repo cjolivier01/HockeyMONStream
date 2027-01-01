@@ -609,6 +609,15 @@ def main():
                 ("pause_keeps_a_picture", "kept_program", True, ("what the pause kept",)),
                 ("pause_says_pairs", "kept_stitched", True, ("a pair was said while the process was paused",)),
                 ("pause_says_pairs", "kept_program", False, ("a pair was said while the process was paused",)),
+                # The same of the first pause, by the launcher, which prepares it behind its calibration's
+                # completion: a pair said there is behind that completion and ahead of the playback.
+                ("first_pause_says_a_pair", "kept_stitched", False,
+                 ("a pair was said while the process was paused', 1",)),
+                ("first_pause_says_a_pair", "kept_program", False,
+                 ("a pair was said while the process was paused', 1",)),
+                # A description names the pause it was kept at.
+                ("pause_other_number", "kept_stitched", True, ("the pause a kept description names",)),
+                ("pause_other_number", "kept_program", False, ("the pause a kept description names",)),
                 # THE SCOREBOARD'S PAGE of a launch that calibrated: once, behind the restart's record and ahead
                 # of every pair and of the channel's first picture; the corners it saves are the chosen ones,
                 # and its record names the game's stitched output.

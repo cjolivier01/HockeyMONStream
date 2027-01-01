@@ -11876,6 +11876,36 @@ void TheViewFramedAgain(const fs::path& games) {
           turned_prompt,
           "a forced line at another rotation under the leveling's variable, under the panorama's scaled window: "
           "the turn's prompt sentence, ahead of the window's");
+      // WHICH SENTENCE A DESKTOP'S TURN IS TOLD. The desktop as it ships gives a launch the leveling's and the
+      // crop's variables and the scoreboard layout's together, and the prompt's question is asked ahead of
+      // the variable's: its Restart Stage with the Rotation control moved, which is this forced line, is told
+      // the prompt's sentence. The variable's answers a turn that is asked no prompt.
+      {
+        const fs::path frames = games.parent_path() / "turned-prompt-layout-frames";
+        fs::create_directories(frames);
+        setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+        setenv("HSTREAM_PROJECTION_CROP_FLOW", "1", 1);
+        refused_for(
+            with(monitor, {"--force-reconfigure", rotated}),
+            turned_prompt,
+            "a forced line at another rotation under the two prompts' variables and the layout's, under the "
+            "stitched monitor: the prompt's sentence is said first");
+        refused_for(
+            with(preview, {"--force-reconfigure", undrawn, first_frame, rotated}),
+            turned_prompt,
+            "and on Program's line under its preview");
+        unsetenv("HSTREAM_PROJECTION_CROP_FLOW");
+        unsetenv("HSTREAM_RINK_LEVELING_FLOW");
+        refused_for(
+            with(monitor, {"--force-reconfigure", rotated}),
+            "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+            "launch that turns the saved output in a graph the application keeps, under a preview: no launch has "
+            "paused such a graph",
+            "the same forced line with the layout's variable and no prompt's: the variable's sentence");
+        setenv("HSTREAM_RINK_LEVELING_FLOW", "1", 1);
+        unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+        fs::remove_all(frames);
+      }
       refused_for(
           with(archive, {"--force-reconfigure", undrawn, first_frame, rotated}),
           PromptedOnAKeptGraph("--force-reconfigure"),

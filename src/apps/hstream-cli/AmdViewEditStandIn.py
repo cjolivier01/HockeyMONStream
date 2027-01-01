@@ -159,14 +159,15 @@ class Launch(prompted.Launch):
         directory. Over corners the game's file holds, the calibration's stand-in's picture. Over none, which
         is what a view framed again leaves of the file: a description with the sentence of the program's own
         owner of the layout's picture, and no picture. A faulty program keeps nothing, keeps a picture all the
-        same, or keeps another owner's sentence."""
+        same, keeps another owner's sentence, or names another pause."""
         directory = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
         held = self.corners(self.saved())
         if not directory or (held and held != ZEROS):
             return super().keeps_for_the_layout(generation)
         if self.fault == "layout_keeps_nothing":
             return None
-        described = dict(version=1, generation=str(generation))
+        # A description names the pause it is kept at; a faulty program names another.
+        described = dict(version=1, generation="7" if self.fault == "layout_other_number" else str(generation))
         if self.fault == "layout_keeps_picture":
             width, height = 200, 100
             described.update(width=width, height=height, time_ns="0", flip_horizontal=False, flip_vertical=False,

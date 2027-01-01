@@ -252,6 +252,8 @@ class Launch(prompts.Launch):
         # said its first picture.
         self.input = None
         self.calibrated = self.restarting = self.shown = False
+        # What a faulty program says where no pair belongs (run).
+        self.pair_ahead = None
         # The application reads its commands while its graph calibrates; the launcher reads none until its
         # calibration is complete. A faulty program has the other's place.
         self.reads_while_it_calibrates = self.application != (self.fault == "pause_other_place")
@@ -436,7 +438,9 @@ class Launch(prompts.Launch):
             return
         words = self.told["windows"]["paused"]["stitched" if "stitching-calibration-only" in self.flags else "program"]
         playing = self.shown != (self.fault == "pause_other_words")
-        described = dict(version=1, generation=str(generation), error=words[1 if playing else 0])
+        # A description names the pause it is kept at; a faulty program names another.
+        named = "7" if self.fault == "pause_other_number" else str(generation)
+        described = dict(version=1, generation=named, error=words[1 if playing else 0])
         if self.fault == "pause_names_a_source":
             described["source"] = "stitched"
         if self.fault == "pause_keeps_a_picture":
@@ -450,6 +454,9 @@ class Launch(prompts.Launch):
             base.say("runtime process pause failed: paced pipeline did not quiesce")
         self.kept_for_the_layout(generation)
         base.say("HSTREAM_PROCESS_PAUSE status=prepared generation=%s" % generation)
+        # A faulty program says a pair inside a pause it prepared before its playback.
+        if self.fault == "first_pause_says_a_pair" and self.pair_ahead is not None:
+            self.pair_ahead()
         if self.fault == "asks_while_paused" and not self.has_asked:
             # The solve goes on, and the input is read again once it has asked a prompt (serve).
             self.resume_owed = generation
@@ -807,6 +814,13 @@ class Launch(prompts.Launch):
                 early[0] = 1
 
             self.select(said, pair_under_the_page if self.fault == "pair_under_page" else None)
+
+        def pair_ahead():
+            # A faulty program's first pair, said where none belongs: the pairs behind it count on from it.
+            pair(0)
+            early[0] = 1
+
+        self.pair_ahead = pair_ahead
 
         def say(text):
             if text.startswith(RESTARTED) and self.fault == "graph_kept_said":

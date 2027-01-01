@@ -1715,7 +1715,8 @@ std::optional<std::string> CalibrationOfALaterPart(
     // corners' keys are no line of the table). Corners of the account's settings are under the game's file,
     // where the commit writes none: such a board is asked for like the game's own. A board that the
     // cropper's own switch turns off, with no reading layout in use, is drawn nowhere, and this question
-    // says nothing of it.
+    // says nothing of it: what reads four real corners with the board off, where the view is framed in the
+    // launch's own graph, is asked behind this question (CornersOfTheViewReplaced).
     //
     // WHERE THE VIEW IS FRAMED IN THE GRAPH THE LAUNCH ASKS FOR (a rink mask of the first frame, or none: no
     // pass of its own) the corners the launch resolves at its start are not retired for that graph's

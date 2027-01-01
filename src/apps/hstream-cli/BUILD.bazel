@@ -4329,7 +4329,7 @@ py_test(
 # camera framed by the rink map on a forced launch, and on a kept graph the stitched archive alone, Stitched's
 # channel and a camera's channel). The program built to capture the configurator's document is given too: the
 # case of the dialog's lines captures the preview's line with the word `--show` and without it.
-# The forty-eight cases do not fit one start of either rule within its fifteen minutes: by the application on
+# The forty-nine cases do not fit one start of either rule within its fifteen minutes: by the application on
 # the RX 9060 XT a case of a kept graph takes 34 to 91 seconds. They are played by name, in starts of six
 # cases or fewer.
 py_test(

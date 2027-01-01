@@ -832,8 +832,9 @@ def new_preview(line):
 
 def new_stitched(line):
     # From the recording's beginning the line is another launch: the application keeps a graph that is not
-    # paced, starts there and has its reference there, and refuses this line before the game is claimed, for
-    # the scoreboard layout's variable on a kept graph under an output.
+    # paced, starts there and has its reference there, and plays the mode's line in it under the stitched
+    # monitor since unit 30m's second part (kept_stitched, with the two dialogs on). This case plays the line
+    # from behind the recording's beginning, where the application makes the graph again.
     assert float(line.context.start) > 0, (
         line.name, "this case plays from behind the recording's beginning", line.context.start)
     owner = line.staged(more=NO_DIALOGS, record=PANORAMAS_RECORD)
@@ -1077,10 +1078,13 @@ def paused_twice(line, play, owner, script, what, mask):
         assert at < completed, (line.name, what, "a pause sent during a solve is prepared at once", at, completed)
     assert at < pairs[0] < lines.index(base.prepared(2)), (
         line.name, what, "the second pause lies in the playback, the first ahead of it", at, pairs[0])
-    for tag, expected in zip(("solving", "playing"), words):
+    for number, (tag, expected) in enumerate(zip(("solving", "playing"), words), start=1):
         names, described = seen[tag]
         assert names == ["frame.json"] and described.get("error") == expected and "source" not in described, (
             line.name, what, "what the pause kept, " + tag, names, described, expected)
+        # A description names the pause it was kept at, by the number its command gave.
+        assert described.get("generation") == str(number), (
+            line.name, what, "the pause a kept description names, " + tag, described.get("generation"), number)
     # The first pause: from its acknowledgment to its resume's.
     between = [entry for entry in lines[at:lines.index(base.resumed(1))] if entry.startswith("HSTREAM_AMD_FRAME ")]
     assert not between, (line.name, what, "a pair was said while the process was paused", 1, between[:2])
