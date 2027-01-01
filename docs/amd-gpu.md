@@ -3275,7 +3275,13 @@ caps event at its entry is given the size the stitcher's own source caps
 name, before the channel's opener and its demux see it
 (`PreviewChannelParts::picture_size`). It asks in every graph; where the
 stitcher starts with the game's maps the two sizes agree, and the event
-passes as it came. Nothing else behind the play tracker takes a size from
+passes as it came. The picture that opens the channel's output asks once
+more, so that the channel does not count on a second caps event: one comes
+today because the play tracker's second source caps are another text than
+its first (without `interlace-mode` and `block-linear`), though they name
+the same size. Where the entry keeps another size than the stitcher names,
+the entry is sent its own caps at the stitcher's size, ahead of that
+picture. Nothing else behind the play tracker takes a size from
 its caps on AMD: the cropper's converter passes a picture through on caps
 that are equal on its two sides, and the stitched archive's copy is taken at
 the stitcher's bin, before the play tracker.
@@ -3317,6 +3323,19 @@ What differs from the launcher's calibration of the same line, and is kept:
   the pairs that are in the graph when a picture of the limit has come out
   follow it, the records count them and every archive holds them. Its
   records begin with the last pair its stitcher took for the calibration.
+- An interrupt inside a calibration that is made in the launch's own graph
+  (a mask of the first frame, no mask). The launcher, which makes that
+  calibration in passes too, ends with the signal's status and says
+  `hstream-cli: CANCELLED: Stitching calibration cancelled`. The application
+  ends with status 0 and says `App run successful`: its one stage ends as a
+  run that was stopped, and its status 1 for an interrupted calibration is
+  that of a rink mask's preparation pass, which such a line has none of
+  (the shared `PipelineApp.cpp`, read; no NVIDIA launch was made for it).
+  With archives on the line the application leaves each archive's lock file,
+  empty, and no archive's file; the launcher leaves nothing. Either program
+  calibrates and plays the same line when it is launched again. In a
+  managed run the application writes the run's manifest as failed after an
+  interrupt, and the finalizer publishes nothing (read, not played).
 - A recording's replay over a game that is still to be calibrated: both
   refuse and make nothing of a calibration. The launcher says `Historical
   telemetry requires its original completed calibration` once it holds the

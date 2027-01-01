@@ -40462,6 +40462,40 @@ archive holds: on the RX 9060 XT, with a limit of a second, 60 frames, and
 the baseline's four calibration pairs, the launcher published 60 frames and
 the one application 77.
 
+**A stop inside the calibration of a kept graph.** An interrupt inside a
+calibration that is made in the launch's own graph ends the one application
+with status 0. It says `User Interrupted..`, its stitcher says `CANCELLED:
+Stitching calibration cancelled`, and it says `App run successful`: no pair,
+no last record, no failed record and no channel's first picture. That is the
+shared application's answer by its lines, and no NVIDIA launch was made for
+it: a stage that raised no error says `App run successful` and returns
+(`PipelineApp.cpp`), and only inside a rink mask's preparation pass does an
+interrupt return `Rink mask preparation stopped before completion`, which is
+the status 1 the application ends an interrupted calibration with where the
+mask is of a selected time and is made in passes. A calibration in the
+launch's own graph has no such pass. The launcher, which calibrates this
+line in passes too, ends with the signal's status, 130, and says
+`hstream-cli: CANCELLED: Stitching calibration cancelled`. The cases hold
+each program to its own status (`interrupted_own`).
+
+With archives and a preview on the line (`kept_stopped`) the kept graph's
+outputs had not opened when the stop came: they open at its first picture.
+No archive's file is there. The application leaves each archive's lock file,
+empty (`NAME.hstream-lock`), below its output directory, and the launcher
+leaves nothing there. The game holds its settings and a claim's empty lock
+files, no map and no claim. The same line launched again, with nothing done
+by hand, finds a game that is still to be calibrated, calibrates it and
+plays with its outputs as a new game's launch does.
+
+A managed run on such a line is the clip test's `kept_mask`. What the
+finalizer makes of a stop inside it was read, not played. The shared
+application's `main` completes the run's manifest with
+`CompletePipeline(status.ok() && !app.was_interrupted(), ...)`, so an
+interrupted run is written as failed whatever the process's status, and
+`hstream-finalize` stops at a manifest that is not `encoded` (`Encoding did
+not complete; working data retained at ...`): nothing is published, and the
+run's scratch is kept.
+
 **The cases read the sizes.** What this unit mends is a size: an output
 behind a stitcher that sizes its canvas late has to be of the canvas's. The
 cases hold it (`AmdCalibrationCases.py`: `sized`, `written`). A shown
@@ -40515,7 +40549,11 @@ a kept graph without the variable, under the stitched monitor. Rows of
 turn's and a view edit's and ahead of the archives' own, and rows of
 `amd_playing_sides_test` hold the start-up's answer under a preview, beside
 an archive, into archives alone and into the sink that discards, where both
-are opened.
+are opened. The start-up fills that line by name, a member a statement
+(`Startup.cpp`): it had seven values given by their position and this unit's
+is the eighth, other units add a member and take one out, and a value given
+by position compiles in another member's place. The rows of the start-up's
+test that hold each of the eight are the check of it.
 
 A third thing stays refused on a kept graph: the panorama's own window,
 scaled (`--show-scaled` with a ratio above nought on the panorama's line
@@ -40571,6 +40609,8 @@ to decide. The cases hold each program to its own answer (`ANSWERS` and
 | A camera's channel while the graph calibrates | none on its own runner | shows the pairs as they leave the sources, the ones the stitcher takes for the calibration among them |
 | A board without corners, or the layout's variable, on such a launch under an archive or a preview | calibrates in passes and then plays the line as it plays any | refused before the claim, by name: no launch has played the selector's page or the layout's pause on a kept graph under an output |
 | The panorama's own window, scaled, on such a launch | calibrates in passes and shows the window at the ratio's size | refused before the claim, by name: no launch has shown the scaled window on a kept graph |
+| An interrupt inside a calibration that is made in the launch's own graph | status 130, the signal's, and `hstream-cli: CANCELLED: Stitching calibration cancelled` | status 0 and `App run successful`: its one stage ends as a run that was stopped; its 1 for an interrupted calibration is the status of a mask's pass, which such a line has none of |
+| What a launch stopped so leaves below its output directory, with archives on its line | nothing | each archive's lock file, empty, and no archive's file |
 
 **What a desktop's Play still meets.** A desktop's own Play of a game it has
 still to calibrate gives a kept graph at the baseline: the main window writes
@@ -40591,53 +40631,71 @@ desktop. It opens the lines of the table above as they
 are typed, and it takes the kept graph out of what those units still have to
 open.
 
-**How it was checked.** The head's code is `6da4ca37e8b9`, which holds
-master `a3d6160127c5`; the commits behind it change the plan alone.
+**How it was checked.** The unit's code is `75f3bd365955`, which holds
+master `1cc4aa0e06fd`. Its launches of the first pull request's head were
+made at earlier trees, each named below.
 
-- *Without a device*, at that commit, on the RX's host under ROCm, each test
-  started by hand with its rule's arguments and contained with no GPU in
-  reach. The eleven rules that hold this unit's files:
-  `amd_later_caps_test` 86 checks, `amd_archive_sinks_test` 1500,
-  `amd_preview_channel_test` 1389, `amd_playing_sides_test` 6814,
-  `amd_calibration_launch_test` 4423, `amd_sides_test` 384,
-  `amd_window_line_statements_test` 946, `amd_prompt_launch_test`
-  257, `one_application_launch_test` 917 launches, and the
-  twins `amd_calibration_case_test` (334 plays of the 45 cases, each
+- *Without a device*, at `75f3bd365955`, on the RX's host under ROCm, each
+  test started by hand with its rule's arguments and contained with no GPU
+  in reach: 107 of the package's 125 device-free rules, and all pass. The
+  rules that hold this unit's files: `amd_later_caps_test` 106 checks,
+  `amd_archive_sinks_test` 1500, `amd_preview_channel_test` 1484,
+  `amd_playing_sides_test` 7801, `amd_calibration_launch_test` 4837,
+  `amd_sides_test` 385, `amd_prompt_launch_test` 258,
+  `amd_view_edit_launch_test` 212, `amd_scoreboard_launch_test` 301,
+  `one_application_launch_test` 937 launches,
+  `amd_window_line_statements_test` 946 checks, `amd_launch_sessions_test`
+  (83 files read), and the three twins that play this unit's cases or its
+  stand-in: `amd_calibration_case_test` (420 plays of the 48 cases, each
   accepted of a stand-in that answers as its role does and refused of one
-  that does one thing wrong) and `amd_prompt_case_test` (108
-  plays): none failed. Eighty-eight more of the package's device-free rules
-  pass. Seventeen, the case twins of other units, which read no file this
-  unit changes, were not run.
+  that does one thing wrong), `amd_prompt_case_test` (108 plays) and
+  `amd_view_edit_case_test` (114). Eighteen, the case twins of other units,
+  which read no file this unit changes, were not run.
+- *Single edits.* Eight, of `LaterCaps.cpp` and `PreviewChannel.cpp`, each
+  built under ROCm without the host's cache and run with no GPU in reach,
+  the unedited sources before and after them: each is refused by a row. The
+  later event's own caps pushed in the pad's place; the width compared
+  alone, and the height, in the hand-on and in `CapsEventAtSize`; no
+  question at the picture that opens the output; the question at every
+  picture; and no line where the hand-on cannot be placed.
 - *The new rows against the sides before the mend.* With
   `PreviewChannel.cpp` and `Preview.cpp` as they were before the channel
   asked the stitcher, and everything else as the mend's commit has it, the
   rows fail: five of the 1389 checks of `amd_preview_channel_test` (the
   channel that asks keeps the first size at its entry, sends it on and hands
   it to its opener; the kept graph's channel keeps it at its entry and at its
-  frame's pad) and two of `amd_playing_sides_test`'s (in both graphs the
-  entry and the frame's pad keep the first size). That was run at the tree
-  that held master `a6564cb585fc`, where `amd_playing_sides_test` had 6530
-  checks; the head's count above is of a later master.
-- *The kinds.* Under ROCm 1610 rules, of which a ROCm build has 1249 and
-  leaves out 361 as NVIDIA-only, none wrong. Under CUDA 1610 rules at the
-  head and 1609 at master, 1317 built at both, 292 and 291 left out as
-  AMD-only and one by a constraint of its own, none wrong: the rule more is
-  `amd_later_caps_test`, AMD-only.
-- *NVIDIA's build, on the x86-64 host.* Master `a3d6160127c5` and the head,
-  each built whole in one root with no cache, every output of every action
-  hashed: 52 manual rules at both; 10096 outputs at each, 10094 with the same
-  bytes and two that differ, the runfiles manifests of
-  `amd_calibration_case_test`, whose rule gained a source; 2104 compile
-  command lines, identical. The calibration cases' twin and the statements'
-  test pass there under the build tool (334 plays in 142 s; 946 checks), and
-  on the Jetson by `python3`, contained (334 plays; 946 checks).
+  frame's pad) and two of `amd_playing_sides_test`'s 6530, of which the kept
+  log has the count. That was run at the tree that held master
+  `a6564cb585fc`.
+- *Five portable rules run or read a file this unit changes*: the three
+  twins, the statements' test and the sessions' test. At `75f3bd365955`
+  they pass by the build tool under the CUDA build on the x86-64 host (420
+  plays in 168 s; 108; 114; 946 checks; 83 files read) and by `python3` on
+  the Jetson, contained (420 plays in 231 s; 108; 114; 946 checks; 82 files
+  read).
+- *The kinds, and NVIDIA's build,* were read at `6da4ca37e8b9` against
+  master `a3d6160127c5`, which that commit holds. Under ROCm 1610 rules, of
+  which a ROCm build has 1249 and leaves out 361 as NVIDIA-only, none wrong.
+  Under CUDA 1610 rules at the commit and 1609 at master, 1317 built at
+  both, 292 and 291 left out as AMD-only and one by a constraint of its own,
+  none wrong: the rule more is `amd_later_caps_test`, AMD-only. On the
+  x86-64 host every output of every action of the two was hashed: 52 manual
+  rules at both; 10096 outputs at each, 10094 with the same bytes and two
+  that differ, the runfiles manifests of `amd_calibration_case_test`, whose
+  rule gained a source; 2104 compile command lines, identical. The root the
+  two were built in was built from nothing once, at master `3edef97a4`; the
+  two builds named took seconds on top of it, with no cache beside the
+  root's own, and no action of the first ran again for the second. One
+  manual rule, `configurator_scoreboard_uri_test`, links at neither commit,
+  as on master.
 - *On the RX 9060 XT*, every preview into no window and no sound device,
   each case on a game of its own that holds the two cameras and nothing
   else, a limit of a quarter of a second (15 pairs) where none is named, and
-  one calibration pair. The calibration's cases are 45: ten are new with
-  this unit, and `kept_outputs` and `monitor_kept`, which
+  one calibration pair. The calibration's cases are 48: thirteen are new
+  with this unit, and `kept_outputs` and `monitor_kept`, which
   [unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires) had as
-  refusals, are plays now.
+  refusals, are plays now. The cases were started by a runner of this
+  unit's, by hand of the built programs, inside the card's container.
   - The one application at the tree that holds master `a6564cb585fc`, with
     the hand-on and before the channel's question: the two
     launches where the alignment stands (`kept_owed`, `kept_completed`: 23
@@ -40654,15 +40712,18 @@ master `a3d6160127c5`; the commits behind it change the plan alone.
     pause with no pair said, the keys, 62 pairs in all, the monitor drew 66);
     and the kept graph into the sink that discards as before (`kept`,
     `kept_four`: 22 pairs each, `kept_four`'s records from the fourth pair).
-    `kept_channels` failed there, as told above.
-  - The launcher at the same tree, its files the pair showed equal to
-    master's: `kept_outputs`,
+    `kept_channels` at that tree shows the fault the channel's question
+    mends (above).
+  - The launcher at the same tree, built from the sources whose files were
+    compared with master's: `kept_outputs`,
     `kept_program`, `kept_preview`, `monitor_kept`, `monitor_kept_plain` and
     `kept_monitor` with 15 pairs each, Program's archive with 15 pictures
     where the line has one; `kept_commands` with 36 pairs, the seek's first
-    pair at the same 2.000954 s, and the refusal of the two keys. It does not
-    play `kept_stitched`, `kept_channels` and `kept_camera`: its own runner
-    writes no stitched archive and shows neither channel on Program's line.
+    pair at the same 2.000954 s, and the refusal of the key `p`, which is
+    the key the case sends it. It does not play `kept_stitched`,
+    `kept_channels` and `kept_camera`: its own runner writes no stitched
+    archive and shows neither channel on Program's line. `kept_owed` and
+    `kept_completed` it played at the first tree (above).
   - The one application with the channel's question, on the same master:
     `kept_channels` (Stitched's channel ready at 1598x508, the canvas's
     1926x614 fitted, behind the calibration; it drew 23 for 22 pairs; the
@@ -40673,33 +40734,133 @@ master `a3d6160127c5`; the commits behind it change the plan alone.
   - The clip test's `kept_mask`, a managed run of Program's line into the 4K
     copy under the finalizer, at the same master: 77 frames by the one
     application and 60 by the launcher, for a limit of 60.
-  - The one application at the head's code: `kept_program` (22 pairs, its
-    archive with 22 pictures), `kept_stitched` (25 pairs, the archive at
-    1926x614 with 25 pictures), `kept_outputs` (23 pairs, both archives,
-    Program's channel drew 24), `kept_commands` (the seek's source in place
-    112 ms behind the command, made from the reader the source before it
-    left ([unit 29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart)),
-    the first pair behind it at the same 2.000954 s, the process's pause and
-    the keys, 51 pairs, the monitor drew 55), `kept_channels` (Stitched's
-    channel ready at 1598x508, drew 23 for 22 pairs, the mask said once for
-    each of the two channels) and `kept_camera` (drew 24 for 23 pairs): none
-    failed.
+  - The one application at `6da4ca37e8b9`, which holds master
+    `a3d6160127c5`: `kept_program` (22 pairs, its archive with 22
+    pictures), `kept_stitched` (25 pairs, the archive at 1926x614 with 25
+    pictures), `kept_outputs` (23 pairs, both archives, Program's channel
+    drew 24), `kept_commands` (the seek's source in place 112 ms behind the
+    command, where it took 332 ms at the tree before
+    [unit 29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart), whose
+    code lends a seek's source the reader of the source before it; the first
+    pair behind it at the same 2.000954 s, the process's pause and the keys,
+    51 pairs, the monitor drew 55), `kept_channels` (Stitched's channel ready
+    at 1598x508, drew 23 for 22 pairs, the mask said once for each of the two
+    channels) and `kept_camera` (drew 24 for 23 pairs): none failed.
   - Every launch above but the last item's was made before master
     `a3d6160127c5` was merged, which holds
     [unit 26d](#unit-26d-the-archives-sinks-wait-for-no-picture): since it an
     archive's own element's sink waits for no picture in any bin. The last
     item's launches into archives are behind it.
+  - The one application at the unit's code, `75f3bd365955`, with the
+    channel's second question and the cases that read the sizes:
+    `kept_forced` (the forced clean and the solve on a kept graph with every
+    output: 23 pairs, every stage once, Program's archive at 3840x2160 and
+    the stitched one at the canvas's 1926x614 with 23 pictures each,
+    Program's channel ready at 1192x670, drew 24, the Rink layer's mask said
+    once); `kept_panorama` (the panorama with its mask into the sink that
+    discards, whose demux has the hand-on: 26 pairs, every stage once, no
+    track); and `kept_stopped`, by both programs (above: the application's
+    stop with status 0, each archive's empty lock file left, and the same
+    line again with 23 pairs, both archives and Program's channel drawing
+    24; the launcher's with status 130, nothing left, then 15 pairs and
+    Program's archive).
+  - The sizes. The cases' readers of sizes were asked of every kept log of a
+    launch that showed a channel or wrote an archive, with nothing launched:
+    55 logs of both programs on the RX 9060 XT and of the one application on
+    the Radeon 780M, and all hold. On the RX, whose card has the low memory
+    profile's budget of 32 MiB for one preview: the stitched archive at
+    1926x614 of a canvas of that size and at 1906x612 of a canvas of
+    1907x613; Stitched's channel and the monitor at 1598x508 and 1592x510;
+    Program's and a camera's channel at 1192x670, and Program's channel of
+    the launcher's own runner at 3840x2160.
+- *On the Radeon 780M*, under GStreamer 1.28.2, at `75f3bd365955`, the one
+  application, once each: `kept_channels` (22 pairs; a canvas of 1911x619;
+  Stitched's channel ready at 1910x618 under that card's ordinary budget,
+  drew 23; the mask said once for each of the two channels) and
+  `kept_outputs` (24 pairs; Program's archive at 3840x2160 and the stitched
+  one at 1910x618; Program's channel ready at 3840x2160, drew 25). The unit's
+  four device-free tests pass there: `amd_later_caps_test` 106 checks,
+  `amd_archive_sinks_test` 1500, `amd_preview_channel_test` 1484,
+  `amd_playing_sides_test` 7801.
 
 **What no check holds.**
 
 - Of NVIDIA's runner nothing was played: what its outputs make of a kept
-  graph's second caps, and how many pictures its archive of such a graph
-  holds, are not known here.
-- The launches were played on the RX 9060 XT alone. The Radeon 780M played
-  none of them.
-- Most cases were played at the tree that held master `a6564cb585fc` and not
-  again: the head's code played the six of the last item above, once each,
-  by the one application.
+  graph's second caps, how many pictures its archive of such a graph holds
+  and what it ends an interrupted calibration with are not known here.
+- Launches this unit opens and no launch has played. Each was refused as an
+  output on a kept graph and goes on now. By the code none of them ends
+  behind the claim: the hand-on, the channel's question, the archive's
+  handing and the Rink layer go by the graph's record and its stream, not by
+  why the graph calibrates nor by which output stands behind the demux.
+  - *By the game's state.* A forced line was played once, into Program's
+    archive and the stitched one under a preview (`kept_forced`), and on no
+    other set of outputs nor under the monitor. A file of the alignment that
+    is missing, a line's reference at the beginning on a game calibrated at
+    another time, and a calibration that is pending under its owner or from
+    a stage were not played. A mask of the first frame that is owed was
+    played into archives and under a preview (`kept_owed`): not on other
+    sets of outputs, not on the panorama's line with its mask under the
+    monitor, and not for a game without a saved mask. A turn of the saved
+    output whose mask is of the first frame was read, not played: its
+    stitcher starts with the game's maps. A completion was played into
+    archives and under a preview and under the monitor (`kept_completed`,
+    `kept_monitor`), and on no other set.
+  - *By the outputs.* The mobile copy; the 4K copy outside a managed run;
+    Program's three archives together; a render sink beside the sink that
+    discards, on either line; a render sink without the desktop's channels,
+    which is a window of the launch's own; the second camera's channel;
+    Stitched's or a camera's channel shown beside archives; a managed run
+    into Program's archive or the stitched one, or with the telemetry; a
+    seek with Stitched's channel shown; a seek, a pause of the process or
+    the keys under Program's preview; and more than one calibration pair
+    with a stitched output.
+  - *By the settings a game or an account adds.* The cases' line switches
+    the scoreboard and the telemetry off and names none of these: the rink
+    map on an archive; the desktop's preview rink map; a camera framed by the
+    rink map where the alignment stands; a board drawn or read at saved
+    corners where the alignment stands; an unattended board without corners;
+    a recording the launch makes.
+- An interrupt inside a kept graph's calibration was played with archives
+  and a preview on Program's line, once by each program. Under the monitor,
+  into the stitched archive alone, in a managed run and behind the kept
+  graph's first picture it was not played; what the finalizer makes of it
+  was read.
+- The channel's second question was never taken by a launch: in every play
+  the play tracker's second caps came, and the two sizes agreed at the first
+  picture. Rows alone give the channel no second caps.
+- A hand-on that cannot be placed says its line to nobody's test but its
+  own: no launch met one.
+- An edit that hands the stitched archive's element the later caps events
+  too passes every row: GStreamer hands a sticky event object on once at a
+  source pad, and the element takes its pad through a ghost pad, so the
+  output reads one caps event either way.
+- The twin does not fail for every expectation of the cases. Not shown by a
+  fault of the stand-in: a channel that says `failed` beside the shown one's
+  first picture; the owner in `kept_owed`; that no stage of a solve is said,
+  the maps and the owner in `kept_monitor`; the mask's file in
+  `monitor_kept`; and in `kept_commands` a third run of pairs, the pause
+  acknowledged once, the count of first pictures and the key's refusal by
+  its words. The cases hold those on a card.
+- The cases and the clip test's run were played by a runner of this unit's
+  own, by hand of the built programs inside the card's container: the build
+  tool started none of them. The two manual rules of the cases and the clip
+  test's rules were not started.
+- The launcher that played the cases was built in another output root of
+  the same sources than the one whose files were compared with master's.
+- Of the nine manual hardware tests that link the sides this unit changes
+  (`amd_archive_sinks_graph_test`, `amd_preview_outputs_graph_test`,
+  `amd_stitched_source_graph_test`, `amd_calibration_passes_graph_test`,
+  `amd_seek_steps_graph_test`, `amd_program_bins_graph_test`,
+  `amd_model_preparation_graph_test`, `amd_cropper_bin_graph_test`,
+  `amd_scan_graph_graph_test`) none was run. The first runs the sinks' bin
+  with the stitched archive through the lines this unit changes;
+  `kept_stitched` and `kept_outputs` played those lines on the card, for a
+  kept graph.
+- On the Radeon 780M two cases were played, once each, by the one
+  application (`kept_channels`, `kept_outputs`), and the unit's four
+  device-free tests were run there under GStreamer 1.28.2. Every other play
+  was on the RX 9060 XT, under GStreamer 1.24.2.
 - Stitched's channel on a graph that plays was not played on a card with its
   question: there the stitcher's first caps are its canvas's, the two sizes
   agree, and the rows hold that the event passes as it came. The preview's
@@ -40708,11 +40869,11 @@ master `a3d6160127c5`; the commits behind it change the plan alone.
 - A selection of Stitched's channel during a run, behind another channel's,
   was not played on a kept graph: the cases show a channel from the launch.
 - No window was looked at: a preview draws into no window in every case, and
-  a channel is held by its record of a first picture and by its count of
-  draws.
-- Nothing was timed: the probe's function is not called for a picture, and
-  the channel's question is asked for a caps event, in a probe that was
-  called for every event already.
+  a channel is held by its record of a first picture, by that picture's size
+  and by its count of draws.
+- Nothing was timed: the probe's function is not called for a picture, the
+  channel's question is asked for a caps event, in a probe that was called
+  for every event already, and once more for the one picture that opens.
 - A kept graph was played with one calibration pair in every case with an
   output. With the baseline's four the records begin with the fourth pair
   ([unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)),
@@ -40720,17 +40881,17 @@ master `a3d6160127c5`; the commits behind it change the plan alone.
   pair's too (`program/VaProgramBridge.cpp`, `Submit`: the timeline's first
   picture's time is the origin of both). The clip test's `kept_mask`, which
   names no count, is the one launch with four pairs and an archive.
-- A turn of the saved output at the launch, on a kept graph under outputs,
-  makes its mask alone with the alignment standing: the stitcher starts with
-  the game's maps. It was read, not played.
 - What a kept graph's outputs do behind a seek was played under the monitor
   alone, and the process's pause and the keys likewise.
 
 **Not done here.** The desktop's own Play of a game it has still to calibrate,
 which other refusals still meet first (above). A calibration that is asked a
-prompt under an output, a job that calibrates, the scoreboard's page behind
-a calibration under an output and a recording's replay over a game that is
-still to be calibrated stay refused by name, each by its own question.
+prompt under an output, a job that calibrates and a recording's replay over
+a game that is still to be calibrated stay refused by name, each by its own
+question. Three things stay refused on a kept graph and are a later unit's
+to open, each with a play: the scoreboard's page behind a calibration under
+an output, the scoreboard layout's variable under an output, and the
+panorama's scaled window.
 
 ### Unit 31: the rest of what the launcher has
 
@@ -47788,6 +47949,12 @@ The last three rows are the portable tests of [unit
 `bdb4a59a4`, the commit that unit's tests ran at behind its last merge of
 master: its twin has `timeout = "long"` from its own unit, and the list's
 test and the records' test keep their rules' 60.
+The calibration cases' twin has grown since the first table:
+with the cases of
+[unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps), 48 cases and
+420 plays, it takes 230 seconds alone on the Jetson and 168 by the build
+tool on the CUDA host, read at `75f3bd365955`, that unit's code behind its
+merge of master `1cc4aa0e06fd`. It has `timeout = "long"` from this unit.
 
 **A test that waited for the disk.** One time of that table was no pace of a
 test's: `amd_rest_case_test` took 807 seconds alone on `ripper` at master
