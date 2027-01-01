@@ -3243,16 +3243,16 @@ TOP BOTTOM`), `.rink-mask-paint-response` (`keep`, or strokes). A desktop
 shows a dialog for each record and writes the file. All of it is the shared
 stitcher's work on its worker, inside a calibration phase, so the one
 application plays a calibration under its prompts with no side of its own:
-the source's one wait against a clock stands while the operator is asked.
-A prompt held for 35 seconds in the alignment's pass and again in the
-mask's pass, each longer than `runtime.amd.operation_timeout_ms`, is
-answered and the launch goes on to its end. A prompt under outputs is not
-played yet: a calibration that is asked a prompt in the graph its launch
-asks for, with an archive, a preview or the stitched monitor on the line, is
-refused by name (`calibrating with a prompt in the graph that plays, with an
-archive or a preview on it: ...`), and so is one in a managed run
-(`calibrating with a prompt in a managed run: ...`). Asked no prompt, such a
-launch is played ("Outputs on a graph that calibrates").
+the source's one wait against a clock stands while the operator is asked. A
+prompt held for 35 seconds in the alignment's pass and again in the mask's
+pass, each longer than `runtime.amd.operation_timeout_ms`, is answered and
+the launch goes on to its end. A prompt under outputs is played too, since
+the second part of the plan's unit 30g: a calibration that is asked a prompt
+in the graph its launch asks for, with an archive, a preview or the stitched
+monitor on the line, and one in a managed run ("A view edit in the one
+application", below). The prompt is asked in the graph that calibrates,
+whose outputs are closed where the application retires it, and is answered
+through its file as without them.
 
 What the application's start-up decides before it claims the game is the
 owner (`amd_sides/PromptLaunch.h`). The library answers a leveling and a

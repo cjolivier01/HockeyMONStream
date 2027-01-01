@@ -32391,7 +32391,7 @@ each a function that writes nothing of a game):
 | `PipelineMadeAgainOnATimer` | No layer asks for the sample's timed remake (`pipeline.tests.pipeline-recreate-sec`), on any line; a benchmark's line is asked of its pipeline as the application's own function shapes it, which sets the key to nought | its own |
 | `PanoramaLineReadsNoRecording` | On the panorama's line: the replay's selection and the planned camera's launch read, as the application reads both for every line | the readers' |
 | `SeeCalibration` | What the launch makes, by the game's files first and its saved state where it has one: the alignment, the mask, or nothing; in passes or in the graph the launch asks for. A state pending under an owner whose files are not marked as removed is a solve whatever its stage; a saved mask is played only where its record, the output its settings name and its kept frame are there, and, under the variable of the ice mask's review, where it is marked reviewed | (decides what follows) |
-| `CalibrationOfALaterPart` | What of a calibration is not played yet: a pending view edit, and saved maps of another canvas width (until unit 30g, which plays a view edit: since then a view edit under outputs, in a managed run, on a launch that turns the saved output or before a scoreboard without corners, and saved maps that do not fit a launch whose solve is not its layers'); an archive or a preview on a launch that calibrates in its own graph; a managed run and a recording's replay on a launch that calibrates; a scoreboard whose saved corners a new alignment retires; a saved frame plan on a launch that solves, names another reference or names another count; saved manual control points, or the fingerprint of retained frame inputs, on a launch that solves; a calibration under a prompt's variable, a saved ice mask that is not marked reviewed under the review's variable among them | its own, by the part's name |
+| `CalibrationOfALaterPart` | What of a calibration is not played yet: a pending view edit, and saved maps of another canvas width (until unit 30g, which plays a view edit: since then a view edit on a launch that turns the saved output, before a scoreboard without corners or at corners the launch's overlay names, and saved maps that do not fit a launch whose solve is not its layers'); an archive or a preview on a launch that calibrates in its own graph; a managed run and a recording's replay on a launch that calibrates; a scoreboard whose saved corners a new alignment retires; a saved frame plan on a launch that solves, names another reference or names another count; saved manual control points, or the fingerprint of retained frame inputs, on a launch that solves; a calibration under a prompt's variable, a saved ice mask that is not marked reviewed under the review's variable among them | its own, by the part's name |
 | `SolveToolMissing`, `SolveSwitchUnknown` | For a solve: Hugin's tools are found, by the stitching library's rule for each; and none of the library's four `HM_STITCH_` switches holds a value the solve refuses where it begins | the stitching library's |
 | `FrameCountReadTwoWays`, `CountIsNotTheSavedGames` | For a solve: both programs take one number of frame pairs. For every line: the application's own reader's refusal of two counts. For a reference by the line that is another time: the count the configurator saves is the launch's | both numbers, and where each comes from |
 | `CalibrationVariablesConflict` | For a calibration: `HM_MAX_CONTROL_POINTS` and `HM_STITCH_CALIBRATION_FRAME_COUNT` are unset or the settings' numbers | the launcher's |
@@ -33915,15 +33915,16 @@ A prompt beside these outputs is not played. A calibration under its
 operator's prompts is [unit 30f](#unit-30f-the-prompts)'s, where no output
 stands on the graph that calibrates and under no manifest; this unit's
 outputs and its managed run are of a calibration that is asked no prompt.
-The two met at their merge, and what they would have opened together
-neither played: a calibration that is asked a prompt (the leveling or the
-crop of a solve whose mapping is Hugin's, the review where a mask is made)
-in the line's own graph under an archive or a preview, or in a managed run.
-It is refused by name before the claim (`calibrating with a prompt in the
-graph that plays, with an archive or a preview on it`, `calibrating with a
-prompt in a managed run`), until the view edit (30g).
-`amd_calibration_launch_test` holds the two sentences by variable, with a
-managed run and with passes, where nothing changes.
+The two met at their merge, and what they would have opened together neither
+played: a calibration that is asked a prompt (the leveling or the crop of a
+solve whose mapping is Hugin's, the review where a mask is made) in the
+line's own graph under an archive or a preview, or in a managed run. It was
+refused by name before the claim (`calibrating with a prompt in the graph
+that plays, with an archive or a preview on it`, `calibrating with a prompt
+in a managed run`) until the second part of [unit
+30g](#unit-30g-the-view-edit), which plays it: `amd_calibration_launch_test`
+holds that nothing is said of such a launch now, by variable, with a managed
+run and with passes.
 
 **The closed table has one key more.** A managed run's line names the job's
 switch of its recording, `hstream_ui.job.capture_telemetry`, which the
@@ -36362,15 +36363,16 @@ camera's edit of a game while its playback restarts stays the launcher's
 alone until [unit 34](#unit-34-retire-the-amd-launcher). On the Radeon RX
 9060 XT no case of this unit was played: the cases ran on the Radeon 780M.
 
-**Not done here.** A prompt under outputs is not here: a calibration that is
-asked a prompt in the graph its launch asks for, with an archive, a preview
-or the stitched monitor on the line, is refused by name, and so is one in a
-managed run (`CalibrationOfALaterPart`: `calibrating with a prompt in the
-graph that plays, with an archive or a preview on it`, `calibrating with a
-prompt in a managed run`); asked no prompt, such a launch is
-[unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s and is
-played. It stands on unit 30b's outputs and comes with the unit that follows
-this one, the view edit (30g). The desktop's own line is 30h.
+**Not done here.** A prompt under outputs was not here: a calibration that
+is asked a prompt in the graph its launch asks for, with an archive, a
+preview or the stitched monitor on the line, was refused by name, and so was
+one in a managed run (`CalibrationOfALaterPart`: `calibrating with a prompt
+in the graph that plays, with an archive or a preview on it`, `calibrating
+with a prompt in a managed run`); asked no prompt, such a launch is [unit
+30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s and is played. It
+stands on unit 30b's outputs and came with the second part of the unit that
+follows this one, [the view edit](#unit-30g-the-view-edit) (30g), which
+plays it. The desktop's own line is 30h.
 
 An early look, which is no part of this unit's check: on a private merge
 with unit 30b's work as it stood, each program played two such launches once
