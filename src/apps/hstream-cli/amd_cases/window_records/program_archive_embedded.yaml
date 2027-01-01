@@ -1,0 +1,258 @@
+# The main window's launch of Program with its archive, under the desktop's embedded windows with Render off,
+# for a game it has still to calibrate and whose scoreboard its operator switched off: what a desktop gave its
+# runner (AmdWindowRecorder.py), in the record's normal form. `state` is what the list's builder makes the
+# same line from (amd_sides/WindowLine.py, Play), and `before` what the game held beside its cameras' lists
+# when the desktop opened it. A managed run. Held by amd_window_calibration_record_test; made again from a
+# desktop by amd_window_calibration_recorded_test.
+state:
+  render: false
+  archives: [ENCODE_FILE]
+  pending: input
+  control_points: 1500
+  telemetry_directory: '{OUTPUT}/{GAME}'
+before:
+  rink:
+    scoreboard:
+      display: none
+      readings: {layout: null, record: false}
+words:
+- --output-label=
+- -g
+- '{GAME}'
+- --enable-sources=URI-MULTIPLE
+- --clean-expected-invalidation-id={OWNER}
+- -c
+- '{CONFIGURATION}/ds_hockey_app_config.yaml'
+- --enable-sinks=RENDER,ENCODE_FILE
+- --show
+- --options=pipeline.streammux.batch-size=2,pipeline.streammux.sync-inputs=0,pipeline.streammux.batched-push-timeout=2147483647,pipeline.streammux.frame-num-reset-on-stream-reset=0,pipeline.streammux.frame-num-reset-on-eos=0,pipeline.hmstitcher.show=0
+- --options=pipeline.hmstitcher.calibration-frame-count=4
+- --start-time=00:00:00
+- --options=playback.realtime=false
+- --options=stitching.sync_method=audio
+- --ui-preview-windows=stitched:{WINDOW 1},program:{WINDOW 2},source0:{WINDOW 3},source1:{WINDOW 4}
+- --ui-preview-active=none
+- --options=pipeline.hmstitcher.properties.high-bit-depth=auto
+- --options=stitching.canvas_renderer=native
+- --options=stitching.blend_mode=laplacian
+- --options=video_out.tone.shadow_lift_percent=0
+- --options=video_out.tone.lift_shadow_black_point=false
+- --options=video_out.tone.exposure=0
+- --options=pipeline.ds-playtracker.private-properties.rink-camera-enable=0
+- --options=pipeline.ds-playtracker.private-properties.rink-camera-anticipate=1
+- --options=pipeline.ds-playtracker.private-properties.rink-camera-frame-goals=0
+- --options=pipeline.ds-playtracker.private-properties.rink-camera-adaptive-zoom=0
+- --options=pipeline.player-analytics.pose.enable=false
+- --options=pipeline.player-analytics.jersey.enable=false
+- --options=pipeline.player-analytics.action.enable=false
+- --options=team.enabled=false
+- --options=pipeline.player-analytics.team.enable=false
+- --options=pipeline.tracker.reid-enable=false
+- --options=plot.plot_pose=false
+- --options=pipeline.player-analytics.draw-pose=false
+- --options=pipeline.player-analytics.pose.continuous-drawing=true
+- --options=plot.plot_jersey_numbers=false
+- --options=pipeline.player-analytics.draw-jerseys=false
+- --options=plot.plot_actions=false
+- --options=pipeline.player-analytics.draw-actions=false
+- --options=plot.plot_teams=false
+- --options=pipeline.player-analytics.draw-teams=false
+- --options=pipeline.primary-gie.tiled-inference.enable=0
+- --options=telemetry.reuse.mode=off
+- --options=rink.camera.look_ahead.enabled=false
+- --options=rink.tracking.cam_ignore_referees=false
+- --options=rink.tracking.cam_ignore_goalies=false
+- --options=rink.tracking.cam_ignore_largest=true
+- --options=rink.tracking.cam_ignore_largest_count=1
+- --options=rink.tracking.cam_ignore_oversized=false
+- --options=rink.tracking.cam_oversized_percent=100
+- --options=rink.camera.follower_box_scale_width=1.45
+- --options=rink.camera.follower_box_scale_height=1.45
+- --options=rink.camera.zoom_in_aggressiveness=25
+- --options=pipeline.ds-playtracker.private-properties.telemetry-db-dir={OUTPUT}/{GAME}
+- --options=pipeline.ds-playtracker.private-properties.telemetry-game-id={GAME}
+- --options=hstream_ui.job.capture_telemetry=true
+- --options=pipeline.hmaudio.enable=1
+- --options=pipeline.ds-playtracker.private-properties.telemetry-db-dir={OUTPUT}/{GAME}/runs/{RUN}
+variables:
+  HM_CONFIG_ROOT: '{CONFIGURATION}'
+  HM_GAME_DIR: '{GAMES}'
+  HM_MAX_CONTROL_POINTS: '1500'
+  HM_NO_SCOREBOARD: '0'
+  HM_OUTPUT_WORK_DIR: '{OUTPUT}'
+  HM_STITCH_CALIBRATION_FRAME_COUNT: '4'
+  HSTREAM_ARCHIVE_RUN_ID: '{RUN}'
+  HSTREAM_CALIBRATION_INVALIDATION_ID: '{OWNER}'
+  HSTREAM_CALIBRATION_PENDING: '1'
+  HSTREAM_CALIBRATION_START_STAGE: input
+  HSTREAM_FAILURE_BINDING: '{BINDING}'
+  HSTREAM_GAME_OPERATION_GAME: '{GAMES}/{GAME}'
+  HSTREAM_GAME_OPERATION_TOKEN: '{CLAIM}'
+  HSTREAM_JOB_MANIFEST: '{OUTPUT}/{GAME}/runs/{RUN}/run.yaml'
+  HSTREAM_PROJECTION_CROP_FLOW: '1'
+  HSTREAM_RENDER_AUDIO_MUTED: '1'
+  HSTREAM_RINK_LEVELING_FLOW: '1'
+  HSTREAM_RUNTIME_CACHE_DIR: '{OUTPUT}/{GAME}/runs/{RUN}/runtime'
+  HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR: '{LAYOUT FRAMES}'
+  HSTREAM_UI_PARENT_PID: '{PARENT}'
+  HSTREAM_UI_PREVIEW_OVERLAYS: ''
+  HSTREAM_UI_PREVIEW_RINK_MAP: '1'
+  HSTREAM_UI_PREVIEW_RINK_MAP_POSITION: upper-right
+  HSTREAM_UI_PREVIEW_RINK_MAP_RUN: '1'
+  HSTREAM_UI_PREVIEW_RINK_MAP_SIZE: standard
+settings:
+  rink:
+    scoreboard:
+      display: none
+      readings:
+        layout: null
+        record: false
+      perspective_polygon: null
+  game:
+    videos:
+      left:
+      - '{LEFT 1}'
+      right:
+      - '{RIGHT 1}'
+  hstream_ui:
+    stitching_calibration:
+      control_points: 1500
+      frame_count: 4
+      invalidation_id: '{OWNER}'
+      status: pending
+      rink_mask_status: pending
+      stale_from: input
+      artifacts_invalidated: true
+    show_crop_dialog: true
+    show_leveling_dialog: true
+    paint_rink_mask: false
+    saved_calibration_inputs:
+      control_points: 1500
+      stitching:
+        calibration_frame_count: 4
+        camera_automation:
+          fov: true
+          lens: true
+        camera_config: auto
+        control_point_filtering:
+          epipolar_ransac: false
+          homography_consistency: false
+        control_point_matcher: akaze-hamming
+        control_point_resolution: 2k
+        control_point_selection: quality-coverage
+        input_cameras:
+          '{RIGHT 1}':
+            camera_automation:
+              fov: true
+              lens: true
+            camera_config: auto
+          '{LEFT 1}':
+            camera_automation:
+              fov: true
+              lens: true
+            camera_config: auto
+        mapping_backend: nona
+        projection: general-panini
+        projection_framing:
+          auto_canvas: true
+          auto_fov: true
+        projection_parameters:
+          general-panini:
+          - 100
+          - 0
+          - 0
+        run_autooptimizer: true
+        sync_method: audio
+  stitching:
+    sync_method: audio
+    control_point_matcher: akaze-hamming
+    control_point_selection: quality-coverage
+    control_point_resolution: 2k
+    control_point_filtering:
+      epipolar_ransac: false
+      homography_consistency: false
+    mapping_backend: nona
+    camera_config: auto
+    camera_fov:
+      horizontal_fov: 125.12273264892974
+      vertical_fov: 70.36576080322266
+    input_lens:
+      projection: full-frame-fisheye
+      optimization: fixed
+      distortion:
+      - -0.004931889212916756
+      - 0.040574376563952526
+      - -0.02182075784086722
+      center_offset:
+      - 0
+      - 0
+    input_cameras:
+      '{RIGHT 1}':
+        horizontal_fov: 125.12273264892974
+        vertical_fov: 70.36576080322266
+        input_lens:
+          projection: full-frame-fisheye
+          optimization: fixed
+          distortion:
+          - -0.004931889212916756
+          - 0.040574376563952526
+          - -0.02182075784086722
+          center_offset:
+          - 0
+          - 0
+        source_size:
+        - 7680
+        - 4320
+        auto_input_lens_frozen: false
+        camera_config: auto
+        camera_automation:
+          fov: true
+          lens: true
+      '{LEFT 1}':
+        horizontal_fov: 125.12273264892974
+        vertical_fov: 70.36576080322266
+        input_lens:
+          projection: full-frame-fisheye
+          optimization: fixed
+          distortion:
+          - -0.004931889212916756
+          - 0.040574376563952526
+          - -0.02182075784086722
+          center_offset:
+          - 0
+          - 0
+        source_size:
+        - 7680
+        - 4320
+        auto_input_lens_frozen: false
+        camera_config: auto
+        camera_automation:
+          fov: true
+          lens: true
+    input_start_times: {}
+    camera_automation:
+      fov: true
+      lens: true
+    auto_input_lens_frozen: false
+    run_autooptimizer: true
+    projection: general-panini
+    projection_parameters:
+      general-panini:
+      - 100
+      - 0
+      - 0
+    projection_framing:
+      auto_fov: true
+      horizontal_fov: 195
+      auto_canvas: true
+      auto_crop: false
+      crop:
+      - 0
+      - 1
+      - 0
+      - 1
+    rink_mask_frame_time: null
+    rink_config: null
+    calibration_frame_count: 4
+  playback:
+    start_seconds: 0

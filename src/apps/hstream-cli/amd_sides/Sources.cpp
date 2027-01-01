@@ -39,6 +39,19 @@
 // A scan's stitcher hands on every batch and its graph takes no turn: its stitcher has neither the count
 // nor the watch.
 //
+// A launch whose scoreboard is the board's own camera (unit 31i) has one watch more, at its cropper's two
+// pads (CropperPairs.h). The application's stop cancels the cropper's pending work first, which cancels the
+// camera; a cropper whose camera is cancelled takes that for its stream's end, sends a plain end on itself
+// and consumes every pair that reaches it from then on. Two things follow, and the watch answers each. The
+// pairs the cropper consumed reach no sink, and a source that waited for them at the sinks would queue no
+// end: so in such a launch the pairs that have come out are also the pairs the cropper took and does not
+// hand on, from its own end on, and the source is finished as in any launch and ends in order behind the
+// pairs it took. And the batch demux behind the cropper ends a pad only at a camera's own end, which the
+// cropper's plain end is not and which it then lets through no more: so the watch sends each camera's end
+// to the cropper's peer ahead of that plain end, and Program's sinks have theirs. The watch is the
+// cropper's and not a source's, as the stitcher's is, and a seek's flush begins it anew. No other launch
+// has it or its probes.
+//
 // What the application says that means "nothing can come out now, and that is no stall" (its pipeline is
 // paused, a stage is in a calibration phase or waits for its operator's selection, the process is about to
 // be stopped by its desktop) is kept for each bin as a set of reasons (WaitReasons.h): the source's one wait
@@ -50,7 +63,7 @@
 // file's steps, with what only this side can do for them: make a source for a run that goes on, let go of
 // what is kept of one, end its waits, and wait for the new one's reader. The new source is held before it
 // starts, so that no pair of the new place leaves it before the application has published the replacement;
-// the worker's last step waits until it stands in that hold, its reader made and at its place; and it is
+// the worker's last step waits until it stands in that hold, its reader at its place; and it is
 // let go when the application asks for the sources' start positions, which it does on its main context
 // after the publication. The run's outputs meet the seek in RunSeek.h.
 //
@@ -61,9 +74,17 @@
 // sources that are made later only where the reading before them was ended early. It ends where the bin's
 // sources are released.
 //
+// The cameras a source opened go to the source that follows it (unit 29d, LentReader.h): where sources are
+// released, the reader their element's thread left is put where the next making finds it, and the element
+// that is made next is given it, at a seek and where the application makes a pipeline again inside one
+// preparation pass. The new element's thread places that reader, where its cameras and settings are the
+// new source's, and makes none. And a seek's source is made from what the source it replaces was made
+// from, without reading the launch's document and the chapters' headers again. The reader does not cross
+// from one pass to the next: the release of what model preparation kept lets it go (Models.cpp).
+//
 // A single playlist's start, sources that are added while the graph runs and the two test hooks are refused
 // by name where they are asked for.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29, 30a, 30c and 31f.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29, 29d, 30a, 30c and 31f.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include <algorithm>
@@ -94,8 +115,10 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
+#include "src/apps/hstream-cli/amd_sides/CropperPairs.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
+#include "src/apps/hstream-cli/amd_sides/LentReader.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewRinkMasks.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
@@ -110,6 +133,7 @@
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
+using hm::application::amd::CropperPairs;
 using hm::application::amd::RunPause;
 using hm::application::amd::RunSeek;
 using hm::application::amd::SayResourceErrorFromAnotherThread;
@@ -126,6 +150,18 @@ struct Rate {
   int numerator = 0, denominator = 0;
 };
 
+// What a bin's source is made from: the reader's and the chain's settings, less the two questions the
+// element asks of its bin, with each camera's own rate and the rate of the pairs. Read from the launch's
+// resolved document and from each camera's first chapter (ReadSource).
+struct MadeFrom {
+  hm::program::VaStereoSourceSettings settings{};
+  std::array<Rate, 2> rates{};
+  Rate pair{};
+  // Each camera's first chapter's file as it was just before its header was read: the camera's rate, its
+  // codec and its size are that header's. Empty for a camera whose file could not be asked.
+  hm::program::VaStereoChapterIdentities headers{};
+};
+
 // What the side keeps of one bin's sources beside the bin's own members.
 struct Kept {
   // The element, with a reference of the side's own.
@@ -135,6 +171,11 @@ struct Kept {
   std::array<Rate, 2> rate{};
   // The rate the pairs are delivered and counted at: the configuration's, which is the slower camera's.
   Rate pair{};
+  // What the bin's source was made from. A seek's source is made from the same (unit 29d) while the
+  // configurations name the same cameras and each camera's first chapter is the file its header was read
+  // from (StillFrom): reading it again was a part of every seek. Kept across a seek, with what else stays
+  // there; a pipeline's first source reads.
+  std::optional<MadeFrom> made_from;
   // Why the source's waits stand still: the pipeline's pause, the stage's nested calibration phases and
   // operator selections, the process's pause; with the clock its wait for its last pairs is measured on.
   hm::application::amd::WaitReasons reasons;
@@ -169,6 +210,12 @@ struct Kept {
   // the source's first event on.
   const NvDsPrimaryGieBin* detector_bin = nullptr;
   std::optional<GatedPairs> gate;
+  // For a launch whose scoreboard is the board's own camera (unit 31i): where the pipeline's cropper is, the
+  // context's own, which holds the element once the graph is built; and the count at that element's two
+  // pads (CropperPairs.h), from the first event of the pipeline's first source on. Both are the cropper's:
+  // they stay where a seek's source takes this one's place. No other launch has either.
+  const NvDsHmVideoPrepBin* cropper_bin = nullptr;
+  std::shared_ptr<CropperPairs> cropper;
 };
 
 // Asked from the thread that builds or destroys the graph, from the thread that dispatches the bus, and,
@@ -204,12 +251,16 @@ GstClockTime WaitTime(const NvDsSrcParentBin* bin) {
 // the pictures at the sinks and the pictures the scan's gate took out at the detector. For a graph that
 // plays: the pictures, and from the first epoch that carried an authorization the batches the stitcher will
 // not hand on, which a turn's superseded publication makes it pass over (TurnedOutput.h); before such an
-// epoch a batch the stitcher loses still ends the run by the source's name. Asked on the source's thread.
+// epoch a batch the stitcher loses still ends the run by the source's name. In a launch whose scoreboard is
+// the board's own camera, whatever its graph: and the pairs its cropper took and does not hand on once the
+// cropper's own end has left it, which a stop's cancellation of the camera makes it consume
+// (CropperPairs.h). Asked on the source's thread.
 uint64_t PairsOut(const NvDsSrcParentBin* bin) {
   Record record = Record::kPlays;
   std::shared_ptr<StitcherPairs> stitcher;
   std::shared_ptr<TurnedOutput> turned;
   std::optional<GatedPairs> gate;
+  std::shared_ptr<CropperPairs> cropper;
   {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
@@ -218,12 +269,15 @@ uint64_t PairsOut(const NvDsSrcParentBin* bin) {
       stitcher = found->second.stitcher;
       turned = found->second.turned;
       gate = found->second.gate;
+      cropper = found->second.cropper;
     }
   }
   const uint64_t pictures = hm::application::amd::run::PicturesOut();
+  const uint64_t consumed = cropper ? cropper->NotHandedOn() : 0;
   if (record == Record::kPlays)
-    return pictures + (turned ? turned->NotComing() : 0);
-  return hm::application::amd::calibration::PairsOut(record, pictures, stitcher.get(), gate ? &*gate : nullptr);
+    return pictures + (turned ? turned->NotComing() : 0) + consumed;
+  return hm::application::amd::calibration::PairsOut(record, pictures, stitcher.get(), gate ? &*gate : nullptr) +
+      consumed;
 }
 
 // The watch of the bin's stitcher, or nothing where the bin has none.
@@ -279,6 +333,33 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
   // held, and the count behind it.
   if (kept_here && turned)
     hm::application::amd::turned::KeepForTheRun(turned);
+  return GST_PAD_PROBE_REMOVE;
+}
+
+// The first event a source sends down its pad, in a launch whose scoreboard is the board's own camera and
+// a graph that has a cropper, where that cropper is not watched yet: the graph is built by then, and no
+// pair has left the source, so the count at the cropper's pads begins before the cropper takes its first
+// (CropperPairs.h). On the source's streaming thread, once.
+GstPadProbeReturn WatchTheCropper(GstPad*, GstPadProbeInfo*, gpointer data) {
+  const auto* bin = static_cast<const NvDsSrcParentBin*>(data);
+  const NvDsHmVideoPrepBin* where = nullptr;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end() && !found->second.cropper)
+      where = found->second.cropper_bin;
+  }
+  // Made with no lock held: it adds its probes. A graph without a cropper's element has none to watch. The
+  // cameras whose ends the watch sends for the cropper's own end are the bin's sources.
+  GstElement* element = where ? where->playcropper : nullptr;
+  std::shared_ptr<CropperPairs> count = element ? CropperPairs::Watch(element, bin->num_bins) : nullptr;
+  if (count) {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end() && found->second.cropper_bin == where && !found->second.cropper)
+      found->second.cropper = std::move(count);
+  }
+  // One that was not kept ends here, with no lock held.
   return GST_PAD_PROBE_REMOVE;
 }
 
@@ -382,11 +463,11 @@ bool HeldForPublication(const NvDsSrcParentBin* bin) {
   return found != kept.end() && found->second.held_for_publication;
 }
 
-// A seek's new source, held for the publication and just started, stands in its hold: its thread has made
-// its reader and put it at its place. Waited for as long as one operation of the reader may take, on the
-// seek's worker, so that the reader's making is part of the replacement and the application publishes a
-// source that has only to be let go: its allowance for the first picture then holds that picture's way
-// alone. A source that nothing holds for a publication is not waited for.
+// A seek's new source, held for the publication and just started, stands in its hold: its thread has its
+// reader, the one it was given or one it made, and has put it at its place. Waited for as long as one
+// operation of the reader may take, on the seek's worker, so that this is part of the replacement and the
+// application publishes a source that has only to be let go: its allowance for the first picture then
+// holds that picture's way alone. A source that nothing holds for a publication is not waited for.
 //
 // A thread that has ended ends the wait too, and at once. One that failed says so itself, as its element's
 // error, which its thread posts right behind the wake that ends this wait: the application ends the run on
@@ -503,6 +584,113 @@ absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
   return ten_bit;
 }
 
+// What a pipeline's source is made from, read: `runtime.amd` of the launch's resolved document, the plugins
+// the cameras need, each camera's first chapter's header, and whether the stitch is of ten bits. The two
+// questions the element asks of its bin are not part of it.
+absl::StatusOr<MadeFrom> ReadSource(HmApp* context, NvDsSourceConfig* configs) {
+  static constexpr char kFunction[] = "create_multi_source_bin";
+  // What the reader is configured by: `runtime.amd` of the launch's resolved document.
+  const auto amd = hm::program::ResolveAmdProgramSettings(context->configurator().config());
+  if (!amd.ok())
+    return amd.status();
+  // The process imports VA surfaces one way, said before the first import. The plugins the cameras need
+  // are the selected private runtime's and this build's own.
+  if (const auto mode = hm::gpu::SetVaImportMode(amd->va_import); !mode.ok())
+    return mode;
+  if (const auto va = hm::gpu::RequireAmdGstPlugin("va", hm::application::amd::StartUpKept().va_plugin); !va.ok())
+    return va;
+  for (const char* plugin : {"coreelements", "app", "isomp4", "videoparsersbad"})
+    if (const auto found = hm::gpu::RequireAmdGstPlugin(plugin); !found.ok())
+      return found;
+  if (const auto own = hm::program::LoadAmdGraphPlugins(); !own.ok())
+    return own;
+
+  MadeFrom read;
+  hm::program::VaStereoSourceSettings& settings = read.settings;
+  std::array<Rate, 2>& rates = read.rates;
+  for (guint camera = 0; camera < 2; ++camera) {
+    const NvDsSourceConfig& config = configs[camera];
+    auto& made = settings.cameras[camera];
+    made.chapters = Chapters(config);
+    if (made.chapters.empty())
+      return Unsupported(kFunction, "a source that is no playlist of recorded chapters");
+    // The first chapter's file as it is before its header is read: a seek's source is made from this
+    // reading again only while the file is still this one (StillFrom). A file that changes between this
+    // look and the two reads below is then one that has changed.
+    {
+      std::array<std::vector<std::filesystem::path>, 2> header;
+      header[camera] = {made.chapters.front()};
+      if (auto seen = hm::program::ReadVaStereoChapters(header))
+        read.headers[camera] = std::move((*seen)[camera]);
+    }
+    // The camera's own rate as the configurator read it, which is the rate its offset was cut at.
+    const auto format = hm::stitching::ReadCameraTrackFormat(made.chapters.front().string());
+    if (!format.ok())
+      return format.status();
+    rates[camera] = {format->fps_n, format->fps_d};
+    made.fps_n = format->fps_n;
+    made.fps_d = format->fps_d;
+    // Its codec and the size it is displayed at, from the same chapter's header, as the launcher takes
+    // them.
+    const auto track = hm::media::ReadMp4VideoTrack(made.chapters.front(), amd->operation_timeout_ns, {});
+    if (!track.ok())
+      return track.status();
+    made.codec =
+        track->codec == hm::media::VideoCodec::kHevc ? hm::gpu::VaVideoCodec::kHevc : hm::gpu::VaVideoCodec::kH264;
+    made.display_width = track->displayWidth();
+    made.display_height = track->displayHeight();
+    made.correction = {
+        config.camera_input_flip == 2 || config.camera_input_flip == 4,
+        config.camera_input_flip == 2 || config.camera_input_flip == 6};
+  }
+  // The pairs are delivered at the slower camera's own rate, and the application counts a bounded run's
+  // pairs at the rate the configuration gives its first source: the two have to be one rate.
+  const bool left_slower =
+      int64_t(rates[0].numerator) * rates[1].denominator <= int64_t(rates[1].numerator) * rates[0].denominator;
+  const Rate delivered = left_slower ? rates[0] : rates[1];
+  const Rate pair{configs[0].camera_fps_n, configs[0].camera_fps_d};
+  read.pair = pair;
+  if (pair.numerator <= 0 || pair.denominator <= 0 ||
+      int64_t(pair.numerator) * delivered.denominator != int64_t(delivered.numerator) * pair.denominator)
+    return absl::InvalidArgumentError(
+        "The sources are configured for " + std::to_string(pair.numerator) + "/" + std::to_string(pair.denominator) +
+        " pairs a second, and the cameras deliver " + std::to_string(delivered.numerator) + "/" +
+        std::to_string(delivered.denominator));
+  const auto ten_bit = TenBitStitch(context->config.hmsticher_config);
+  if (!ten_bit.ok())
+    return ten_bit.status();
+  settings.gpu_id = static_cast<unsigned>(amd->gpu_id);
+  settings.decoded_format = *ten_bit ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12;
+  settings.queued_pairs = amd->reader_queue_frames;
+  settings.reader_pool_frames = amd->graph_reader_pool_frames;
+  settings.read_ahead = amd->compressed_queues.input;
+  settings.operation_timeout = amd->operation_timeout_ns;
+  settings.cancellation_poll = amd->cancellation_poll_ns;
+  return read;
+}
+
+// Whether what a source was made from is what a source made now would be made from. As far as these
+// configurations say it themselves: each camera's chapters and correction, and the rate of the pairs. And
+// each camera's first chapter, whose header gave the camera's rate, codec and size, is still the file it
+// was when that header was read, by one stat a camera and no open: a chapter can be replaced while a run
+// plays, and a source made then is made from the file as it is, as every seek's source was. What else a
+// source is made from (the launch's document, the stitcher's depth) is not read again in a run that goes
+// on. The other chapters are the reader's to ask (VaStereoSourceElement::GiveReader).
+bool StillFrom(const MadeFrom& from, const NvDsSourceConfig* configs) {
+  std::array<std::vector<std::filesystem::path>, 2> headers;
+  for (guint camera = 0; camera < 2; ++camera) {
+    const NvDsSourceConfig& config = configs[camera];
+    const auto& made = from.settings.cameras[camera];
+    if (made.chapters.empty() || made.chapters != Chapters(config) ||
+        made.correction.horizontal != (config.camera_input_flip == 2 || config.camera_input_flip == 4) ||
+        made.correction.vertical != (config.camera_input_flip == 2 || config.camera_input_flip == 6))
+      return false;
+    headers[camera] = {made.chapters.front()};
+  }
+  return from.pair.numerator == configs[0].camera_fps_n && from.pair.denominator == configs[0].camera_fps_d &&
+      hm::program::VaStereoChaptersAre(headers, from.headers);
+}
+
 // The sources of a pipeline, made: the bin filled and the side's record kept. `sought` says that the run
 // goes on: a seek puts these where the sources before them stood, and the run's record keeps what came out
 // (RunRecord.h, Sought).
@@ -530,66 +718,29 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
       return refused;
   }
 
-  // What the reader is configured by: `runtime.amd` of the launch's resolved document.
-  const auto amd = hm::program::ResolveAmdProgramSettings(context->configurator().config());
-  if (!amd.ok())
-    return amd.status();
-  // The process imports VA surfaces one way, said before the first import. The plugins the cameras need
-  // are the selected private runtime's and this build's own.
-  if (const auto mode = hm::gpu::SetVaImportMode(amd->va_import); !mode.ok())
-    return mode;
-  if (const auto va = hm::gpu::RequireAmdGstPlugin("va", hm::application::amd::StartUpKept().va_plugin); !va.ok())
-    return va;
-  for (const char* plugin : {"coreelements", "app", "isomp4", "videoparsersbad"})
-    if (const auto found = hm::gpu::RequireAmdGstPlugin(plugin); !found.ok())
-      return found;
-  if (const auto own = hm::program::LoadAmdGraphPlugins(); !own.ok())
-    return own;
-
-  hm::program::VaStereoSourceSettings settings{};
-  std::array<Rate, 2> rates{};
-  for (guint camera = 0; camera < 2; ++camera) {
-    const NvDsSourceConfig& config = configs[camera];
-    auto& made = settings.cameras[camera];
-    made.chapters = Chapters(config);
-    if (made.chapters.empty())
-      return Unsupported(kFunction, "a source that is no playlist of recorded chapters");
-    // The camera's own rate as the configurator read it, which is the rate its offset was cut at.
-    const auto format = hm::stitching::ReadCameraTrackFormat(made.chapters.front().string());
-    if (!format.ok())
-      return format.status();
-    rates[camera] = {format->fps_n, format->fps_d};
-    made.fps_n = format->fps_n;
-    made.fps_d = format->fps_d;
-    // Its codec and the size it is displayed at, from the same chapter's header, as the launcher takes
-    // them.
-    const auto track = hm::media::ReadMp4VideoTrack(made.chapters.front(), amd->operation_timeout_ns, {});
-    if (!track.ok())
-      return track.status();
-    made.codec =
-        track->codec == hm::media::VideoCodec::kHevc ? hm::gpu::VaVideoCodec::kHevc : hm::gpu::VaVideoCodec::kH264;
-    made.display_width = track->displayWidth();
-    made.display_height = track->displayHeight();
-    made.correction = {
-        config.camera_input_flip == 2 || config.camera_input_flip == 4,
-        config.camera_input_flip == 2 || config.camera_input_flip == 6};
+  // What the source is made from. A pipeline's first source reads it. A seek's source is made from what the
+  // source it replaces was made from (unit 29d), where the configurations still name the same cameras and
+  // each camera's first chapter is still the file its header was read from: the launch's document and those
+  // headers are what they were then, and reading them was a part of every seek.
+  std::optional<MadeFrom> kept_from;
+  if (sought) {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end())
+      kept_from = found->second.made_from;
   }
-  // The pairs are delivered at the slower camera's own rate, and the application counts a bounded run's
-  // pairs at the rate the configuration gives its first source: the two have to be one rate.
-  const bool left_slower =
-      int64_t(rates[0].numerator) * rates[1].denominator <= int64_t(rates[1].numerator) * rates[0].denominator;
-  const Rate delivered = left_slower ? rates[0] : rates[1];
-  const Rate pair{configs[0].camera_fps_n, configs[0].camera_fps_d};
-  if (pair.numerator <= 0 || pair.denominator <= 0 ||
-      int64_t(pair.numerator) * delivered.denominator != int64_t(delivered.numerator) * pair.denominator)
-    return absl::InvalidArgumentError(
-        "The sources are configured for " + std::to_string(pair.numerator) + "/" + std::to_string(pair.denominator) +
-        " pairs a second, and the cameras deliver " + std::to_string(delivered.numerator) + "/" +
-        std::to_string(delivered.denominator));
-  const auto ten_bit = TenBitStitch(context->config.hmsticher_config);
-  if (!ten_bit.ok())
-    return ten_bit.status();
-  settings.gpu_id = static_cast<unsigned>(amd->gpu_id);
+  if (kept_from && !StillFrom(*kept_from, configs))
+    kept_from.reset();
+  if (!kept_from) {
+    auto read = ReadSource(context, configs);
+    if (!read.ok())
+      return read.status();
+    kept_from = std::move(*read);
+  }
+  const MadeFrom made_from = *kept_from;
+  hm::program::VaStereoSourceSettings settings = made_from.settings;
+  const std::array<Rate, 2> rates = made_from.rates;
+  const Rate pair = made_from.pair;
   // A detection benchmark's launch says the device too (unit 31c): its record was said before the sources
   // are made (DetectionBenchmark.h). No other launch says it.
   if (context->config.hmsticher_config.repeat_fps_n || hm::application::amd::run::DetectionsReported()) {
@@ -600,12 +751,6 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
       return absl::InternalError("Cannot identify the benchmark GPU");
     g_print("HSTREAM_BENCHMARK_DEVICE name=%s node=/dev/dri/by-path/pci-%s-render\n", properties.name, pci);
   }
-  settings.decoded_format = *ten_bit ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12;
-  settings.queued_pairs = amd->reader_queue_frames;
-  settings.reader_pool_frames = amd->graph_reader_pool_frames;
-  settings.read_ahead = amd->compressed_queues.input;
-  settings.operation_timeout = amd->operation_timeout_ns;
-  settings.cancellation_poll = amd->cancellation_poll_ns;
   // Which record the graph has (CalibrationRecord.h), by the application's two words at its sinks, the
   // document's mark of a pass and its reference, and where the launch plays from; and for a graph that
   // prepares nothing, by whether its pipeline is a player scan's. A seek's sources are made in a graph that
@@ -635,6 +780,12 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   // application destroys the sinks (destroy_sink_bin comes before the release in its teardown). That
   // order is the application's: nothing in the record holds it.
   GstElement* made = GST_ELEMENT(gst_object_ref_sink(*element));
+  // The reader the source before this one left, where one is lent (LentReader.h, unit 29d): the cameras
+  // it opened are this source's, at a seek and where the application makes a pipeline again inside one
+  // pass, and the new element's thread then only places it. A reader of other cameras or other settings,
+  // and one of whose chapters is no longer the file it was, is destroyed by that thread before it makes its
+  // own.
+  hm::application::amd::GiveLentReaderTo(made);
   auto first_pair = [made]() -> std::optional<hm::application::amd::run::FirstPair> {
     const auto first = VaStereoSourceElement::FirstPair(made);
     if (!first)
@@ -678,7 +829,14 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   GstElement* replaced = nullptr;
   std::shared_ptr<StitcherPairs> unwatched;
   std::shared_ptr<TurnedOutput> unturned;
+  std::shared_ptr<CropperPairs> uncropped;
   bool watched = false;
+  // A launch whose scoreboard is the board's own camera, in a graph that has a cropper (unit 31i): the pairs
+  // that cropper takes and does not hand on are counted (CropperPairs.h). The start-up's word, as the
+  // selection's watch takes its own above; no other launch is given the count or its probes.
+  const bool counts_cropper = context->config.hmplaycropper_config.enable &&
+      hm::application::amd::StartUpKept().scoreboard_camera;
+  bool cropper_watched = false;
   uint64_t left = 0;
   {
     std::lock_guard lock(kept_mutex);
@@ -688,9 +846,14 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     // Any other source begins a pipeline: what a record before it left is ended below.
     std::shared_ptr<StitcherPairs> count = std::move(record.stitcher);
     std::shared_ptr<TurnedOutput> turned = std::move(record.turned);
+    // The cropper's count the same way: a seek's source finds it, any other source begins one.
+    const NvDsHmVideoPrepBin* cropper_bin = record.cropper_bin;
+    std::shared_ptr<CropperPairs> cropper = std::move(record.cropper);
     if (!sought) {
       unwatched = std::move(count);
       unturned = std::move(turned);
+      uncropped = std::move(cropper);
+      cropper_bin = counts_cropper ? &context->pipeline.common_elements.hmplaycropper_bin : nullptr;
     }
     left = record.party;
     // A seek's source takes what the application said of the bin's waits (ReleaseSources); any other source
@@ -704,6 +867,7 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     record.element = made;
     record.rate = rates;
     record.pair = pair;
+    record.made_from = made_from;
     record.operation = settings.operation_timeout;
     record.record = kind;
     if (kind == Record::kScans) {
@@ -717,13 +881,17 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     record.replays = static_cast<bool>(context->telemetry_replay);
     record.replays_at = hm::gst::HmStitcherRotationGiven(context->config.hmsticher_config.post_stitch_rotate_degrees);
     watched = static_cast<bool>(record.stitcher);
+    record.cropper_bin = cropper_bin;
+    record.cropper = std::move(cropper);
+    cropper_watched = static_cast<bool>(record.cropper);
   }
   // What a pipeline before this one left ends here, with no lock held: the watch, then the count, each
-  // removes its probes.
+  // removes its probes; and the cropper's count.
   if (unturned)
     hm::application::amd::turned::EndForTheRun(unturned);
   unturned.reset();
   unwatched.reset();
+  uncropped.reset();
   // The stitcher is watched from the first event of its pipeline's first source on: the application builds
   // the stitcher after its sources, and before anything flows. In a player scan's graph the count at the
   // detector's bin is found there instead, which the scan begins once the graph is built.
@@ -735,6 +903,17 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
           kind == Record::kScans ? FindTheGate : WatchTheStitcher,
           bin,
           nullptr);
+      gst_object_unref(out);
+    }
+  }
+  // The cropper of a launch whose scoreboard is the camera is watched from the same event on, by a probe of
+  // its own: a seek's source finds it watched. A seek's source adds no probe, where the stitcher's watch is
+  // asked at every source: the watch is placed at the first source's first event, which the source sends at
+  // its change of state, before a seek can be admitted, and ReleaseSources keeps it with the bin across a
+  // replacement.
+  if (!sought && counts_cropper && !cropper_watched) {
+    if (GstPad* out = gst_element_get_static_pad(made, "src")) {
+      gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, WatchTheCropper, bin, nullptr);
       gst_object_unref(out);
     }
   }
@@ -784,11 +963,21 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
 // run's (RunPause.h) and no part of this: the source that goes leaves it without being resumed, and what
 // its place wrote here is dropped where the next source is made (MakeSources).
 void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
+  // The reader the element's thread left goes to the source that is made next (LentReader.h, unit 29d): a
+  // seek's new source, or the source of the pipeline the application makes next. The element is stopped
+  // where sources are released: a seek's second step has joined its thread, and a pipeline that goes is at
+  // NULL. An element that is still at work, or whose thread failed, lends nothing. Asked with no lock held:
+  // a reader that stood in the slot ends on this thread.
+  if (GstElement* stopped = ElementOf(bin)) {
+    hm::application::amd::LendReaderOf(stopped);
+    gst_object_unref(stopped);
+  }
   GstElement* element = nullptr;
   // Where the pipeline goes, the watch of the stitcher's turns and the count at its pads end when this
   // returns, with no lock held: each removes its probes.
   std::shared_ptr<StitcherPairs> unwatched;
   std::shared_ptr<TurnedOutput> unturned;
+  std::shared_ptr<CropperPairs> uncropped;
   uint64_t party = 0;
   {
     std::lock_guard lock(kept_mutex);
@@ -800,15 +989,19 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
     if (replaced) {
       Kept stays;
       stays.reasons = found->second.reasons;
+      stays.made_from = std::move(found->second.made_from);
       stays.stitcher_bin = found->second.stitcher_bin;
       stays.stitcher = std::move(found->second.stitcher);
       stays.turned = std::move(found->second.turned);
       stays.replays = found->second.replays;
       stays.replays_at = found->second.replays_at;
+      stays.cropper_bin = found->second.cropper_bin;
+      stays.cropper = std::move(found->second.cropper);
       found->second = std::move(stays);
     } else {
       unwatched = std::move(found->second.stitcher);
       unturned = std::move(found->second.turned);
+      uncropped = std::move(found->second.cropper);
       kept.erase(found);
     }
   }
@@ -819,6 +1012,7 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
     hm::application::amd::turned::EndForTheRun(unturned);
   unturned.reset();
   unwatched.reset();
+  uncropped.reset();
   RunPause::OfTheRun().Leave(party);
   if (element)
     gst_object_unref(element);
@@ -1089,8 +1283,8 @@ UriPlaylistFrameLimitState uri_playlist_frame_limit_state(NvDsSrcParentBin* bin,
 
 gboolean arm_uri_playlist_initial_seeks(NvDsSrcParentBin* bin, gboolean hold_for_publication) {
   // A start has nothing to arm: the reader is positioned before it reads. A seek's new source is held
-  // before it starts: it makes its reader and takes its place, and hands the graph no pair until the
-  // application has published the replacement and asks for the start positions. The application
+  // before it starts: it takes or makes its reader and puts it at its place, and hands the graph no pair
+  // until the application has published the replacement and asks for the start positions. The application
   // completes a seek on the first picture it sees after the publication; a pair that left the source
   // before that would pass unseen.
   if (hold_for_publication)

@@ -2,14 +2,19 @@
 // docs/gpu-backend-one-application-plan.md, unit 31f.
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 
+#include <algorithm>
+#include <cctype>
 #include <exception>
 #include <set>
 #include <string_view>
 #include <vector>
 
+#include "absl/strings/str_format.h"
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
+#include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/ControlPointMatcher.h"
@@ -18,8 +23,10 @@
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
+#include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ScanGraph.h"
 
 namespace hm::application::amd::scan {
@@ -174,24 +181,6 @@ std::optional<std::string> ScanNeedsACalibration(const ProgramLaunch& launch, bo
   return std::nullopt;
 }
 
-std::optional<std::string> ScanOfATurnedOutput(const ProgramLaunch& launch) {
-  // Refused in the sentence the launcher's admission has for a turned output on Program's line. The angle is
-  // the one every AMD graph gives its stitcher, by the launcher's resolver, which reads a nought written
-  // -0.0 as nought. The one application plays a turned output on Program's line and the panorama's (unit
-  // 30c); no launch of it has scanned one.
-  try {
-    const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration);
-    if (!rotation.ok())
-      return "a player scan the AMD launcher refuses: " + std::string(rotation.status().message());
-    if (*rotation != 0)
-      return std::string("a player scan of a turned stitched output, which the one application does not scan yet: ") +
-          kProgramNeedsAnUnturnedOutput;
-  } catch (const std::exception& error) {
-    return std::string("a player scan whose settings do not read: ") + error.what();
-  }
-  return std::nullopt;
-}
-
 std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
   const std::string game = launch.game.filename().string();
   try {
@@ -222,10 +211,13 @@ std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
         if (IsOrBelow(named.first, setting.key))
           return std::string("a player scan whose settings name ") + setting.key +
               ", which the two AMD programs read in two places: " + setting.why;
-    // The stitched output: a turned one is not scanned, whichever layer names the rotation.
+    // The stitched output's rotation, by the launcher's resolver, as every AMD graph gives it its stitcher:
+    // one that does not resolve is refused in the resolver's words. A turned output is scanned (unit 31h);
+    // whether the game's saved output is of the launch's rotation is asked beside this, with what the
+    // start-up sees of the calibration (ScanNeedsACalibration).
     const std::string refuses = "a player scan the AMD launcher refuses: ";
-    if (const auto turned = ScanOfATurnedOutput(launch))
-      return *turned;
+    if (const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration); !rotation.ok())
+      return refuses + std::string(rotation.status().message());
     // A recording: read as the application reads it on every line, and not replayed by a scan, which is
     // no graph of Program's and replays no tracks.
     const std::string claimed = "a player scan the application refuses once the game is claimed: ";
@@ -247,6 +239,82 @@ std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
   }
   return std::nullopt;
 }
+
+namespace {
+// Why the stream of a materialization's graph does not begin at the first pair of a frame plan that names
+// no scan clock, or nothing where it does.
+//
+// The stitcher takes such a plan's pairs from the stream as they pass, and its selector holds the first
+// pair it is shown to the plan's first (hm::stitching::PlayerFrameReplaySelector): a stream that begins
+// anywhere else ends the launch at its first pair, behind the claim. The plan's first pair is where its
+// scan began, the plan's anchor (`context.decode_anchor_ns`). The application begins a graph that calibrates
+// at the calibration's reference, or for a reference of nought where the launch plays from
+// (hm::pipeline_internal::stitch_frame_initial_position, which is called here), and the stitching library
+// holds such a plan's reference to its anchor once the game is claimed
+// (hm::stitching::bind_stitching_capture_reference). The reference is the line's where the line names one,
+// else the one the settings resolve; the launch plays from the line's start, else from the settings'.
+std::optional<std::string> StreamBeginsElsewhere(
+    const ProgramLaunch& launch,
+    const hm::program::AmdPipelineOptions& line) {
+  const std::string game = launch.game.filename().string();
+  const char* const kAnchor = "stitching.calibration_frame_selection.context.decode_anchor_ns";
+  const std::string plan = "the frame plan " + game +
+      " saves names no scan clock, so the stitcher takes its pairs from the stream as they pass, from the pair its "
+      "scan began at (" +
+      kAnchor;
+  const auto seconds = [](uint64_t ns) { return absl::StrFormat("%.3f s", static_cast<double>(ns) / 1e9); };
+  // The anchor, in nanoseconds, as a scan writes it.
+  const auto saved = hm::get_node(launch.saved, kAnchor);
+  const std::string digits = saved && saved->IsScalar() ? saved->Scalar() : std::string();
+  if (digits.empty() || digits.size() > 18 ||
+      !std::all_of(digits.begin(), digits.end(), [](unsigned char digit) { return std::isdigit(digit) != 0; }))
+    return "a materialization whose frame plan does not say where its scan began: " + plan +
+        ", which is no number of nanoseconds)";
+  const uint64_t anchor = std::stoull(digits);
+  int64_t reference = 0;
+  std::string reference_text;
+  if (line.saved_stitch_time) {
+    // The application's own reading of the line's reference. One it does not read is refused for that
+    // before this is asked (Startup.cpp), and says nothing here.
+    try {
+      reference = hm::stitch_frame_time_to_nanoseconds(*line.saved_stitch_time);
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+    reference_text = "--stitch-frame-time " + *line.saved_stitch_time;
+  } else {
+    const auto resolved = calibration::ReferenceTime(launch.configuration.values);
+    if (!resolved.ok())
+      return std::nullopt;
+    reference = *resolved;
+    reference_text = "stitching.stitch_frame_time";
+  }
+  if (reference < 0 || static_cast<uint64_t>(reference) != anchor)
+    return "a materialization whose reference is not where its frame plan's scan began: " + plan + ", at " +
+        seconds(anchor) + "), and the launch's reference is " +
+        (reference < 0 ? "counted from the recording's end" : "at " + seconds(static_cast<uint64_t>(reference))) +
+        " (" + reference_text + ")";
+  uint64_t start = 0;
+  std::string start_text = "--start-time";
+  if (line.start) {
+    start = *line.start;
+  } else {
+    const auto output = hm::program::ResolveProgramOutputConfig(launch.configuration);
+    if (!output.ok())
+      return std::nullopt;
+    start = output->start_ns;
+    start_text = "playback.start_seconds";
+  }
+  const uint64_t begins = hm::pipeline_internal::stitch_frame_initial_position(start, reference, true, false);
+  if (begins != anchor)
+    return "a materialization whose stream does not begin where its frame plan's scan began: " + plan + ", at " +
+        seconds(anchor) +
+        "), and the application begins the graph of a reference of nought where the launch plays "
+        "from, at " +
+        seconds(start) + " (" + start_text + ")";
+  return std::nullopt;
+}
+} // namespace
 
 std::optional<std::string> MaterializationNotRun(
     const ProgramLaunch& launch,
@@ -273,17 +341,13 @@ std::optional<std::string> MaterializationNotRun(
       return stitcher + std::string(plan.status().message());
     if (plan->empty())
       return stitcher + kMaterializationNeedsAPlan;
-    // The plan's clock decides how the stitcher comes to the plan's frames. The plan of a wrapped scan is
-    // the one a launch of the one application has retained: one pair captured, the plan's stills read from
-    // the recordings. A plan that names no clock has its pairs taken from the stream as they pass, which no
-    // launch of the one application has run: refused by name. A clock the stitcher does not know it refuses.
+    // The plan's clock decides how the stitcher comes to the plan's frames. For the plan of a wrapped scan
+    // it captures one pair and reads the plan's stills from the recordings. For a plan that names no clock,
+    // of a scan from a start time, it takes the plan's pairs from the stream as they pass (unit 31h): its
+    // selector is asked below where the stream has to begin. A clock the stitcher does not know it refuses.
     const auto clock = hm::get_node(launch.saved, "stitching.calibration_frame_selection.context.scan_clock");
-    if (!clock || clock->IsNull())
-      return "a materialization the one application does not run yet: the frame plan " + game +
-          " saves names no scan clock (stitching.calibration_frame_selection.context.scan_clock), so the "
-          "stitcher would take its pairs from the stream as they pass; the one application retains the plan of "
-          "a wrapped scan alone, whose stills the stitcher reads from the recordings";
-    if (!clock->IsScalar() || clock->Scalar() != kWrappedScanClock)
+    const bool from_the_stream = !clock || clock->IsNull();
+    if (!from_the_stream && (!clock->IsScalar() || clock->Scalar() != kWrappedScanClock))
       return stitcher + kMaterializationNeedsAKnownClock;
     // The frame count, as the configurator compares one of the line's own rank with the plan's number of
     // pairs. The line names it by one key: of two the configurator takes the last in its order and the
@@ -320,6 +384,10 @@ std::optional<std::string> MaterializationNotRun(
       if (!fixed.ok())
         return references + std::string(fixed.status().message());
     }
+    // A plan whose pairs are taken from the stream: the stream begins at the plan's first pair.
+    if (from_the_stream)
+      if (const auto elsewhere = StreamBeginsElsewhere(launch, line))
+        return elsewhere;
   } catch (const std::exception& error) {
     return std::string("a materialization whose settings do not read: ") + error.what();
   }
