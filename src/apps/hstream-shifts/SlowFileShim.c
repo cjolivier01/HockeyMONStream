@@ -177,7 +177,7 @@ int access(const char* path, int mode) {
   const char* of = getenv("HSTREAM_SLOW_ACCESS_OF");
   const char* value = getenv("HSTREAM_SLOW_ACCESS_MS");
   const long milliseconds = value ? strtol(value, NULL, 10) : 0;
-  if (of && *of && path && strcmp(path, of) == 0 && milliseconds > 0) {
+  if (of && *of && strcmp(path, of) == 0 && milliseconds > 0) {
     const int saved = errno;
     // One wait: a signal whose handler returns ends it, and the look goes on.
     const struct timespec wait = {milliseconds / 1000, (milliseconds % 1000) * 1000000L};
