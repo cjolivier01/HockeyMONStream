@@ -38317,6 +38317,14 @@ leaves out 288 as AMD-only and one by a constraint of its own), and the five
 portable tests pass by the build tool under the CUDA build
 (`logs/monster-tests-m2.txt`) and by `python3` on the Jetson
 (`logs/jetson-portable-j2.txt`).
+At `bdb4a59a4`, behind the unit's last merge of master (`1cc4aa0e0`, which
+holds units 30j and 31h), the kinds under CUDA exit 0 again (1,629 rules, of
+which a CUDA build has 1,324 and leaves out 304 as AMD-only and one by a
+constraint of its own), and seven portable tests pass by the build tool
+under the CUDA build (`logs/monster-merge-z1.txt`) and by `python3` on the
+Jetson (`jetson/out-z1/results.tsv`): the five, the sessions' test, which
+reads every Python file of the package, and unit 30k's twin, of which the
+unit changes no file.
 
 **The launcher keeps its bytes.** The launcher links none of the sides and
 reads none of the unit's files. Under ROCm its two programs and the eight
@@ -38326,6 +38334,11 @@ objects of its own sources are the same bytes at master's sources
 and at `bac537192` (`logs/ripper-launcher-pair-b2b6b-h1.txt`). The kinds
 under ROCm exit 0 at that merge (1,608 rules, of which a ROCm build has
 1,247 and leaves out 361 as NVIDIA-only) (`logs/kinds-ripper-rocm-m1.log`).
+At master's `1cc4aa0e0` and at `bdb4a59a4` the ten files are the same bytes
+again, built in one output root (`logs/ripper-launcher-pair-z1.txt`), and
+the kinds under ROCm exit 0 at `bdb4a59a4` (1,629 rules, of which a ROCm
+build has 1,268 and leaves out 361 as NVIDIA-only)
+(`logs/kinds-ripper-rocm-z1.log`).
 
 **What was so.** The main window writes its settings on every line it
 makes, whether the game has still to be calibrated or not
@@ -38896,15 +38909,17 @@ files of the cases changed, which are `273cfcc18`'s. The cases' text was
 `-w6`; `5d0c50e11` then added the guard of `new_stitched`'s start, which
 holds for the start those plays had. Since those plays the start-up's
 question of a line that calibrates has changed (the precision, the two
-settings the parsers refuse and five readers), and master with it. What is
-shown of these five at this tree is that the lines are the same but for the
-layout's variable. The command lines the jobs' watches kept, nineteen with
-`eight_bits`'s two and `new_discard`'s second play, are word for word the
-lines this tree's cases give a launch of the same case and role. And every
-launch of the six cases has the same words and variables by the cases' text
-at `55dab0b79` and by this tree's, the layout's variable left out, which
-every launch has here and none had there (16 launches, 574 words and 508
-variables; `logs/lines-d11.txt`). A watch looks every five seconds, so the
+settings the parsers refuse and five readers), and master with it: units 30j
+and 31h came behind the last play, and no case was played at the merged
+sources (`bdb4a59a4`). What is shown there of the plays is their lines: of
+these five, that the lines are the same but for the layout's variable. The
+command lines the jobs' watches kept, nineteen with `eight_bits`'s two and
+`new_discard`'s second play, are word for word the lines the cases of
+`bdb4a59a4` give a launch of the same case and role. And every launch of the
+six cases has the same words and variables by the cases' text at `55dab0b79`
+and at `bdb4a59a4`, the layout's variable left out, which every launch has
+at the second and none had at the first (16 launches, 574 words and 508
+variables; `logs/lines-z1.txt`). A watch looks every five seconds, so the
 cleaner's launch of `restart` is in no list.
 
 The cases' start was one minute. Seconds are from a launch's first line,
@@ -39019,13 +39034,13 @@ that asks a prompt in a managed run, which waits for
 
 *With no device.* The records: the desktop's test program, offscreen, each
 desktop a launch in a session of its own, with the recorder as its runner,
-made the four launches again in a container without a GPU, and the making
-gave the kept records, part for part (`logs/records-ripper-r9.txt`: "4
-records made again, 0 differ"). The stitched line's two refusals are each a
-launch of the built program in a container without a GPU
-(`logs/mode-probe-m11.txt`), and so is the cleaners' line for an owner, by
-the two programs as they were built on master `2b6b348d3`
-(`logs/clean-probe-c2.txt`).
+made the four launches again in a container without a GPU, at `bdb4a59a4`,
+and the making gave the kept records, part for part
+(`logs/records-ripper-z1.txt`: "4 records made again, 0 differ"). The
+stitched line's two refusals are each a launch of the program built at that
+commit, in a container without a GPU (`logs/mode-probe-z1.txt`), and so is
+the cleaners' line for an owner, by the two programs as they were built on
+master `2b6b348d3` (`logs/clean-probe-c2.txt`).
 
 **What each program answers.** Each is a difference for
 [unit 32](#unit-32-cutover)'s gate.
@@ -39067,34 +39082,39 @@ the two programs as they were built on master `2b6b348d3`
   desktop leaves. The application's forced launch plays the maps it finds
   and leaves the game pending; what the launcher does there was not played.
 
-**The tests.** Without a device, at the merged sources, each started as the
-build tool starts it, in a container with no GPU
-(`logs/tests-ripper-t11.log`, and `-t12.log` for the first with its last
-row): `amd_playing_sides_test` (7,024 checks: the
-start-up's rows, the window's settings on a line that calibrates, on the
-stitched line under a window from the two starts, on a job's line, on a
-launch that frames a saved view again and under the layout's variable among
-them), `amd_window_calibration_test` (823: the table's lines and kinds, each
+**The tests.** Without a device, at `bdb4a59a4`, each started as the build
+tool starts it, in a container with no GPU (`logs/tests-ripper-tz1.log`,
+`-uz1.log`): every test of the package that is not manual and links the AMD
+sides, with the launch test of the two built programs, the capturing sides'
+test and the clean's test by the one application, 64 in all, and all pass.
+The unit's own and the ones its rows are in: `amd_playing_sides_test` (7,824
+checks: the start-up's rows, the window's settings on a line that
+calibrates, on the stitched line under a window and under the panorama's
+scaled window from the two starts, on a job's line, on a launch that frames
+a saved view again and under the layout's variable among them),
+`amd_window_calibration_test` (823: the table's lines and kinds, each
 reader, the label, the three rules, the two settings the parsers refuse),
-`amd_calibration_launch_test` (4,839: both tables' question, the plan of a
-scan with each clock and with none), `one_application_launch_test` (919
+`amd_calibration_launch_test` (4,899: both tables' question, the plan of a
+scan with each clock and with none), `one_application_launch_test` (942
 launches of the two built programs), `amd_window_line_test` (147),
 `amd_stitch_precision_test` (179) and `amd_kept_frame_format_test` (82),
-which are unit 30k's, `amd_sides_test` (384), `amd_program_launch_test`
+which are unit 30k's, `amd_sides_test` (385), `amd_program_launch_test`
 (945), `amd_job_launch_test` (185), `amd_turned_launch_test` (737),
-`amd_scan_launch_test` (362), `amd_recording_launch_test` (222),
+`amd_scan_launch_test` (400), `amd_recording_launch_test` (222),
 `amd_view_edit_launch_test` (212), `amd_prompt_launch_test` (258),
 `amd_rink_framing_launch_test` (49) and `amd_scoreboard_launch_test` (284).
-The portable ones, by `python3` with no build and no display:
-`amd_launch_sessions_test` (86 files read, no session started outside the
-one function), `amd_window_calibration_list_test` (778 checks),
+Of the others, the tests of the two units that came to master last:
+`amd_recording_length_test` (7,922), `amd_launch_forms_test` (554),
+`amd_launch_forms_game_test` (154) and `amd_camera_roles_test` (208). The
+portable ones, by the build tool under the CUDA build and by `python3` on
+the Jetson, each with its rule's arguments alone: `amd_launch_sessions_test`
+(90 Python files of the package read on the Jetson, no session started
+outside the one function), `amd_window_calibration_list_test` (778 checks),
 `amd_window_line_statements_test` (955),
 `amd_window_calibration_record_test` (4 records, 8,250 checks),
 `amd_window_calibration_case_test` (87 plays of the cases against the
-stand-in, with one fault and without), `amd_window_line_case_test` (143
-plays) and `amd_eight_bit_case_test`.
-The Jetson ran the seven by `python3` too, each with its rule's arguments
-alone (`amd_window_calibration_case_test` 52 s there).
+stand-in, with one fault and without; 53 s on the Jetson),
+`amd_window_line_case_test` (143 plays) and `amd_eight_bit_case_test`.
 
 **What no check holds.**
 
@@ -47112,6 +47132,9 @@ there):
 | `amd_job_case_test` | 900 | 140 | 86 |
 | `amd_view_edit_case_test` | 300 | 63 | 42 |
 | `amd_line_form_case_test` | 300 | 22 | 12 |
+| `amd_window_calibration_list_test` | 60 | 1 | under 1 |
+| `amd_window_calibration_record_test` | 60 | 1 | under 1 |
+| `amd_window_calibration_case_test` | 900 | 53 | 24 |
 
 By the table's rule the exported job's twin has `timeout = "long"` now, in a
 commit of its own behind the merge (`95d9a6db4`): with the cases of [unit
@@ -47120,9 +47143,15 @@ seconds alone on the Jetson, where it took 98. It is the sixth rule that
 gets that time here. The window line's, the eight bits' and the scoreboard's
 twins had it from their own units, and the view edit's twin, at 63 seconds
 on the Jetson, keeps its rule's 300.
-The last row is [unit 31h](#unit-31h-the-lines-remaining-forms)'s twin, read
-at `8e72fcb1c`, that unit's merge of master: at 22 seconds alone on the
-Jetson it keeps its rule's 300.
+The row of `amd_line_form_case_test` is [unit
+31h](#unit-31h-the-lines-remaining-forms)'s twin, read at `8e72fcb1c`, that
+unit's merge of master: at 22 seconds alone on the Jetson it keeps its
+rule's 300.
+The last three rows are the portable tests of [unit
+30i](#unit-30i-the-desktops-line-that-calibrates), read the same way at
+`bdb4a59a4`, the commit that unit's tests ran at behind its last merge of
+master: its twin has `timeout = "long"` from its own unit, and the list's
+test and the records' test keep their rules' 60.
 
 **A test that waited for the disk.** One time of that table was no pace of a
 test's: `amd_rest_case_test` took 807 seconds alone on `ripper` at master
