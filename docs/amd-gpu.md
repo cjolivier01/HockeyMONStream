@@ -6330,7 +6330,21 @@ such an archive begins up to 60 frames before the wanted start, which is a
 second at 59.94 frames a second and two at 29.97. At 59.94 an NVIDIA
 run's HEVC archive has an IDR picture every 256 frames and other key pictures
 between them, so a range of it begins up to 4.3 s early. The encoder was
-measured by itself: no archive of an AMD run was at hand. See
+measured by itself: no archive of an AMD run was at hand.
+
+A shift list's times are game time, and what ties them to a video is where
+the video's run begins. A run of the AMD application that records telemetry
+states that twice in the configuration its database archives
+(`program/ProgramRunConfiguration`): `launch.start-time-ns`, the start that
+was asked for, and `launch.first-sample-time-ns`, the game time of its first
+sample, which lies up to one frame after it. `hstream-shifts import --clock
+archive` asks a completed receipt that names the archive first, and the
+receipt of a managed run states the start that was asked for: with that
+receipt in the game, a list tied to an AMD run's archive counts from the start
+that was asked for. Where no completed receipt names the archive, the import
+reads the run's database, the first sample's time before the start that was
+asked for, and the list counts from the run's first pair, up to one frame
+later. An NVIDIA run records the start that was asked for alone. See
 `docs/shift-videos.md`.
 
 ### Scoreboard selection on AMD
