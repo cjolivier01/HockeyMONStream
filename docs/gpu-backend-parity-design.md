@@ -970,7 +970,11 @@ application replaces both:
   78-second TensorRT build stopped the run: "Timed run saw no video-time
   progress for 60 wall-clock seconds", a 336-byte Matroska file and "App run
   successful". The next start, with the engine cached, ran. The Jetson Orin
-  did the same after a ten-minute build.
+  did the same after a ten-minute build. Mended since: the watchdog's minute
+  begins where the stage's main loop does (`playPipelines`), behind the pause
+  in which the engine is built, and it starts over while the process is
+  paused or the key `p` holds a pipeline paused
+  ([crash diagnostics](crash-diagnostics.md)).
 - **On the Jetson the reference run's command faulted on the GPU.** Asked for
   the reference recording's 4K Program archive
   (`--enable-sinks=ENCODE_PROGRAM_4K_FILE`) on the Jetson AGX Orin,
@@ -1559,7 +1563,8 @@ application replaces both:
   bytes. The same launch with the engine in the cache wrote its archive. Seen
   once, on master's NVIDIA code, and not looked into there; the entry above
   on a timed NVIDIA run whose engine takes more than a minute to build has
-  the same ending, and names where the watchdog is armed.
+  the same ending, names where the watchdog is armed, and says how it was
+  mended.
 - **An ordinary NVIDIA launch can publish a reference edit and then refuse.**
   With no saved frame count and a user default or
   `HM_STITCH_CALIBRATION_FRAME_COUNT` other than four, `--stitch-frame-time`

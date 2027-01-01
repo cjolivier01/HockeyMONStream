@@ -1949,15 +1949,18 @@ clock that stands while the process is paused, while the application's
 pipeline is paused, and while a stage calibrates or waits for its operator
 (`amd_sides/WaitReasons.h`).
 
-Two things are the application's and not the launcher's. A run with a time
-limit or a clip's end that stands paused for a minute is stopped by the
-application's own watchdog when it is continued (`Timed run saw no video-time
-progress for 60 wall-clock seconds; stopping`): it ends with status 0 and an
-archive of the pairs played until then, where the launcher plays on. And the
-keys `p` and `r` pause and resume the application's pipeline; the launcher
-refuses them as no command. A stop behind the key `p` ends as any stop does:
-the application plays the paused pipeline again and says nothing of that to
-its sources, so the sources' graceful stop ends the pause the key said.
+One thing is the application's and not the launcher's: the keys `p` and `r`
+pause and resume the application's pipeline; the launcher refuses them as no
+command. A stop behind the key `p` ends as any stop does: the application
+plays the paused pipeline again and says nothing of that to its sources, so
+the sources' graceful stop ends the pause the key said. A run with a time
+limit or a clip's end that stands paused for longer than a minute, by the
+process's pause or by the key `p`, plays on when it is continued, as the
+launcher's does after a pause of the process: the application's no-progress
+watchdog (`Timed run saw no video-time progress for 60 wall-clock seconds;
+stopping`) counts neither pause ([crash diagnostics](crash-diagnostics.md)).
+Before that was mended it stopped such a run when it was continued, with
+status 0 and an archive of the pairs played until then.
 
 No sink of the application's sinks waits for a picture when its pipeline
 changes state, with a render sink or without, as NVIDIA's file sinks do not
@@ -2644,9 +2647,10 @@ kept.
   application the input's end is nothing: in the two seconds the case
   watched it, the run reported no pair and did not end, and an interrupt
   then ended it in order. A run with a time limit or a clip's end, as the
-  case's is, is the watchdog's after sixty seconds with no picture out
-  ([above](#a-pause-and-the-desktops-commands-in-the-one-application)): the
-  case did not wait for that.
+  case's is, stands paused like any other: the application's no-progress
+  watchdog does not count a pause
+  ([above](#a-pause-and-the-desktops-commands-in-the-one-application)). The
+  case did not wait longer than its two seconds.
 - **A stop that is in the input at the launch.** The launcher reads its
   input before it plays a pair and cancels an archive's run (`Program
   stopped before its first completed frame`, status 130, no archive). The

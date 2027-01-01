@@ -27796,7 +27796,12 @@ application's behaviour on NVIDIA too, by its lines.
   ends with status 0 and an archive of the pairs so far: 25 of 1,799 on the
   RX 9060 XT, 26 on the 780M. The launcher has no such watchdog: the same
   run plays its 1,799 pairs after the resume. A change of AMD behaviour at
-  the cutover; the gate's long pause is 32 seconds.
+  the cutover; the gate's long pause is 32 seconds. Mended since, in the
+  shared application and so for both backends: the watchdog's minute starts
+  over while the process is paused and while the key `p` holds a pipeline
+  paused, and once more where either pause ends
+  ([crash diagnostics](crash-diagnostics.md)). Such a run now plays on, and
+  this is no change at the cutover any more.
 - *`prepared` is said whatever the seam did*: the paragraph above.
 - *A stop during a pause does not tell the seam*: the AMD side of the
   graceful stop ends the pause itself.
@@ -27823,7 +27828,7 @@ says so.
 | A pause in the input at the launch | Taken before the first pair | Taken once the graph plays. With this unit, into archives alone on a device that is not integrated, pairs had come by then; since [unit 26d](#unit-26d-the-archives-sinks-wait-for-no-picture) the graph plays before its first picture there too |
 | A pause sent with a bounded run's last pair | Never acknowledged | `prepared` where the handler still reads the command; in the runs on both Radeons the run had ended first. It ends well either way |
 | The input ends while the run is paused | The run is cancelled, status 1, nothing published (the lifecycle list's `paused_eof`; no run of this unit) | Nothing: by the lines, not run in this unit; [unit 31d](#unit-31d-both-lifecycle-lists)'s `paused_eof` plays it |
-| A timed run paused for a minute (a reading on both Radeons, no case) | Plays on | Stopped by the watchdog, status 0, with the pairs so far |
+| A timed run paused for a minute (a reading on both Radeons, no case) | Plays on | Stopped by the watchdog, status 0, with the pairs so far, as this unit read it. Plays on since the watchdog stopped counting a pause |
 | The keys `p` and `r` | `runtime command failed: unsupported or malformed AMD Program command` | The pipeline is paused and resumed |
 | The run's precision record | `mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0` | The configurator's: `mode=auto enabled=1 sources=14 unknown=0 minimum-source-bit-depth=10` for the reference game |
 | A batch that names no property of its element | `runtime command failed: hmstitcher0 nothing is not a property a run may change` | `runtime command failed: property is not live-mutable here: hmstitcher0.nothing` |
@@ -47411,9 +47416,11 @@ two rules, each with its test's own log and every launch's.
   nothing; its status carries the rest.
 - The application's paused run beyond two seconds. `paused_eof` watches the
   run for two seconds behind its input's end and then interrupts it. A run
-  with a time limit or a clip's end, as the case's is, is the watchdog's
-  after sixty seconds with no picture out ([unit
-  27](#unit-27-pause-and-commands)); no case of this unit waits for that.
+  with a time limit or a clip's end, as the case's is, was the watchdog's
+  after sixty seconds with no picture out when this unit was built ([unit
+  27](#unit-27-pause-and-commands)); since the watchdog stopped counting a
+  pause it stands paused, as a run without a limit does. No case of this
+  unit waits that long.
 - `stitched_abort` holds less than the list's own case: the two archives
   announced and what a termination leaves, and not the panorama's record or
   the fit of the encoded size before the termination, which `stitched` and
