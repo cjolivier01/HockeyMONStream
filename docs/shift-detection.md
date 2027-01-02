@@ -1780,7 +1780,9 @@ that program.
   ways, the program gave the same sets for every step of the made-up games here, and the same seconds for
   every skater of the recorded games it was compared on.
 - What the decoder reads from the front end, each look's colour value, is not the program's to the bit
-  (above), so the rates it measures differ from the program's in their last places. No decoded set did.
+  (above), so the rates it measures differ from the program's in their last places. No decoded set did,
+  in the table's runs or on the recorded games below; on a drawn run of the made-up games the sets did
+  (below).
 
 Held against the program outside the repository, on three recorded games, each with the roster of numbers
 worn and with a scoresheet's roster, with one reader and with two: twelve comparisons, each made against
@@ -1795,12 +1797,13 @@ numbers worn, the seconds are also those the program stored when it was measured
 None of these comparisons turns on the order in which what a step's reads say for a set is added: what
 is said of them above holds with those values added as a row too. That order was held against the program
 in two other ways. The program's own expression for that sum, run with its array library on drawn
-numbers, adds one set's values as a row and, for 2 to 53,130 sets and 1 to 1,000 reads, every row that was
-looked at one read after the other. And five runs of the made-up games, drawn with other settings and
-other tables by age: a decoder that adds those values as a row fails the checks the table's runs get on
-each, with other decoded sets on four of them and another sum of scores on the fifth, and the decoder
-passes them on all five when it is handed the program's colour values, so that decoder L alone is
-compared.
+numbers for each count of reads from 1 to 200, and for 300 and 1,000, adds one set's values as a row
+and, for each number of sets a team of 6 to 25 players has, every row one read after the other. And five
+runs of the made-up games, drawn with other settings and other tables by age: a decoder that adds those
+values as a row fails the checks the table's runs get on each, with other decoded sets on four of them
+and another sum of scores on the fifth, and the decoder passes them on all five when it is handed the
+program's colour values, so that decoder L alone is compared. With its own colour values it passes four;
+the fifth, a game of near colours, is one the colour values decide, whichever way the reads are added.
 
 On one thread decoder L takes 2 to 7 s for a game of 61 to 84 minutes with 26 to 31 skaters; the
 program's takes 5 to 16 s on the same machine. It holds, for the team it is decoding, about 60 bytes for
