@@ -113,6 +113,7 @@
 #include "absl/status/statusor.h"
 #include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
+#include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
 #include "hstream/src/libs/gpu/Runtime.h"
 #include "hstream/src/libs/gpu/vaapi/VaHipFrame.h"
@@ -121,7 +122,9 @@
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
+#include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
@@ -129,6 +132,7 @@
 #include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
 #include "src/apps/hstream-cli/amd_sides/CropperPairs.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
+#include "src/apps/hstream-cli/amd_sides/EpochGate.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
 #include "src/apps/hstream-cli/amd_sides/LentReader.h"
@@ -220,6 +224,12 @@ struct Kept {
   // angle for the recording's.
   bool replays = false;
   double replays_at = 0;
+  // The mask's reader of the bin's pipeline (unit 30p): where its bin is, the context's own, which holds the
+  // element once the graph is built, and the game, whose saved mask the watch asks about. No bin where the
+  // pipeline reads no mask, as a stitched playback's. The watch reads what leaves that element: an epoch's
+  // command waits while a frame has its mask still to read (EpochGate.h).
+  const NvDsDsFieldMaskBin* reader_bin = nullptr;
+  std::string game;
   // For a player scan's graph (unit 31f): where its detector's bin is, the context's own, which holds the
   // bin once the graph is built; and the count the scan began at that bin's two pads (GatedPairs.h), from
   // the source's first event on.
@@ -249,6 +259,33 @@ GstElement* ElementOf(const NvDsSrcParentBin* bin) {
 // One line on the standard error, written in one call.
 void Say(const std::string& line) {
   std::fputs((line + "\n").c_str(), stderr);
+}
+
+// The output a game's saved rink mask is of (`rink.stitched_output_generation`), read under the
+// configuration's lock, as the AMD launcher reads it where it admits an epoch
+// (program/LiveRotationEpoch.cpp): a mask's publication writes the name under that lock, so what is read
+// here stands before a publication or behind it, never inside one. Nothing where the game's settings do
+// not read or name no output. Asked on the application's main thread, by the watch's question of a turn
+// that is given and not yet played (TurnedOutput.h, Unread).
+std::string SavedMaskOutput(const std::string& game) {
+  // The start-up's bound for a game's settings (ProgramLaunch.cpp).
+  constexpr size_t kMostSettings = 4 * 1024 * 1024;
+  try {
+    const auto lock = hm::stitching::GameConfigTransactionLock::Acquire(game);
+    if (!lock.ok())
+      return {};
+    const auto text = hm::stitching::read_bounded_regular_file_no_follow(
+        hm::game_storage::StatePath(game, "config.yaml"), kMostSettings, "game settings");
+    if (!text.ok())
+      return {};
+    const YAML::Node saved = YAML::Load(*text);
+    const YAML::Node rink = saved.IsMap() ? saved["rink"] : YAML::Node();
+    if (rink.IsMap() && rink["stitched_output_generation"].IsScalar())
+      return rink["stitched_output_generation"].as<std::string>();
+  } catch (const std::exception&) {
+    // Settings that do not read name no output.
+  }
+  return {};
 }
 
 // The time on the clock the bin's source measures its wait for its last pairs on, in nanoseconds: the
@@ -311,6 +348,9 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
   const HmStitcherBin* where = nullptr;
   bool replays = false;
   double replays_at = 0;
+  const NvDsDsFieldMaskBin* reader_bin = nullptr;
+  std::string game;
+  GstClockTime operation = 0;
   {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
@@ -318,6 +358,9 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
       where = found->second.stitcher_bin;
       replays = found->second.replays;
       replays_at = found->second.replays_at;
+      reader_bin = found->second.reader_bin;
+      game = found->second.game;
+      operation = found->second.operation;
     }
   }
   // Made with no lock held: each adds its probes. A graph without a stitcher's element has none to watch.
@@ -332,7 +375,18 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
       parts.replays_at = replays_at;
     // A frame of another output than the one before it: the preview's Rink layer follows it.
     parts.played = [](const hm::application::amd::turned::Output&) { hm::application::amd::PreviewOutputTurned(); };
+    // Where the graph's mask reader hands its frames on, and the game whose saved mask it reads (unit 30p):
+    // an epoch's command waits for a frame that has that mask still to read (EpochGate.h).
+    GstPad* reader = reader_bin && reader_bin->elem_dsfieldmask
+        ? gst_element_get_static_pad(reader_bin->elem_dsfieldmask, "src")
+        : nullptr;
+    parts.reader = reader;
+    if (reader && !game.empty())
+      parts.saved_output = [game] { return SavedMaskOutput(game); };
+    parts.operation_us = static_cast<int64_t>(operation / GST_USECOND);
     turned = TurnedOutput::Watch(element, std::move(parts));
+    if (reader)
+      gst_object_unref(reader);
   }
   bool kept_here = false;
   if (count) {
@@ -953,6 +1007,15 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
       record.stitcher_bin = &context->pipeline.hmstitcher_bin;
       record.stitcher = std::move(count);
       record.turned = std::move(turned);
+      // The graph's mask reader, where its configuration has one: the game is the one whose saved mask it
+      // is given (ProgramBins.cpp, BuildFieldMaskBin).
+      if (context->config.dsfieldmask_config.enable) {
+        record.reader_bin = &context->pipeline.dsfieldmask_bin;
+        record.game = std::filesystem::path(context->config.dsfieldmask_config.detection_mask_file)
+                          .parent_path()
+                          .parent_path()
+                          .string();
+      }
     }
     record.replays = static_cast<bool>(context->telemetry_replay);
     record.replays_at = hm::gst::HmStitcherRotationGiven(context->config.hmsticher_config.post_stitch_rotate_degrees);
@@ -1071,6 +1134,8 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
       stays.turned = std::move(found->second.turned);
       stays.replays = found->second.replays;
       stays.replays_at = found->second.replays_at;
+      stays.reader_bin = found->second.reader_bin;
+      stays.game = std::move(found->second.game);
       stays.cropper_bin = found->second.cropper_bin;
       stays.cropper = std::move(found->second.cropper);
       found->second = std::move(stays);
@@ -1748,3 +1813,21 @@ bool Begin(const YAML::Node& resolved, const YAML::Node& pipeline, const Opener&
 }
 
 } // namespace hm::application::amd::ahead
+
+// What the run says of an epoch's command that stands first in its input (EpochGate.h, unit 30p).
+hm::application::amd::epoch::Answer hm::application::amd::epoch::AskTheRun() {
+  // The run's watch, from its graph's first event on: whether a frame has its mask still to read.
+  if (const std::shared_ptr<TurnedOutput> watch = hm::application::amd::turned::OfTheRun())
+    return {watch->Unread(), watch->OperationUs()};
+  // No watch. A graph that is built and has taken no event has put out no frame: where it has a stitcher
+  // and a mask's reader and replays no recording, its first frame has its mask to read, and an epoch let
+  // through now could be set behind that frame's pair. A graph without either has nothing to wait for.
+  std::lock_guard lock(kept_mutex);
+  for (const auto& [bin, record] : kept) {
+    (void)bin;
+    if (record.element && !record.stitcher && !record.replays && record.stitcher_bin &&
+        record.stitcher_bin->elem_hmstitcher && record.reader_bin && record.reader_bin->elem_dsfieldmask)
+      return {true, static_cast<int64_t>(record.operation / GST_USECOND)};
+  }
+  return {};
+}

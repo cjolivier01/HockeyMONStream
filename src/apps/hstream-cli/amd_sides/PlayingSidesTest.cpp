@@ -68,6 +68,7 @@
 #include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
+#include "src/apps/hstream-cli/amd_sides/EpochGate.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "src/apps/hstream-cli/amd_sides/KeptFrameFormat.h"
 #include "src/apps/hstream-cli/amd_sides/LaunchForms.h"
@@ -1270,6 +1271,155 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       gst_element_set_state(stitcher, GST_STATE_NULL);
       gst_object_unref(taker);
       gst_object_unref(stitcher);
+      application.stage_contexts[0].clear();
+    }
+    // The wiring of a graph that reads a rink mask (unit 30p), with a stand-in for its stitcher and one for
+    // its mask's reader: the watch the source's first event begins is handed where the reader hands its
+    // frames on; the run answers that a frame has its mask to read from the graph's build on, before that
+    // event too, and until a frame has left the reader; and the input's seam keeps an epoch's command while
+    // it does, whole and with the line behind it, and hands both on, in their order, once the frame has read.
+    {
+      namespace turned = hm::application::amd::turned;
+      namespace epoch = hm::application::amd::epoch;
+      using hm::application::TakeCommandByte;
+      using turned_test::Epoch;
+      using turned_test::Frame;
+      using turned_test::OutputOf;
+      const std::string what = "a graph that reads a rink mask, with stand-ins for its stitcher and its reader";
+      set_render_playback_realtime(FALSE, FALSE);
+      Expect(!epoch::AskTheRun().unread, what + ": with no graph, no command waits for a frame");
+      const auto context = Context(games, "refused", chapters);
+      application.stage_contexts[0] = {context};
+      // The two stand-ins, each with what leaves it taken and let go.
+      const auto taken_and_let_go = [] {
+        GstPad* taker = gst_pad_new("sink", GST_PAD_SINK);
+        gst_pad_set_chain_function(
+            taker, +[](GstPad*, GstObject*, GstBuffer* buffer) {
+              gst_buffer_unref(buffer);
+              return GST_FLOW_OK;
+            });
+        gst_pad_set_event_function(
+            taker, +[](GstPad*, GstObject*, GstEvent* event) -> gboolean {
+              gst_event_unref(event);
+              return TRUE;
+            });
+        gst_pad_set_active(taker, TRUE);
+        return taker;
+      };
+      auto* stand = reinterpret_cast<turned_test::Stand*>(
+          gst_object_ref_sink(g_object_new(turned_test::stand_get_type(), nullptr)));
+      auto* reading = reinterpret_cast<turned_test::Stand*>(
+          gst_object_ref_sink(g_object_new(turned_test::stand_get_type(), nullptr)));
+      GstElement* stitcher = GST_ELEMENT(stand);
+      GstElement* reader = GST_ELEMENT(reading);
+      GstPad* taker = taken_and_let_go();
+      GstPad* read_into = taken_and_let_go();
+      Expect(
+          gst_pad_link(stand->src, taker) == GST_PAD_LINK_OK &&
+              gst_pad_link(reading->src, read_into) == GST_PAD_LINK_OK,
+          what + ": what leaves the stand-ins is taken");
+      Expect(
+          gst_element_set_state(stitcher, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS &&
+              gst_element_set_state(reader, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          what + ": the stand-ins play");
+      // The graph's configuration has a mask's reader, whose mask is the game's saved one, and its built
+      // graph has the two elements.
+      context->config.dsfieldmask_config.enable = TRUE;
+      g_strlcpy(
+          context->config.dsfieldmask_config.detection_mask_file,
+          (games / "refused" / "_hockeymon" / "rink_mask_0.png").c_str(),
+          sizeof(context->config.dsfieldmask_config.detection_mask_file));
+      context->pipeline.hmstitcher_bin.elem_hmstitcher = stitcher;
+      context->pipeline.dsfieldmask_bin.elem_dsfieldmask = reader;
+      NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+      SilentButForTheMux(what, [&] {
+        Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+      });
+      GstElement* pipeline = gst_pipeline_new(nullptr);
+      Expect(gst_bin_add(GST_BIN(pipeline), hm::sources::Element(&bin)), what + ": the pipeline takes the source");
+      // The launch's input, with an epoch's command as the desktop writes one, and a stop behind it.
+      int ends[2] = {-1, -1};
+      Expect(pipe(ends) == 0, what + ": a pipe for the launch's input");
+      const int saved_input = dup(STDIN_FILENO);
+      dup2(ends[0], STDIN_FILENO);
+      const auto bytes_taken = [] {
+        std::string bytes;
+        for (char byte = 0; TakeCommandByte(&byte);)
+          bytes.push_back(byte);
+        return bytes;
+      };
+      const std::string command =
+          "@set-properties dsplaytracker0 fixed-edge-rotation-angle-left=1.5;hmstitcher0 "
+          "stitched-output-epoch=" +
+          Epoch(5, "a1", "0,0,0,0,0,0,0,0") + "\n";
+      const std::string input = command + "q\n";
+      (void)!write(ends[1], input.data(), input.size());
+      // Built, and no event yet: the run has no watch, and its first frame has its mask to read.
+      Expect(!turned::OfTheRun(), what + ": before the source's first event the run has no watch");
+      const epoch::Answer built = epoch::AskTheRun();
+      Expect(
+          built.unread && built.operation_us == 30000000,
+          what +
+              ": a graph that is built and has taken no event keeps an epoch for its first frame, with the "
+              "baseline's deadline for an operation: " +
+              std::to_string(built.operation_us));
+      Silent(what + ": the launch's input", [&] {
+        Expect(bytes_taken().empty(), what + ": the epoch's command is kept before the graph's first event");
+        Expect(bytes_taken().empty(), what + ": however often the poll asks");
+        // The graph's first event begins the watch, which is handed the reader.
+        gst_pad_send_event(stand->sink, gst_event_new_stream_start("stand-in-batches"));
+        GstSegment segment;
+        gst_segment_init(&segment, GST_FORMAT_TIME);
+        gst_pad_send_event(stand->sink, gst_event_new_segment(&segment));
+        gst_pad_send_event(reading->sink, gst_event_new_stream_start("stand-in-frames"));
+        gst_pad_send_event(reading->sink, gst_event_new_segment(&segment));
+        GstPad* pad = gst_element_get_static_pad(hm::sources::Element(&bin), "src");
+        gst_pad_set_active(pad, TRUE);
+        gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+        gst_pad_set_active(pad, FALSE);
+        gst_object_unref(pad);
+        const auto watch = turned::OfTheRun();
+        Expect(watch != nullptr, what + ": the source's first event begins the watch");
+        if (watch) {
+          Expect(
+              watch->Unread() && watch->OperationUs() == 30000000,
+              what + ": the watch has the reader and the run's deadline: nothing has left the reader");
+          const turned::Output launched{OutputOf(0), ""};
+          // The first frame leaves the stitcher: on its way.
+          GstBuffer* frame = Frame(&launched);
+          GST_BUFFER_PTS(frame) = 0;
+          gst_pad_chain(stand->sink, frame);
+          Expect(
+              watch->Unread() && epoch::AskTheRun().unread,
+              what + ": the first frame is on its way from the stitcher to the reader");
+          Expect(bytes_taken().empty(), what + ": the epoch's command is kept while it is");
+          // It leaves the reader: the stand-in hands on what it is given, at the pad the watch was handed.
+          gst_pad_chain(reading->sink, Frame(&launched));
+          Expect(
+              !watch->Unread() && !epoch::AskTheRun().unread,
+              what + ": when it has left the reader no command waits for a frame");
+          Expect(
+              bytes_taken() == input,
+              what + ": the epoch's command is handed on whole, and the stop behind it after it, in their order");
+          Expect(bytes_taken().empty(), what + ": once");
+        }
+      });
+      dup2(saved_input, STDIN_FILENO);
+      close(saved_input);
+      close(ends[0]);
+      close(ends[1]);
+      Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+      Expect(!turned::OfTheRun(), what + ": the watch ends with the pipeline's sources");
+      Expect(!epoch::AskTheRun().unread, what + ": and with the graph gone no command waits for a frame");
+      gst_object_unref(pipeline);
+      context->pipeline.hmstitcher_bin.elem_hmstitcher = nullptr;
+      context->pipeline.dsfieldmask_bin.elem_dsfieldmask = nullptr;
+      gst_element_set_state(stitcher, GST_STATE_NULL);
+      gst_element_set_state(reader, GST_STATE_NULL);
+      gst_object_unref(taker);
+      gst_object_unref(read_into);
+      gst_object_unref(stitcher);
+      gst_object_unref(reader);
       application.stage_contexts[0].clear();
     }
     // The same wiring in a run that replays a recording (the context holds the replay): the watch is told the

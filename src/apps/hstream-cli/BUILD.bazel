@@ -665,6 +665,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RecordingLength.h",
     # A batch demux's later caps, handed on in a graph that calibrates and is kept (unit 30m).
     "amd_sides/LaterCaps.h",
+    # The gate an epoch's command waits at (unit 30p).
+    "amd_sides/EpochGate.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4565,6 +4567,31 @@ cc_test(
     size = "small",
     srcs = ["amd_sides/TurnedOutputTest.cpp", "amd_sides/TurnedTestStitcher.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The gate an epoch's command waits at on AMD (amd_sides/EpochGate.h, unit 30p): which lines of the launch's
+# input give the stitcher an epoch, form by form, as the application's handler reads them, and which give
+# none; the gate, which hands on every other line, keeps an epoch's while the run says a frame has its rink
+# mask still to read, and hands it on when none has or at the run's deadline, with its one line; and the
+# application's own text of what the two were written against, read from PipelineApp.cpp and
+# RuntimePropertyAllowlist.h: the three parsers, the list of live properties, the Pipeline tab's rule, the
+# handler's order, and the poll that asks the input's seam for a byte at every tick. No graph and no GPU.
+cc_test(
+    name = "amd_epoch_gate_test",
+    size = "small",
+    srcs = ["amd_sides/EpochGateTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location PipelineApp.cpp)",
+        "$(location RuntimePropertyAllowlist.h)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "PipelineApp.cpp",
+        "RuntimePropertyAllowlist.h",
+    ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
