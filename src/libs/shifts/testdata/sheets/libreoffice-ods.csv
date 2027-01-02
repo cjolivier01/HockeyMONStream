@@ -1,0 +1,8 @@
+hstream-shift-sheet-v1,list=imported-first,list_sha256=12345e6789012345678901234567890123456789012345678901234567890123,corrections=0,archive=game-a-program_4k_output-with-audio-3.mp4,start_ms=300000,length_ms=3600000,rows=b7c1937ce73585b64a5ce75eb978cdd31f88020b0469cddf3c1d615436bbefc8,
+id,side,number,start,end,at,shift,period,state
+1,home,7,12,30,0:00:12,1,,imported
+2,home,17,10,26,0:00:10,1,,imported
+3,home,17,40,46,0:00:40,2,,imported
+4,home,22,20,29,0:00:20,1,,imported
+5,away,9,5,51,0:00:05,1,,imported
+6,away,u1,31,36,0:00:31,1,,imported

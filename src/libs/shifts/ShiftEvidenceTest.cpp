@@ -1963,17 +1963,30 @@ void Corners() {
         "A file is published under a name without a directory: " + status.ToString());
   }
   if (::geteuid() != 0) {
-    // A directory that takes files and cannot be read: the file is in, and the status says that its directory
-    // could not be opened to be synced.
+    // A directory that takes files and cannot be read: the file is in, and the status says that it is, and
+    // that its directory could not be opened to be synced. That answer alone carries the mark of a file that
+    // is published all the same.
     const fs::path sealed = directory / "sealed";
     fs::create_directory(sealed);
     fs::permissions(sealed, fs::perms::owner_write | fs::perms::owner_exec);
     const absl::Status status = PublishEvidence(big, sealed / "part", sealed / "published.evidence");
     fs::permissions(sealed, fs::perms::owner_all);
     Expect(
-        publishes(status, absl::StatusCode::kPermissionDenied, "Cannot open " + sealed.string() + ": ") &&
-            Listing(sealed) == std::set<std::string>{"published.evidence"},
-        "A directory that cannot be synced is said: " + status.ToString());
+        status.code() == absl::StatusCode::kPermissionDenied &&
+            status.message() ==
+                (sealed / "published.evidence").string() +
+                    " holds the whole evidence and has its name, but a step after that failed: cannot open " +
+                    sealed.string() + ": Permission denied. The file is left as it is" &&
+            Listing(sealed) == std::set<std::string>{"published.evidence"} &&
+            Bytes(sealed / "published.evidence") == Bytes(big),
+        "A directory that cannot be synced is said, after the file that stands in it: " + status.ToString());
+    const absl::Status absent = PublishEvidence(directory / "absent", directory / "a.part", directory / "a.evidence");
+    const absl::Status missing = PublishEvidence(big, directory / "missing" / "part", directory / "a.evidence");
+    Expect(
+        PublishedUnflushed(status) && !PublishedUnflushed(absl::OkStatus()) && !PublishedUnflushed(absent) &&
+            !PublishedUnflushed(missing) &&
+            !PublishedUnflushed(absl::PermissionDeniedError(std::string(status.message()))),
+        "The answer of a file that is published all the same is told from every other, and not by its words");
   }
   {
     // A complete file SQLite cannot read is not published and not read, in SQLite's words each time.
@@ -2262,6 +2275,74 @@ void Failures() {
 // reader, a signal every millisecond ends the wait, and the copy has to go on with what is left of its
 // bytes. A pipe cannot be synced: the publication says so, removes the staging name and publishes nothing.
 
+// What a list takes from evidence: the names a solve copies into it are held to the list's own rules, and a
+// fault is said in the list's words, which name the list's member and never repeat the text.
+void ListNames() {
+  const std::string lead = "INVALID_ARGUMENT: a shift list cannot state this run: ";
+  const auto said = [](const EvidenceMeta& meta) { return CheckEvidenceNames(meta).ToString(); };
+  const EvidenceMeta plain = {
+      {evidence_key::kGameId, "game-a"},
+      {evidence_key::kDatabaseName, "game-a_telemetry-3.db"},
+      {evidence_key::kArchiveName, "game-a-program_4k_output-with-audio-3.mp4"},
+      {std::string(evidence_key::kSourceStartPrefix) + "GX010001.MP4", "00:00:12.500"},
+      {std::string(evidence_key::kSourceStartPrefix) + "GX010002.MP4", "3"},
+      {evidence_key::kFirstChapterLeft, "GX010001.MP4"},
+      {evidence_key::kFirstChapterRight, "GX010002.MP4"},
+      {evidence_key::kRunId, "0f000000-0000-4000-8000-00000000000a"}};
+  Expect(said(plain) == "OK", "Names a list can state: " + said(plain));
+  Expect(said({}) == "OK", "Rows that state no name are not asked: " + said({}));
+  // A name in UTF-8 that is no ASCII is a name like any other.
+  EvidenceMeta accented = plain;
+  accented[evidence_key::kGameId] = "game-\xc3\xa9";
+  accented[evidence_key::kArchiveName] = "game-\xc3\xa9-program_4k_output-with-audio-3.mp4";
+  Expect(said(accented) == "OK", "Names in UTF-8: " + said(accented));
+  struct Row {
+    const char* key;
+    const char* value;
+    const char* fault;
+  };
+  const Row rows[] = {
+      {evidence_key::kGameId, "game-\xe9", "game_id must be UTF-8"},
+      {evidence_key::kGameId, "", "game_id must be the game's id: a line of at most 255 bytes"},
+      {evidence_key::kGameId, "two\nlines", "game_id must be the game's id: a line of at most 255 bytes"},
+      {evidence_key::kDatabaseName, "game-\xe9_telemetry-3.db", "source.database must be UTF-8"},
+      {evidence_key::kDatabaseName,
+       "runs/game-a_telemetry-3.db",
+       "source.database must be a file's name without a path"},
+      {evidence_key::kArchiveName, "x\xff.mp4", "source.archive.name must be UTF-8"},
+      {evidence_key::kArchiveName, "..", "source.archive.name must be a file's name without a path"},
+      {evidence_key::kFirstChapterLeft, "GX\xc3.MP4", "clock.first_chapters[0] must be UTF-8"},
+      {evidence_key::kFirstChapterRight, "CH\xc3.MP4", "clock.first_chapters[1] must be UTF-8"},
+      {"source_start.GX010001.MP4", "12\x80", "clock.input_start_times must be UTF-8"},
+      {"source_start.GX010001.MP4",
+       "a\tb",
+       "clock.input_start_times must give each start as a number or as a time's text"},
+  };
+  for (const Row& row : rows) {
+    EvidenceMeta meta = plain;
+    meta[row.key] = row.value;
+    Expect(said(meta) == lead + row.fault, std::string("A ") + row.key + " no list can state: " + said(meta));
+  }
+  // A start under a chapter's name that is no file's name, and one whose name is not UTF-8.
+  EvidenceMeta chapter = plain;
+  chapter[std::string(evidence_key::kSourceStartPrefix) + "a/b.MP4"] = "1";
+  Expect(
+      said(chapter) == lead + "clock.input_start_times must name each start by its chapter's file name",
+      "A start named for a path: " + said(chapter));
+  chapter = plain;
+  chapter[std::string(evidence_key::kSourceStartPrefix) + "GX\xe9.MP4"] = "1";
+  Expect(said(chapter) == lead + "clock.input_start_times must be UTF-8", "A start named in Latin-1: " + said(chapter));
+  // The first fault is said: the game's id before a file's name. And a first chapter alone goes into no list.
+  EvidenceMeta both = plain;
+  both[evidence_key::kGameId] = "game-\xe9";
+  both[evidence_key::kArchiveName] = "x\xff.mp4";
+  Expect(said(both) == lead + "game_id must be UTF-8", "Two names no list can state: " + said(both));
+  EvidenceMeta alone = plain;
+  alone.erase(evidence_key::kFirstChapterRight);
+  alone[evidence_key::kFirstChapterLeft] = "GX\xc3.MP4";
+  Expect(said(alone) == "OK", "A first chapter without the other: " + said(alone));
+}
+
 void Interrupts(int) {}
 
 void InterruptedCopy() {
@@ -2335,6 +2416,7 @@ int main() {
   WriterRefusals();
   Corners();
   Failures();
+  ListNames();
   InterruptedCopy();
   NothingLeftOpen();
   if (failures) {
