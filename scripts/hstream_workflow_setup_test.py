@@ -972,6 +972,26 @@ print('{"ready":true}')
         setup.SetupStore(self.registry).save(changed, request["revision"])
         self.assertEqual(storage.recovered(self.registry)["draft"], changed)
 
+    def test_truncated_relocated_draft_recovers_from_the_source(self):
+        from hstream_workflow import setup_storage as storage
+
+        request = self.storage_request()
+        target = Path(request["shared_registry"])
+        with patch.object(
+            storage, "check", side_effect=lambda root, *args: ["mini"] if root == self.registry else []
+        ):
+            moved, _ = storage.prepare(request)
+            (target / "setup.json").write_bytes(b"{")
+            loaded = setup.handle_request({"action": "load", "registry": str(self.registry)})
+            self.assertEqual(loaded["revision"], request["revision"])
+            self.assertEqual(loaded["draft"], self.draft)
+            self.assertEqual((target / "setup.json").read_bytes(), b"{")
+            repaired, _ = storage.prepare(request)
+        self.assertEqual(repaired["registry"], moved["registry"])
+        self.assertEqual(storage.recovered(self.registry)["revision"], moved["revision"])
+        (backup,) = target.glob("setup-before-*.json")
+        self.assertEqual(backup.read_bytes(), b"{")
+
     def test_relocation_preserves_existing_destination_and_concurrent_edits(self):
         from hstream_workflow import setup_storage as storage
 
@@ -2152,6 +2172,26 @@ int main(int argc, char** argv) {
             setup.handle_request(request)
         imported = setup.handle_request({**request, "server": "ripper"})
         self.assertEqual(imported["draft"]["server"], "ripper")
+        revision = imported["configuration_revision"]
+        write_json(self.registry / "heartbeat.json", {
+            "host": "stubby", "configuration_digest": revision, "time_ns": time.time_ns()
+        })
+        draft = imported["draft"]
+        self.assertFalse(setup.inspect_registry(self.registry, 30, draft)["ready"])
+        write_json(self.registry / "setup-active.json", {
+            "configuration_revision": revision, "controller_host": "stubby",
+            "revision": digest({**draft, "server": "stubby"}),
+        })
+        self.assertFalse(setup.inspect_registry(self.registry, 30, draft)["ready"])
+
+    def test_complete_legacy_controller_identity_requires_retirement_even_after_deletion(self):
+        self.prepare_recovery(self.save())
+        write_json(self.registry / "heartbeat.json", {
+            "host": "old-controller", "boot_id": "old", "pid": 42, "start_time": 16,
+        })
+        with self.assertRaisesRegex(WorkflowError, "previous controller"):
+            self.apply_recovery()
+        self.assertFalse((self.registry / "config.json").exists())
 
     def test_recovery_does_not_treat_an_unsafe_path_as_damage(self):
         self.registry.mkdir(mode=0o700)
@@ -2206,6 +2246,33 @@ int main(int argc, char** argv) {
         self.assertFalse(setup.progress(self.registry)["applied"])
         serve(self.registry, once=True)
         self.assertTrue((self.registry / "heartbeat.json").is_file())
+
+    def test_partial_generation_cannot_strand_prepare_or_hide_untracked_checks(self):
+        saved = self.save()
+        self.prepare_recovery(saved)
+        directory, journal = execution.generation(self.registry)
+        for damage in ("nodes", "runtime", "test"):
+            broken = copy.deepcopy(journal)
+            profile = broken["configuration"]["profiles"]["gpu"]
+            if damage == "nodes":
+                del profile["resources"]["nodes"]
+            elif damage == "runtime":
+                profile["runtime"] = None
+            else:
+                broken["tests"]["gpu/mini"] = {"profile": "gpu"}
+            write_json(directory / "build.json", broken)
+            self.assertFalse(setup.progress(self.registry)["has_build"])
+            self.prepare_recovery(saved)
+            self.assertEqual(execution.generation(self.registry)[1], journal)
+        # A restored journal may predate an actual test. Known tests must
+        # remain readable, but new work cannot ignore that orphaned attempt.
+        test = directory / "tests" / str(uuid4())
+        test.mkdir(mode=0o700, parents=True)
+        self.assertTrue(setup.progress(self.registry)["has_build"])
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.prepare_recovery(saved)
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.apply_recovery()
 
     def test_missing_generation_can_be_prepared_again_without_losing_pending_checks(
         self,
@@ -2808,7 +2875,7 @@ int main(int argc, char** argv) {
         write_json(
             self.registry / "heartbeat.json",
             {
-                "host": "another-host",
+                "host": self.draft["server"],
                 "time_ns": time.time_ns(),
                 "configuration_digest": digest(config),
             },
@@ -2823,8 +2890,13 @@ int main(int argc, char** argv) {
                 )
             write_json(
                 self.registry / "setup-active.json",
-                {"revision": digest(draft), "configuration_revision": digest(config)},
+                {"revision": digest(draft), "configuration_revision": digest(config),
+                 "controller_host": "ripper.example"},
             )
+            write_json(self.registry / "heartbeat.json", {
+                "host": "ripper.example", "time_ns": time.time_ns(),
+                "configuration_digest": digest(config),
+            })
             self.assertTrue(setup.inspect_registry(self.registry, 30, draft)["ready"])
             draft["profiles"]["gpu"]["cpus"] += 1
             self.assertFalse(setup.inspect_registry(self.registry, 30, draft)["ready"])

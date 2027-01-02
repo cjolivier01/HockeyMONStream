@@ -28,8 +28,8 @@ from .files import (
     sync_directory,
     write_json,
 )
-from .profiles import DEFAULT_FIELDS, controller_files, load_config
-from .schema import WorkflowError, digest, positive, require, validate_plan
+from .profiles import DEFAULT_FIELDS, controller_files, load_config, validate_config
+from .schema import WorkflowError, digest, positive, require, uuid_value, validate_plan
 from .setup import (
     SetupStore,
     absolute,
@@ -469,7 +469,7 @@ def build(root, request, prepared=None, repaired_draft=None):
             "gpu_supported": gpu_supported,
             "configuration_revision": configuration_revision,
         }
-        if not usable_build(existing) or any(
+        if not usable_build(directory, existing) or any(
             existing.get(key) != value for key, value in inputs.items()
         ):
             check_saved_tests(directory)
@@ -482,13 +482,11 @@ def build(root, request, prepared=None, repaired_draft=None):
                 "config.json": {**configuration, "observer_registry": None},
             }.items():
                 path = directory / name
-                if path.exists():
-                    require(
-                        read_json(path) == value,
-                        "Interrupted setup inputs changed: " + str(path),
-                    )
-                else:
-                    write_json(path, value, exclusive=True)
+                previous, original = setup_document(path)
+                if previous != value:
+                    if original is not None:
+                        preserve(path, original)
+                    write_json(path, value, exclusive=original is None)
             load_config(directory)
             write_json(
                 record,
@@ -516,8 +514,8 @@ def build(root, request, prepared=None, repaired_draft=None):
     }
 
 
-def usable_build(saved):
-    return (
+def usable_build(directory, saved):
+    if not (
         saved is not None
         and saved.get("schema") == 1
         and isinstance(saved.get("revision"), str)
@@ -528,9 +526,21 @@ def usable_build(saved):
         )
         and isinstance(saved.get("setup_features", []), list)
         and isinstance(saved.get("tests"), dict)
-        and isinstance(saved.get("configuration"), dict)
-        and isinstance(saved["configuration"].get("profiles"), dict)
-    )
+    ):
+        return False
+    try:
+        config = validate_config(saved["configuration"])
+        for key, test in saved["tests"].items():
+            workflow = uuid_value(test["workflow"], "test workflow")
+            if (
+                test["registry"] != str(directory / "tests" / workflow)
+                or key != test["profile"] + "/" + test["node"]
+                or test["node"] not in config["profiles"][test["profile"]]["resources"]["nodes"]
+            ):
+                return False
+    except (WorkflowError, KeyError, TypeError, AttributeError):
+        return False
+    return True
 
 
 def generation(root):
@@ -545,19 +555,22 @@ def generation(root):
     )
     path = private_directory(root / "setup-builds" / identity)
     saved = read_json(path / "build.json")
-    require(usable_build(saved), "Missing setup generation data")
+    require(usable_build(path, saved), "Missing setup generation data")
     return path, saved
 
 
-def check_saved_tests(directory):
-    """When preparation metadata is missing, keep completed test folders intact."""
+def check_saved_tests(directory, saved=None):
+    """Check tests lost from the journal, including a restored older copy of it."""
     from .state import Registry
 
     tests = directory / "tests"
     if not tests.exists():
         return
     require(tests.resolve() == tests, "Test history cannot contain symlinks")
+    tracked = {test["workflow"] for test in saved["tests"].values()} if saved else set()
     for test in tests.iterdir():
+        if test.name in tracked:
+            continue
         ledger = Registry(test).read()
         if not ledger["workflows"] and not ledger["reservations"] and (test / "rejected.json").exists():
             rejection_reason(test, test.name, read_json(test / "plan.json"))
@@ -568,13 +581,19 @@ def check_saved_tests(directory):
         )
 
 
-def previous_build(root):
+def previous_build(root, *, check_history=True):
     """A dangling preparation pointer must not strand the wizard on Check saved progress."""
     if (root / "setup-build.json").exists():
         try:
-            return generation(root)[1]
+            directory, saved = generation(root)
         except (FileNotFoundError, WorkflowError):
             pass
+        else:
+            if check_history:
+                check_saved_tests(directory, saved)
+            return saved
+    if not check_history:
+        return None
     # An interrupted preparation can be repeated. Do not lose track of
     # qualification attempts if their journal, not just the pointer, was lost.
     builds = root / "setup-builds"
@@ -704,6 +723,7 @@ def start_test(root, request):
     require(type(parallel) is bool, "Choose whether to check all computers")
     with locked(directory / "build.lock"):
         saved = read_json(directory / "build.json")
+        check_saved_tests(directory, saved)
         active, complete = {}, set()
         from .setup_checks import is_deferred
 
@@ -1060,6 +1080,7 @@ def activate_stopped(root):
         registry.lock(),
     ):
         saved = read_json(directory / "build.json")
+        check_saved_tests(directory, saved)
         require_current_setup(saved)
         require(
             saved["revision"] == SetupStore(root).read()["revision"],
@@ -1159,7 +1180,7 @@ def activate_stopped(root):
             from .processes import host_identity, same_process
 
             require(
-                previous is None or identity.get("host") == host_identity()["host"],
+                identity.get("host") == host_identity()["host"],
                 "Apply settings on the previous controller's server after stopping it: "
                 + str(identity.get("host", "unknown")),
             )

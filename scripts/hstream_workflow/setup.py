@@ -198,6 +198,10 @@ def legacy_controller(root):
     return heartbeat
 
 
+class DamagedDraft(WorkflowError):
+    """The draft was readable but did not contain valid setup choices."""
+
+
 class SetupStore:
     """Compare-and-swap drafts: an old dialog cannot overwrite a newer edit."""
 
@@ -218,7 +222,7 @@ class SetupStore:
                 return {"draft": draft, "revision": digest(draft)}
             except (WorkflowError, TypeError) as error:
                 if not replacing:
-                    raise WorkflowError(
+                    raise DamagedDraft(
                         "The saved draft is damaged. Enter the main server and click Find my computers. "
                         "Saving your choices will keep a backup of the damaged draft."
                     ) from error
@@ -648,6 +652,14 @@ def inspect_registry(registry, timeout, draft=None):
             }
         )
         heartbeat = read_json(Path(registry) / "heartbeat.json")
+        # Imported profiles contain no main server. Only an activation of
+        # these exact choices can bind an SSH alias to another host name.
+        if draft is not None and not (applied and active.get("controller_host")):
+            require(
+                chosen["server"] and heartbeat.get("host") == chosen["server"],
+                "The controller is not reporting from the chosen main server. "
+                "Enable these computers on that server and check again.",
+            )
         if active.get("configuration_revision") == digest(config) and active.get(
             "controller_host"
         ):
@@ -714,7 +726,7 @@ def progress(root):
         if not saved["draft"] or not saved["draft"]["server"]:
             return state
         built_revision = None
-        built = previous_build(root)
+        built = previous_build(root, check_history=False)
         if built is not None:
             state["has_build"] = True
             state["program_available"] = has_program_pool(built["configuration"])

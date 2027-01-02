@@ -10,7 +10,7 @@ from uuid import uuid4
 from .files import locked, private_directory, read_json, write_json
 from .setup_progress import emit
 from .schema import WorkflowError, positive, require
-from .setup import SetupStore, absolute, legacy_controller, run_readonly, setup_document
+from .setup import DamagedDraft, SetupStore, absolute, legacy_controller, run_readonly, setup_document
 
 # This bootstrap needs only Python, not a launcher in the folder being tested.
 # A reply file proves writes are shared too; matching path names are insufficient.
@@ -98,6 +98,7 @@ def check(root, computers, timeout, parallel):
 def recovered(root):
     """Recover a moved draft, without redirecting any execution/history reads."""
     visited = set()
+    saved = None
     while True:
         root = Path(root)
         require(
@@ -105,7 +106,15 @@ def recovered(root):
             "The saved setup locations form a loop",
         )
         visited.add(root)
-        saved = SetupStore(root).read()
+        try:
+            current = SetupStore(root).read()
+        except DamagedDraft:
+            if saved is None:
+                raise
+            return saved
+        if not current["draft"] and saved is not None:
+            return saved
+        saved = current
         location = root / "setup-location.json"
         value, _ = setup_document(location)
         if (
@@ -222,7 +231,10 @@ def prepare(request):
         # retiring the old registry, whose historical files may be unavailable.
         # Normal qualification and activation still operate on the destination.
         with locked(target / "setup.lock", blocking=False):
-            existing = SetupStore(target).read()
+            try:
+                existing = SetupStore(target).read()
+            except DamagedDraft:
+                existing = {"draft": None}
             if not (target / "setup-location.json").exists() and existing["draft"] == {
                 **saved["draft"],
                 "registry": str(target),
@@ -244,10 +256,19 @@ def prepare(request):
                     # Hold the destination lock through pointer publication so
                     # another relocation cannot create a cycle between checks.
                     with locked(target / "setup.lock", blocking=False):
-                        existing = SetupStore(target).read()
-                        if (target / "setup-location.json").exists() or (
-                            existing["draft"] is not None and existing["draft"] != draft
-                        ):
+                        if (target / "setup-location.json").exists():
+                            return None
+                        # Only replace damage at our own previous destination.
+                        location, _ = setup_document(root / "setup-location.json")
+                        linked = location == {
+                            "source_revision": saved["revision"],
+                            "registry": str(target),
+                        }
+                        try:
+                            existing = SetupStore(target).read(replacing=linked)
+                        except DamagedDraft:
+                            return None
+                        if existing["draft"] is not None and existing["draft"] != draft:
                             return None
                         registry.archive_missing(missing)
                         write_json(target / "setup.json", draft)
