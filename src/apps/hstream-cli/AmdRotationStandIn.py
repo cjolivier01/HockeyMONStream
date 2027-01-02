@@ -29,8 +29,10 @@ read from the game: the run's first, and the first of a changed output; and hand
 deadline for an operation at the latest, with one line that says so.
 
 ROTATION_STAND_IN is JSON: `role` (`launcher`, `one` or `desk`), `fault` (a name or null), `pace` (seconds
-between two pairs), `mask` (seconds a rotation's mask takes), and `input` (a file: a run keeps there every
-line of its input).
+between two pairs), `mask` (seconds a rotation's mask takes), `mask_before_page` (an application whose
+stitcher comes to a pair with a kept epoch before the first picture's page holds it: the mask is made while
+that page's selection begins, and the page is announced behind it; no fault), and `input` (a file: a run
+keeps there every line of its input).
 """
 
 import json
@@ -648,6 +650,9 @@ class Playback:
         # output ahead of the turn; and a frame of that output that finds the turned output's mask saved, at
         # a reader that stands behind the stitched archive's queue, which ends the run.
         self.first_owed, self.reader_fails = False, False
+        # `mask_before_page` (a program that is told so, and no fault): the output the first picture's
+        # selection began on, while the page it opens is still to be announced.
+        self.selecting = None
         threading.Thread(target=self.read, daemon=True).start()
         limit = float(launch.values.get("time-limit", "0.25"))
         self.limit = max(1, int(math.ceil(limit * 60)))
@@ -864,12 +869,12 @@ class Playback:
             self.angle, self.authorization = angle, authorization
             self.geometry(angle, authorization)
             return
-        if self.application and authorization and self.first_page and self.page is None:
+        if self.application and authorization and self.first_page and self.page is None and self.selecting is None:
             # An application's stitcher that is given an epoch ahead of the run's first picture, which only
             # one without its gate is: the turned output's epoch carries corners of its own, none, and the
             # cropper takes them for a board that is switched off, so the first picture's page, which the
             # launch owed, is asked of nobody. With the gate the epoch's command is kept until that picture
-            # has reached the cropper, and the page is open by then.
+            # has reached the cropper: its page is open by then, or its selection has begun.
             self.first_page = False
         if self.job is None and not self.dropping:
             self.start_job()
@@ -1314,7 +1319,20 @@ class Playback:
                     return 1
                 if self.first_page and self.awaits_input and not self.head and not self.commands.empty():
                     continue
+                if (self.first_page and self.application and launch.told.get("mask_before_page") and
+                        self.selecting is None and self.head):
+                    # The stitcher's worker has a thread of its own. Where it comes to a pair with the epoch
+                    # before the first picture's page holds it, the mask is made while that picture's
+                    # selection begins, on the output the run was launched on, and the selector, which waits
+                    # for the game's artifacts, announces its page behind the mask's publication. The picture
+                    # has been through the mask's reader: the epoch's command is handed on.
+                    self.selecting = (self.angle, self.authorization, self.corners())
+                    self.read_output = self.angle
+                    continue
                 self.open_page()
+                if self.selecting is not None:
+                    # The page is of the output its selection began on.
+                    self.page_output, self.page_corners, self.selecting = self.selecting[:2], self.selecting[2], None
             if self.page is not None:
                 # The cropper holds its picture until the page is answered, and nothing comes meanwhile: the
                 # application's stitcher, which was given an epoch under the page, makes the turned output's

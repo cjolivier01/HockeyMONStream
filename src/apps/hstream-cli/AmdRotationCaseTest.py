@@ -357,6 +357,13 @@ def main():
             failed, error = quietly(lambda: module.play(run, names))
             expect(error is None and not failed,
                    "the %s's role with a selector that proposes: %s" % (role, str(failed or error)[:900]))
+        # An application whose stitcher's worker comes to a pair with the epoch before the first picture's
+        # page holds it: the turned output's mask is made while that page's selection begins, and the page is
+        # announced behind it. The case takes that order as it takes the mask behind the page's answer.
+        run, _ = invocation("one", quiet=30, mask_before_page=True)
+        failed, error = quietly(lambda: module.play(run, ["unselected_at_start"]))
+        expect(error is None and not failed,
+               "the application's role where the mask is made ahead of the first page: %s" % str(failed or error)[:900])
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["end_deadline"],
                "one case is not played by one role")
         # A case that is not a role's, named by hand, says why.

@@ -2325,17 +2325,21 @@ def unselected_at_start(run):
     The application keeps the epoch's command at its input until the run's first frame has its rink mask
     (`epoch_waits`), and the cropper stands behind the mask's reader: the first picture reaches the cropper on
     the output the run was launched on, and ITS PAGE OPENS, with no pair completed before it. The command is
-    handed on once that picture has left the reader, so the epoch is set under that page, opening or open
-    (ANSWERS, epoch_while_choosing): its answer and the page come in either order. The case cancels the page,
-    as the launcher's branch does (what a Save at a page under a rotation meets is `selector_open`'s); the
-    output is turned behind the page's answer, with one mask, and the cropper says that the turned output has
-    no board ("Scoreboard overlay disabled by configured sentinel"). The operator's next act is the footer's
-    request: its page is on the turned output, its draft the selector's own suggestion or none, and the
-    corners saved there are the game's at the run's end.
+    handed on once that picture has left the reader, so the epoch is set while that page's selection begins or
+    under the open page (ANSWERS, epoch_while_choosing): its answer and the page come in either order. So
+    does the turned output's one mask. The stitcher's worker has a thread of its own: where the page's hold
+    reaches it before it comes to a pair with the epoch, nothing is made while the page stands and the mask
+    is made behind the page's answer; where it comes to such a pair first, the mask is made while the
+    selection begins, and the selector, which waits for the game's artifacts, announces its page behind the
+    mask's publication. The case cancels the page, as the launcher's branch does (what a Save at a page under
+    a rotation meets is `selector_open`'s and `selected_after_turn`'s), and the cropper says that the turned
+    output has no board ("Scoreboard overlay disabled by configured sentinel"). The operator's next act is
+    the footer's request: its page is on the turned output, its draft the selector's own suggestion or none,
+    and the corners saved there are the game's at the run's end.
 
-    Before the application kept an epoch for the run's first frame, this came out one of two ways by which
-    was first, the run's first pair or its first command: with the command first the turned output's mask was
-    made ahead of the first picture and nobody was asked there.
+    Before the application kept an epoch for the run's first frame, this came out by which was first, the
+    run's first pair or its first command: with the command first the turned output's mask was made ahead of
+    the first picture and nobody was asked there.
     """
     game, answer = run.game, run.answers["epoch_while_choosing"]
     run.write_corners("~")
@@ -2472,8 +2476,9 @@ def unselected_at_start(run):
         found.update(checked_ms=checked, waited_ms=waited)
     else:
         # Two pages: the first picture's, with no pair completed before it, and the request's. The turned
-        # output's mask is made behind the first page's answer and ahead of the request, and the cropper says
-        # that the turned output has no board.
+        # output's mask is made ahead of the request: behind the first page's answer, or, where the stitcher's
+        # worker came to a pair with the epoch before the page's hold reached it, ahead of that page's
+        # announcement. The cropper says that the turned output has no board.
         masked = next(index for index, line in enumerate(log) if line.startswith(MASK_MADE))
         cancelled = next(index for index, line in enumerate(log) if CANCELLED in line)
         requested = next(index for index, line in enumerate(log)
@@ -2481,11 +2486,13 @@ def unselected_at_start(run):
         assert len(pages) == 2 and not frames(log[:pages[0]]), (
             "The first picture's page of a game without corners that is turned as it starts", pages,
             frames(log[:pages[0]]) if pages else None)
-        assert pages[0] < cancelled < masked < requested < pages[1], (
+        assert pages[0] < cancelled < requested < pages[1] and masked < requested, (
             "The pages of a game without corners that is turned as it starts", pages, cancelled, masked, requested)
         assert said(log, CORNERS_DROPPED), ("The cropper did not say that the turned output has no board", text[-3000:])
         assert game.corners() == chosen, ("The corners saved at the footer's page on the turned output", game.corners())
         found.update(turned_at_page=state["turned"], proposed=bool(state["proposed"]), corners=chosen,
+                     masked="behind the first page's answer" if cancelled < masked else (
+                         "ahead of the first page" if masked < pages[0] else "under the first page"),
                      pairs_before_the_first_page=frames(log[:pages[0]]),
                      pairs_before_the_request=frames(log[:pages[1]]))
     return found
