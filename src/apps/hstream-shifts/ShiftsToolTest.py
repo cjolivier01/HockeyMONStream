@@ -5562,6 +5562,12 @@ def video_states(games, maker):
     assert games.run("video", game, "--player", "home:17").returncode == DONE
     rows = [(row["shift"], row["at_ms"]) for row in sidecar_of(game / "shifts" / video_name(17))["clips"]]
     assert rows == [(1, 12000), (2, 0)], rows
+    # The video's index is printed by where each chapter begins in the video, not in the rows' order: shift 2
+    # first, at the video's start, then shift 1 twelve seconds in, as the video's own chapter list has them.
+    titles = ["Shift 2 of 2", "Shift 1 of 2 · Period 1"]
+    assert chapters(game / "shifts" / video_name(17)) == [(0, titles[0]), (120000000, titles[1])]
+    result = games.run("list", game, "--format", "chapters", "--player", "home:17")
+    assert (result.returncode, result.stdout) == (DONE, f"0:00 {titles[0]}\n0:12 {titles[1]}\n"), result
     line = next(line for line in games.run("list", game).stdout.splitlines() if line.startswith("  17 "))
     assert line.endswith(", video current"), line
     assert games.run("video", game, "--player", "home:17").returncode == DONE
@@ -5699,6 +5705,18 @@ def correction_corners(games, maker):
         out[-1] == f"out of date: {first.name}"), out
     code, out, errors = correct("--undo", of=game)
     assert code == DONE and out[-1] == f"current again: {first.name}", out
+
+    # A shift that is given away is a word about two players, and the command names the videos of both: the
+    # giver's, which holds the shift, and the other player's, which lacks it. The undo names both again.
+    pair = video_game(games, maker)
+    assert games.run("video", pair, "--player", "home:17", "--player", "home:4").returncode == DONE
+    both = [video_name(17), video_name(4)]
+    code, out, errors = correct("--player", "home:17", "--give", "1", "--to", "home:4", of=pair)
+    assert (code, errors) == (DONE, ""), (code, out, errors)
+    assert out[0].endswith(": given to home:4") and out[1].startswith("home:17: 3 shifts, "), out
+    assert out[2:] == ["home:4: 1 shift, on ice 00:00:20.000"] + [f"out of date: {name}" for name in both], out
+    code, out, errors = correct("--undo", of=pair)
+    assert code == DONE and out[-2:] == [f"current again: {name}" for name in both], out
 
     # Through a video the list is the one the video was cut from, where the command names none and the game still
     # has it: here the game has two lists, between which nothing else chooses.

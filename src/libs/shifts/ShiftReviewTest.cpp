@@ -202,6 +202,24 @@ void Candidates() {
       open({Off("home:17", 300, 320), On("home:17", 300, 320)}),
       "c1 c3",
       "a candidate that was refused and then taken is answered either way");
+  // A dropped shift answers a candidate by the off-time its drop made, not by its span. What a later `on` takes
+  // out of that off-time, and a later `off` then leaves as a short piece nobody spoke for, is neither a shift of
+  // his nor off-time: a candidate there is open again, inside the dropped shift's span.
+  Player one = Of("home", "9", {{10, 100}});
+  one.candidates = {Maybe(26, 30, 0.4)};
+  const ShiftList inside = List({one});
+  const auto open_inside = [&](const std::vector<Statement>& statements) {
+    const EffectiveList effective = Effective(inside, statements);
+    return Open(inside.players[0], *FindPlayer(effective, {"home", "9"}));
+  };
+  same(open_inside({}), "none", "a candidate inside a standing shift");
+  std::vector<Statement> words = {Drop("home:9", 10, 100)};
+  same(open_inside(words), "none", "a candidate inside a dropped shift, whose time is off-time");
+  for (const Statement& word : {On("home:9", 10, 30), Drop("home:9", 10, 30), On("home:9", 10, 22)})
+    words.push_back(word);
+  same(open_inside(words), "none", "a candidate inside a shift that was dropped and taken back");
+  words.push_back(Off("home:9", 12, 26));
+  same(open_inside(words), "c1", "a candidate inside a dropped shift, in time that is off-time no more");
   // Another player's statements answer nothing of his.
   same(open({On("home:8", 100, 140), Off("away:17", 300, 320)}), "c1 c2 c3", "statements of other players");
   // A player without candidates has none, and one only statements name is no player of the list.

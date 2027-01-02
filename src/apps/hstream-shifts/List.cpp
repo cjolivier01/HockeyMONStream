@@ -224,7 +224,8 @@ int PrintTimes(
   return kDone;
 }
 
-// --format chapters: the index of the player's newest video as `0:00 Shift 1 · Period 1` lines.
+// --format chapters: the index of the player's newest video as `0:00 Shift 1 · Period 1` lines, in the order
+// the chapters begin in the video.
 int PrintChapters(const fs::path& game, const shifts::PlayerKey& key, const Arguments& arguments) {
   const shifts::PublishedVideos found = shifts::ListVideos(game);
   shifts::EffectivePlayer player;
@@ -237,12 +238,20 @@ int PrintChapters(const fs::path& game, const shifts::PlayerKey& key, const Argu
         PlayerName(key) + " has no video in " + (game / shifts::kVideoDirectory).string() +
         (archive.empty() ? "" : " that was cut from " + archive) + ": `hstream-shifts video` cuts one"));
   Say("the chapters of " + video->file_name);
+  // The sidecar's rows by where each begins in the video: a host takes chapters in that order. A player's video
+  // keeps its rows in the order of his shifts, and of two stays that overlap the later one's clip can begin
+  // first.
+  std::vector<const shifts::VideoClip*> clips;
+  for (const shifts::VideoClip& clip : video->sidecar.clips)
+    clips.push_back(&clip);
+  std::stable_sort(clips.begin(), clips.end(), [](const shifts::VideoClip* left, const shifts::VideoClip* right) {
+    return left->at_ms < right->at_ms;
+  });
   std::string text;
-  for (size_t i = 0; i < video->sidecar.clips.size(); ++i) {
-    const shifts::VideoClip& clip = video->sidecar.clips[i];
-    // A host wants the first chapter at the video's start, and the video's first seconds lead into its first
-    // shift anyway.
-    text += ChapterTime(i == 0 ? 0 : clip.at_ms) + " " + clip.title + "\n";
+  for (size_t i = 0; i < clips.size(); ++i) {
+    // A host wants the first chapter at the video's start, and the video's first seconds lead into the shift it
+    // shows first anyway.
+    text += ChapterTime(i == 0 ? 0 : clips[i]->at_ms) + " " + clips[i]->title + "\n";
   }
   const absl::Status printed = PrintResult(text);
   return printed.ok() ? kDone : Fail(printed);
