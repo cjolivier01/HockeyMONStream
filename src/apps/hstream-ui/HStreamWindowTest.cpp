@@ -4774,7 +4774,9 @@ bool test_shift_videos_button() {
     if (!expect(window.grab().save(path), "Could not save the window's picture"))
       return false;
   }
+  // Highlights is off in an AMD build whatever the game holds: what is held is that nothing changes.
   const bool play_was_enabled = start->isEnabled();
+  const bool highlights_was_enabled = highlights->isEnabled();
   activate(button);
   QList<QDialog*> open = dialogs();
   if (!expect(open.size() == 1, "The button must open the Shift videos dialog"))
@@ -4785,7 +4787,8 @@ bool test_shift_videos_button() {
               first->testAttribute(Qt::WA_DeleteOnClose),
           "The dialog must be of the selected game and not modal: " + first->windowTitle().toStdString()) ||
       !expect(
-          start->isEnabled() == play_was_enabled && button->isEnabled() && highlights->isEnabled(),
+          start->isEnabled() == play_was_enabled && button->isEnabled() &&
+              highlights->isEnabled() == highlights_was_enabled,
           "The open dialog must keep neither Play nor a button of the window away"))
     return false;
   // A second click, and the menu's entry, raise the dialog that is open.
