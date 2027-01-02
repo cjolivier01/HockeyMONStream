@@ -53,6 +53,7 @@
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
 #include <QtGui/QAccessible>
+#include <QtGui/QHelpEvent>
 #include <QtGui/QImage>
 #include <QtGui/QRegion>
 #include <QtGui/QScreen>
@@ -4680,8 +4681,10 @@ bool test_game_with_shift_state_alone() {
 }
 
 // The Shift videos button: off, with a help that says why, while the selected game has no published archive,
-// and on where it has one; its Tools menu entry follows it; it opens one dialog a game, which a second click
-// raises and a change of the selected game closes; and the dialog keeps nothing of the window away.
+// and on where it has one; shown after Highlights while the action bar has room for it and hidden while it
+// has none, in a window that is no wider for it; its Tools menu entry follows it and says its help; it opens
+// one dialog a game, which a second click raises and a change of the selected game closes; and the dialog
+// keeps nothing of the window away.
 bool test_shift_videos_button() {
   QTemporaryDir fixtures;
   QTemporaryDir preferences;
@@ -4713,7 +4716,9 @@ bool test_shift_videos_button() {
   auto* start = require_child<QPushButton>(&window, "startPipelineButton");
   auto* entry = require_child<QAction>(&window, "menuAction_shiftVideosButton");
   auto* highlights_entry = require_child<QAction>(&window, "menuAction_highlightsButton");
-  if (!button || !highlights || !start || !entry || !highlights_entry)
+  auto* place = require_child<QWidget>(&window, "shiftVideosButtonPlace");
+  auto* playback_start = require_child<QLabel>(&window, "playbackStartTimeLabel");
+  if (!button || !highlights || !start || !entry || !highlights_entry || !place || !playback_start)
     return false;
   const auto dialogs = [&] {
     QList<QDialog*> open;
@@ -4739,20 +4744,33 @@ bool test_shift_videos_button() {
           "The Shift videos button and its menu entry must have the button's words and an icon") ||
       !expect(
           tools && tools->actions().indexOf(entry) == tools->actions().indexOf(highlights_entry) + 1,
-          "The Tools menu must hold Shift videos right after Highlights") ||
-      !expect(
-          button->parentWidget() == highlights->parentWidget() && button->y() == highlights->y() &&
-              button->x() > highlights->x(),
-          "The Shift videos button must stand after Highlights in the action bar"))
+          "The Tools menu must hold Shift videos right after Highlights"))
     return false;
+  // What the open Tools menu says when the pointer rests on an entry; nothing where it says nothing.
+  const auto hovered = [&](QAction* action) {
+    tools->popup(window.mapToGlobal(QPoint(40, 40)));
+    QApplication::processEvents();
+    QToolTip::hideText();
+    QApplication::processEvents();
+    const QPoint at = tools->actionGeometry(action).center();
+    QHelpEvent rest(QEvent::ToolTip, at, tools->mapToGlobal(at));
+    QApplication::sendEvent(tools, &rest);
+    const QString said = QToolTip::isVisible() ? QToolTip::text() : QString();
+    QToolTip::hideText();
+    tools->hide();
+    QApplication::processEvents();
+    return said;
+  };
 
-  // A game without a published archive: off, and the help says why.
+  // A game without a published archive: off, and the help says why, on the button and in the menu.
+  const QString unpublished = "Publish an archive for this game before using Shift videos.";
   if (!expect(select("plain"), "The game without an archive must be selected") ||
       !expect(
-          !button->isEnabled() && !entry->isEnabled() &&
-              button->toolTip() == "Publish an archive for this game before using Shift videos.",
+          !button->isEnabled() && !entry->isEnabled() && button->toolTip() == unpublished,
           "Shift videos must be off, and say why, while the game has nothing published: " +
-              button->toolTip().toStdString()))
+              button->toolTip().toStdString()) ||
+      !expect(hovered(entry) == unpublished, "The Tools entry must say why Shift videos is off") ||
+      !expect(hovered(highlights_entry).isEmpty(), "No other entry of the Tools menu may have gained a help"))
     return false;
   button->click();
   entry->trigger();
@@ -4767,13 +4785,56 @@ bool test_shift_videos_button() {
                   "See which players were on the ice when in a recording of this game, what a video of each holds, and "
                   "the videos that were cut.",
           "Shift videos must be on, with its help, where the game has a published archive: " +
-              button->toolTip().toStdString()))
+              button->toolTip().toStdString()) ||
+      !expect(hovered(entry) == button->toolTip(), "The Tools entry must say the help of Shift videos"))
     return false;
-  if (const QString path = qEnvironmentVariable("HSTREAM_UI_SHIFT_VIDEOS_SCREENSHOT"); !path.isEmpty()) {
+
+  // The action bar shows the button after Highlights while it has room for it, and hides it while it has
+  // none: the window is no wider for the button, and fits the 1440 pixels it has to. At its least width the
+  // bar has no room on the hosts this was measured on; a host where it has keeps the button.
+  const int wanted = button->sizeHint().width();
+  const int least = window.minimumSizeHint().width();
+  const QSize before_resize = window.size();
+  window.resize(least, 900);
+  QApplication::processEvents();
+  const int narrow_place = place->width();
+  const bool narrow_shown = button->isVisible();
+  // Pictures: FILE.png of a window with room, FILE-narrow.png at its least width, FILE-menu.png of the menu.
+  const QString picture = qEnvironmentVariable("HSTREAM_UI_SHIFT_VIDEOS_SCREENSHOT");
+  const QString picture_stem = picture.endsWith(".png") ? picture.left(picture.size() - 4) : QString();
+  if (!picture_stem.isEmpty() &&
+      !expect(window.grab().save(picture_stem + "-narrow.png"), "Could not save the narrow window's picture"))
+    return false;
+  window.resize(least + 2 * wanted, 900);
+  QApplication::processEvents();
+  const QPoint shown_at = button->mapTo(&window, QPoint(0, 0));
+  const QPoint highlights_at = highlights->mapTo(&window, QPoint(0, 0));
+  const QPoint playback_at = playback_start->mapTo(&window, QPoint(0, 0));
+  if (!expect(
+          least <= 1440, "The window must fit 1440 pixels with the Shift videos button: " + std::to_string(least)) ||
+      !expect(
+          narrow_shown == (narrow_place >= wanted),
+          "The Shift videos button must be hidden while the action bar has no room for it: the bar gives it " +
+              std::to_string(narrow_place) + " of " + std::to_string(wanted)) ||
+      !expect(
+          button->isVisible() && place->width() >= wanted && button->size() == QSize(wanted, highlights->height()) &&
+              shown_at.y() == highlights_at.y() && shown_at.x() > highlights_at.x() + highlights->width() &&
+              shown_at.x() + button->width() < playback_at.x(),
+          "A window with room must show Shift videos after Highlights and before Playback start"))
+    return false;
+  if (!picture_stem.isEmpty()) {
+    window.resize(1680, 900);
     QApplication::processEvents();
-    if (!expect(window.grab().save(path), "Could not save the window's picture"))
+    tools->popup(window.mapToGlobal(QPoint(40, 40)));
+    QApplication::processEvents();
+    const bool saved = window.grab().save(picture) && tools->grab().save(picture_stem + "-menu.png");
+    tools->hide();
+    if (!expect(saved, "Could not save the window's pictures"))
       return false;
   }
+  window.resize(before_resize);
+  QApplication::processEvents();
+
   // Highlights is off in an AMD build whatever the game holds: what is held is that nothing changes.
   const bool play_was_enabled = start->isEnabled();
   const bool highlights_was_enabled = highlights->isEnabled();
@@ -4800,7 +4861,9 @@ bool test_shift_videos_button() {
 
   // Another game is selected: the dialog closes, and the next click opens that game's.
   if (!expect(select("plain"), "The other game must be selected") ||
-      !expect(QTest::qWaitFor([&] { return first.isNull(); }, 10000), "A change of the selected game must close the dialog") ||
+      !expect(
+          QTest::qWaitFor([&] { return first.isNull(); }, 10000),
+          "A change of the selected game must close the dialog") ||
       !expect(dialogs().isEmpty() && !button->isEnabled(), "And leave none open"))
     return false;
   if (!expect(select("archived"), "The game with an archive must be selected again"))

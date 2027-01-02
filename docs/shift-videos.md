@@ -2483,14 +2483,27 @@ first, eight were right, against four or five in twenty drawn at random.
 ## The Shift videos dialog
 
 The desktop has a window for what the commands show of a game: **Shift
-videos…**, after Highlights in the action bar and in the Tools menu. It is
-built on both GPU backends and on a Jetson that builds the Qt applications.
-The button is on wherever the selected game has a published archive, and its
-help says why while it is off. That is the one condition the window sets it
-by (`HStreamWindow::updateRunControls`): the dialog needs no GPU and claims
-no game, so it opens while a game plays, and Play is not refused while it is
-open. One dialog a game: a second click raises the one that is open, and
-selecting another game closes it.
+videos…**, after Highlights in the Tools menu and, while the window is wide
+enough, in the action bar. It is built on both GPU backends and on a Jetson
+that builds the Qt applications. The button is on wherever the selected game
+has a published archive, and its help says why while it is off. That is the
+one condition the window sets it by (`HStreamWindow::updateRunControls`):
+the dialog needs no GPU and claims no game, so it opens while a game plays,
+and Play is not refused while it is open. One dialog a game: a second click
+raises the one that is open, and selecting another game closes it.
+
+The action bar has no room for one more button inside the 1440 pixels the
+main window has to fit: laid out like the others, this one made the bar
+need 1512 on one of the hosts it was measured on. So the button stands in
+the bar's stretch, between Highlights and Playback start, and is shown
+while that stretch is as wide as the button; the window's least width is
+what it was, and so is every other widget's place in the bar. The window
+opens at 1440 by 900, where the bar had no such room on the hosts
+measured: the button shows once the window is made wider, as when it is
+maximized on a wider screen. Until then Shift videos is its Tools entry,
+which is the button under another name like the menu's other entries, and
+says the button's help when the pointer rests on it, the reason it is off
+among it.
 
 This is the dialog's first part, and it only shows. It reads the game and
 starts nothing that writes: it is what `list` prints of a game, in a window,

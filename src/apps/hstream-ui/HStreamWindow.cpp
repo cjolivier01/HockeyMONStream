@@ -572,6 +572,46 @@ class EnabledChangeFilter : public QObject {
   std::function<void()> changed_;
 };
 
+// A place in a row of buttons for one that the row shows only while it has room for it. The place is the
+// row's stretch: it asks for no width, at least and at best, and takes what the row has left, so every other
+// widget of the row stands where it stood at every width, and a window that has to fit a narrow screen is no
+// wider for the button. While the place is narrower than the button, the button is hidden, so that a key
+// cannot reach what nobody sees; its menu entry, which is the button under another name, is then where it
+// is found.
+class ButtonWhereRoom : public QWidget {
+ public:
+  explicit ButtonWhereRoom(QPushButton* button) : button_(button) {
+    button_->setParent(this);
+    button_->hide();
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  }
+  QSize sizeHint() const override {
+    return QSize(0, button_->sizeHint().height());
+  }
+  QSize minimumSizeHint() const override {
+    return sizeHint();
+  }
+
+ protected:
+  void resizeEvent(QResizeEvent* event) override {
+    QWidget::resizeEvent(event);
+    fit();
+  }
+  void showEvent(QShowEvent* event) override {
+    QWidget::showEvent(event);
+    fit();
+  }
+
+ private:
+  void fit() {
+    const QSize wanted = button_->sizeHint();
+    button_->setGeometry(0, 0, wanted.width(), height());
+    button_->setVisible(width() >= wanted.width());
+  }
+
+  QPushButton* button_;
+};
+
 // Marks the widget it filters once that widget has been shown. A widget of a tab page that was never the
 // current tab has no layout: Qt leaves the page at its default 100 by 30 pixels.
 class ShownOnceFilter : public QObject {
@@ -6171,6 +6211,15 @@ void HStreamWindow::buildUi() {
         "selectRinkLevelingButton",
         "projectionCropButton"})
     button_action(tools_menu, name);
+  // The Shift videos button is hidden while the action bar has no room for it (buildTopBar), and this entry
+  // is then all a person has: it says on hover what the button's help says, the reason it is off among it.
+  // A menu shows the help of an entry that was given one, and of no other.
+  if (auto* shift_videos = findChild<QAction*>("menuAction_shiftVideosButton")) {
+    tools_menu->setToolTipsVisible(true);
+    connect(tools_menu, &QMenu::aboutToShow, shift_videos, [this, shift_videos] {
+      shift_videos->setToolTip(shift_videos_button_->toolTip());
+    });
+  }
   setCentralWidget(central);
   configureControlHelp();
   updateStitchFrameTimeAvailability();
@@ -7088,8 +7137,12 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   shift_videos_button_->setObjectName("shiftVideosButton");
   // Its help says which of its two states the button is in, so updateRunControls() owns it.
   connect(shift_videos_button_, &QPushButton::clicked, this, [this]() { openShiftVideos(); });
-  action_bar->addWidget(shift_videos_button_);
-  action_bar->addStretch(1);
+  // The bar has no room for one more button inside the 1440 pixels the window has to fit: with this one
+  // laid out like the others it needed 1512. So the button stands in the bar's stretch and is shown while
+  // the stretch is as wide as the button; in a narrower window Shift videos is its entry of the Tools menu.
+  auto* shift_videos_place = new ButtonWhereRoom(shift_videos_button_);
+  shift_videos_place->setObjectName("shiftVideosButtonPlace");
+  action_bar->addWidget(shift_videos_place, 1);
   auto* playback_start_label = new QLabel("Playback start");
   playback_start_label->setObjectName("playbackStartTimeLabel");
   playback_start_label->setBuddy(playback_start_time_edit_);
