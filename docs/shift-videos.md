@@ -1323,7 +1323,16 @@ The name still says which archive it is. The video's name, its sidecar and
 the plan's hash take the name, and an archive whose name has the label and
 the number of the list's run begins where the list's clock does, whatever
 kind it is. So a video cut from such a file is byte for byte the video cut
-from the same file in the game directory.
+from the same file in the game directory wherever the two are given the same
+start. One source of a start does not give them the same: the start that
+the sidecars of the run's archives state between them. It is asked for only
+where a start is read as an import reads it, the run's database is in the
+game directory, and neither it nor the receipts have given a start; and the
+archives counted are those whose files are in the game directory. An archive
+that is held somewhere else is not among them, and its own sidecar is read
+last: it can then begin at the start another archive of its run states,
+where the same file in the game directory begins at its own sidecar's. "For
+developers" has the rule.
 
 ### Where a video is written and what it is called
 
@@ -2649,20 +2658,45 @@ so that an archive of another kind with the run's label and number begins
 where the list's clock does and is held to nothing of the list's record.
 What the game says of an archive besides its bytes is looked for in the game
 directory under the archive's name, with a file as without one: a receipt,
-the database of its run, and its sidecar. A sidecar that stands next to the
-caller's file is not the game's and is passed over. What `OpenVideoSource`
-itself refuses of the file, that it is not there or cannot be looked at,
-that it is no file, that it has another size than the list recorded, is said
-by the archive's name and holds no path; what the index's reader and the cut
-refuse of it names the file as the caller gave it. Without a file the source
-is what it was: the list's own archive is `GAME/NAME`, and a link of that
-name is no archive. `VideoStates` takes the same files, each by its
-archive's name, through its second constructor; an archive it is given no
-file for is looked for in the game directory, and where it is not there its
-videos are `not checked`. `//src/libs/shifts:shift_cut_source_test` holds
-the source, the plan, the cut and the video states from a caller's file to
-the same game with the file inside it, and what is refused of a file by its
+the database of its run, and its sidecar. What the run says of its start can
+differ for an archive that is not in the game directory: the next paragraph
+tells it. A sidecar that stands next to the caller's file is not the game's
+and is passed over. What `OpenVideoSource` itself refuses of the file, that
+it is not there or cannot be looked at, that it is no file, that it has
+another size than the list recorded, is said by the archive's name and holds
+no path; what the index's reader and the cut refuse of it names the file as
+the caller gave it. Without a file the source is what it was: the list's own
+archive is `GAME/NAME`, and a link of that name is no archive. `VideoStates`
+takes the same files, each by its archive's name, through its second
+constructor; an archive it is given no file for is looked for in the game
+directory, and where it is not there its videos are `not checked`.
+`//src/libs/shifts:shift_cut_source_test` holds the source, the plan, the
+cut and the video states from a caller's file to the same game with the file
+inside it, and what `OpenVideoSource` itself refuses of a file by its
 sentence.
+
+One source of an archive's start counts the files of the game directory: the
+start that the sidecars of the run's archives state between them. Where a
+start is read as an import reads it (`FindArchiveStart`), that source is
+asked only where the run's database is in the game directory and neither the
+receipts nor its launch record have given a start (`FindRunOrigin`), and
+`recording::DiscoverPublishedArchives` lists an archive only where it stands
+in the game directory as a file. An archive that stands only where a caller
+holds it is not listed: its sidecar is not among the run's, and is read
+last, as the archive's own. So where that source is asked and the run's
+other archives in the game directory state one start between them, the
+archive begins at that start, while the same file in the game directory,
+whose own sidecar states another, begins at its own sidecar's, because two
+different starts are not used. Where it is asked and none of the others
+states a start, the archive's own sidecar decides for both: where it states
+a start both begin there, and the source of the caller's file says in a note
+that the run's database gave no start, which the other does not. Wherever
+the two begin at the same time, the cut from a caller's file is byte for
+byte the cut from the same file in the game directory; where they do not,
+`VideoStates` calls a video cut from the one `out of date` for the other.
+Without the run's database in the game directory such a start is a receipt's
+or the archive's own sidecar's, with a file as without one. No test holds
+this case: no game of `shift_cut_source_test` holds a run's database.
 
 What the commands share with a second program is four more sources, each a
 public target of `src/libs/shifts/BUILD.bazel` that builds for both GPU

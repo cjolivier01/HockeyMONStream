@@ -145,7 +145,14 @@ struct VideoSourceRequest {
   // link: it has to be a regular file; where it is named as the list's own archive it has to have the size the
   // list recorded, as `CheckArchiveBinding` holds a file of the game; and the index and the cut are read from
   // it. Nothing beside the file is read. What else the game says of the archive, a receipt, the database of its
-  // run and its sidecar, is looked for in the game directory under the archive's name, as without a file.
+  // run and its sidecar, is looked for in the game directory under the archive's name, as without a file. One
+  // answer can differ for an archive that is not in the game directory. The start that the sidecars of the
+  // run's archives state between them, which `FindArchiveStart` comes to only where the run's database is in
+  // the game directory and neither the receipts nor its launch record have given a start (`FindRunOrigin`),
+  // is read from archives that stand in the game directory as files and from no other. An archive held
+  // elsewhere is not among them and its own sidecar is read last, so it can begin at another start than the
+  // same file in the game directory does, or at the same start under a note the other does not have
+  // (docs/shift-videos.md, "For developers").
   // Empty: the archive is GAME/NAME, which no link may stand in for where it is the list's own.
   // InvalidArgument for a file that comes with no `archive`.
   std::filesystem::path archive_file;

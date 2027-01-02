@@ -2,9 +2,13 @@
 // handed to `VideoStates` by the archive's name. A caller that is staged a game's documents and holds the
 // archive as an open file, which a web job is, names the archive by the name it was published under and says
 // where its bytes are. The source, the plan, the cut and the video states from such a file are held to the same
-// game with the same file inside it, which is what a desk has: the two have to answer alike. What is refused of
-// a file is held by its sentence. The archives are MP4s written by hand (SyntheticMp4.h). Every game, player
-// and number is made up.
+// game with the same file inside it, which is what a desk has: the two have to answer alike in these games,
+// none of which holds a run's database. With one, an archive's start can be read from the sidecars of the
+// run's archives that stand in the game directory, and a file held elsewhere is not among them
+// (docs/shift-videos.md, "For developers"): no case here has that. What `OpenVideoSource` itself refuses of a
+// file is held by its sentence; what the index's reader refuses of one by its code, and a start the game does
+// not record by its code and the words `No start is assumed`. The archives are MP4s written by hand
+// (SyntheticMp4.h). Every game, player and number is made up.
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -362,7 +366,7 @@ void Equal() {
       Said(OpenVideoSource(Request(linked)).status()),
       "FAILED_PRECONDITION: " + (linked / kArchive).string() + " is not a file",
       "a link in the game under the name of the list's own archive, with no file given");
-  // With the file given the game's entry of that name is not looked at.
+  // With the file given `CheckArchiveBinding` is not called, so the link of that name in the game refuses nothing.
   expect(
       OpenVideoSource(Request(linked, kArchive, held)).ok(),
       "the same game with the caller's file: " + Said(OpenVideoSource(Request(linked, kArchive, held)).status()));
@@ -427,7 +431,8 @@ void Bound() {
       "another archive of the list's run, of another size: " + Said(of_run.status()));
 
   // Where the game holds a file of the archive's name as well, a caller's file is the archive and the game's
-  // is not asked: here the game's is another file than the list knew, and refused as that without a file.
+  // is not held to the list's record: here the game's is another file than the list knew, and refused as that
+  // without a file.
   Spit(game / kArchive, shorter);
   const auto beside_the_games = OpenVideoSource(Request(game, kArchive, held));
   expect(
