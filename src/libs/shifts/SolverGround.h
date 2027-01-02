@@ -186,7 +186,7 @@ struct SolverEvidence {
   std::vector<SolverBandReads> reads;
   // The readers and the bands the evidence knows: those its meta rows declare and those a read names.
   std::vector<std::string> readers, bands;
-  // The ten-a-second tracks, by sample.
+  // The ten-a-second tracks, by sample; no row's time lies before the time of the row before it.
   std::vector<int64_t> track_sample;
   std::vector<double> track_t;
   std::vector<uint64_t> track_id;
@@ -209,7 +209,8 @@ struct SolverEvidence {
 };
 // InvalidArgument names what the tables rule out: an instant out of its number or before the one before
 // it, a look out of order or of no instant, a read of no look, a second read of one look by one reader in
-// one band, a text that is not one or two digits, a row of the tracks before the one before it.
+// one band, a text that is not one or two digits, a row of the tracks whose sample or whose time lies before
+// that of the row before it.
 absl::StatusOr<SolverEvidence> MakeSolverEvidence(const Evidence& evidence);
 
 } // namespace hm::shifts

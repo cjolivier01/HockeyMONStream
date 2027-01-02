@@ -306,7 +306,10 @@ void TheRuns() {
       segments.rows == std::vector<int64_t>({4, 3, 2}) && segments.contact == std::vector<bool>({true, false, true}) &&
           segments.t0 == std::vector<double>({At(5), At(9), At(5)}),
       "Tracks that begin at their sixth step are cut as tracks that begin at their first");
-  // An id's rows are taken in the order of their times, whatever order the evidence has them in.
+  // An id's rows are taken in the order of their steps of the grid, whatever order the arrays have them in:
+  // here three rows of three steps, the times of the first and the last exchanged. (MakeSolverEvidence makes
+  // no such arrays: it refuses a row whose time lies before the row before it, so an evidence's rows stand in
+  // the order of their times.)
   Ice three;
   three.Boxes(0, 2, 1, 0, 0);
   SolverEvidence turned = three.Done();
@@ -314,7 +317,7 @@ void TheRuns() {
   segments = Take(CutPathSegments(turned, settings), "rows out of the order of their times");
   Expect(
       segments.size() == 1 && segments.t0[0] == At(0) && segments.t1[0] == At(2),
-      "An id's rows are walked by their times");
+      "An id's rows are walked by their steps");
 }
 
 void TheStandingStill() {

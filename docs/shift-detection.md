@@ -1168,7 +1168,9 @@ not read, it has nothing to name him by.
   walk: the instants' times, each look with its tracker id, its 69 colour numbers and whether its box lies in
   the picture, the reads by reader and band, the ten-a-second tracks, the play and the periods. Times become
   seconds. **A read the scan marked as meeting something the run drew into its own picture is left out**: a
-  digit of a scoreboard is no number on a sweater.
+  digit of a scoreboard is no number on a sweater. The rows of the tracks have to stand as a scan writes
+  them, by sample and with no row's time before the time of the row before it: decoder T takes an id's rows
+  in the order of their times, and an evidence whose tracks stand otherwise is refused.
 - **A roster**: two teams, each with the numbers its skaters and its goalies wear, 0 to 99
   (`SolverRoster`). The teams are called A and B, and nothing says which sweater is which: the solver finds
   that out. A number named twice counts once, and a goalie's number is no skater's of the same team. Goalies

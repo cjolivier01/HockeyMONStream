@@ -275,6 +275,8 @@ absl::StatusOr<SolverPathSegments> CutPathSegments(
   }
 
   // The rows by id and then by their step of the ten-a-second grid, rows of one step in their own order.
+  // No row of an evidence lies before the row before it (MakeSolverEvidence refuses one that does), so these
+  // are each id's rows in the order of their times, by which T4 finds where a window ends.
   std::vector<int64_t> step(rows);
   for (size_t i = 0; i < rows; ++i)
     step[i] = static_cast<int64_t>(RoundHalfEven(evidence.track_t[i] / kSolverTrackStep));

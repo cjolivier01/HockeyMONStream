@@ -547,6 +547,15 @@ void TheEvidence() {
   wrong = Small();
   wrong.tracks10[1].sample_id = 0;
   refused(wrong, "Row 1 of the ten-a-second tracks is of a sample before row 0's");
+  // No row's time lies before the time of the row before it: not inside one sample, by a nanosecond, and
+  // not from one sample to the next.
+  wrong = Small();
+  wrong.tracks10[3].pts_ns = 100099999;
+  refused(wrong, "Row 3 of the ten-a-second tracks lies before row 2");
+  wrong = Small();
+  wrong.tracks10[4].pts_ns = 0;
+  wrong.tracks10[5].pts_ns = 0;
+  refused(wrong, "Row 4 of the ten-a-second tracks lies before row 3");
 }
 
 } // namespace

@@ -295,8 +295,12 @@ absl::StatusOr<SolverEvidence> MakeSolverEvidence(const Evidence& evidence) {
     if (i > 0 && row.sample_id < evidence.tracks10[i - 1].sample_id)
       return absl::InvalidArgumentError(
           absl::StrCat("Row ", i, " of the ten-a-second tracks is of a sample before row ", i - 1, "'s"));
+    // Decoder T takes an id's rows as they stand here and searches them by their times: no time goes back.
+    const double t = Seconds(row.pts_ns);
+    if (i > 0 && t < view.track_t.back())
+      return absl::InvalidArgumentError(absl::StrCat("Row ", i, " of the ten-a-second tracks lies before row ", i - 1));
     view.track_sample.push_back(row.sample_id);
-    view.track_t.push_back(Seconds(row.pts_ns));
+    view.track_t.push_back(t);
     view.track_id.push_back(row.track_id);
     view.track_box.push_back({row.left, row.top, row.width, row.height});
   }
