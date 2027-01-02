@@ -163,7 +163,21 @@ absl::StatusOr<RosterStepResult> RunRosterStep(const RosterStep& step, const Ste
       if (side.empty())
         return absl::FailedPreconditionError(
             "this game's roster says no own side to copy the other game's own players to: say it with --own SIDE");
-      if (const absl::Status copied = CopyRosterOwnSide(tree, side, *step.copy_from); !copied.ok())
+      // The copy puts the other roster's player nodes into the tree that is edited, and what follows marks
+      // them there. So the players are copied from a tree this making of the edit has for itself: the roster
+      // the caller handed stays as it was, and the edit under the lock starts from that roster as it was
+      // loaded, not from what the try before the lock left of it.
+      LoadedRoster other = *step.copy_from;
+      if (other.document) {
+        auto own_tree = json::Parse(json::Print(other.document));
+        if (!own_tree.ok())
+          return absl::Status(
+              own_tree.status().code(),
+              step.copy_from_name + ": the roster to copy from does not read back as it prints: " +
+                  std::string(own_tree.status().message()));
+        other.document = std::move(*own_tree);
+      }
+      if (const absl::Status copied = CopyRosterOwnSide(tree, side, other); !copied.ok())
         return absl::Status(copied.code(), step.copy_from_name + ": " + std::string(copied.message()));
     }
     for (const auto& [side, players] : step.sides)

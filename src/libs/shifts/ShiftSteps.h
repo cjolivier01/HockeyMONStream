@@ -123,7 +123,9 @@ struct RosterStep {
   // Which side is the owner's.
   std::optional<std::string> own;
   // Another game's roster, whose own players become this game's own players, whichever side they are on
-  // here; and how a refusal names that game.
+  // here; and how a refusal names that game. This is only read: the step copies the players from a tree of
+  // its own, so what it marks of them (a side typed over them, what another source calls one) is marked in
+  // this game's roster alone, and the roster handed here serves the next step as it was loaded.
   const LoadedRoster* copy_from = nullptr;
   std::string copy_from_name;
   // The players of a side, as they were typed (`ParseRosterSide`).
@@ -150,8 +152,11 @@ struct RosterStepResult {
 // One step. Aborted as for a correction, with the roster in the place of the corrections; Cancelled for a
 // stop while the lock is waited for or before the save. FailedPrecondition where the other game's players
 // have no own side to go to here; whatever the edit refuses (`CopyRosterOwnSide`, `SetRosterKnownAs`) and
-// whatever the save refuses of the document. The edit is tried before the lock is taken, on the roster as
-// it stands then: a step that is refused for its edit leaves a game without private state as it was.
+// whatever the save refuses of the document. InvalidArgument, by the other game's name, where the tree of
+// `copy_from` does not read back as it prints, as a tree that a caller built with arrays deeper than a
+// document may hold them does not. The edit is tried before the lock is taken, on the roster as it stands
+// then, and made again under the lock, each time with the other game's players as `copy_from` was loaded: a
+// step that is refused for its edit leaves a game without private state as it was.
 absl::StatusOr<RosterStepResult> RunRosterStep(const RosterStep& step, const StepHow& how);
 
 } // namespace hm::shifts

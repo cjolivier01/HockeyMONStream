@@ -1,8 +1,9 @@
 // A correction, its undo and redo, and a roster edit, each as one step: what a step that is done leaves and
 // answers, a step with nothing to do, a step that is asked to write nothing, what a step refuses where the
 // game changed since its caller's table was drawn, the shift lock held by another with and without waiting, a
-// stop, an owner of the game, a document that changes between a step's look and its lock, and a save whose
-// file or directory cannot be flushed. The test stands in for the system's `fsync`, so that the flush of one
+// stop, an owner of the game, a document that changes between a step's look and its lock, a save whose
+// file or directory cannot be flushed, and the other game's roster a roster step copies from, which the step
+// leaves as it was handed. The test stands in for the system's `fsync`, so that the flush of one
 // file or directory can fail. Every game, player and number is made up.
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -1369,6 +1370,182 @@ void ARosterThatChanged(const fs::path& scratch) {
       copied.ok() && copied->outcome == StepOutcome::kSaved && Side(copied->roster, "home") == "22,44",
       "the same edit on a roster that is as it was: " + Said(copied.status()));
 }
+
+// A side's players with what a scoresheet calls each, as `22(52),g44,1`.
+std::string Listed(const Roster& roster, const std::string& side) {
+  std::string text;
+  for (const RosterPlayer& player : roster.side(side))
+    text += (text.empty() ? "" : ",") + PrintRosterSide({player}) +
+        (player.scoresheet.empty() ? "" : "(" + player.scoresheet + ")");
+  return text;
+}
+
+// The other game's roster a step copies from is only read. The copy puts that roster's players into the tree
+// the step edits, and a side typed over them and what another source calls one of them mark those players:
+// the step copies them from a tree of its own, each of the two times it makes its edit.
+void TheRosterCopiedFrom(const fs::path& scratch) {
+  // The other game: its own side is away, 22, 44 and a goalie.
+  const fs::path other_game = NewGame(scratch);
+  RosterStep typed = Sides(other_game, "", "22,44,g1");
+  typed.own = "away";
+  expect(RunRosterStep(typed, How()).ok(), "another game's roster");
+  const std::string other_file = Slurp(RosterPath(other_game));
+  const auto theirs = LoadRoster(RosterPath(other_game));
+  expect(theirs.ok() && !theirs->sha256.empty(), "it is loaded once, for every step below");
+  if (!theirs.ok())
+    return;
+  const std::string as_loaded = json::Print(theirs->document);
+  const auto untouched = [&](const std::string& after) {
+    same(json::Print(theirs->document), as_loaded, "the tree of the roster handed to copy from, after " + after);
+    same(Slurp(RosterPath(other_game)), other_file, "the other game's file, after " + after);
+  };
+  // A step on a game that copies, and says nothing else yet.
+  const auto copying = [&](const fs::path& game) {
+    RosterStep step;
+    step.game = game;
+    step.copy_from = &*theirs;
+    step.copy_from_name = "the-other-game";
+    return step;
+  };
+
+  // Done. The step types the copied side over, which makes one of its players a goalie and takes the goalie's
+  // role from another, and says what a scoresheet calls a third: three marks on players the other roster holds.
+  const fs::path first = NewGame(scratch);
+  RosterStep marking = copying(first);
+  marking.own = "home";
+  marking.sides.emplace_back("home", *ParseRosterSide("22,g44,1"));
+  marking.known_as = {{"scoresheet", {"home", "22"}, "52"}};
+  auto done = RunRosterStep(marking, How());
+  expect(done.ok() && done->outcome == StepOutcome::kSaved, "a step that copies and marks: " + Said(done.status()));
+  if (done.ok())
+    same(Listed(done->roster, "home"), "22(52),g44,1", "the players copied, typed over and named");
+  untouched("a step that is done");
+
+  // The same roster handed to a second step, on another game, with no other word: the other game's own
+  // players as its file has them, and nothing the first step said.
+  RosterStep plain = copying(NewGame(scratch));
+  plain.own = "home";
+  done = RunRosterStep(plain, How());
+  expect(
+      done.ok() && done->outcome == StepOutcome::kSaved, "a second step with the same roster: " + Said(done.status()));
+  if (done.ok())
+    same(Listed(done->roster, "home"), "22,44,g1", "what the second step copies is what the other game's file says");
+  untouched("a second step");
+
+  // Refused. Each of these steps has tried its edit, marks and all, before it is refused.
+  RosterStep analyst = copying(first);
+  analyst.known_as = {{"analyst", {"home", "44"}, "77"}};
+  {
+    // Another shift command holds the lock, and the step does not wait.
+    const auto held = ShiftLock::Take(first, Waiting{});
+    StepHow how = How();
+    how.waiting.wait = false;
+    same(
+        Said(RunRosterStep(analyst, how).status()),
+        "ABORTED: another shift command holds this game's shift lock, " + (ShiftDirectory(first) / ".lock").string(),
+        "a copying step that finds the lock held");
+    untouched("a step refused for the lock");
+  }
+  {
+    // A stop before the save: the edit was made under the lock as well.
+    StepHow how = How();
+    int asked = 0;
+    how.waiting.cancelled = [&] { return ++asked >= 1; };
+    same(
+        Said(RunRosterStep(analyst, how).status()),
+        "CANCELLED: stopped before anything was written",
+        "a copying step that is stopped before the save");
+    untouched("a step that is stopped");
+  }
+  // Refused for its edit, after the copy and a first mark: the second entry names a player the side has not.
+  RosterStep unknown = copying(first);
+  unknown.known_as = {{"scoresheet", {"home", "22"}, "62"}, {"scoresheet", {"home", "99"}, "12"}};
+  expect(
+      RunRosterStep(unknown, How()).status().code() == absl::StatusCode::kNotFound,
+      "a copying step whose second entry names nobody");
+  untouched("a step refused for its edit");
+  expect(Listed(LoadRoster(RosterPath(first))->roster, "home") == "22(52),g44,1", "none of the three wrote");
+
+  // The edit is made twice, before the lock and under it, and the second making starts from the other roster
+  // as it was loaded, not from what the first left of it. One player named twice for one source, and then
+  // another player under the number the first was given first: each entry is applied in its turn. Started
+  // from the first making's players, 44 would be known by 52 already when 22 is given 52 again.
+  RosterStep renamed = copying(NewGame(scratch));
+  renamed.own = "home";
+  renamed.known_as = {
+      {"scoresheet", {"home", "22"}, "52"}, {"scoresheet", {"home", "22"}, "53"}, {"scoresheet", {"home", "44"}, "52"}};
+  done = RunRosterStep(renamed, How());
+  expect(done.ok() && done->outcome == StepOutcome::kSaved, "a player named twice in one step: " + Said(done.status()));
+  if (done.ok())
+    same(
+        Listed(done->roster, "home"), "22(53),44(52),g1", "each entry in its turn, on the players as they were loaded");
+  untouched("a step that names a player twice");
+
+  // Another command saves the game's roster between the step's look and its lock, and the own side is another
+  // one under the lock: the players go to that side as they were loaded, without what the look said of the
+  // side they went to then.
+  const fs::path raced = NewGame(scratch);
+  RosterStep own_home = Sides(raced, "22,44");
+  own_home.own = "home";
+  expect(RunRosterStep(own_home, How()).ok(), "a roster whose own side is home");
+  const fs::path helper = NewGame(scratch);
+  RosterStep own_away = Sides(helper, "22,44");
+  own_away.own = "away";
+  expect(RunRosterStep(own_away, How()).ok(), "the same players, and the own side away");
+  const std::string meanwhile = Slurp(RosterPath(helper));
+  RosterStep racing = copying(raced);
+  racing.known_as = {{"scoresheet", {"home", "22"}, "52"}};
+  {
+    auto held = ShiftLock::Take(raced, Waiting{});
+    StepHow how = How();
+    bool written = false;
+    how.waiting.cancelled = [&] {
+      if (!written) {
+        Spit(RosterPath(raced), meanwhile);
+        written = true;
+        held->reset();
+      }
+      return false;
+    };
+    done = RunRosterStep(racing, how);
+    expect(written, "the other command wrote while the step waited");
+  }
+  expect(
+      done.ok() && done->outcome == StepOutcome::kSaved, "a copy into a roster that changed: " + Said(done.status()));
+  if (done.ok()) {
+    expect(done->roster.own == "away", "the own side is the one the other command left");
+    same(Listed(done->roster, "away"), "22,44,g1", "the other game's players, as they were loaded");
+    same(Listed(done->roster, "home"), "22(52),44", "what the step said of home:22 is said of this game's player");
+  }
+  untouched("a step whose game changed between its look and its lock");
+
+  // A tree that no document holds cannot be copied: the step is refused by the other game's name, before the
+  // lock, and does not edit the tree it was handed in the copy's place.
+  LoadedRoster nested = *theirs;
+  nested.document = *json::Parse(as_loaded);
+  json::Node deep = json::Node::Array();
+  for (int depth = 0; depth < 80; ++depth) {
+    json::Node outer = json::Node::Array();
+    outer.Add(deep);
+    deep = outer;
+  }
+  nested.document.Set("nested", deep);
+  const std::string nested_before = json::Print(nested.document);
+  RosterStep from_nested = copying(NewGame(scratch));
+  from_nested.own = "home";
+  from_nested.copy_from = &nested;
+  from_nested.known_as = {{"scoresheet", {"home", "22"}, "52"}};
+  const auto uncopied = RunRosterStep(from_nested, How());
+  expect(
+      uncopied.status().code() == absl::StatusCode::kInvalidArgument &&
+          uncopied.status().message().rfind(
+              "the-other-game: the roster to copy from does not read back as it prints: ", 0) == 0,
+      "a roster to copy from whose tree no document holds: " + Said(uncopied.status()));
+  same(json::Print(nested.document), nested_before, "it is left as it was handed");
+  expect(
+      !fs::exists(hm::game_storage::StateDirectory(from_nested.game)),
+      "and the game without state gains none: the step was refused before the lock");
+}
 } // namespace
 
 // The system's `fsync`, which fails for the one directory or file a case names.
@@ -1392,6 +1569,7 @@ int main() {
   AfterTheName(scratch);
   ARoster(scratch);
   ARosterThatChanged(scratch);
+  TheRosterCopiedFrom(scratch);
   fs::remove_all(scratch);
   return ok ? 0 : 1;
 }
