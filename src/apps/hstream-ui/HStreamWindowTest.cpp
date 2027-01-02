@@ -18499,6 +18499,19 @@ bool test_fresh_stitching_experiments() {
             HStreamWindowTestAccess::scoreboardCheckResumed(&window),
             "The main window must resume checking the scoreboard after Stitching Experiments closes"))
       return false;
+    if (!expect(
+            HStreamWindowTestAccess::holdGameInScoreboardCheck(&window, game_directory.toStdString()),
+            "The scoreboard check must be reading the saved game before reopening experiments"))
+      return false;
+    activate(experiments);
+    QPointer<QDialog> reopened = window.findChild<QDialog*>("stitchingExperimentDialog");
+    if (!expect(
+            reopened && message.isEmpty() && HStreamWindowTestAccess::scoreboardCheckDeferredDuringExperiments(&window),
+            "Opening experiments must release the scoreboard snapshot before reading the saved game"))
+      return false;
+    reopened->close();
+    if (!expect(QTest::qWaitFor([&] { return reopened.isNull(); }, 5000), "Reopened experiments must close"))
+      return false;
     cp->setValue(520);
     message.clear();
     activate(experiments);

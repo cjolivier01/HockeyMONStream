@@ -468,9 +468,10 @@ rink-mask/output state. Artifact and config publication share their locks and a 
 interruption before the selected config is durable restores the prior artifact generation, while an interruption after
 it is durable retains the matching promoted generation.
 
-The main window pauses its scoreboard frame check while Stitching Experiments is open. Claiming the game
-changes the watched directory, so without that pause each click can start a check that locks the main calibration
-just before the selection needs it. The window checks the current calibration when the dialog closes.
+The main window stops its scoreboard frame check before the dialog reads the game settings. While Stitching
+Experiments is open, the main window defers further checks and leaves the still preview to the dialog. Claiming
+the game changes the watched directory, so without that pause each click can start a check that locks the main
+calibration just before the selection needs it. The window checks the current calibration when the dialog closes.
 
 The desktop and Stream Studio retry a busy main-game lock for one polling interval
 (`workflow.poll_interval_ms` in the bundled baseline). This lets a background check finish after the click.

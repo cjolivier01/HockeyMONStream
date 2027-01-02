@@ -6951,6 +6951,10 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
           this, "Stitching Experiments", "Select an existing recording in Game before opening Stitching Experiments.");
       return;
     }
+    // The dialog reads the game config during construction. Stop the window's
+    // scoreboard reader before opening it, even on a game with a saved preset.
+    if (scoreboard_layout_probe_)
+      scoreboard_layout_probe_->requestInterruption();
     // First use is a game whose operator has saved no preset. Adding its recordings under Left and Right
     // writes their roles into the settings file, and that file alone does not end it.
     const fs::path settings_path = fs::path(game_directory.toStdString()) / "_hockeymon/config.yaml";
@@ -6995,6 +6999,12 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
       QMessageBox::warning(this, "Stitching Experiments", runtime_error);
       return;
     }
+    if (scoreboard_layout_probe_ &&
+        !scoreboard_layout_probe_->wait(baseline_config_["workflow"]["poll_interval_ms"].as<int>())) {
+      QMessageBox::information(
+          this, "Stitching Experiments", "The scoreboard check is still finishing. Try again in a moment.");
+      return;
+    }
     if (initialize_preset) {
       QString error;
       if (!savePreset(false, &error, /*initialize_only=*/true)) {
@@ -7011,28 +7021,32 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
           "Save Preset stores later changes for this recording.");
     }
     stopSourceCamera();
-    auto* dialog = new StitchingExperimentDialog(
-        game_directory,
-        runner,
-        working_directory,
-        pipelineConfigPath("ds_hockey_app_config.yaml"),
-        env,
-        stitchingCalibrationControlPoints(),
-        stitchingCalibrationFrameCount(),
-        stitchFrameTime(),
-        this,
-        [this]() {
-          loadSavedControlConfig();
-          appendLog("selected stitching experiment published; main Program will reuse its maps and seam");
-        },
-        format_stitch_frame_time(playback_start_time_edit_->time()));
+    if (stitching_still_preview_)
+      stitching_still_preview_->setSource({});
+    StitchingExperimentDialog* dialog;
+    try {
+      dialog = new StitchingExperimentDialog(
+          game_directory,
+          runner,
+          working_directory,
+          pipelineConfigPath("ds_hockey_app_config.yaml"),
+          env,
+          stitchingCalibrationControlPoints(),
+          stitchingCalibrationFrameCount(),
+          stitchFrameTime(),
+          this,
+          [this]() {
+            loadSavedControlConfig();
+            appendLog("selected stitching experiment published; main Program will reuse its maps and seam");
+          },
+          format_stitch_frame_time(playback_start_time_edit_->time()));
+    } catch (const std::exception& error) {
+      updateStitchingStillPreview();
+      QMessageBox::warning(this, "Stitching Experiments", QString::fromUtf8(error.what()));
+      return;
+    }
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::WindowModal);
-    // Claiming the game for a selection changes the watched directory. A scoreboard
-    // check triggered by that very click can lock the main calibration ahead of
-    // publication on every attempt. Stop any current check and defer new ones.
-    if (scoreboard_layout_probe_)
-      scoreboard_layout_probe_->requestInterruption();
     connect(dialog, &QObject::destroyed, this, [this] {
       QTimer::singleShot(0, this, [this] {
         updateRunControls();
@@ -18838,6 +18852,8 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
       scoreboard_layout_probe_->requestInterruption();
     updateScoreboardControls();
   }
+  // Claiming the game changes the watched directory. A check started by the
+  // selection itself can take the stitch lock ahead of publication on every click.
   if (game.isEmpty() || scoreboard_layout_probe_ || scoreboard_layout_game_busy_ || !operation_token_.empty() ||
       deferred_play_requested_ || deferred_restart_requested_ || !scoreboard_layout_combo_->isEnabled() ||
       findChild<QDialog*>("stitchingExperimentDialog", Qt::FindDirectChildrenOnly))
@@ -21277,6 +21293,11 @@ void HStreamWindow::setPreviewFocusMode(bool focused, int tab_index) {
 void HStreamWindow::updateStitchingStillPreview() {
   if (!stitching_still_preview_)
     return;
+  // The dialog owns its own still reader and retires it before publication.
+  if (findChild<QDialog*>("stitchingExperimentDialog", Qt::FindDirectChildrenOnly)) {
+    stitching_still_preview_->setSource({});
+    return;
+  }
   const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
   const auto rotation = saved_camera_controls_.find("Stitch_Rotate_Degrees");
   const bool current = !stitching_still_starting_ && !deferred_play_requested_ && !deferred_restart_requested_ &&
