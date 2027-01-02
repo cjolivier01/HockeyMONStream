@@ -7274,9 +7274,9 @@ def scan_launches(made):
     assert said(result.stderr)[-1].startswith("hstream-shifts scan: the run was launched without the Program crop "
                                               "(no-crop): "), result.stderr
     # A launch that handed the cropper its private settings as one text: the text stands in place of the
-    # section's keys, which here say that the run was cropped and showed no scoreboard, and a scan does not read
-    # it. Nothing says what that cropper was given, so the run is refused with a person's word and without it,
-    # and nothing is left.
+    # private settings made from the section's keys, which here say that the run was cropped and showed no
+    # scoreboard, and a scan does not read it. Nothing says what that cropper was given, so the run is refused
+    # with a person's word and without it, and nothing is left.
     assert LAUNCH.count("      no-crop: 0\n") == 1
     game = made.game(database=write_run(
         games.root / "run-one-text.db", games.schema, PICTURES,

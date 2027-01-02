@@ -263,9 +263,9 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
   if (On(At(resolved, {"pipeline", "osd", "enable"})))
     launch.drew.push_back("the boxes and labels of the application's drawing element (pipeline.osd.enable)");
   // A launch can hand the cropper its private settings as one text (`properties.plugin-private-config`, in
-  // the NVIDIA application), which then stands in place of every key of the section: the crop's, the boxes'
-  // and the scoreboard's. This reader does not take such a text apart, wherever in the section it stands, so
-  // nothing it reads says what that cropper was given.
+  // the NVIDIA application), which then stands in place of the private settings that application makes from
+  // the section's keys: the crop's, the boxes' and the scoreboard's among them. This reader does not take such
+  // a text apart, wherever in the section it stands, so nothing it reads says what that cropper was given.
   for (const Stated& text : Places(cropper, "plugin-private-config"))
     if (!text.value.IsNull()) {
       launch.cropper_text_key = text.key;

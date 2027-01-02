@@ -407,9 +407,10 @@ void Plans(const fs::path& root) {
         "the run was launched without the Program crop (no-crop): its Program picture is the whole canvas, turned, and "
         "no picture has been read through that mapping yet",
         "a run without the Program crop, whatever a person allows");
-    // A cropper that was handed its private settings as one text: the text stands in place of the section's
-    // keys, the crop's and the scoreboard's among them, and a scan does not read it. Such a run is refused with
-    // a person's word and without it, although the section's own keys say that it was cropped and drew nothing.
+    // A cropper that was handed its private settings as one text: the text stands in place of the private
+    // settings made from the section's keys, the crop's and the scoreboard's among them, and a scan does not
+    // read it. Such a run is refused with a person's word and without it, although the section's own keys say
+    // that it was cropped and drew nothing.
     MadeUpRun one_text = run;
     one_text.launch = Replaced(
         MadeUpLaunch(),

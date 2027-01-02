@@ -135,8 +135,8 @@ hm::scoreboard::Observation Board(bool penalties) {
     observation.fields["home_penalty_2_clock"] = "0:30";
     observation.fields["home_penalty_3_player"] = "8";
     observation.fields["home_penalty_3_clock"] = "0:10";
-    // A fourth: one more than the rows the board shows and the line that counts the rest, whichever of the
-    // two the product changes.
+    // A fourth penalty of one side. The board shows two rows and a line that counts the rest, so with four a
+    // board that shows a third row is a line higher than this one.
     observation.fields["home_penalty_4_player"] = "12";
     observation.fields["home_penalty_4_clock"] = "0:05";
     observation.fields["away_penalty_1_player"] = "5";
@@ -714,8 +714,8 @@ void Launches() {
           "the boxes and labels of the application's drawing element (pipeline.osd.enable)|",
       "the application's drawing element");
   Check(drew(stitcher, "    osd:\n      enable: 0\n" + stitcher) == "", "and the same element switched off");
-  // A cropper that is handed its private settings as one text, which stands in place of every key of its
-  // section: nothing is read of it, and it is no drawing that a person could allow.
+  // A cropper that is handed its private settings as one text, which stands in place of the private settings
+  // made from its section's keys: nothing is read of it, and it is no drawing that a person could allow.
   struct OneText {
     const char* place;
     const char* key;

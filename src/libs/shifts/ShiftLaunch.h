@@ -67,9 +67,9 @@ struct RunLaunch {
   bool no_crop = false;
   std::string no_crop_key;
   // The launch hands the cropper its private settings as one text (`plugin-private-config`), which stands in
-  // place of the section's keys and is not read: nothing says whether that run was cropped, whether its
-  // cropper drew the players' boxes or where its scoreboard stood. The key, as the document spells it and
-  // with the group it stands in; empty where the launch states no such text.
+  // place of the private settings made from the section's keys and is not read: nothing says whether that
+  // run was cropped, whether its cropper drew the players' boxes or where its scoreboard stood. The key, as
+  // the document spells it and with the group it stands in; empty where the launch states no such text.
   std::string cropper_text_key;
   // What the launch drew on its players or burnt into the picture, each as a few words with the key that
   // says so: the players' boxes, what the play tracker's own `show` puts into the panorama, a play tracker

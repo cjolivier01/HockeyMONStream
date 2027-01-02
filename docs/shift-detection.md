@@ -181,9 +181,9 @@ archived in its database for them (`ShiftLaunch.*`).
 - **Refused, whatever a person allows**: a run launched without the Program crop (`no-crop`), whose picture
   is the whole canvas; the refusal names the key that says so. And a run whose launch handed the cropper its
   private settings as one text (`plugin-private-config`): in the NVIDIA application that text stands in
-  place of the section's keys, the crop's and the scoreboard's among them, and a scan does not take it
-  apart. Nothing then says whether the picture was cropped, whether the cropper drew the players' boxes into
-  it or where its scoreboard stood.
+  place of the private settings made from the section's keys, the crop's, the boxes' and the scoreboard's
+  among them, and a scan does not take it apart. Nothing then says whether the picture was cropped, whether
+  the cropper drew the players' boxes into it or where its scoreboard stood.
 - **Not read**: the cropper's `plot-play-tracking`. It is the switch of the window that the cropper's own
   `show` opens, in which the cropper draws the play tracker's marks over a copy of the panorama; nothing of
   it is in the Program picture. The canonical switches that map onto it, `plot.debug_play_tracker` and
@@ -198,14 +198,14 @@ archived in its database for them (`ShiftLaunch.*`).
 - A run that archived no launch says nothing of all this: the brand mark's place is marked and no other, and
   a warning says that a scoreboard's digits would be read.
 
-Of the keys above the cropper's are `plot-player-tracking`, `plugin-private-config`, `no-crop`, and for the
-scoreboard `show-scoreboard` and its scale, projected size and position, under
-`resolved.pipeline.hmplaycropper`; the play tracker's are `show` and `plugin-private-config`, under
-`resolved.pipeline.ds-playtracker`. A launch can state each of them in up to six places of its section: under
-its own name, and under the same name among the section's `properties` and `private-properties`, each
-spelled with dashes or with underscores. The analytics' keys, the rink map's and the drawing element's are
-read in one place each. Which of the places a run used depends on the program that started it: the
-configurator and the AMD launcher archive different documents.
+Of the keys above, the cropper's are `plot-player-tracking`, `plot-play-tracking`, `plugin-private-config` and
+`no-crop`, and the scoreboard's settings are the cropper's too (`show-scoreboard`, its scale, its projected
+size and its position), under `resolved.pipeline.hmplaycropper`; the play tracker's are `show`, `draw` and
+`plugin-private-config`, under `resolved.pipeline.ds-playtracker`. A launch can state each of them in up to
+six places of its section: under its own name, and under the same name among the section's `properties` and
+`private-properties`, each spelled with dashes or with underscores. The analytics' keys, the rink map's and
+the drawing element's are read in one place each. Which of the places a run used depends on the program that
+started it: the configurator and the AMD launcher archive different documents.
 
 - **The configurator's document**, which the NVIDIA application archives. Before it archives, the configurator
   maps the canonical settings onto the cropper's keys: `plot.debug_play_tracker` with
