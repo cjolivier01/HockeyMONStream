@@ -138,6 +138,17 @@ struct VideoSourceRequest {
   // Which archive: a file of the game directory by its name, or the kind of archive of the list's own run;
   // with neither, the first kind of `routes` that the list's run has in the game directory.
   std::string archive, route;
+  // Where the bytes of the archive that `archive` names are, for a caller that holds that archive as a file
+  // outside the game directory, as a web job is handed one: `archive` stays the name the archive was published
+  // under, which a video's name, its sidecar and a plan's hash take, and by which it is an archive of the
+  // list's run or not. The file is asked where GAME/NAME is asked without it, and followed where it is a
+  // link: it has to be a regular file; where it is named as the list's own archive it has to have the size the
+  // list recorded, as `CheckArchiveBinding` holds a file of the game; and the index and the cut are read from
+  // it. Nothing beside the file is read. What else the game says of the archive, a receipt, the database of its
+  // run and its sidecar, is looked for in the game directory under the archive's name, as without a file.
+  // Empty: the archive is GAME/NAME, which no link may stand in for where it is the list's own.
+  // InvalidArgument for a file that comes with no `archive`.
+  std::filesystem::path archive_file;
   std::vector<std::string> routes;
   CorrectionSettings correct;
   // Which shifts are for review, which is what a review file holds.
@@ -155,6 +166,7 @@ struct VideoSource {
   EffectiveList effective;
   ReviewSettings review; // the request's
   std::string archive_name;
+  // Where the archive's bytes are read: GAME/NAME, or the file the request gave for it.
   std::filesystem::path archive_path;
   std::string route; // as a video's name has it
   int64_t generation = 0;

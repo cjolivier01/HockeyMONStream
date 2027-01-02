@@ -1501,6 +1501,23 @@ cc_test(
     ],
 )
 
+# A cut's source whose archive is a file outside the game, and the same file handed to the video states: each
+# case against the same game with the file inside it.
+cc_test(
+    name = "shift_cut_source_test",
+    size = "small",
+    srcs = ["ShiftCutSourceTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+        ":shown",
+        ":storage",
+        ":videos",
+        "//src/libs/media:synthetic_mp4",
+    ],
+)
+
 # The evidence of a game's run as a solve finds it and reads it whole.
 cc_library(
     name = "game_evidence",

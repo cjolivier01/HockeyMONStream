@@ -641,6 +641,11 @@ PublishedVideos ListVideos(const std::filesystem::path& game) {
 }
 
 absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
+  // A caller's own file says where the bytes of the archive it names are: it chooses no archive.
+  const bool given_file = !request.archive_file.empty();
+  if (given_file && request.archive.empty())
+    return absl::InvalidArgumentError(
+        "a file is given for no archive: the archive whose bytes it holds has to be named");
   VideoSource source;
   source.game = request.game;
   source.review = request.review;
@@ -698,6 +703,8 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
     return ::stat((request.game / name).c_str(), &status) == 0 && S_ISREG(status.st_mode);
   };
 
+  // What a caller's own file for the archive is, where one is given.
+  struct stat given_status {};
   if (!request.archive.empty()) {
     // An archive is named by its file name in the game directory; a path there is taken for its last part.
     const fs::path given = request.archive;
@@ -707,7 +714,16 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
         (given.has_parent_path() && !fs::equivalent(given.parent_path(), request.game, error)))
       return absl::InvalidArgumentError(
           request.archive + " is not a file of the game directory: an archive is named by its file name there");
-    if (!is_file(source.archive_name))
+    // A caller's own file is asked where the game's is asked without one, and through a link: a caller holds
+    // its file open and names it by that. What is refused of it is said by the archive's name, which a person
+    // knows; the file's path is the caller's.
+    if (given_file) {
+      if (::stat(request.archive_file.c_str(), &given_status) != 0)
+        return errno == ENOENT ? absl::NotFoundError("the file given for " + source.archive_name + " is not there")
+                               : Failure("cannot look at the file given for " + source.archive_name);
+      if (!S_ISREG(given_status.st_mode))
+        return absl::FailedPreconditionError("the file given for " + source.archive_name + " is not a file");
+    } else if (!is_file(source.archive_name))
       return absl::NotFoundError(source.archive_name + " is not in the game directory");
   } else {
     // The archives of the list's run that are in the game directory, by kind.
@@ -758,6 +774,8 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
           " has no archive of the kinds a video is cut from in the game directory: name one with --archive");
   }
   source.archive_path = request.game / source.archive_name;
+  if (given_file)
+    source.archive_path = request.archive_file;
   if (const auto parsed = AsArchive(request.game_id, source.archive_name)) {
     source.route = parsed->route;
     source.generation = parsed->generation;
@@ -766,9 +784,16 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
   }
 
   // The list's own archive has to be the file the list knew, wherever its start is read.
-  if (source.archive_name == own_archive)
+  if (source.archive_name == own_archive && !given_file)
     if (const absl::Status bound = CheckArchiveBinding(list, request.game); !bound.ok())
       return bound;
+  // A caller's own file for it is held to the list's record as that check holds a file of the game: by the
+  // size the list recorded, where it recorded one.
+  if (source.archive_name == own_archive && given_file && list.source.archive->size &&
+      *list.source.archive->size != static_cast<int64_t>(given_status.st_size))
+    return absl::FailedPreconditionError(
+        source.archive_name + " has " + std::to_string(given_status.st_size) + " bytes and had " +
+        std::to_string(*list.source.archive->size) + " when the list was made: it is another file");
   // Where the archive begins. An archive of the list's own run begins where the list's clock does, where the
   // list states that; the start of any other is read as an import reads one, and no start is assumed.
   const bool own_run = of_run(source.archive_name);
@@ -776,7 +801,8 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request) {
     source.times.start_ms = *list.clock.origin_ns / kMillisecond;
     source.start_source = list.clock.origin_source;
     // Highlights writes a start its operator typed into an archive's sidecar: the list's origin is what counts.
-    const auto beside = recording::ReadArchiveSidecar(source.archive_path);
+    // The sidecar is the game's, under the archive's name: nothing beside a caller's own file is read.
+    const auto beside = recording::ReadArchiveSidecar(request.game / source.archive_name);
     if (beside.ok() && beside->start_time_ms != source.times.start_ms)
       source.notes.push_back(
           "the sidecar of " + source.archive_name + " states another start, " + FormatTime(beside->start_time_ms) +

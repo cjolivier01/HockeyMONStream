@@ -107,6 +107,14 @@ const char* VideoStateName(VideoState state);
 class VideoStates {
  public:
   VideoStates(std::filesystem::path game, std::string list, const ShiftSettings& settings);
+  // The same for a caller that holds archives of the game as files outside its directory: for an archive by
+  // the name a video's sidecar has for it, the file its bytes are read from (`VideoSourceRequest::archive_file`,
+  // with what that refuses of a file). An archive that is given no file is GAME/NAME, as without this.
+  VideoStates(
+      std::filesystem::path game,
+      std::string list,
+      const ShiftSettings& settings,
+      std::map<std::string, std::filesystem::path> archive_files);
   // Whether a cut made now, from the list as `effective` has it, would write this video. nullopt where the
   // video's archive cannot be opened: `unchecked` then has one line for that archive, which says why.
   std::optional<bool> Current(const PublishedVideo& video, const EffectiveList& effective);
@@ -121,6 +129,8 @@ class VideoStates {
   std::string game_id_; // empty where the directory's name gives none
   std::string list_;
   ShiftSettings settings_;
+  // By the archive's name: the caller's own file for it.
+  std::map<std::string, std::filesystem::path> archive_files_;
   // By the archive's name; no value for one that did not open.
   std::map<std::string, std::optional<VideoSource>> sources_;
   std::vector<std::string> unchecked_;

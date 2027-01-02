@@ -163,6 +163,15 @@ VideoStates::VideoStates(std::filesystem::path game, std::string list, const Shi
     game_id_ = *id;
 }
 
+VideoStates::VideoStates(
+    std::filesystem::path game,
+    std::string list,
+    const ShiftSettings& settings,
+    std::map<std::string, std::filesystem::path> archive_files)
+    : VideoStates(std::move(game), std::move(list), settings) {
+  archive_files_ = std::move(archive_files);
+}
+
 std::optional<bool> VideoStates::Current(const PublishedVideo& video, const EffectiveList& effective) {
   const std::string& archive = video.sidecar.archive_name;
   auto found = sources_.find(archive);
@@ -174,6 +183,9 @@ std::optional<bool> VideoStates::Current(const PublishedVideo& video, const Effe
     request.game_id = game_id_;
     request.list = list_;
     request.archive = archive;
+    // The caller's own file for that archive, where it gave one: the archive is then not looked for in the game.
+    if (const auto file = archive_files_.find(archive); file != archive_files_.end())
+      request.archive_file = file->second;
     request.review = settings_.review;
     auto source = game_id_.empty()
         ? absl::StatusOr<VideoSource>(absl::InvalidArgumentError(
