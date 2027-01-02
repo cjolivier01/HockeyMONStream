@@ -935,6 +935,17 @@ class Playback:
         if self.given != (angle, authorization):
             self.start_job()
 
+    def committed_under_the_page(self):
+        """Whether the faulty mask that is made under an open page is published now: once the desk has
+        committed the rotation, which retires the game's corners. A publication ahead of that commit would
+        retire the authorization first, the commit would then retire no corners, and a case would refuse
+        this fault for the corners it finds and not for the mask under the page: which of the two it said
+        went by how soon the desk answered. A rotation nobody commits is published ten seconds behind its
+        mask's own time."""
+        if (self.saved.read().get("rink") or {}).get(RETIRED):
+            return True
+        return time.monotonic() >= self.finishes + 10
+
     def drop_pairs(self, count=3):
         self.pair += count
         if self.fault != "drop_uncounted":
@@ -1336,11 +1347,13 @@ class Playback:
             if self.page is not None:
                 # The cropper holds its picture until the page is answered, and nothing comes meanwhile: the
                 # application's stitcher, which was given an epoch under the page, makes the turned output's
-                # mask behind the page's answer. A faulty one makes it while the page stands. A mask that was
-                # being made when the page opened is finished under it.
+                # mask behind the page's answer. A faulty one makes it while the page stands, and publishes
+                # it there once the desk has committed the rotation (committed_under_the_page). A mask that
+                # was being made when the page opened is finished under it.
                 if self.job is not None and (self.page_job or self.fault == "mask_under_page"):
                     self.begin_job()
-                    if time.monotonic() >= self.finishes and not self.stands:
+                    if time.monotonic() >= self.finishes and not self.stands and (
+                            self.page_job or self.committed_under_the_page()):
                         self.finish_job()
                 if self.page.answer is None:
                     time.sleep(0.005)
