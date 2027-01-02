@@ -9,6 +9,8 @@
 #include <fstream>
 #include <functional>
 #include <iomanip>
+#include <limits>
+#include <locale>
 #include <map>
 #include <mutex>
 #include <sstream>
@@ -423,11 +425,35 @@ VideoLensMetadata parse_insta(const Bytes& data) {
   const auto dims = child(f, 19);
   result.width = scalar(dims, 1);
   result.height = scalar(dims, 2);
-  result.mode = "FOV " + std::to_string(scalar(f, 47));
-  result.stabilization = scalar(f, 42) ? "FlowState" : "Off";
-  if (scalar(f, 43))
+  const auto mode = scalar(f, 47);
+  result.mode = mode == 15 ? "MegaView" : "FOV " + std::to_string(mode);
+  // Insta360 ExtraMetadata.fov (49) has no axis. Keep it as a mode
+  // identifier across chapters, never as calibrated horizontal coverage.
+  if (const auto it = f.find(49); it != f.end() && it->second.type == 1) {
+    const uint64_t bits = integer(it->second.bytes.data(), 8, true);
+    double fov;
+    std::memcpy(&fov, &bits, sizeof(fov));
+    if (std::isfinite(fov) && fov > 0 && fov <= 360) {
+      std::ostringstream value;
+      value.imbue(std::locale::classic());
+      value << std::setprecision(std::numeric_limits<double>::max_digits10) << fov;
+      result.mode += " (nominal FOV " + value.str() + "°)";
+    }
+  }
+  const bool flow_state = scalar(f, 42);
+  const bool dewarped = scalar(f, 43);
+  result.stabilization = flow_state ? "FlowState" : "Off";
+  if (flow_state && f.count(86)) {
+    constexpr std::array<const char*, 5> levels{" (unknown level)", " Standard", " High", " Low", " (level Off)"};
+    const auto level = scalar(f, 86);
+    if (level < levels.size())
+      result.stabilization += levels[level];
+    else
+      result.stabilization += " (level " + std::to_string(level) + ")";
+  }
+  if (dewarped)
     result.mode += " / dewarped";
-  if (scalar(f, 42) || scalar(f, 43))
+  if (flow_state || dewarped)
     return unavailable(result, "FlowState/dewarping is baked in; factory lens coefficients do not describe the output");
   if (!text(f, 111).empty())
     return unavailable(result, "v6 lens model is not supported");

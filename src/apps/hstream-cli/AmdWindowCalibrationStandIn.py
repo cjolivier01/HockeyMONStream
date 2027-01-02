@@ -44,8 +44,9 @@ what the window's line adds to a line of those cases:
     program;
   - the cleaner's line for an owner (`--clean --clean-expected-invalidation-id=OWNER`), by which a case asks
     for the cleanup the window runs in its own process: where the game is pending under that owner, what
-    its calibration left is removed, the settings lose what was made from it, and the state stays pending
-    with its cleanup not marked; under another owner the line is refused in the stitching library's words;
+    its calibration left is removed, the settings lose what was made from it, the name of the stitched output
+    and the scoreboard's corners chosen on it among that, and the state stays pending with its cleanup not
+    marked; under another owner the line is refused in the stitching library's words;
   - a board in use whose corners nobody has chosen: Program asks for them at its first picture, at the
     selector's page (AmdScoreboardStandIn.py's), behind the record of its restart where the launch calibrated,
     and the launch stands there until the page is answered or the launch is stopped; the corners the page
@@ -525,6 +526,12 @@ class Launch(prompts.Launch):
             # the stitched output.
             (saved.get("game") or {}).get("stitching", {}).pop("frame_offsets", None)
             (saved.get("rink") or {}).pop("stitched_output_generation", None)
+            # And the scoreboard's corners, which were chosen on that output: the canonical key null and the
+            # cropper's own key gone, as the stitching library's cleanup writes them. A faulty cleaner leaves
+            # them in the file.
+            if self.fault != "cleaner_keeps_corners":
+                saved.setdefault("rink", {}).setdefault("scoreboard", {})["perspective_polygon"] = None
+                ((saved.get("pipeline") or {}).get("hmplaycropper") or {}).pop("scoreboard-perspective-polygon", None)
         if self.fault == "cleaner_marks":
             calibration["artifacts_invalidated"] = True
         self.write(saved)

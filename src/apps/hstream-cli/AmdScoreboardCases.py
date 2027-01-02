@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """The scoreboard's cases, for the AMD launcher and for the one application.
 
-    AmdScoreboardCases.py CLI [--one] [--launcher=LAUNCHER] [CASE...]
+    AmdScoreboardCases.py CLI [--one] [--launcher=LAUNCHER] [--finalizer=FINALIZER] [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph by
 HSTREAM_AMD_PROGRAM_RUNNER, or, with `--one`, the one application (`hstream-cli-one`), which plays that graph
 and is asked nothing. LAUNCHER is the launcher's program beside the one application: where a case holds what
 a launch reads or draws, the same line is then played by the launcher too, and the two are compared.
+FINALIZER is the program a managed run is made by (`hstream-finalize`): the one case that is a managed run,
+`turn_page_managed`, starts its line through it and asks for it by name where it is not given.
 
 The cases are the lifecycle harness's (AmdProgramLifecycleTest.py: `scoreboard_saved`, `scoreboard_select`,
 `scoreboard_reselect`, `scoreboard_faults`) and the page behind a calibration of the launcher's calibration
@@ -15,8 +17,9 @@ that a case can be played alone; and what no case of the launcher's holds: both 
 use into the sink that discards and beside a preview, the generated graphic at saved corners, the
 panorama's line with a layout in use, a first picture's page under a preview, corners that a forced
 calibration retires, the page where the graph the line asks for calibrates (made again, and kept), the
-page behind a calibration under a preview and beside an archive, and the picture a paused run keeps for
-the layout's editor (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on each set of sinks.
+page behind a calibration under a preview and beside an archive, a new alignment over four real corners
+of the game's file, and the picture a paused run keeps for the layout's editor
+(HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on each set of sinks.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case
 names what each program says (ANSWERS): those are the differences between the two, and nothing else is.
@@ -58,6 +61,7 @@ amd_scoreboard_case_test plays every case but the camera's against a stand-in pr
 
 from collections import namedtuple
 from fractions import Fraction
+import hashlib
 import json
 import math
 import os
@@ -75,10 +79,12 @@ import time
 import traceback
 import urllib.error
 import urllib.request
+import uuid
 
 import yaml
 
 from AmdOnePassCalibrationTest import launch as calibration_line
+from AmdOnePassCalibrationTest import set_saved_scalar
 import AmdProgramLifecycleTest as harness
 
 CASES = [
@@ -91,7 +97,10 @@ CASES = [
     "refused_first_picture", "select_first_preview",
     # The page behind a calibration.
     "after_calibration", "own_graph", "kept_graph", "calibration_preview", "calibration_preview_archive",
-    "calibration_preview_paced", "calibration_archive", "page_held_archive",
+    "calibration_preview_paced", "calibration_archive", "page_held_archive", "alignment_over_corners",
+    # The page behind a turn of the saved output.
+    "turn_page", "turn_page_preview", "turn_page_preview_archive", "turn_page_archive", "turn_unattended",
+    "turn_page_managed",
     # The picture a paused run keeps for the layout's editor.
     "layout_discard", "layout_preview", "layout_preview_discard", "layout_archive", "layout_preview_archive",
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration", "layout_turned"]
@@ -112,8 +121,25 @@ SILENT = "--options=pipeline.hmaudio.enable=0"
 UNHEARD = "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"
 SHOWN = "--options=pipeline.hmplaycropper.show-scoreboard=1"
 HIDDEN = "--options=pipeline.hmplaycropper.show-scoreboard=0"
-# A rotation that is not the saved output's: a launch at it turns the saved output.
+# A rotation that is not the saved output's: a launch at it turns the saved output. And a second one, which
+# turns the output the first left.
 TURN = "--stitch-rotate-degrees=1.5"
+TURN_AGAIN = "--stitch-rotate-degrees=2.5"
+# The selector's word for a draft it proposes itself, on a game that has no saved corners, where its model is
+# there: a host without the model gets no draft.
+SUGGESTED = "Suggested scoreboard corners. Review or adjust them, then save."
+
+
+def draft_of_no_corners(draft, retired):
+    """A page's draft where the game has no saved corners: a suggestion of the selector's, under its own word,
+    or none; never the corners of the output the run left (`retired`), which are the game's no more. Returns
+    the points the page proposed."""
+    points, message = draft.get("points") or [], draft.get("message")
+    assert not retired or points != retired, ("the draft holds the corners of the output the run left", draft)
+    assert bool(points) == (message == SUGGESTED), ("the draft and the page's word for it", draft)
+    return points
+
+
 # What the shared cropper says, without corners, in the description a paused run keeps for the layout's
 # editor. A launch that turns plays on the shared graph in both programs.
 NO_CORNERS = "Select the four scoreboard corners first."
@@ -237,8 +263,21 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  Under a manifest the one application plays that page under a preview behind a calibration
 #                  made in passes, and on no other managed run (the window's cases play it, unit 30n):
 #                  its start-up refuses the launch before it claims the game (`refuses`, with its status and
-#                  its words). The launcher is given no such launch here: a managed run of the launcher's is
-#                  its finalizer's, which these cases do not start (None)
+#                  its words). The launcher is given no such launch here (None): its managed line in
+#                  these cases is the one of `turn_page_managed`, which it plays under the finalizer
+#   managed_turn_page
+#                  the same page behind a turn of the saved output, on a launch with no preview: the same
+#                  refusal, in the turn's words
+#                  (The page behind a turn in a managed run under a preview beside the Program archive,
+#                  which is the desktop's Play with an export on behind a Rotation control that was moved,
+#                  has no word here: each program plays it under the finalizer, `turn_page_managed`)
+#   handed         a new alignment made in the graph the launch asks for (a rink mask of the first frame)
+#                  over four real corners of the game's file, of a game under a saved owner with none of its
+#                  six mapping files left. The application's configurator takes nothing out of its document
+#                  ahead of that alignment and would hand its cropper the corners of the output the launch
+#                  replaces, which then asks nobody: the start-up refuses the launch before it claims the
+#                  game (`refuses`, with its status, its words and its reason for the solve). The launcher
+#                  removes what depends on the alignment first, solves, and asks (`asks`)
 #   camera_clock   the game's time a camera's picture is asked for, which is the time of a reading under the
 #                  camera. The launcher gives its cropper the first pair's own time, and a picture's time is
 #                  that and the time since (`pair`). The application's cropper counts frames on the game's
@@ -269,8 +308,9 @@ ANSWERS = {
         remade=[], completion=[], kept=False,
         pause_solve=("behind", "Select the scoreboard corners for this recording."),
         commands=None, stitched_alone=("refuses", 1, "AMD Program has no stitched archive sink"),
-        managed_page=None, managed_new=None, panorama_turn="keeps", restart_pair="ahead",
-        camera_clock="pair", camera_stop="drains",
+        managed_page=None, managed_turn_page=None, managed_new=None,
+        panorama_turn="keeps", restart_pair="ahead",
+        handed=("asks",), camera_clock="pair", camera_stop="drains",
         camera_refused=dict(status=1, live="Recorded game sources require a recorded scoreboard camera",
                             ended="No scoreboard frame covers the requested output time")),
     "one": dict(
@@ -283,8 +323,13 @@ ANSWERS = {
         pause_solve=("at once", "Waiting for a current scoreboard frame."),
         commands="Runtime commands:", stitched_alone=("plays",),
         managed_page=("refuses", 78, "selecting the scoreboard's corners behind a calibration in a managed run"),
+        managed_turn_page=("refuses", 78,
+                           "selecting the scoreboard's corners behind a turn of the saved output in a managed run"),
         managed_new=("refuses", 78, "a managed run of a game that has no state directory"),
         panorama_turn="retires", restart_pair="behind",
+        handed=("refuses", 78,
+                "selecting the scoreboard's corners behind a new alignment made in the launch's own graph",
+                "(a file of the alignment is missing)"),
         camera_clock="grid", camera_stop="unheld",
         camera_refused=dict(status=78, live="a live scoreboard camera (rink.scoreboard.camera.uri)",
                             ended="a launch that would end at its first picture: the scoreboard camera's "
@@ -515,8 +560,10 @@ class Context:
     write, and how a run's files are read. A stand-in's test gives its own readers, rate and pace."""
 
     def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, reads=None, launcher=None,
-                 stand_in=False):
+                 stand_in=False, finalizer=None):
         self.cli, self.application, self.launcher = cli, application, launcher
+        # The program a managed run is made by, where a case is one.
+        self.finalizer = finalizer
         # The program is a stand-in: a launch whose case writes into its input at the launch is told so
         # (INPUT_AT_LAUNCH). A device's launch is told nothing.
         self.stand_in = stand_in
@@ -1734,10 +1781,12 @@ def after_calibration_case(context, name):
     return dict(pages=3, frames=played)
 
 
-def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=None, archive=None, stands=0):
+def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=None, archive=None, look=None,
+                 stands=0):
     """One launch that calibrates and then asks at its first picture, which the operator answers with
     `chosen` once the restart is acknowledged, `stands` seconds after the page opened. Returns the run and
-    how many pairs it played.
+    how many pairs it played. With `look`, the operator looks at the page first: `look(found, draft)` is
+    called with the page open, before its answer.
 
     The launch ends well with its one step taken, says no failed record, announces one page, says the
     restart's records as the program's role says them and the stages named, each complete. `remade` are
@@ -1764,6 +1813,8 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
         case.pages.append(found.group(0))
         code, body = ask(found, "/initial")
         assert code == 200, (name, what, "the page's draft", code, body[:200])
+        if look:
+            look(found, json.loads(body))
         if stands:
             # The operator answers at a person's pace, and the page is still there then.
             time.sleep(stands)
@@ -1852,6 +1903,148 @@ def page_held_archive_case(context, name):
     committed = next(moment for moment, text in run.log if text.startswith(COMMITTED))
     case.close()
     return dict(pages=1, frames=played, stood=round(committed - announced, 1))
+
+
+# The six mapping files of a game's alignment.
+MAPPING_FILES = ("mapping_0000.tif", "mapping_0000_x.tif", "mapping_0000_y.tif",
+                 "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif")
+
+
+def alignment_over_corners_case(context, name):
+    """A new alignment over four real corners of the game's own file, into the sink that discards.
+
+    The application's configurator hands the cropper of the graph a line asks for the corners of the document
+    it has loaded, and a new alignment retires the game's corners only when it publishes. So what the cropper
+    is handed goes by what the configurator has taken out of its document before: the saved output, and the
+    corners with it, for a forced line that is typed with no owner, whose clean removes the calibration; for a
+    calibration that is pending under its owner with its files not yet removed, which it cleans; and for a
+    game that lacks a file of its
+    alignment while a mapping file is left, for which its canvas check asks for a new generation. Each of
+    those is launched here with a rink mask of the first frame, so that the line's own graph makes the
+    alignment, and asks. A game without its six mapping files whose alignment is made in passes (a rink mask
+    of a selected time) asks too: the graph that plays is configured behind the solve. With none of the six
+    left and a rink mask of the first frame nothing is taken out: the cropper would be handed the corners of
+    the output the launch replaces and ask nobody, and the application's start-up refuses the launch by name
+    before it claims the game, which is then as it was (ANSWERS, handed). The launcher removes what depends
+    on the alignment first, solves and asks, in all five.
+
+    Each launch has a game of its own that holds a calibration of the launcher's, saved under an owner, its
+    settings holding the corners chosen at its page. The launcher calibrates two games: one with the rink
+    mask of the selected time, for the launch in passes, and one with a rink mask of the first frame, whose
+    saved state, every file with its time, is copied into a game for each of the other four launches. Each
+    launch that asks opens one page behind its restart's record; the operator's corners are saved, the
+    stitched output has another name, and the six mapping files are there again. The one application's
+    games are the launcher's too: its role needs the launcher beside it.
+    """
+    launcher = context.launcher if context.application else context.cli
+    assert launcher, (name, "the games of this case are the launcher's calibrations: the one application's role "
+                      "needs the launcher beside it")
+    remade = context.answers["remade"]
+    found = dict(pages=0, frames={})
+
+    def calibrated(tag, *mask):
+        """A game of its own that the launcher calibrated with this mask, its page answered: saved under an
+        owner, with the corners chosen and every mapping file."""
+        case = Case(context, "%s_%s" % (name, tag), bare=True)
+        line = case.calibrating(*mask)
+        asked = []
+
+        def operator(process, page):
+            asked.append(page.group(0))
+            code, body = ask(page, "/save", points=SMALL)
+            assert code == 200, (name, tag, "the page of the launcher's calibration", code, body[:200])
+
+        run = case.launch([launcher] + line[1:], [(PAGE, operator)], runner=False)
+        case.ended(run, 0, 1)
+        state = (case.saved().get("hstream_ui") or {}).get("stitching_calibration") or {}
+        assert len(asked) == 1 and case.corners() == SMALL and state.get("invalidation_id"), (
+            name, tag, "the launcher's calibration of the game", len(asked), case.corners(), state)
+        assert state.get("status") == "complete", (name, tag, "the launcher's calibration is not complete", state)
+        missing = [path for path in MAPPING_FILES if not (case.state / path).is_file()]
+        assert not missing, (name, tag, "the launcher's calibration left no", missing)
+        return case
+
+    def copied(base, tag):
+        """A game of its own with the two cameras and the saved state of `base`, every file with its time: the
+        launcher's calibration as that game holds it."""
+        case = Case(context, "%s_%s" % (name, tag), bare=True)
+        shutil.copytree(base.state, case.state, symlinks=True)
+        held, copy = harness.saved_state(base.root, context.game), harness.saved_state(case.root, context.game)
+        differs = sorted(path for path in set(held) | set(copy) if held.get(path) != copy.get(path))
+        assert not differs and case.corners() == SMALL, (name, tag, "the copy of the launcher's calibration", differs)
+        return case
+
+    def asks(case, tag, what, line, lines, env=None):
+        """The launch makes the alignment again and asks once; the corners saved are the operator's, on a
+        stitched output of another name, with every mapping file there."""
+        before = case.generation()
+        _, pairs = asked_behind(case, what, SMALLER, line, SOLVE + [MASK], lines, env=env)
+        assert case.generation() != before, (name, what, "the new alignment left the stitched output its name")
+        missing = [path for path in MAPPING_FILES if not (case.state / path).is_file()]
+        assert not missing, (name, what, "the new alignment left no", missing)
+        assert len(case.pages) == 1, (name, what, "the pages", len(case.pages))
+        found["pages"] += 1
+        found["frames"][tag] = pairs
+        case.close()
+
+    # In passes: a rink mask of the selected time, the six mapping files gone.
+    case = calibrated("passes")
+    for path in MAPPING_FILES:
+        (case.state / path).unlink()
+    asks(case, "passes", "no mapping file left, the alignment made in passes", case.calibrating(), [])
+    # The launcher's calibration with a rink mask of the first frame, which the four launches below start
+    # from, each on a copy.
+    first_frame = calibrated("first_frame", FIRST_FRAME)
+    # One mapping file gone of six: the canvas check asks for a new generation.
+    case = copied(first_frame, "one_map")
+    (case.state / MAPPING_FILES[0]).unlink()
+    asks(case, "one_map", "one mapping file gone of six, a mask of the first frame", case.calibrating(FIRST_FRAME),
+         remade)
+    # A forced line, typed with no owner: the configurator's clean removes the calibration. (The desktop's
+    # Restart Stage is another line: it names the owner the window has just published the game pending under,
+    # behind the window's own cleanup, which the configurator cleans nothing for, and it resolves no corners:
+    # the window's calibrating cases play it, kept_restart_corners.)
+    case = copied(first_frame, "forced")
+    asks(case, "forced", "a forced line, a mask of the first frame",
+         case.calibrating(FIRST_FRAME, "--force-reconfigure"), remade)
+    # A calibration pending under its owner with its files not yet removed, launched with the words and the
+    # variables a desktop gives a pending calibration: the owner on the line and in the environment, and a
+    # completion asked. A desktop cleans before it launches; this is the state of a supervisor that leaves the
+    # clean to the launch.
+    case = copied(first_frame, "pending")
+    owner = case.saved()["hstream_ui"]["stitching_calibration"]["invalidation_id"]
+    text = case.config.read_text()
+    for key, value in (("status", "pending"), ("rink_mask_status", "pending"), ("stale_from", "input"),
+                       ("artifacts_invalidated", "false")):
+        text = set_saved_scalar(text, ["hstream_ui", "stitching_calibration", key], value)
+    case.config.write_text(text)
+    assert case.corners() == SMALL, (name, "the pending game's corners", case.corners())
+    asks(case, "pending", "a calibration pending under its owner, a mask of the first frame",
+         case.calibrating(FIRST_FRAME, "--clean-expected-invalidation-id=" + owner), remade,
+         env={"HSTREAM_CALIBRATION_PENDING": "1", "HSTREAM_CALIBRATION_INVALIDATION_ID": owner})
+    # None of the six mapping files left, a mask of the first frame: each program's own answer.
+    case = copied(first_frame, "none_left")
+    for path in MAPPING_FILES:
+        (case.state / path).unlink()
+    line = case.calibrating(FIRST_FRAME)
+    handed = context.answers["handed"]
+    if handed[0] == "refuses":
+        held = harness.saved_state(case.root, context.game)
+        run = case.launch(line, runner=False)
+        case.refused(run, handed[1], handed[2], "a new alignment in the launch's own graph over the game's corners")
+        assert handed[3] in text_of(run), (name, "the refusal's reason for the solve", handed[3], text_of(run)[-2000:])
+        case.no_page(run, "a launch that is refused")
+        assert not stages_of(run), (name, "a refused launch calibrated", stages_of(run))
+        after = harness.saved_state(case.root, context.game)
+        changed = sorted(path for path in set(held) | set(after) if held.get(path) != after.get(path))
+        assert not changed, (name, "a refused launch changed the game", changed)
+        case.close()
+        found["none_left"] = "refused"
+    else:
+        asks(case, "none_left", "no mapping file left, a mask of the first frame", line, remade)
+        found["none_left"] = "asks"
+    first_frame.close()
+    return found
 
 
 def own_graph_case(context, name):
@@ -2366,6 +2559,286 @@ def layout_turned_case(context, name):
                 monitor=dict(pairs=monitor_pairs, kept=sorted(monitored["files"]), error=described.get("error")))
 
 
+# The sinks of each case of the page behind a turn.
+TURNS = {"turn_page": "FAKE", "turn_page_preview": "RENDER", "turn_page_preview_archive": "RENDER,ENCODE_FILE",
+         "turn_page_archive": "ENCODE_FILE"}
+
+
+def turn_page_case(context, name):
+    """The selector's page behind a turn of the saved output, on one set of sinks.
+
+    A game with saved corners. Program's line at another rotation than the saved output's, its board drawn:
+    the corners are retired with the output they were chosen on, the turned output's rink mask is made in
+    passes of its own, and the graph that then plays asks for the corners at its first picture. One page,
+    behind the restart's record. The turn has retired the corners by then, so the page's draft is a
+    suggestion of the selector's, where its model is on the host, or none, and never the corners of the
+    output the run left; the game names another stitched output than it did; and the page's picture is the
+    game's snapshot, which is the turned output's and not the one the game had. The operator saves corners
+    of its own, not the suggestion, the run plays its pairs, and the game then holds the chosen corners for
+    the turned output, its maps as they were.
+
+    A second launch turns that game again, with a rink mask of the first frame: the mask is made in the graph
+    the line asks for, which the application retires and makes again and the launcher makes in passes
+    (ANSWERS, remade). The page is the cropper's of the graph that plays: once, its draft a suggestion or
+    none again, its picture the second turned output's.
+
+    Under a preview the desktop's channel says its first picture once, behind the page's answer. Beside an
+    archive each launch writes one file, below a directory of its own, which holds a picture for each pair
+    the run said; and the first launch's archive shows the chosen board on every picture: it is compared, in
+    the places a board can be drawn in, with two archives of the same line on the game as that launch left
+    it, which is turned already: one with the board at the saved corners and one with the board hidden. Each
+    of the two makes no mask and asks nobody.
+
+    Every launch is under the layout's variable (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR), at a directory of the
+    case's own, as the desktop sets it for every launch: none is paused, and each leaves the directory empty.
+
+    Where the launch writes an archive and has no preview, the first line is launched once more ahead of all
+    that as a managed run's, under a manifest's variable, by the application alone (the launcher is given no
+    such launch): a turn makes its mask, so the page would come behind it in a managed run with no preview,
+    and the start-up refuses the launch before it claims the game, in the turn's words (ANSWERS,
+    managed_turn_page): no mask is made, no page is opened, nothing is written, and the game keeps its output
+    and its corners. Under a preview beside the archive that managed run is played: `turn_page_managed`.
+    """
+    sinks, reads = TURNS[name], context.reads
+    archived, shown = "ENCODE_FILE" in sinks, "RENDER" in sinks
+    windows = [*WINDOWS, UNHEARD] if shown else []
+    case = Case(context, name)
+    wall, ice = case.wall(), case.ice()
+    case.set_corners(wall)
+    outputs, pictures = [case.generation()], [hashlib.sha256((case.state / "s.png").read_bytes()).hexdigest()]
+    found, more, proposed = {}, {}, []
+    # The corners the next turn retires, and the ones the operator then saves.
+    turn = dict(retired=wall, chosen=None)
+
+    kept = case.directory / "frame"
+    # A run publishes its paused picture only into a directory that is its user's alone.
+    kept.mkdir(mode=0o700)
+
+    def beneath(tag, env=None):
+        work = case.directory / "output" / tag
+        environment = dict(env or {}, HM_OUTPUT_WORK_DIR=str(work), HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=str(kept))
+        return work, case.preview_environment(environment) if shown else environment
+
+    def unpaused(what):
+        left = sorted(path.name for path in kept.iterdir())
+        assert not left, (name, what, "a run that was never paused kept a file for the editor", left)
+
+    def look(page, draft):
+        # The turn has retired the corners and named its output by the time the page opens, and the page
+        # shows that output's snapshot. Its draft is the selector's own suggestion or none.
+        suggestion = draft_of_no_corners(draft, turn["retired"])
+        assert suggestion != turn["chosen"], (name, "the operator's corners are the page's suggestion", suggestion)
+        proposed.append(bool(suggestion))
+        assert case.corners() is None, (name, "the turn kept the corners of the output it left", case.corners())
+        assert case.generation() not in outputs, (name, "the page opened on an output the game had before")
+        code, picture = ask(page, "/image")
+        assert code == 200 and picture[:8] == PNG, (name, "the page's picture", code)
+        assert picture == (case.state / "s.png").read_bytes(), (name, "the page does not show the game's snapshot")
+        digest = hashlib.sha256(picture).hexdigest()
+        assert digest not in pictures, (name, "the page shows a picture of an output the game had before")
+        outputs.append(case.generation())
+        pictures.append(digest)
+
+    def turned(tag, what, chosen, stages, made, *rotation):
+        work, environment = beneath(tag)
+        turn["chosen"] = chosen
+        line = case.line(sinks, "0.25", *windows, *rotation)
+        _, found[tag] = asked_behind(case, what, chosen, line, stages, made, env=environment,
+                                     channel="program" if shown else None, archive=work if archived else None,
+                                     look=look)
+        assert case.generation() == outputs[-1], (name, what, "the output the game names behind the page's answer")
+        unpaused(what)
+        return archives_under(work)[0] if archived else None
+
+    # Under a preview the page behind a turn is played in a managed run, by either program
+    # (`turn_page_managed`): the line that is refused under a manifest is the one with no preview.
+    managed = context.answers["managed_turn_page"] if archived and not shown else None
+    if managed:
+        manifest = case.directory / "run.yaml"
+        manifest.write_text("state: running\ntelemetry_only: false\n")
+        work, environment = beneath("managed", {"HSTREAM_JOB_MANIFEST": str(manifest)})
+        run = case.launch(case.line(sinks, "0.25", *windows, TURN), env=environment, runner=False)
+        case.refused(run, managed[1], managed[2], "the page behind a turn in a managed run")
+        case.no_page(run, "a managed run's line that is refused")
+        assert not stages_of(run) and not archives_under(work), (
+            name, "a refused managed run made a mask or wrote", stages_of(run), archives_under(work))
+        assert case.corners() == wall and case.generation() == outputs[0], (
+            name, "a refused managed run changed the game", case.corners())
+        more["managed"] = "refused"
+    marked = turned("turned", "a turn of the saved output", ice, [MASK], [], TURN)
+    assert case.corners() == ice and len(case.pages) == 1, (name, "the first turn", case.corners(), len(case.pages))
+    if archived:
+        def reference(tag, *board):
+            work, environment = beneath(tag)
+            run = case.launch(case.line(sinks, "0.25", *windows, TURN, *board), env=environment)
+            case.ended(run, 0)
+            unpaused(tag)
+            case.no_page(run, "a launch at the rotation the game is turned to")
+            assert not stages_of(run), (name, tag, "a launch at the saved rotation made a mask", stages_of(run))
+            written = archives_under(work)
+            assert len(written) == 1, (name, tag, "the archives written", text_of(run)[-2000:])
+            return written[0]
+
+        states = reads.shown(marked, {"none": reference("off", HIDDEN), "chosen": reference("chosen")})
+        assert states == ["chosen"] * found["turned"], (name, "the board behind a turn", states)
+        assert case.corners() == ice and case.generation() == outputs[-1], (name, case.corners())
+    turn["retired"] = ice
+    turned("again", "a second turn, its mask of the first frame", wall, [MASK], context.answers["remade"],
+           TURN_AGAIN, FIRST_FRAME)
+    assert case.corners() == wall and len(case.pages) == 2, (name, "the second turn", case.corners(), len(case.pages))
+    assert len(set(outputs)) == 3 and len(set(pictures)) == 3, (name, "the outputs and their pictures", outputs)
+    after = harness.saved_state(case.root, context.game)
+    changed = sorted(path for path in set(case.before) | set(after) if case.before.get(path) != after.get(path))
+    maps = [path for path in changed if path.endswith(".pto") or path.startswith("mapping_")]
+    assert not maps, (name, "a turn replaced the alignment's files", maps)
+    case.close(artifacts=changed)
+    return dict(pages=2, frames=found, proposed=proposed, **more)
+
+
+def managed_command(case, line, root):
+    """`line` as a managed run's command, which is what a desktop's Play with an export on is: the finalizer
+    makes a run below `root`, which the launch is given as its output's root too, runs the line under the
+    run's manifest, keeps what the line prints in the run's log and publishes what it wrote into the game. The
+    command is one process to its launcher, which says the finalizer's lines and its program's (the prompts'
+    cases' wrapper). Returns the command and the run's name."""
+    from AmdPromptCases import MANAGED
+    finalizer = case.context.finalizer
+    assert finalizer, (case.name, "this case is a managed run: name the finalizer with --finalizer=PATH")
+    run = "case-" + uuid.uuid4().hex
+    wrapper = case.directory / "managed-run.py"
+    wrapper.write_text(MANAGED)
+    return [sys.executable, "-B", str(wrapper), str(case.directory / ("managed-" + run + ".log")),
+            str(root / case.game.name / "runs" / run / "pipeline.log"),
+            finalizer, "--game-dir", str(case.game), "--work-root", str(root), "--run-id", run, "--", *line], run
+
+
+def turn_page_managed_case(context, name):
+    """The selector's page behind a turn of the saved output IN A MANAGED RUN, under a preview beside the
+    Program archive: the desktop's Play with an export on, of a game whose board is in use, once its Rotation
+    control was moved and saved.
+
+    A game with saved corners, its board drawn. `turn_page_preview_archive`'s first line, under the desktop's
+    channels and the layout's variable, as a managed run: the finalizer makes the run and its manifest, runs
+    the line under it and publishes what it wrote. The turn retires the corners, and the turned output's rink
+    mask is made in passes; one page opens behind the restart's record, its picture the turned output's
+    snapshot and its draft the selector's own suggestion or none; the operator saves corners over HTTP; the
+    channel says its first picture once, behind the page's answer; the run plays its pairs to its limit and
+    ends well. Then the finalizer publishes: the run's receipt says complete, its working directory is gone,
+    and the game's directory gained what the receipt names and nothing else, among it the Program archive
+    under its published name, with a picture for each pair the run said. What else the run published is
+    said and not held: the play tracker's database, which a managed run records where the settings have the
+    telemetry on, as the baseline does. The game names another stitched output and holds the corners the
+    operator chose, its maps as they were, and the directory the layout's variable names is empty.
+
+    Either program plays the launch, so the table of answers has no word for it: a program that refuses the
+    line fails the case, its run ended with another status and no page opened.
+    """
+    case = Case(context, name)
+    wall, ice = case.wall(), case.ice()
+    case.set_corners(wall)
+    output, picture = case.generation(), hashlib.sha256((case.state / "s.png").read_bytes()).hexdigest()
+    kept = case.directory / "frame"
+    # A run publishes its paused picture only into a directory that is its user's alone.
+    kept.mkdir(mode=0o700)
+    root = case.directory / "output"
+    environment = case.preview_environment({"HM_OUTPUT_WORK_DIR": str(root),
+                                            "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)})
+    what = "a turn of the saved output in a managed run, under a preview beside an archive"
+    line = case.line("RENDER,ENCODE_FILE", "0.25", *WINDOWS, UNHEARD, TURN)
+    command, run_name = managed_command(case, line, root)
+    held = set(case.game.iterdir())
+    receipt_of = case.state / ("hstream-job-" + run_name + ".yaml")
+    work = root / case.game.name / "runs" / run_name
+    drafts = []
+
+    def look(page, draft):
+        # The turn has retired the corners and named its output by the time the page opens, and the page
+        # shows that output's snapshot. Its draft is the selector's own suggestion or none.
+        drafts.append(bool(draft_of_no_corners(draft, wall)))
+        assert case.corners() is None, (name, "the turn kept the corners of the output it left", case.corners())
+        assert case.generation() != output, (name, "the page opened on the output the game had before")
+        code, shown = ask(page, "/image")
+        assert code == 200 and shown[:8] == PNG, (name, "the page's picture", code)
+        assert shown == (case.state / "s.png").read_bytes(), (name, "the page does not show the game's snapshot")
+        assert hashlib.sha256(shown).hexdigest() != picture, (
+            name, "the page shows the picture of the output the game had before")
+
+    run, pairs = asked_behind(case, what, ice, command, [MASK], [], env=environment, channel="program", look=look)
+    assert len(case.pages) == 1 and case.corners() == ice and case.generation() != output, (
+        name, what, "the game behind the run", len(case.pages), case.corners())
+    left = sorted(path.name for path in kept.iterdir())
+    assert not left, (name, what, "a run that was never paused kept a file for the editor", left)
+    # What the finalizer published.
+    receipt = yaml.safe_load(receipt_of.read_text()) if receipt_of.is_file() else None
+    assert receipt and receipt.get("state") == "complete", (
+        name, what, "the run's receipt", receipt.get("state") if receipt else "none", text_of(run)[-3000:])
+    assert not work.exists(), (name, what, "the run's working directory is left", str(work))
+    named = [Path(item["destination"]) for item in receipt.get("artifacts") or []]
+    gained = set(case.game.iterdir()) - held
+    assert {path.resolve() for path in gained} == {path.resolve() for path in named}, (
+        name, what, "what the game's directory gained", sorted(path.name for path in gained),
+        sorted(path.name for path in named))
+    videos = [path for path in named if path.suffix.lower() in (".mp4", ".mkv")]
+    assert len(videos) == 1 and re.fullmatch(
+        re.escape(case.game.name) + r"-program_8k_output-with-audio-\d+\.mp4", videos[0].name), (
+            name, what, "the archives published", [path.name for path in videos])
+    # The published file is the finalizer's remux of what the run wrote, and its sound ends a quarter of a
+    # millisecond ahead of its pictures (fifteen pictures of 0.25025 s, sound of 0.25 s): it is held by its
+    # pictures, one for each pair, and not to picture and sound ending together, as a run's own file is.
+    frames = context.reads.frames(videos[0])
+    assert frames == pairs, (name, what, "the published archive's pictures and the run's pairs", frames, pairs)
+    after = harness.saved_state(case.root, context.game)
+    changed = sorted(path for path in set(case.before) | set(after) if case.before.get(path) != after.get(path))
+    maps = [path for path in changed if path.endswith(".pto") or path.startswith("mapping_")]
+    assert not maps, (name, what, "a turn replaced the alignment's files", maps)
+    case.close(artifacts=changed)
+    return dict(managed="played", pages=1, frames=pairs, proposed=drafts, published=sorted(path.name for path in named))
+
+
+def turn_unattended_case(context, name):
+    """A turn of the saved output with a board in use and nobody to ask, into the sink that discards.
+
+    A game with saved corners, its board drawn. Program's line at another rotation with prompts disabled
+    (HM_NO_SCOREBOARD=1): the turn retires the corners, the turned output's rink mask is made in passes, and
+    at the first picture the selector opens no page and saves the four zeros that switch the scoreboard off;
+    the run plays its pairs. Then, with corners in the game again, a second turn by a detached run
+    (HSTREAM_PROGRAM_BATCH=1): no page, and nothing is saved, so the game holds no corners behind it. Each
+    launch says the mask's stage and no stage of a solve and the restart's records as the program's role says
+    them, and the game names another stitched output behind each, its maps as they were.
+    """
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(wall)
+    outputs = [case.generation()]
+
+    def turn(what, rotation, variable, left):
+        run = case.launch(case.line("FAKE", "0.25", rotation), env={variable: "1"}, runner=False)
+        case.ended(run, 0)
+        text = text_of(run)
+        last = stages_of(run)
+        assert list(last) == [MASK] and set(last.values()) == {"complete"}, (name, what, "the stages of a turn", last)
+        records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
+        assert records == context.answers["restart"], (name, what, "the restart's records", records)
+        case.no_page(run, what)
+        pairs = len(pairs_of(run.log))
+        summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=\d+$", text, re.M)
+        assert summary and int(summary[1]) == pairs > 0, (name, what, "the pairs", text[-2000:])
+        assert case.generation() not in outputs, (name, what, "the launch did not turn the saved output")
+        outputs.append(case.generation())
+        assert case.corners() == left, (name, what, "the corners the launch left", case.corners())
+        return pairs
+
+    disabled = turn("a turn with prompts disabled", TURN, "HM_NO_SCOREBOARD", ZEROS)
+    case.set_corners(wall)
+    detached = turn("a turn by a detached run", TURN_AGAIN, "HSTREAM_PROGRAM_BATCH", None)
+    after = harness.saved_state(case.root, context.game)
+    changed = sorted(path for path in set(case.before) | set(after) if case.before.get(path) != after.get(path))
+    maps = [path for path in changed if path.endswith(".pto") or path.startswith("mapping_")]
+    assert not maps, (name, "a turn replaced the alignment's files", maps)
+    case.close(artifacts=changed)
+    return dict(frames=[disabled, detached])
+
+
 # The sinks of each case of the layout's picture, and whether its line is the panorama's.
 LAYOUTS = {"layout_discard": ("FAKE", False), "layout_preview": ("RENDER", False),
            "layout_preview_discard": ("RENDER,FAKE", False), "layout_archive": ("ENCODE_FILE", False),
@@ -2849,7 +3322,7 @@ def play_case(context, name):
     assert name in CASES + CAMERA_CASES, ("no such case", name)
     began = time.monotonic()
     function = (layout_case if name in LAYOUTS else under_outputs_case if name in UNDER
-                else globals()[name + "_case"])
+                else turn_page_case if name in TURNS else globals()[name + "_case"])
     found = function(context, name)
     found.update(case=name, role=context.role, seconds=round(time.monotonic() - began, 1))
     print(json.dumps(found), flush=True)
@@ -2867,14 +3340,16 @@ def main(arguments):
         return 2
     application = "--one" in arguments
     launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
-    arguments = [a for a in arguments if a != "--one" and not a.startswith("--launcher=")]
+    finalizer = next((a.split("=", 1)[1] for a in arguments if a.startswith("--finalizer=")), None)
+    arguments = [a for a in arguments if a != "--one" and not a.startswith(("--launcher=", "--finalizer="))]
     cli = str(Path(arguments[0]).resolve())
     names = arguments[1:] or cases_of(application)
     game, start = os.environ["HSTREAM_AMD_TEST_GAME_ID"], os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
     failures = []
     with tempfile.TemporaryDirectory(prefix="amd-scoreboard-cases-") as scratch:
         context = Context(cli, application, game, start, scratch,
-                          launcher=str(Path(launcher).resolve()) if launcher else None)
+                          launcher=str(Path(launcher).resolve()) if launcher else None,
+                          finalizer=str(Path(finalizer).resolve()) if finalizer else None)
         for name in names:
             try:
                 play_case(context, name)

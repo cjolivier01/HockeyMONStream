@@ -295,7 +295,8 @@ namespace {
 absl::StatusOr<std::string> apply_input_lens(
     const std::string& pto,
     const StitchInputLens& lens,
-    const std::array<StitchCameraOptics, 2>* cameras) {
+    const std::array<StitchCameraOptics, 2>* cameras,
+    LensFit fit) {
   if (cameras)
     for (const auto& camera : *cameras)
       if (const auto status = ValidateStitchCameraOptics(camera); !status.ok())
@@ -391,7 +392,10 @@ absl::StatusOr<std::string> apply_input_lens(
       for (size_t i = 0; i < sizes.size(); ++i) {
         const auto& policy = cameras ? (*cameras)[i].input_lens.optimization : lens.optimization;
         if (policy != "fixed") {
-          output << " v" << i << " b" << i << " d" << i << " e" << i;
+          output << " v" << i;
+          if (fit == LensFit::kPinhole)
+            continue;
+          output << " b" << i << " d" << i << " e" << i;
           if (policy == "auto")
             output << " a" << i << " c" << i;
         }
@@ -407,13 +411,14 @@ absl::StatusOr<std::string> apply_input_lens(
 } // namespace
 
 absl::StatusOr<std::string> ApplyStitchInputLens(const std::string& pto, const StitchInputLens& lens) {
-  return apply_input_lens(pto, lens, nullptr);
+  return apply_input_lens(pto, lens, nullptr, LensFit::kConfigured);
 }
 
 absl::StatusOr<std::string> ApplyStitchInputCameras(
     const std::string& pto,
-    const std::array<StitchCameraOptics, 2>& cameras) {
-  return apply_input_lens(pto, cameras[0].input_lens, &cameras);
+    const std::array<StitchCameraOptics, 2>& cameras,
+    LensFit fit) {
+  return apply_input_lens(pto, cameras[0].input_lens, &cameras, fit);
 }
 
 } // namespace hm::stitching

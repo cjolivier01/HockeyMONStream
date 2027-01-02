@@ -813,6 +813,9 @@ struct CameraExperimentDialog::Impl {
   void update_controls() {
     const auto state = preview.Poll();
     const bool loading = state.busy || state.seeking;
+    video->wait.observe(
+        !closing_result && (play_after_prepare || (preview_open && (playing || preview_loading || loading))),
+        state.frame && !loading ? static_cast<qint64>(*state.frame) : -1);
     const bool active = calculating || loading || closing_result.has_value();
     const bool editable = !active && !playing;
     const bool trial_editable = (!active || live_update) && !closing_result;

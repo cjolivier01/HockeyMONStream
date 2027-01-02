@@ -462,16 +462,25 @@ int main() {
   }
 
   // The documented order: the launch's runtime directory, the environment's
-  // scratch, /var/tmp. A managed run is offered its runtime directory alone.
+  // scratch, /var/tmp. Managed runs use only supervisor-owned directories.
   {
     ::unsetenv("HSTREAM_JOB_MANAGED_RUNTIME");
+    ::unsetenv("HSTREAM_WORKER_SCRATCH_DIR");
     ::setenv("HSTREAM_RUNTIME_CACHE_DIR", "/runtime/cache", 1);
     ::setenv("TMPDIR", "/job/scratch", 1);
     const auto both = LoadSnapshotScratch::Candidates();
     ::setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
     const auto managed = LoadSnapshotScratch::Candidates();
+    ::setenv("HSTREAM_WORKER_SCRATCH_DIR", candidate.c_str(), 1);
+    const auto worker = LoadSnapshotScratch::Candidates();
+    auto scratch = LoadSnapshotScratch::Create(1);
+    ok &= expect(
+        worker == std::vector<fs::path>{"/runtime/cache", candidate} && scratch &&
+            scratch->directory().parent_path() == user_root(candidate),
+        "an unusable runtime directory can fall back to the worker's scratch");
     ::setenv("HSTREAM_JOB_MANAGED_RUNTIME", "0", 1);
     const auto unmanaged = LoadSnapshotScratch::Candidates();
+    ::unsetenv("HSTREAM_WORKER_SCRATCH_DIR");
     ::unsetenv("HSTREAM_RUNTIME_CACHE_DIR");
     ::setenv("HSTREAM_JOB_MANAGED_RUNTIME", "1", 1);
     const auto managed_without_runtime = LoadSnapshotScratch::Candidates();

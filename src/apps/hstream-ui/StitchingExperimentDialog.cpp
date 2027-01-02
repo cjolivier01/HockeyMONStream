@@ -166,6 +166,7 @@ class StitchingExperimentVideoTarget : public hm::ui::NativePreviewSurface {
   }
 
   void set_renderer_active(bool active) {
+    wait.expect(active);
     // Qt owns idle pixels. While the runner owns the native target, keep its
     // frames out of the backing store without replacing the window's XID.
     const bool direct = active && QGuiApplication::platformName() == "xcb";
@@ -1937,6 +1938,12 @@ struct StitchingExperimentDialog::Impl {
     // flush the final unterminated line when this runner exits.
     QString pending = process->property("pendingAnsiLogLine").toString() + output;
     const int end = process->state() == QProcess::NotRunning ? pending.size() : pending.lastIndexOf('\n') + 1;
+    if (process == preview_process.get() && end > 0) {
+      static const QRegularExpression answered(
+          R"((?:^|\n)HSTREAM_PREVIEW channel=stitched status=(?:ready|failed|unavailable) )");
+      if (answered.match(pending.left(end)).hasMatch())
+        video->wait.expect(false);
+    }
     if (end > 0)
       insert_log_output(log, pending.left(end));
     process->setProperty("pendingAnsiLogLine", pending.mid(end));
@@ -2127,6 +2134,7 @@ struct StitchingExperimentDialog::Impl {
   }
 
   void stop_preview_process() {
+    video->wait.expect(false);
     stopping_preview = true;
     preview_replay_pending = false;
     const bool process_running = preview_process && preview_process->state() != QProcess::NotRunning;

@@ -170,6 +170,21 @@ int main() {
   ok &= expect(
       ordered.ok() && (*ordered)[0] == separate[1] && (*ordered)[1] == separate[0],
       "Camera optics must follow discovered orientation, not enumeration order");
+  StitchCameraSelection inherited{"auto", 108, 90, {}};
+  inherited.input_cameras = {{"GX010103.MP4", {108, 90, {}}}, {"GX010104.MP4", {108, 90, {}}}};
+  inherited.input_cameras.at("GX010103.MP4").configuration = "auto";
+  const auto auto_policies = resolve_stitch_input_camera_order("/game", config, inherited);
+  ok &= expect(
+      auto_policies.ok() && (*auto_policies)[0].auto_fov == true && (*auto_policies)[0].auto_lens == true &&
+          (*auto_policies)[1].auto_fov == true && (*auto_policies)[1].auto_lens == true,
+      "The solver must see both inherited Auto and a source's own Auto selector when flags are absent");
+  inherited.configuration = "manual";
+  inherited.input_cameras.at("GX010103.MP4").auto_fov = false;
+  const auto mixed_policies = resolve_stitch_input_camera_order("/game", config, inherited);
+  ok &= expect(
+      mixed_policies.ok() && (*mixed_policies)[0].auto_fov == false && (*mixed_policies)[0].auto_lens == false &&
+          (*mixed_policies)[1].auto_fov == false && (*mixed_policies)[1].auto_lens == true,
+      "A source override must preserve explicit false while the other camera inherits manual optics");
   auto reused = YAML::Clone(config);
   // A workspace reusing selected player frames copies chronological playback
   // order into the explicit roles, even when chapter two supplied the camera key.

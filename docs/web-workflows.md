@@ -878,6 +878,12 @@ older adapter cleaned still stages (`docs/camera-source-starts.md`). An incomple
 this explicit receipt-backed marker is still rejected. Historical published
 calibrations are never deleted by cleaning a successor.
 
+For `calibration-controls-stage`, a host-local artifact receipt includes
+`ctime_ns` as a decimal string from the synchronized descriptor. A supervisor
+can ask the worker to check the full identity of retained compute inputs
+without fetching their bytes. The portable workflow receipt still contains
+the SHA-256 digest.
+
 `calibration-controls-stage` (`calibration-controls-stage-v2`) stages ordinary
 unsaved Play controls in a private copy of a completed calibration. Qt Play and
 this adapter call `StitchingCalibrationControls` for the dependency stage,

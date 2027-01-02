@@ -140,7 +140,7 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     the calibration is made in passes there too, no pair comes while the page stands, and the
                     run then plays and publishes the database alone
 
-Three cases play the window's lines FROM THE RECORDING'S BEGINNING, whatever start the cases are given, as the
+Four cases play the window's lines FROM THE RECORDING'S BEGINNING, whatever start the cases are given, as the
 window writes them with its Playback start as shipped: there, not paced, the application makes the calibration
 in the graph the line asks for and goes on playing in that graph, with the launch's preview on it, where the
 launcher calibrates in passes and plays. Both dialogs are on, as shipped, and each is answered while the
@@ -172,6 +172,22 @@ preview's channel stands selected with no picture yet: its first picture comes b
                     on it. The leveling, the crop and the ice mask's review are asked and answered, and the
                     launch is paused as `kept_stitched` is; what each pause keeps is the program's own
                     (`program`)
+    kept_restart_corners
+                    Restart Stage in Stitching Calibration mode of a game whose scoreboard's corners were
+                    chosen, its playback paused once: what a desktop's operator does there of a game that has
+                    played. The game is the window's Play of a new game with the baseline's board, into the
+                    sink that discards, whose corners are chosen at that launch's page. The
+                    window takes them out again before its forced line is launched: its planner and the
+                    window itself write them null where they publish the Restart's plan, and the cleanup
+                    writes them null a third time, with the output's name. A case is no desktop and leaves the
+                    first two to the third: it stages the plan with the corners in the file and holds that
+                    the cleaner's line leaves none, under any of the six places a launch reads them from. The
+                    forced line under the stitched monitor then resolves no corners and is not refused; the
+                    leveling is asked and answered; the pause in its playback keeps a description alone, the
+                    stitcher's own sentence for an output without corners, and no picture; and the game
+                    holds no corners afterwards. A forced line that is typed with no owner over such a game
+                    is another launch, which no desktop sends: the configurator cleans for it itself, and
+                    the start-up refuses it under a preview on a kept graph (the start-up's rows hold that)
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
@@ -267,7 +283,7 @@ def launches():
 CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors", "board_moved", "new_named",
          "turned_stitched", "whole_play", "whole_archive", "whole_stop", "view_board", "whole_off",
          "whole_off_archive", "view_corners", "view_auto", "whole_begin", "kept_stitched", "kept_restart",
-         "kept_program"]
+         "kept_program", "kept_restart_corners"]
 # How long the application's page stands before its operator answers it in `whole_begin`, in seconds: a minute
 # and a half, as the scoreboard's cases hold a page behind a calibration (AmdScoreboardCases.py, PACE): past the
 # sixty seconds the application's watch gives a timed run that says no progress, and past the thirty seconds a
@@ -1130,6 +1146,154 @@ def kept_restart(line):
     again = there(line, play, owner, BOTH, "Restart Stage of the calibrated game, under the stitched monitor",
                   mask=False, asked=("leveling",))
     return dict(first=first["frames"], frames=again["frames"], prompts=again["prompts"], drawn=again["drawn"])
+
+
+def paused_playing(line, play, owner, script, what, mask, asked):
+    """One launch of the window's line from the recording's beginning, its prompts answered as `script` says,
+    paused once while it plays and stopped by the window's `q`: `paused_twice` without the pause in the solve.
+    Held beside what `calibrated_there` holds: every step taken; the pause's two acknowledgments, each once;
+    that the pause lies in the playback; what it kept in the layout's directory, a description alone in the
+    program's own words for a pause in the playback, and nothing there at the end; and no pair between the
+    pause's acknowledgment and the request of its resume. Returns what it found, with the sentence the pause
+    kept."""
+    case, context, base = line.case, line.context, launches()
+    pace = context.pace
+    expected = context.windows["paused"]["stitched" if play.calibration_mode else "program"][1]
+    operator = Operator(case, script)
+    seen = {}
+
+    def keeps(process, found):
+        """The act at the pause's acknowledgment: what the pause kept is read and taken away, and the process
+        stands still for a while."""
+        seen["playing"] = kept_there(line)
+        for path in line.layout_frames.iterdir():
+            path.unlink()
+        base.stand_still(pace.still)(process, found)
+        return None
+
+    def acknowledged(text):
+        assert not text.startswith("runtime process pause failed"), (line.name, what, "the pause failed", text.strip())
+        return text == base.prepared(1)
+
+    # The launch's prompts, each answered where it is asked, up to the channel's first picture: one step for
+    # every prompt the script has an answer for and one for the picture. A launch that asks fewer comes to its
+    # picture earlier, and the steps it left are taken by the lines that follow; one that asks a prompt the
+    # case does not expect is answered all the same, and what was asked is held behind the launch.
+    ready = "HSTREAM_PREVIEW channel=%s status=ready " % shown_channel(play)
+    picture = []
+
+    def before_the_picture(text):
+        if picture:
+            return "behind"
+        if operator.sees(text):
+            return "asked"
+        if text.startswith(ready):
+            picture.append(text)
+            return "shown"
+        return False
+
+    def answers(process, found):
+        return operator.acts(process) if found == "asked" else None
+
+    steps = ([(before_the_picture, answers)] * (len(script) + 1) +
+             [(base.More(PAUSED_AFTER), "@process-pause 1"), (acknowledged, keeps),
+              (base.After(pace.quiet), "@process-resume 1"), (base.resumed(1), None),
+              (base.More(STOPPED_AFTER), "q")])
+    began = time.time()
+    # A stand-in's launch is read in step, where its test says so: a program's never is.
+    run = base.play(line.words(play), line.environment(play), steps, context.patience,
+                    in_step=getattr(context, "in_step", False))
+    read = calibration.Run(run.code, [text for _, text in run.log], run.left)
+    case.times = ["%.6f %s" % (began + when, text) for when, text in run.log]
+    case.keep(read)
+    line.said = [text.strip() for _, text in run.log]
+    text = calibration.text_of(read)
+    assert "does not yet support" not in text, (line.name, what, "the line was refused", text[-3000:])
+    assert not operator.problems, (line.name, what, "what the operator found", operator.problems, text[-3000:])
+    assert len(run.taken) == len(steps), (line.name, what, "the launch stopped answering at step", len(run.taken),
+                                          len(steps), text[-3000:])
+    assert "runtime process pause failed" not in text, (line.name, what, "a pause failed", text[-2000:])
+    found = calibrated_there(line, play, owner, script, read, run.log, operator, what, mask, asked)
+    lines = [entry for _, entry in run.log]
+    told = [entry for entry in lines if entry.startswith("HSTREAM_PROCESS_PAUSE ")]
+    assert told == [base.prepared(1), base.resumed(1)], (line.name, what, "the acknowledgments", told)
+    pairs = [index for index, entry in enumerate(lines) if entry.startswith("HSTREAM_AMD_FRAME ")]
+    assert pairs and pairs[0] < lines.index(base.prepared(1)), (
+        line.name, what, "the pause lies in the playback", pairs[:1], lines.index(base.prepared(1)))
+    names, described = seen["playing"]
+    assert names == ["frame.json"] and described.get("error") == expected and "source" not in described, (
+        line.name, what, "what the pause kept", names, described, expected)
+    assert described.get("generation") == "1", (
+        line.name, what, "the pause a kept description names", described.get("generation"))
+    # From the pause's acknowledgment to the step that asks for its resume, the lines read between the two.
+    at_step = next(index for index, (when, _) in enumerate(steps) if when is acknowledged)
+    between = [entry for _, entry in run.log[run.taken[at_step][1]:run.taken[at_step + 1][1]]
+               if entry.startswith("HSTREAM_AMD_FRAME ")]
+    assert not between, (line.name, what, "a pair was said while the process was paused", between[:2])
+    nothing_kept(line, what + ", behind its pause")
+    return dict(found, kept=described["error"])
+
+
+# The six places a launch reads its scoreboard's corners from in a game's settings: the canonical key, and the
+# cropper's own under either spelling, typed or among its properties or its private properties.
+def corners_held(saved):
+    """What a game's settings hold for its scoreboard's corners, place by place, where a place holds anything
+    but a null."""
+    held = {}
+    canonical = ((saved.get("rink") or {}).get("scoreboard") or {}).get("perspective_polygon")
+    if canonical is not None:
+        held["rink.scoreboard.perspective_polygon"] = canonical
+    cropper = (saved.get("pipeline") or {}).get("hmplaycropper") or {}
+    for group in ("", "properties", "private-properties"):
+        section = cropper if not group else (cropper.get(group) or {})
+        for name in ("scoreboard_perspective_polygon", "scoreboard-perspective-polygon"):
+            if isinstance(section, dict) and section.get(name) is not None:
+                held["pipeline.hmplaycropper." + (group + "." if group else "") + name] = section[name]
+    return held
+
+
+def kept_restart_corners(line):
+    """Restart Stage in Stitching Calibration mode of a game whose scoreboard's corners were chosen, its
+    playback paused once: what a desktop's operator does there of a game that has played. The game is the
+    window's Play of a new game with the baseline's board, its corners chosen at that launch's page. The
+    window's planner and the window write those corners null where they publish the Restart's plan, and the
+    cleanup writes them null again, with the output's name; a case is no desktop, stages the plan with the
+    corners still in the file, and holds that the cleaner's line leaves none. The forced line under the
+    stitched monitor then resolves no corners."""
+    line.start = 0
+    case = line.case
+    # A game that has played: the window's Play of a new game with the baseline's board, into the sink that
+    # discards, its calibration made in passes under its prompts, and the corners chosen at its page.
+    owner = line.staged(board=BASELINES_BOARD)
+    what = "the window's Play of a game still to calibrate, its board's corners chosen at the page"
+    first = calibrated_under(line, line.play(owner, embedded=False, render=False, drivegpt=False), owner, BOTH,
+                             what, page=answers_page(line, CORNERS))
+    page_answered(line, CORNERS, what)
+    played = case.saved()
+    output = (played.get("rink") or {}).get("stitched_output_generation")
+    assert output and corners_held(played) == {"rink.scoreboard.perspective_polygon": CORNERS}, (
+        line.name, "the game that has played: its output's name and its corners", output, corners_held(played))
+    # The window's plan of a Restart in Stitching Calibration mode, with the corners still in the file.
+    owner = line.staged(record=PANORAMAS_RECORD, restart=True,
+                        board=dict(rink=dict(scoreboard=dict(perspective_polygon=CORNERS))))
+    staged = case.saved()
+    assert corners_held(staged) == {"rink.scoreboard.perspective_polygon": CORNERS} and (
+        staged["rink"].get("stitched_output_generation") == output), (
+            line.name, "the Restart's plan over the chosen corners", corners_held(staged), staged.get("rink"))
+    play = line.play(owner, forced=True, calibration_mode=True)
+    line.cleaned(owner, play)
+    cleaned = case.saved()
+    assert not corners_held(cleaned), (
+        line.name, "the cleanup left the corners of the output it removed", corners_held(cleaned))
+    assert "stitched_output_generation" not in (cleaned.get("rink") or {}), (
+        line.name, "the cleanup left the name of the output it removed", cleaned.get("rink"))
+    again = paused_playing(line, play, owner, BOTH,
+                           "Restart Stage of a game whose corners were chosen, under the stitched monitor, paused "
+                           "in its playback", mask=False, asked=("leveling",))
+    after = case.saved()
+    assert not corners_held(after), (line.name, "the Restart left corners in the game", corners_held(after))
+    return dict(first=first["frames"], frames=again["frames"], prompts=again["prompts"], drawn=again["drawn"],
+                kept=again["kept"], corners=corners_held(after))
 
 
 def kept_program(line):

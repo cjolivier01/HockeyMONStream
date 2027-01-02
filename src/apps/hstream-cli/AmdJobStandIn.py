@@ -484,6 +484,33 @@ def program(words):
             # saved output, is refused for the first setting of the window's that its line names.
             what = ("calibrating: the launch's options or overlay name stitching.canvas_renderer, and a launch "
                     "that calibrates %s names only the settings its table opens (kOpenCalibrationSettings)" % game)
+        elif not stage and fault != "plays_a_board_behind":
+            # The scoreboard's question of a job whose board would have no corners behind its mask's passes or
+            # a turn, which retires them: with nobody to ask the job's own refusal, with an operator the
+            # refusal of the page in a managed run, which ends with what the launch lacks: a job has no
+            # preview. A turn makes the turned output's mask and nothing else, and each sentence says so.
+            text = (state / "config.yaml").read_text()
+            named = re.search(r"^  stitched_output_generation: (.*)$", text, re.M)
+            turned = named is not None and named.group(1) != (
+                "unturned" if rotation == 0 else "turned by %s" % rotation)
+            passes = calibration_state(state / "config.yaml").get("rink_mask_status") == "pending"
+            unchosen = re.search(r"^\s*perspective_polygon:\s*~\s*$", text, re.M) is not None
+            drawn = options.get("pipeline.hmplaycropper.show-scoreboard") != "0"
+            if drawn and (turned or (passes and unchosen)):
+                made = "a turn of the saved output" if turned else "a calibration"
+                once = "once the turned output's rink mask is made" if turned else "once the game is calibrated"
+                detached = os.environ.get("HSTREAM_PROGRAM_BATCH") == "1"
+                if detached or os.environ.get("HM_NO_SCOREBOARD") == "1":
+                    what = ("an encode job whose scoreboard has no corners behind %s, with nobody to ask "
+                            "(--encode-job with %s=1): the launch draws or reads a scoreboard, and Program of %s "
+                            "would come to its first picture without corners %s; no launch has played a job "
+                            "there" % (made, "HSTREAM_PROGRAM_BATCH" if detached else "HM_NO_SCOREBOARD", game,
+                                       once))
+                else:
+                    what = ("selecting the scoreboard's corners behind %s in a managed run: the launch draws or "
+                            "reads a scoreboard, and Program of %s would ask for its corners at its first picture "
+                            "%s; the launch has no preview, and no launch of the one application has played "
+                            "that page under a manifest without one" % (made, game, once))
         if what:
             return refused(REFUSED_AT_THE_START % ("starting a launch" if fault == "refusal_other_words" else what), 78)
     if not manifest or (stage and not stitched_job and fault != "launcher_plays_the_panorama"):

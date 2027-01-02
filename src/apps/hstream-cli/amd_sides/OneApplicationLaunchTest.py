@@ -245,9 +245,17 @@ JOB_NOBODY_BEHIND_A_TURN = ("an encode job whose scoreboard has no corners behin
                             "nobody to ask (--encode-job with %s=1): the launch draws or reads a scoreboard, and "
                             "Program of game would come to its first picture without corners once the turned output's "
                             "rink mask is made; no launch has played a job there")
-JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
-                       "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
-                       "for its corners at its first picture once the turned output's rink mask is made")
+# The page behind a turn in a managed run with no preview, which a job's run is: the managed run's refusal, in
+# the turn's words.
+TURNS_TO_A_PAGE_IN_A_RUN = (
+    "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws or "
+    "reads a scoreboard, and Program of game would ask for its corners at its first picture once the turned "
+    "output's rink mask is made; ")
+# The sentence ends with what the launch is: one with no preview, as a job is and a run into archives alone.
+TURNS_TO_A_PAGE_UNDER_A_MANIFEST = TURNS_TO_A_PAGE_IN_A_RUN + (
+    "the launch has no preview, and no launch of the one application has played that page under a manifest "
+    "without one")
+JOB_TURNS_TO_A_PAGE = TURNS_TO_A_PAGE_UNDER_A_MANIFEST
 # Hugin's tools, each named by its variable as a program every host has: a launch the start-up sees solving is
 # asked for the tools a solve runs, and this test does not depend on Hugin being installed.
 TOOLS = {name: "/bin/true" for name in ("HM_PTO_GEN", "HM_AUTOOPTIMISER", "HM_PANO_MODIFY", "HM_PANO_TRAFO",
@@ -1460,6 +1468,55 @@ def main():
     program_refused(["--enable-sinks=ENCODE_FILE"], under_manifest,
                     "a managed run into ENCODE_FILE of a game without a rink mask, with an operator to ask", run_of,
                     line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml", HSTREAM_AMD_PREVIEW_OFFSCREEN="1")
+    # A new alignment made in the launch's own graph over four real corners of the game's file (unit 30d): a
+    # game under a saved owner whose settings name a stitched output and corners, without its six mapping
+    # files, launched with a rink mask of the first frame. The cropper of that graph would be handed those
+    # corners at the launch and ask nobody: refused by name. The same game with the four zeros for corners
+    # is asked for its alignment's settings, as any solve is: the scoreboard's question let it by. So it is
+    # over the game's corners where the application's configurator takes the saved output out of its
+    # document first (one mapping file gone of six, a forced line) and where the alignment is made in passes.
+    gone = tuple(name for name in ALIGNMENT if name.startswith("mapping_"))
+    first_frame = ["--options=stitching.rink_mask_frame_time=auto", "--start-time=1"]
+    cornered = (PROGRAM_SETTINGS +
+                "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
+    outside = ("calibrating: the launch's options or overlay name stitching.use_cuda_pano_n, and a launch that "
+               "calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+               "kWindowCalibrationSettings)")
+    outside_key = "--options=stitching.use_cuda_pano_n=true"
+    program_refused(first_frame,
+                    "selecting the scoreboard's corners behind a new alignment made in the launch's own graph: "
+                    "game's alignment would be made in the graph the launch asks for (a file of the alignment is "
+                    "missing), and the cropper of that graph is handed, at the launch, the corners the launch's "
+                    "settings hold for the output it replaces: it would ask nobody, and draw or read the scoreboard "
+                    "at them; make the alignment with a rink mask of a selected time, which is made in passes, or "
+                    "from settings that hold no corners",
+                    "Program of a game without its mapping files, a mask of the first frame, over the game's corners",
+                    program_game(cornered, without=gone), **TOOLS)
+    program_refused([*first_frame, outside_key], outside,
+                    "the same game with the four zeros for its corners, with a key outside the tables",
+                    program_game(PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], "
+                                 "[0, 0]]}\n", without=gone), **TOOLS)
+    program_refused([*first_frame, outside_key], outside,
+                    "the game with one mapping file gone of six, over its corners, with a key outside the tables",
+                    program_game(cornered, without=gone[:1]), **TOOLS)
+    program_refused([*first_frame, "--force-reconfigure", outside_key], outside,
+                    "the game with all its files, forced, over its corners, with a key outside the tables",
+                    program_game(cornered), **TOOLS)
+    program_refused(["--start-time=1", outside_key], outside,
+                    "the game without its mapping files, its alignment made in passes, with a key outside the tables",
+                    program_game(cornered, without=gone), **TOOLS)
+    # The same game without the saved output's name beside its corners, which a hand's edit or a layer above
+    # the game can leave: with the board in use the launcher's resolver is asked of the launch as launched,
+    # with its corners, and holds corners to a saved output's name. Refused in the launcher's words, ahead
+    # of the sentence of a new alignment over corners.
+    output_name = "  stitched_output_generation: an-output\n"
+    expect(output_name in cornered, "the test's Program settings name a stitched output")
+    program_refused(first_frame,
+                    "a Program launch the AMD launcher refuses: Scoreboard requires a saved output-generation "
+                    "identity",
+                    "Program of a game with its corners and no saved output's name, without its mapping files, a "
+                    "mask of the first frame",
+                    program_game(cornered.replace(output_name, ""), without=gone), **TOOLS)
     recorded = beside + "beside a recording the launch names (a telemetry directory with RENDER and FAKE)"
     named = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"
     program_refused([named], recorded,
@@ -1540,6 +1597,33 @@ def main():
         expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
         expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
         expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    # The stitcher's untoned corners behind a new alignment made in the launch's own graph (unit 30d): the game
+    # without its mapping files and with four real corners, its own settings with a reading layout in use,
+    # on the panorama's line, which has no cropper. The configurator gives the stitcher of that graph the
+    # corners the settings hold, to leave untoned for the reader: the corners of the output the launch
+    # replaces. Refused by name; Program's line of the same game reads its board and is refused for it.
+    read_and_cornered = (PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], "
+                         "[400, 150], [100, 150]], readings: {layout: %s}}\n" % layout)
+    playback_refused([],
+                     "leaving the corners of the output a launch replaces untoned on the output it makes: game's "
+                     "alignment would be made in the graph the launch asks for (a file of the alignment is "
+                     "missing), and the stitcher of that graph is given, at the launch and where the stitch is of "
+                     "ten bits, the corners the launch's settings hold for the output it replaces, to leave untoned "
+                     "for the reader of its scoreboard: their region of the new output would stay untoned; make the "
+                     "alignment with a rink mask of a selected time, which is made in passes, or from settings that "
+                     "hold no corners",
+                     "the panorama's line of a game without its mapping files, a layout in use, over its corners",
+                     program_game(read_and_cornered, without=gone), **TOOLS)
+    program_refused(first_frame,
+                    "selecting the scoreboard's corners behind a new alignment made in the launch's own graph: "
+                    "game's alignment would be made in the graph the launch asks for (a file of the alignment is "
+                    "missing), and the cropper of that graph is handed, at the launch, the corners the launch's "
+                    "settings hold for the output it replaces: it would ask nobody, and draw or read the scoreboard "
+                    "at them; make the alignment with a rink mask of a selected time, which is made in passes, or "
+                    "from settings that hold no corners",
+                    "Program of the same game, which reads its board: the board in use is refused first",
+                    program_game(read_and_cornered, without=gone), **TOOLS)
 
     # The stitched playback under a window (unit 29b): its line with the render sink, alone or beside the sink
     # that discards, is opened for a game whose calibration is complete. That launch needs a device and is not
@@ -1797,20 +1881,40 @@ def main():
     # A rotation of the stitched output, for an archive's line as for Program's other one: a launch of
     # another rotation than the saved output's turns it, whichever sinks it names, and the board this game
     # switches off by its corners would be drawn once the turn has retired them, and its corners asked for
-    # behind the mask (unit 30d). With an archive or a preview on the line that page is refused by name
-    # before the game is claimed, in the turn's own sentence: no launch has played the page behind a turn.
-    behind_turn = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
-                   "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask for "
-                   "its corners at its first picture once the turned output's rink mask is made")
+    # behind the mask (unit 30d). That page is played on every set of sinks, so the launch goes on and needs
+    # a device: what is made here is what such a turn is refused for behind the scoreboard's question, a key
+    # outside the calibration's tables. In a managed run with no preview, as into archives alone, the page is
+    # refused by name before the game is claimed, in the managed run's sentence: a turn makes its rink mask,
+    # and no launch has played the page under a manifest without a preview. Under a preview it is played
+    # where that mask is made in passes (below).
+    behind_the_page = ("calibrating: the launch's options or overlay name stitching.use_cuda_pano_n, and a launch "
+                       "that calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+                       "kWindowCalibrationSettings)")
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
-        program_refused(["--enable-sinks=" + sinks, "--options=stitching.post_stitch_rotate_degrees=1.5"],
-                        behind_turn, f"Program into {sinks} turned by an option", switched_off,
-                        line=PROGRAM_OF)
-        program_refused(["--enable-sinks=" + sinks], behind_turn,
-                        f"Program into {sinks} of a game whose mask was made for a rotation",
+        program_refused(["--enable-sinks=" + sinks, "--options=stitching.post_stitch_rotate_degrees=1.5", stitcher],
+                        behind_the_page, f"Program into {sinks} turned by an option, with a key outside the tables",
+                        switched_off, line=PROGRAM_OF)
+        program_refused(["--enable-sinks=" + sinks, stitcher], behind_the_page,
+                        f"Program into {sinks} of a game whose mask was made for a rotation, with such a key",
                         program_game(PROGRAM_SETTINGS +
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
                                      recorded), line=PROGRAM_OF)
+    run_of = dict(switched_off)
+    run_of["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
+    program_refused(["--enable-sinks=" + ARCHIVES, "--options=stitching.post_stitch_rotate_degrees=1.5"],
+                    TURNS_TO_A_PAGE_UNDER_A_MANIFEST, "Program into archives turned by an option, in a managed run",
+                    run_of,
+                    line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    # Under a preview a managed run's page is played behind a calibration made in passes (unit 30n), and a
+    # turn's rink mask is made in passes too: that launch goes on and needs a device (the scoreboard's case
+    # turn_page_managed plays it). What is made here is what it is refused for behind the scoreboard's
+    # question, a key outside the calibration's tables.
+    program_refused(["--enable-sinks=RENDER,ENCODE_FILE", "--options=stitching.post_stitch_rotate_degrees=1.5",
+                     stitcher],
+                    behind_the_page,
+                    "Program under a preview beside its archive turned by an option, in a managed run, with a key "
+                    "outside the tables", run_of,
+                    line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml", HSTREAM_AMD_PREVIEW_OFFSCREEN="1")
 
     # A scoreboard in use on Program's line. The camera's switch alone is no camera to the launcher's
     # resolver, which draws from the camera's own crop: refused in the launcher's words on every line of
@@ -2587,7 +2691,7 @@ def main():
     job_refused([*stitched_only, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
                 "the stitched-only job with a forced calibration", running, **under)
     # A job that turns the saved output is its line's launch that turns. Program's job would ask for its
-    # board's corners at a page behind the mask's passes, under its archive: the scoreboard's own refusal. The
+    # board's corners at a page behind the mask's passes, in a managed run: the scoreboard's own refusal. The
     # stitched-only job goes on and needs a device; here it also names a key neither of its tables opens.
     job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_TURNS_TO_A_PAGE,
                 "a job that turns the saved output, whose board would be asked for at a page", running, **under)
