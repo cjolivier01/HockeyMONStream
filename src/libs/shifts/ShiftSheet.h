@@ -41,7 +41,9 @@ namespace hm::shifts {
 inline constexpr char kSheetFormat[] = "hstream-shift-sheet-v1";
 // A sheet of every shift a list may hold is under two megabytes; this bounds what is read of another file.
 inline constexpr size_t kMaximumSheetBytes = size_t{4} << 20;
-// More than a list with a game's corrections can have shifts, so that a sheet that is written can be read.
+// Twice as many as a list may hold shifts. What a game's corrections leave standing of a list can be more,
+// where a cut goes through shifts of one player that overlap: PrintSheet writes no sheet of more rows or of
+// more bytes than these, so that a sheet that is written can be read.
 inline constexpr size_t kMaximumSheetRows = 65536;
 
 // What a sheet is written for, which its first line says.
@@ -61,7 +63,9 @@ struct PrintedSheet {
   size_t outside = 0;
 };
 // The sheet of a list as the game's corrections leave it. InvalidArgument for a source that is none: a list's
-// or an archive's name that is no name, a hash that is none, an archive without a length.
+// or an archive's name that is no name, a hash that is none, an archive without a length. FailedPrecondition
+// for a list of which more shifts stand in the archive than kMaximumSheetRows, or whose sheet would be larger
+// than kMaximumSheetBytes: ParseSheet would not read it back.
 absl::StatusOr<PrintedSheet> PrintSheet(
     const SheetSource& source,
     const ShiftList& list,
@@ -86,11 +90,13 @@ struct Sheet {
 };
 // A sheet as a spreadsheet program saves it: with or without a byte order mark, its lines ended either way,
 // cells in quotes or not, rows padded with empty cells, empty rows, columns in any order with columns of the
-// person's own among them. A number may come back without a zero it began with, a time as seconds, as M:SS
-// or as H:MM:SS, each with a fraction of zeros or without, or as the time of day a spreadsheet makes of
-// H:MM:SS that is typed (`12:12:34 AM` for 0:12:34). InvalidArgument for a file that is no sheet, by what it
-// is where that can be told (separated by semicolons or tabs, UTF-16), and for a cell that cannot be read as
-// its value, by its line and its column. No text of the file is repeated.
+// person's own among them. The cells of the first line move with their columns, so the format's name is the
+// cell of that line that holds it, wherever it stands, and the line's other cells are read in any order, past
+// empty ones. A number may come back without a zero it began with, a time as seconds, as M:SS or as H:MM:SS,
+// each with a fraction of zeros or without, or as the time of day a spreadsheet makes of H:MM:SS that is typed
+// (`12:12:34 AM` for 0:12:34). InvalidArgument for a file that is no sheet, by what it is where that can be
+// told (separated by semicolons or tabs, UTF-16), and for a cell that cannot be read as its value, by its line
+// and its column. No text of the file is repeated.
 absl::StatusOr<Sheet> ParseSheet(std::string_view text);
 
 // What the game holds when a sheet comes back.
@@ -125,10 +131,13 @@ struct SheetPlan {
 // shift that was dropped earlier) the statements that put that right follow.
 //
 // FailedPrecondition where the list or the corrections are not the ones the sheet was written for, or the
-// sheet's rows are not the rows this build writes for them: the sheet is to be written again. InvalidArgument,
-// by the line and the column, for a row that cannot be read against the game: an `id` the sheet was not
-// written with or has twice, a number no roster and no row of the sheet holds, a time past the archive's
-// end, a row that ends at or before its start. Nothing is planned for a sheet with one such row.
+// sheet's rows are not the rows this build writes for them: the sheet is to be written again. InvalidArgument
+// for a row that cannot be read against the game, by its line, and by its column where one cell is at fault:
+// an `id` the sheet was not written with or has twice, a number neither the game's roster nor the list has on
+// that side, a time past the archive's end; and, by its line alone, a row that ends at or before its start.
+// Nothing is planned for a sheet with one such row. Internal where the statements still do not make the list
+// show the rows after they were put right eight times, which rows over shifts of one player that overlap in a
+// pile can come to: the sheet is given up, and nothing is planned of it either.
 // `roster` is null for a game without one.
 absl::StatusOr<SheetPlan> PlanSheet(
     const Sheet& sheet,

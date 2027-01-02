@@ -190,8 +190,9 @@ int Sheet(const std::vector<std::string>& words) {
     throw UsageError{"--out names the file the sheet is written to"};
   request.game_id = GameIdOf(game, arguments.Value("--game-id"));
 
-  // Every value comes from the baseline, and none has a fallback here. A sheet that goes where --out says
-  // is no write into the game, and does not ask how long a busy game is waited for.
+  // Every value comes from the baseline, and none has a fallback here. How long a busy game is waited for is
+  // asked only where the command chooses the place: a sheet that goes where --out says is the person's file,
+  // also where that place lies below the game directory, and no owner of the game is looked for.
   const auto settings = ReadShiftSettings("sheet", !out);
   if (!settings)
     return kConfiguration;
@@ -217,7 +218,9 @@ int Sheet(const std::vector<std::string>& words) {
           "goes under " +
           (game / shifts::kVideoDirectory).string() +
           ", which is where it is written without --out, or outside the game"));
-    if (Inside(directory, root / "_hockeymon"))
+    // The private state where its links lead, as the directory is: a state directory that is a symbolic link
+    // is the directory it names.
+    if (Inside(directory, fs::weakly_canonical(root / "_hockeymon", error)))
       return Fail(absl::InvalidArgumentError(
           *out + " lies in the game's private state, which holds what the game keeps: a sheet goes under " +
           (game / shifts::kVideoDirectory).string() + " or outside the game"));
@@ -251,7 +254,7 @@ int Sheet(const std::vector<std::string>& words) {
       return Fail(absl::AlreadyExistsError(*out + " exists, and sheet does not replace a file"));
   } else {
     // The sheet's name: the game directory's own as the command was given it, cleaned, as a video has it,
-    // then the list, then the first version no entry of the directory has.
+    // then the list, then one more than the highest version an entry of the directory has under that name.
     std::string directory = game.lexically_normal().filename().string();
     if (directory.empty() || directory == "." || directory == "..")
       directory = fs::weakly_canonical(game, error).filename().string();

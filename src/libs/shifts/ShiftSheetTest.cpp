@@ -186,16 +186,23 @@ struct Edited {
   //   1  a byte order mark, CR LF, every row padded with empty cells to the widest, empty rows at the end
   //   2  every cell in quotes, a CR alone after each line, no line end after the last
   //   3  the columns in another order with a column of the person's own between them, whose cells hold a
-  //      comma, a quote and a line end; the rows from the last to the first
+  //      comma, a quote and a line end; the rows from the last to the first. A spreadsheet moves the cells
+  //      of a column together, so the cells of the first line go with their columns: the format's name, which
+  //      was written into the first column, stands in the last.
   std::string Saved(int way = 0) const {
     std::vector<std::vector<std::string>> lines{first};
     lines.insert(lines.end(), rows.begin(), rows.end());
     if (way == 3) {
-      std::vector<std::vector<std::string>> moved{first};
-      for (size_t i = 0; i < rows.size(); ++i) {
-        const std::vector<std::string>& row = rows[i == 0 ? 0 : rows.size() - i];
-        std::vector<std::string> cells(row.rbegin(), row.rend());
-        cells.insert(cells.begin() + 2, i == 0 ? "notes" : i % 2 ? "a \"note\", of\nmine" : "");
+      size_t columns = first.size();
+      for (const auto& row : rows)
+        columns = std::max(columns, row.size());
+      std::vector<std::vector<std::string>> moved;
+      for (size_t i = 0; i <= rows.size(); ++i) {
+        // The first line, the names of the columns, then the rows from the last.
+        std::vector<std::string> cells = i == 0 ? first : rows[i == 1 ? 0 : rows.size() - i + 1];
+        cells.resize(columns);
+        std::reverse(cells.begin(), cells.end());
+        cells.insert(cells.begin() + 2, i == 0 ? "" : i == 1 ? "notes" : i % 2 ? "" : "a \"note\", of\nmine");
         moved.push_back(cells);
       }
       lines = moved;
@@ -476,6 +483,110 @@ void ASheetThatComesBackAsItWas() {
   Edited sorted = made.Sheet();
   std::reverse(sorted.rows.begin() + 1, sorted.rows.end());
   same(made.Comes(sorted), nothing, "Rows in another order");
+}
+
+// A spreadsheet moves the cells of a column together, the first line's among them. The format's name is
+// written into the first column, which is the column `id`: it stands wherever that column was moved to, and
+// behind an empty cell where a column was put before it.
+void ColumnsThatMoved() {
+  const Fixture made;
+  // A sheet's lines as a spreadsheet has them, each as wide as the widest, with the columns in another order.
+  // The sheet is written with nine columns, 0 to 8: a column 9 is one of the person's own, with a name in the
+  // line of names and nothing in the first line.
+  const auto moved = [](const Edited& sheet, const std::vector<size_t>& order, bool quoted) {
+    std::vector<std::vector<std::string>> lines{sheet.first};
+    lines.insert(lines.end(), sheet.rows.begin(), sheet.rows.end());
+    size_t columns = 0;
+    for (const auto& line : lines)
+      columns = std::max(columns, line.size());
+    std::string text;
+    for (size_t i = 0; i < lines.size(); ++i) {
+      lines[i].resize(columns);
+      for (size_t place = 0; place < order.size(); ++place) {
+        const std::string cell = order[place] < columns ? lines[i][order[place]] : i == 1 ? "notes" : i > 1 ? "x" : "";
+        text += (place == 0 ? "" : ",") + (quoted && !cell.empty() ? "\"" + cell + "\"" : cell);
+      }
+      text += "\n";
+    }
+    return text;
+  };
+  const std::vector<std::pair<std::vector<size_t>, std::string>> layouts = {
+      {{1, 2, 3, 4, 5, 6, 7, 8, 0}, "the column id moved behind the last"},
+      {{1, 2, 3, 4, 0, 5, 6, 7, 8}, "the column id moved behind the column end"},
+      {{9, 0, 1, 2, 3, 4, 5, 6, 7, 8}, "a column of the person's own put before the first"},
+      {{0, 2, 1, 3, 4, 5, 6, 7, 8}, "the columns side and number in each other's place"}};
+  const std::string nothing = "nothing | 6 rows: 6 unchanged, 0 moved, 0 given, 0 added; 0 removed";
+  const Edited changed = made.Sheet().Set(2, "start", "500").Remove(5);
+  for (const auto& [order, what] : layouts)
+    for (const bool quoted : {false, true}) {
+      const std::string how = what + (quoted ? ", its cells in quotes" : "");
+      same(Planned(made.Plan(moved(made.Sheet(), order, quoted))), nothing, "A sheet nobody touched but for " + how);
+      same(
+          Planned(made.Plan(moved(changed, order, quoted))),
+          "off-shift home:71 900000-960000; on home:17 800000-812500 | 5 rows: 4 unchanged, 1 moved, 0 given, 0 added; "
+          "1 removed",
+          "A changed sheet with " + how);
+    }
+  // The first line begins with whatever column stands first, and with an empty cell before a column that was
+  // put there.
+  const std::string last = moved(made.Sheet(), layouts[0].first, false);
+  expect(last.rfind("list=shifts-3,", 0) == 0, "The moved sheet's first line begins with its list: " + last);
+  expect(
+      last.substr(0, last.find('\n')).find(",,hstream-shift-sheet-v1") != std::string::npos,
+      "and ends with the format's name behind the empty cell of the ninth column: " + last);
+  const std::string put_before = moved(made.Sheet(), layouts[2].first, false);
+  expect(put_before.rfind(",hstream-shift-sheet-v1,list=shifts-3,", 0) == 0, "An empty cell first: " + put_before);
+
+  // What such a file is that is no sheet is said of it all the same.
+  const auto unread = [&](std::string text, char separator, const std::string& what) {
+    std::replace(text.begin(), text.end(), ',', separator);
+    same(Said(ParseSheet(text).status()), "INVALID_ARGUMENT: " + what, what);
+  };
+  for (const size_t layout : {size_t{0}, size_t{2}})
+    for (const bool quoted : {false, true}) {
+      const std::string text = moved(made.Sheet(), layouts[layout].first, quoted);
+      unread(text, ';', "is separated by semicolons: save the sheet as comma-separated values");
+      unread(text, '\t', "is separated by tabs: save the sheet as comma-separated values");
+      unread(
+          text,
+          '|',
+          "is no sheet of shifts this build reads: a cell of its first line is more than hstream-shift-sheet-v1, or "
+          "its cells are not separated by commas");
+    }
+  // The column id deleted: its cell of the first line went with it, and so did the format's name.
+  unread(
+      moved(made.Sheet(), {1, 2, 3, 4, 5, 6, 7, 8}, false),
+      ',',
+      "is no sheet of shifts: no cell of its first line is hstream-shift-sheet-v1");
+  // A column that is not read deleted: the cell of the first line that stood in it is gone too. The ninth
+  // column, state, holds none, and may go.
+  unread(
+      moved(made.Sheet(), {0, 1, 2, 3, 4, 6, 7, 8}, false),
+      ',',
+      "line 1 gives no start_ms: it is not the first line `hstream-shifts sheet` wrote");
+  same(
+      Planned(made.Plan(moved(made.Sheet(), {0, 1, 2, 3, 4, 5, 6, 7}, false))),
+      nothing,
+      "The column state deleted, which holds no cell of the first line");
+  // The name twice is the name and a cell that is no NAME=VALUE.
+  unread(
+      "list=shifts-3,hstream-shift-sheet-v1,hstream-shift-sheet-v1\n",
+      ',',
+      "line 1, cell 3 is not NAME=VALUE, as the cells of a sheet's first line are");
+  // A cell of the first line that holds the name inside another text, before the cell that is the name: the
+  // cell between commas says what the file is, whatever stands beside the name elsewhere.
+  for (const char* archive : {"hstream-shift-sheet-v1.mp4", "a;hstream-shift-sheet-v1;b.mp4"}) {
+    Fixture named;
+    named.source.archive_name = archive;
+    same(
+        Planned(named.Plan(moved(named.Sheet(), {4, 0, 1, 2, 3, 5, 6, 7, 8}, false))),
+        nothing,
+        std::string("An archive whose name holds the format's name, in a column before it: ") + archive);
+  }
+  unread(
+      "later=a\thstream-shift-sheet-v1\tb,hstream-shift-sheet-v1,list=shifts-3\n",
+      ',',
+      "line 1 gives no list_sha256: it is not the first line `hstream-shifts sheet` wrote");
 }
 
 void EachKindOfChange() {
@@ -1163,20 +1274,20 @@ void WhatIsRefused() {
       "\"hstream-shift-sheet-v1\";\"list=shifts-3\"\n",
       "is separated by semicolons: save the sheet as comma-separated values");
   std::replace(other.begin(), other.end(), '\t', '|');
-  unread(
-      other,
-      "is no sheet of shifts this build reads: its first cell is more than hstream-shift-sheet-v1, or its cells are "
-      "not separated by commas");
-  unread(
-      "hstream-shift-sheet-v10,list=shifts-3\n",
-      "is no sheet of shifts this build reads: its first cell is more than hstream-shift-sheet-v1, or its cells are "
-      "not separated by commas");
-  const std::string no_sheet = "is no sheet of shifts: its first line does not begin with hstream-shift-sheet-v1";
+  const std::string more_than =
+      "is no sheet of shifts this build reads: a cell of its first line is more than hstream-shift-sheet-v1, or its "
+      "cells are not separated by commas";
+  unread(other, more_than);
+  unread("hstream-shift-sheet-v10,list=shifts-3\n", more_than);
+  // A blank before the name is more than the name: no spreadsheet puts one there.
+  unread(" " + sheet, more_than);
+  const std::string no_sheet = "is no sheet of shifts: no cell of its first line is hstream-shift-sheet-v1";
   unread("", no_sheet);
   unread("id,side,number,start,end\n1,home,17,512,571\n", no_sheet);
   unread("hstream-shift-sheet-v2,list=shifts-3\n", no_sheet);
-  unread(" " + sheet, no_sheet);
   unread("PK\x03\x04 a spreadsheet's own file", no_sheet);
+  // The name is looked for in the first line and in no line after it.
+  unread("list=shifts-3\nhstream-shift-sheet-v1,list=shifts-3\n", no_sheet);
   const std::string not_text =
       "is not UTF-8 text, and UTF-16 by its look: save the sheet as comma-separated values in UTF-8";
   unread(std::string("\xff\xfeh\0s\0", 6), not_text);
@@ -1189,15 +1300,14 @@ void WhatIsRefused() {
   unread("\xfe\xff" + sheet, not_text);
   unread(std::string("h\0s\0", 4), not_text);
   // A quote after a first cell that began without one is no end of the cell.
-  unread(
-      "hstream-shift-sheet-v1\",list=shifts-3\n",
-      "is no sheet of shifts this build reads: its first cell is more than hstream-shift-sheet-v1, or its cells are "
-      "not separated by commas");
+  unread("hstream-shift-sheet-v1\",list=shifts-3\n", more_than);
   unread("\"hstream-shift-sheet-v1", "line 1 has a quote that is not closed");
-  // A first cell in quotes that holds the name and more.
+  // A cell in quotes that holds the name and more, which the cells say once they are read.
   for (const char* more :
-       {"\"hstream-shift-sheet-v1,list=shifts-3\",x\n", "\"hstream-shift-sheet-v1\nlist=shifts-3\"\n"})
-    unread(more, "is no sheet of shifts: its first cell is not hstream-shift-sheet-v1");
+       {"\"hstream-shift-sheet-v1,list=shifts-3\",x\n",
+        "\"hstream-shift-sheet-v1\nlist=shifts-3\"\n",
+        "list=shifts-3,\"x,hstream-shift-sheet-v1,y\"\n"})
+    unread(more, no_sheet);
   // The first cell alone is a first line that gives nothing, however the line ends.
   for (const char* alone :
        {"hstream-shift-sheet-v1\n",
@@ -1396,6 +1506,151 @@ void AnotherListOrOtherCorrections() {
       "One statement too many");
 }
 
+// A sheet that is written is one that is read back: it has no more rows and no more bytes than a sheet may.
+void NoMoreThanASheetHolds() {
+  // As many shifts as a list may hold: every player of both sides with all the shifts he may have, over one
+  // span, which a list's rules allow. One cut through a player's pile leaves a piece more of each of his
+  // shifts.
+  Fixture full;
+  full.list.periods.clear();
+  full.list.players.clear();
+  const std::vector<std::pair<int64_t, int64_t>> pile(kMaximumShiftsAPlayer, {300000, 3900000});
+  for (const char* side : {"home", "away"})
+    for (size_t number = 1; number <= kMaximumPlayersASide; ++number) {
+      full.list.players.push_back(Of(side, std::to_string(number), pile));
+      full.corrections.statements.push_back(
+          Stated(StatementKind::kOffSpan, side, std::to_string(number), 2000000, 2001000));
+    }
+  const auto printed = [&] {
+    return PrintSheet(full.source, full.list, EffectiveShifts(full.list, full.corrections, kCorrect));
+  };
+  // One cut a player: two pieces of each of the 32768 shifts, which is as many rows as a sheet may have. It is
+  // written, read back, and says nothing.
+  const auto most = printed();
+  expect(
+      most.ok() && most->rows == kMaximumSheetRows && most->players == 2 * kMaximumPlayersASide,
+      "A sheet of as many rows as one may have: " + Said(most.status()));
+  if (most.ok()) {
+    const auto read = ParseSheet(most->text);
+    expect(read.ok() && read->rows.size() == kMaximumSheetRows, "It is read back: " + Said(read.status()));
+    same(
+        Planned(full.Plan(most->text)),
+        "nothing | 65536 rows: 65536 unchanged, 0 moved, 0 given, 0 added; 0 removed",
+        "A sheet of as many rows as one may have, as it was written");
+  }
+  // One more cut through one player's pile leaves 256 pieces more, and no sheet is written of them: it would
+  // not be read back.
+  full.corrections.statements.push_back(Stated(StatementKind::kOffSpan, "home", "1", 1000000, 1001000));
+  same(
+      Said(printed().status()),
+      "FAILED_PRECONDITION: the list has 65792 shifts that stand in the archive, and a sheet holds 65536 rows at most",
+      "A list that stands as more shifts than a sheet has rows");
+
+  // The same of bytes. A list that keeps its rules comes to the rows first, so these players have numbers
+  // longer than any list's, which PrintSheet does not ask about: 28000 rows of more than a hundred bytes, and
+  // one row of a player whose number makes the sheet as long as it is wanted.
+  EffectiveList wide;
+  for (char digit = '1'; digit <= '4'; ++digit) {
+    EffectivePlayer player;
+    player.side = "home";
+    player.number = std::string(100, digit);
+    for (int shift = 0; shift < 7000; ++shift) {
+      EffectiveShift made;
+      made.number = shift + 1;
+      made.start_ms = 300000 + 1000 * (shift % 3000);
+      made.end_ms = made.start_ms + 500;
+      player.shifts.push_back(made);
+    }
+    wide.players.push_back(player);
+  }
+  EffectivePlayer last;
+  last.side = "away";
+  last.shifts.push_back({1, 300000, 300500});
+  wide.players.push_back(last);
+  const auto of_length = [&](size_t number) {
+    wide.players.back().number = std::string(number, '9');
+    return PrintSheet(full.source, ShiftList(), wide);
+  };
+  const auto one = of_length(1);
+  if (!one.ok() || one->text.size() >= kMaximumSheetBytes) {
+    expect(false, "the wide sheet is under four megabytes: " + Said(one.status()));
+    return;
+  }
+  const size_t fills = 1 + kMaximumSheetBytes - one->text.size();
+  const auto largest = of_length(fills);
+  expect(
+      largest.ok() && largest->text.size() == kMaximumSheetBytes && largest->rows == 28001,
+      "A sheet of as many bytes as one may have: " + Said(largest.status()));
+  same(
+      Said(of_length(fills + 1).status()),
+      "FAILED_PRECONDITION: the list's sheet would be 4194305 bytes, and a sheet holds 4194304 at most",
+      "A sheet of one byte more");
+}
+
+// The loop that holds a sheet's statements to the rules of a list makes eight rounds, and then gives the sheet
+// up. Rows over shifts of one player that overlap in a pile can need more.
+void MoreRoundsThanAreMade() {
+  // Ten shifts of one player within seventeen seconds, and the second of them dropped before: by the rules
+  // that drops three more, which most of the span covers, and leaves nothing of the first.
+  Fixture pile;
+  pile.has_roster = false;
+  pile.list.periods.clear();
+  pile.list.players = {
+      Of("home",
+         "7",
+         {{322244, 331061},
+          {324368, 327496},
+          {325185, 329438},
+          {325793, 328840},
+          {326237, 327839},
+          {327649, 329033},
+          {328379, 329962},
+          {329033, 331267},
+          {329481, 332061},
+          {329604, 338557}})};
+  pile.corrections.revision = 1;
+  pile.corrections.statements = {Stated(StatementKind::kOffShift, "home", "7", 324368, 327496)};
+  pile.source = Source(1, 300000, 60000);
+  const std::string written = pile.Printed();
+  same(
+      written.substr(written.find('\n') + 1),
+      "id,side,number,start,end,at,shift,period,state\n"
+      "1,home,7,27,30,0:00:27,5,,detected\n"
+      "2,home,7,28,30,0:00:28,6,,detected\n"
+      "3,home,7,29,32,0:00:29,7,,detected\n"
+      "4,home,7,29,33,0:00:29,8,,detected\n"
+      "5,home,7,29,39,0:00:29,9,,detected\n",
+      "The sheet of a pile of shifts, four of them dropped");
+  // The five rows deleted, and two rows in their place.
+  const auto rows = [](Edited sheet, size_t count) {
+    sheet.rows.resize(1);
+    sheet.Add("home", "7", "27", "37");
+    if (count > 1)
+      sheet.Add("home", "7", "19", "26");
+    return sheet;
+  };
+  same(
+      pile.Comes(rows(pile.Sheet(), 2)),
+      "INTERNAL: the sheet's rows cannot be said as corrections that make the list show them",
+      "A sheet that needs more rounds than are made");
+  // The same two rows in two sheets, one after the other, are said: the first row, and once its statements are
+  // the game's, the second beside it.
+  for (size_t count = 1; count <= 2; ++count) {
+    const auto plan = pile.Plan(rows(pile.Sheet(), count).Saved());
+    if (!plan.ok() || plan->statements.empty()) {
+      expect(false, "a sheet with " + std::to_string(count) + " of the two rows is said: " + Planned(plan));
+      return;
+    }
+    pile.corrections.statements.insert(
+        pile.corrections.statements.end(), plan->statements.begin(), plan->statements.end());
+    pile.source.corrections_revision = ++pile.corrections.revision;
+  }
+  same(
+      Spans(Standing(EffectiveShifts(pile.list, pile.corrections, kCorrect))[{"home", "7"}]),
+      "319000-326000 327000-337000",
+      "What the list shows once the two sheets are applied: the time of the two rows");
+}
+
 // The table: for each case the list, the corrections and the sheet's edits, and the time each player has to
 // have once the sheet's statements are applied.
 void TheTable() {
@@ -1517,6 +1772,7 @@ void TheTable() {
 int main() {
   TheSheetThatIsWritten();
   ASheetThatComesBackAsItWas();
+  ColumnsThatMoved();
   EachKindOfChange();
   WhatTheListThenShows();
   RowsWithoutTheirIds();
@@ -1525,6 +1781,8 @@ int main() {
   Numbers();
   WhatIsRefused();
   AnotherListOrOtherCorrections();
+  NoMoreThanASheetHolds();
+  MoreRoundsThanAreMade();
   TheTable();
   if (ok)
     std::cout << "shift_sheet_test: all passed\n";

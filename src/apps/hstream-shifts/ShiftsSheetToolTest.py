@@ -9,7 +9,7 @@ the next, where `--out` may and may not point, what it refuses and each exit sta
 statement; a sheet a person changed is shown as the statements it gives and appends nothing without `--apply`;
 with `--apply` the statements are one action, which one `--undo` takes back, after which `list` prints its first
 bytes again. A sheet is refused once the corrections or the list it was written for have moved, and a row that
-cannot be read is refused by its line and column and changes nothing.
+cannot be read is refused by its line, and by its column where one cell is at fault, and changes nothing.
 
 `import --format rows`: a file of shift rows as another repository's tool writes it
 (HockeyMONWeb `scripts/parse_stats_inputs.py`, `_write_shift_rows_csv`), typed here from one that function wrote
@@ -313,6 +313,49 @@ def sheets(games, maker):
     assert result.stderr == (f"hstream-shifts sheet: {linked}/shifts is a symbolic link or no directory: a sheet is "
                              "written into a directory of the game itself\n"), result.stderr
     assert os.listdir(elsewhere) == []
+    # A private state that is a symbolic link is the directory the link names: a sheet goes there neither
+    # through the link nor by the directory's own name. Another place is written as for any game.
+    apart = sheet_game(games, maker)
+    kept = games.root / "a-state-kept-elsewhere"
+    (apart / "_hockeymon").rename(kept)
+    (apart / "_hockeymon").symlink_to(kept)
+    kept_files = sorted(str(path.relative_to(kept)) for path in kept.rglob("*"))
+    for place in (apart / "_hockeymon" / "mine.csv", apart / "_hockeymon" / "shifts" / "mine.csv",
+                  kept / "mine.csv", kept / "shifts" / "mine.csv"):
+        result = games.run("sheet", apart, "--out", place)
+        assert (result.returncode, result.stdout) == (REFUSED, ""), (place, result)
+        assert result.stderr == (f"hstream-shifts sheet: {place} lies in the game's private state, which holds what "
+                                 f"the game keeps: a sheet goes under {apart}/shifts or outside the game\n"), (
+                                     place, result.stderr)
+    assert sorted(str(path.relative_to(kept)) for path in kept.rglob("*")) == kept_files
+    assert games.run("sheet", apart, "--out", games.root / "of-a-state-kept-elsewhere.csv").returncode == DONE
+
+    # A list of which more shifts stand than a sheet has rows gets no sheet: it would not be read back. One
+    # player's 256 shifts over one span, which a list's rules allow, and cuts through all of them, each of which
+    # leaves a piece more of every shift: after 255 cuts 65536 stand, which is a sheet, and after one more 65792,
+    # which is none. The cuts are one the tool wrote, written again with other times.
+    pile = base.video_game(games, maker, "side,number,start,end\n" + "home,17,0,58\n" * 256)
+    short = games.config(base.shift_baseline(changed=(("correct", "minimum_piece_seconds"), "0")))
+    assert games.run("correct", pile, "--player", "home:17", "--off", "1.000-1.100", config=short).returncode == DONE
+    cuts = pile / "_hockeymon" / "shifts" / "corrections.json"
+    document = json.loads(cuts.read_text())
+    (cut,) = document["statements"]
+    assert (cut["start_ms"], cut["end_ms"]) == (301000, 301100), cut
+    document["statements"] = [dict(cut, start_ms=301000 + 200 * k, end_ms=301100 + 200 * k) for k in range(255)]
+    cuts.write_text(json.dumps(document))
+    result = games.run("sheet", pile, "--out", games.root / "of-a-pile.csv", config=short)
+    assert result.returncode == DONE and result.stdout.startswith(
+        f"wrote {games.root}/of-a-pile.csv: 65536 shifts of 1 player in the list imported-first, "), result
+    document["statements"].append(dict(cut, start_ms=301000 + 200 * 255, end_ms=301100 + 200 * 255))
+    cuts.write_text(json.dumps(document))
+    pile_files = base.tree(pile)
+    for more in ((), ("--out", games.root / "of-a-higher-pile.csv")):
+        result = games.run("sheet", pile, *more, config=short)
+        assert (result.returncode, result.stdout) == (REFUSED, ""), (more, result)
+        assert result.stderr == "hstream-shifts sheet:" + base.TRUST + (
+            "hstream-shifts sheet: the list has 65792 shifts that stand in the archive, and a sheet holds 65536 rows "
+            "at most\n"), (more, result.stderr)
+    assert base.tree(pile) == pile_files and not (games.root / "of-a-higher-pile.csv").exists()
 
     # What a person said already is in the sheet: a dropped shift has no row, and the first line has the
     # corrections' revision.
@@ -396,13 +439,19 @@ def as_a_spreadsheet_saves(text, way):
     """A sheet as a spreadsheet program gives it back untouched. `plain` is what LibreOffice 24.2 made of one
     through its own file formats with its defaults: every row as wide as the widest, so the first line ends in
     a comma, and a number without the zero it began with. `quoted` has every text cell in quotes, `marked` a
-    byte order mark and CR LF."""
+    byte order mark and CR LF. `moved` has the column `id` behind the last and a column of the person's own
+    before the first: a spreadsheet moves every cell of a column with it, the first line's too, so that line
+    begins with an empty cell and ends with the format's name."""
     lines = text.splitlines()
     rows = [lines[0] + ","] + [lines[1]]
     for line in lines[2:]:
         cells = line.split(",")
         cells[2] = cells[2].lstrip("0") or "0"
         rows.append(",".join(cells))
+    if way == "moved":
+        width = max(len(row.split(",")) for row in rows)
+        cells = [row.split(",") + [""] * (width - len(row.split(","))) for row in rows]
+        rows = [",".join(["notes" if number == 1 else ""] + line[1:] + line[:1]) for number, line in enumerate(cells)]
     if way == "quoted":
         rows = [",".join(cell if cell.isdigit() or not cell else '"' + cell + '"' for cell in row.split(","))
                 for row in rows]
@@ -475,12 +524,14 @@ def round_trip(games, maker):
     # A run's number names a run's list, which this game has none of, whatever list the sheet is of.
     assert correct("--sheet", sheet, "--run", "3") == (
         MISSING, "", "hstream-shifts correct: the game has no list of run 3\n"), correct("--sheet", sheet, "--run", "3")
-    # Nor does the sheet as a spreadsheet program saves it.
-    for way in ("plain", "quoted", "marked"):
+    # Nor does the sheet as a spreadsheet program saves it, its columns moved among the ways.
+    for way in ("plain", "quoted", "marked", "moved"):
         saved = games.root / f"saved-{way}.csv"
         saved.write_text(as_a_spreadsheet_saves(sheet.read_text(), way), newline="")
         assert correct("--sheet", saved, "--apply") == (DONE, AS_WRITTEN % saved + NOTHING, ""), (way, correct(
             "--sheet", saved))
+    assert saved.read_text().startswith(",list=imported-first,") and saved.read_text().splitlines()[0].endswith(
+        ",,hstream-shift-sheet-v1"), saved.read_text()
     assert state(game) == held and not corrections.exists()
 
     # A changed sheet: the statements it gives are said, and nothing is written without --apply.
@@ -489,10 +540,12 @@ def round_trip(games, maker):
     assert correct("--sheet", edited) == (
         DONE, CHANGED % edited + "nothing is written without --apply\n", JOINED), correct("--sheet", edited)
     assert state(game) == held and not corrections.exists()
-    # The same through what a spreadsheet saves.
-    saved = games.root / "edited-saved.csv"
-    saved.write_text(as_a_spreadsheet_saves(edited.read_text(), "marked"), newline="")
-    assert correct("--sheet", saved)[:2] == (DONE, CHANGED % saved + "nothing is written without --apply\n")
+    # The same through what a spreadsheet saves, with a mark and with its columns moved.
+    for way in ("marked", "moved"):
+        saved = games.root / f"edited-saved-{way}.csv"
+        saved.write_text(as_a_spreadsheet_saves(edited.read_text(), way), newline="")
+        assert correct("--sheet", saved) == (
+            DONE, CHANGED % saved + "nothing is written without --apply\n", JOINED), (way, correct("--sheet", saved))
     # What is printed is the result: where it cannot be written the command fails, and a stop is a stop.
     with open("/dev/full", "wb") as full:
         result = subprocess.run([str(games.tool), "correct", str(game), "--sheet", str(edited)], stdout=full,
@@ -633,8 +686,12 @@ def sheet_refusals(games, maker):
     refused(text.replace(",", "\t"), ": is separated by tabs: save the sheet as comma-separated values")
     refused(b"\xff\xfe" + text.encode("utf-16-le"),
             ": is not UTF-8 text, and UTF-16 by its look: save the sheet as comma-separated values in UTF-8")
-    refused(TABLE, ": is no sheet of shifts: its first line does not begin with hstream-shift-sheet-v1")
-    refused("", ": is no sheet of shifts: its first line does not begin with hstream-shift-sheet-v1")
+    refused(TABLE, ": is no sheet of shifts: no cell of its first line is hstream-shift-sheet-v1")
+    refused("", ": is no sheet of shifts: no cell of its first line is hstream-shift-sheet-v1")
+    # The same of a sheet whose columns a spreadsheet moved, where the first line begins with another cell.
+    moved = as_a_spreadsheet_saves(text, "moved")
+    refused(moved.replace(",", ";"), ": is separated by semicolons: save the sheet as comma-separated values")
+    refused(moved.replace(",", "\t"), ": is separated by tabs: save the sheet as comma-separated values")
     refused(lines[0] + "\n", ": holds no line that names its columns: a sheet's second line does")
     refused(text.replace(",start,", ",begin,"),
             ": line 2 names no column start: a sheet's second line names id, side, number, start and end")
@@ -645,7 +702,8 @@ def sheet_refusals(games, maker):
     result = games.run("correct", game, "--sheet", games.root)
     assert result.returncode == REFUSED and result.stdout == "", result
 
-    # A row that cannot be read, by its line and its column: nothing is appended for the rows that can.
+    # A row that cannot be read, by its line, and by its column where one cell is at fault: nothing is appended
+    # for the rows that can.
     def row(number, column, cell, more=()):
         rows = [line.split(",") for line in lines[2:]]
         rows[number - 1][COLUMNS.strip().split(",").index(column)] = cell
@@ -669,6 +727,30 @@ def sheet_refusals(games, maker):
             ": line 4, column end: lies past the archive's end, which is at 60 seconds")
     refused(text + ",home,22,52,soon\n", ": line 9, column end: " + no_time)
     assert state(game) == held and not (game / "_hockeymon" / "shifts" / "corrections.json").exists()
+
+    # A sheet that is read and cannot be said as corrections in the rounds the command makes: two rows over ten
+    # shifts of one player that overlap in a pile, four of them dropped before. The command gives the sheet up
+    # and fails, with --apply and without, and the corrections are as they were.
+    pile = base.video_game(games, maker, "side,number,start,end\n" + "".join(
+        f"home,7,{start},{end}\n" for start, end in (
+            ("22.244", "31.061"), ("24.368", "27.496"), ("25.185", "29.438"), ("25.793", "28.840"),
+            ("26.237", "27.839"), ("27.649", "29.033"), ("28.379", "29.962"), ("29.033", "31.267"),
+            ("29.481", "32.061"), ("29.604", "38.557"))))
+    result = games.run("correct", pile, "--player", "home:7", "--drop", "2")
+    assert result.returncode == DONE and result.stdout.endswith(
+        "home:7: 9 shifts, on ice 00:00:10.908, video holds 5: 4 dropped\n"), result
+    corrections = pile / "_hockeymon" / "shifts" / "corrections.json"
+    before = corrections.read_bytes()
+    of_pile = games.root / "of-a-pile-of-shifts.csv"
+    assert games.run("sheet", pile, "--out", of_pile).returncode == DONE
+    given_up = games.root / "given-up.csv"
+    given_up.write_text("\n".join(of_pile.read_text().splitlines()[:2] + [",home,7,27,37", ",home,7,19,26"]) + "\n")
+    for more in ((), ("--apply",)):
+        result = games.run("correct", pile, "--sheet", given_up, *more)
+        assert (result.returncode, result.stdout) == (FAILED, ""), (more, result)
+        assert result.stderr == TRUSTED + (f"hstream-shifts correct: {given_up}: the sheet's rows cannot be said as "
+                                           "corrections that make the list show them\n"), (more, result.stderr)
+    assert corrections.read_bytes() == before
 
     # A number no row of the sheet has is one the roster has, where the game has a roster.
     given = games.root / "given-to-a-roster-number.csv"

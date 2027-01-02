@@ -20,12 +20,14 @@ constexpr int64_t kMaximumRevision = int64_t{1} << 40;
 // What the hash of a sheet's rows begins with, so that it is the hash of nothing else.
 constexpr char kRowsHashed[] = "hstream-shift-sheet-rows-v1\n";
 // How often the statements are put right before the sheet is given up: each round ends one thing the rules
-// of EffectiveShifts do to a statement, and a player has few of them.
+// of EffectiveShifts do to a statement. Rows over shifts of one player that overlap in a pile can need more
+// rounds than these, and such a sheet is given up: shift_sheet_test holds one that needs nine.
 constexpr int kMaximumRounds = 8;
 constexpr size_t kMaximumNotes = 16;
-// A sheet that is written is one that is read: a list's shifts, and the one more that each statement of a
-// game's corrections can make, are no more rows than a sheet may have.
-static_assert(kMaximumSheetRows >= 2 * kMaximumPlayersASide * kMaximumShiftsAPlayer + kMaximumStatements);
+// A list as it was written holds no more shifts than a sheet may have rows. What a game's corrections leave
+// standing of it has no such bound, since one cut through shifts of one player that overlap can leave a piece
+// more of each: PrintSheet counts the rows it writes.
+static_assert(kMaximumSheetRows >= 2 * kMaximumPlayersASide * kMaximumShiftsAPlayer);
 constexpr char kWriteAgain[] = ": write the sheet again with `hstream-shifts sheet`";
 constexpr char kSaveAs[] = ": save the sheet as comma-separated values in UTF-8";
 
@@ -221,42 +223,61 @@ bool LineEnd(char character) {
   return character == '\n' || character == '\r';
 }
 
-// What a file is that does not begin as a sheet does, where that can be told; OK for one that does.
-absl::Status CheckFirstCell(std::string_view text) {
+// What a file is whose first line does not hold the format's name as a sheet's does, where that can be told; OK
+// for one whose first line holds it as a cell between commas. The name is written into the line's first cell,
+// which stands in the column `id`, and a spreadsheet moves the cells of a column together: so it is looked for
+// in every place of the line, and the line may begin with the cells of other columns.
+absl::Status CheckFirstLine(std::string_view text) {
   if (text.substr(0, 2) == "\xff\xfe" || text.substr(0, 2) == "\xfe\xff" || text.find('\0') != std::string_view::npos)
     return Refuse(std::string("is not UTF-8 text, and UTF-16 by its look") + kSaveAs);
   if (text.substr(0, 3) == "\xef\xbb\xbf")
     text.remove_prefix(3);
+  const std::string_view line = text.substr(0, std::min(text.find_first_of("\r\n"), text.size()));
   const std::string_view format = kSheetFormat;
-  const bool quoted = text.substr(0, 1) == "\"";
-  size_t at = quoted ? 1 : 0;
-  if (text.substr(at, format.size()) != format)
-    return Refuse(std::string("is no sheet of shifts: its first line does not begin with ") + kSheetFormat);
-  at += format.size();
-  if (quoted && text.substr(at, 1) == "\"")
-    ++at;
-  const char next = at < text.size() ? text[at] : '\n';
-  if (next == ';')
+  bool named = false, semicolons = false, tabs = false;
+  for (size_t at = line.find(format); at != std::string_view::npos; at = line.find(format, at + 1)) {
+    named = true;
+    // What stands before the name and after it, past the two quotes of a cell in quotes: what separates the
+    // cells, or an end of the line, which is said as a line end here.
+    const bool quoted = at > 0 && line[at - 1] == '"';
+    const size_t begin = quoted ? at - 1 : at;
+    size_t end = at + format.size();
+    if (quoted && line.substr(end, 1) == "\"")
+      ++end;
+    const char before = begin > 0 ? line[begin - 1] : '\n', after = end < line.size() ? line[end] : '\n';
+    const auto a_cell_between = [&](char separator) {
+      return (before == separator || LineEnd(before)) && (after == separator || LineEnd(after));
+    };
+    if (a_cell_between(','))
+      return absl::OkStatus();
+    semicolons = semicolons || a_cell_between(';');
+    tabs = tabs || a_cell_between('\t');
+  }
+  if (semicolons)
     return Refuse("is separated by semicolons: save the sheet as comma-separated values");
-  if (next == '\t')
+  if (tabs)
     return Refuse("is separated by tabs: save the sheet as comma-separated values");
-  if (next != ',' && !LineEnd(next))
-    return Refuse(
-        std::string("is no sheet of shifts this build reads: its first cell is more than ") + kSheetFormat +
-        ", or its cells are not separated by commas");
-  return absl::OkStatus();
+  if (!named)
+    return Refuse(std::string("is no sheet of shifts: no cell of its first line is ") + kSheetFormat);
+  return Refuse(
+      std::string("is no sheet of shifts this build reads: a cell of its first line is more than ") + kSheetFormat +
+      ", or its cells are not separated by commas");
 }
 
 // What the first line says.
 absl::Status ReadFirstLine(const csv::Record& record, Sheet* sheet) {
   const std::string where = "line " + std::to_string(record.line);
-  // A first cell in quotes can hold more than the name, which the look at the text's beginning does not see.
-  if (record.cells[0] != kSheetFormat)
-    return Refuse(std::string("is no sheet of shifts: its first cell is not ") + kSheetFormat);
+  // The cell that is the format's name, wherever its column stands. A cell in quotes can hold the name and
+  // more, which the look at the text's first line does not see.
+  size_t format = 0;
+  while (format < record.cells.size() && record.cells[format] != kSheetFormat)
+    ++format;
+  if (format == record.cells.size())
+    return Refuse(std::string("is no sheet of shifts: no cell of its first line is ") + kSheetFormat);
   std::optional<std::string> given[kGivens];
-  for (size_t i = 1; i < record.cells.size(); ++i) {
+  for (size_t i = 0; i < record.cells.size(); ++i) {
     const std::string& cell = record.cells[i];
-    if (cell.empty())
+    if (i == format || cell.empty())
       continue;
     const size_t equals = cell.find('=');
     if (equals == std::string::npos)
@@ -363,6 +384,12 @@ absl::StatusOr<PrintedSheet> PrintSheet(
   }
   printed.rows = static_cast<size_t>(id);
   printed.players = players.size();
+  // A sheet that is written is one that is read back: it has no more rows and no more bytes than ParseSheet
+  // takes.
+  if (printed.rows > kMaximumSheetRows)
+    return absl::FailedPreconditionError(
+        "the list has " + std::to_string(printed.rows) + " shifts that stand in the archive, and a sheet holds " +
+        std::to_string(kMaximumSheetRows) + " rows at most");
   printed.text = csv::Line(
                      {kSheetFormat,
                       "list=" + source.list_name,
@@ -373,13 +400,17 @@ absl::StatusOr<PrintedSheet> PrintSheet(
                       "length_ms=" + std::to_string(source.archive_length_ms),
                       "rows=" + RowsHash(source, rows)}) +
       kHeader + body;
+  if (printed.text.size() > kMaximumSheetBytes)
+    return absl::FailedPreconditionError(
+        "the list's sheet would be " + std::to_string(printed.text.size()) + " bytes, and a sheet holds " +
+        std::to_string(kMaximumSheetBytes) + " at most");
   return printed;
 }
 
 absl::StatusOr<Sheet> ParseSheet(std::string_view text) {
   if (text.size() > kMaximumSheetBytes)
     return Refuse("is larger than a sheet of shifts (" + std::to_string(kMaximumSheetBytes) + " bytes at most)");
-  if (const absl::Status first = CheckFirstCell(text); !first.ok())
+  if (const absl::Status first = CheckFirstLine(text); !first.ok())
     return first;
   const auto records = csv::Read(text);
   if (!records.ok())
@@ -651,7 +682,7 @@ absl::StatusOr<SheetPlan> PlanSheet(
 
   // Then the statements are held to what they are for: applied to the list, each player has to have the time
   // his rows give him. What he lacks is said, which is the time the rows give him first of all, and what the
-  // rules make of a statement beyond the rows is cut, until he has it.
+  // rules make of a statement beyond the rows is cut, until he has it or the rounds are used up.
   for (int round = 0;; ++round) {
     Corrections with = corrections;
     with.statements.insert(with.statements.end(), plan.statements.begin(), plan.statements.end());
