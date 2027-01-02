@@ -1324,15 +1324,15 @@ the plan's hash take the name, and an archive whose name has the label and
 the number of the list's run begins where the list's clock does, whatever
 kind it is. So a video cut from such a file is byte for byte the video cut
 from the same file in the game directory wherever the two are given the same
-start. One source of a start does not give them the same: the start that
-the sidecars of the run's archives state between them. It is asked for only
-where a start is read as an import reads it, the run's database is in the
-game directory, and neither it nor the receipts have given a start; and the
-archives counted are those whose files are in the game directory. An archive
-that is held somewhere else is not among them, and its own sidecar is read
-last: it can then begin at the start another archive of its run states,
-where the same file in the game directory begins at its own sidecar's. "For
-developers" has the rule.
+start. One source of a start does not always give them the same: the start
+that the sidecars of the run's archives state between them. It is asked for
+only where a start is read as an import reads it, the run's database is in
+the game directory, and neither it nor the receipts have given a start; and
+the archives counted are those whose files are in the game directory. An
+archive that is held somewhere else is not among them, and its own sidecar
+is read last: it can then begin at the start another archive of its run
+states, where the same file in the game directory begins at its own
+sidecar's. "For developers" has the rule.
 
 ### Where a video is written and what it is called
 
