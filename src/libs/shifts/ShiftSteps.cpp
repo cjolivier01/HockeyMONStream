@@ -3,6 +3,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/shifts/ShiftCorrections.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftReview.h"
 
 namespace hm::shifts {
@@ -68,8 +69,9 @@ absl::StatusOr<CorrectionStepResult> RunCorrectionStep(
     if (step.drawn_from) {
       // Under the lock nobody changes the documents: are they still the ones the caller's table was drawn from?
       if (shown->list_sha256 != step.drawn_from->list_sha256)
-        return absl::AbortedError(
-            "The list " + shown->chosen.name + " changed since it was read. Reopen before saving.");
+        return Refused(
+            Refusal::kChangedSinceRead,
+            absl::AbortedError("The list " + shown->chosen.name + " changed since it was read. Reopen before saving."));
       const auto now = BytesNow(CorrectionsPath(game), kMaximumCorrectionsBytes, "a game's corrections");
       if (!now.ok())
         return now.status();

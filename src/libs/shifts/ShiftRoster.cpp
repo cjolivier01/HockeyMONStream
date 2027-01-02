@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftRules.h"
 
 namespace hm::shifts {
@@ -171,7 +172,8 @@ absl::StatusOr<LoadedRoster> LoadRoster(const std::filesystem::path& file) {
 absl::Status CheckNoCompetingRosterSave(const LoadedRoster& loaded, const std::optional<std::string>& now) {
   const bool had = !loaded.sha256.empty();
   if (had != now.has_value() || (had && json::Sha256Hex(*now) != loaded.sha256))
-    return absl::AbortedError("Another editor saved this roster. Reopen before saving.");
+    return Refused(
+        Refusal::kChangedSinceRead, absl::AbortedError("Another editor saved this roster. Reopen before saving."));
   return absl::OkStatus();
 }
 

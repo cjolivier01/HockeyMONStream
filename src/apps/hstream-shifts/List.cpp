@@ -18,6 +18,8 @@
 #include "hstream/src/libs/shifts/ShiftCorrections.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftListAge.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftReview.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
@@ -37,7 +39,7 @@ void Say(const std::string& text) {
 int Fail(const absl::Status& status) {
   Say(absl::IsCancelled(status) ? std::string("stopped before the list was printed to its end")
                                 : std::string(status.message()));
-  return ExitStatusOf(status);
+  return EndWith(status);
 }
 
 // Writes what `list` prints. That text is the command's result: it goes through the tool's writer of one
@@ -157,7 +159,9 @@ int PrintTimes(
     Say(note);
   const shifts::EffectivePlayer* player = shifts::FindPlayer(source->effective, key);
   if (!player)
-    return Fail(absl::NotFoundError("the list " + source->list_name + " holds no player " + PlayerName(key)));
+    return Fail(shifts::Refused(
+        shifts::Refusal::kPlayerNotListed,
+        absl::NotFoundError("the list " + source->list_name + " holds no player " + PlayerName(key))));
   const shifts::ClipPlan plan = shifts::PlanClips(
       *player, source->list, settings.video, shifts::Inclusion::kCertain, source->times, settings.review);
   Say("the clips of " + PlayerName(key) + " in the list " + source->list_name + " as positions in " +
@@ -181,6 +185,7 @@ int PrintTimes(
     return Fail(printed);
   if (ranges.empty()) {
     Say(PlayerName(key) + " has no shift a video of his holds");
+    SayRefusal(shifts::Refusal::kNothingToCut);
     return kRefused;
   }
   return kDone;
@@ -213,7 +218,9 @@ int PrintChapters(const fs::path& game, const shifts::PlayerKey& key, const Argu
 
 int List(const std::vector<std::string>& words) {
   const Arguments arguments(
-      words, {"--shifts", "--run", "--player", "--review", "--format", "--archive", "--game-id"}, {"--json"});
+      words,
+      {"--shifts", "--run", "--player", "--review", "--format", "--archive", "--game-id"},
+      {"--json", "--check-evidence"});
   if (arguments.plain().size() != 1)
     throw UsageError{"list takes a game directory"};
   const fs::path game = arguments.plain()[0];
@@ -249,6 +256,9 @@ int List(const std::vector<std::string>& words) {
     throw UsageError{"--review shows the game's shifts to look at: it goes with neither --player nor --json"};
   if (arguments.Flag("--json") && key)
     throw UsageError{"--json prints the whole list's summary: it goes without --player"};
+  if (arguments.Flag("--check-evidence") && (key || arguments.Value("--review")))
+    throw UsageError{
+        "--check-evidence holds the whole list to the game's evidence: it goes with neither --player nor --review"};
   if (arguments.Value("--archive") && !format)
     throw UsageError{"--archive goes with --format"};
   if (arguments.Value("--archive") && arguments.Value("--archive")->empty())
@@ -315,7 +325,9 @@ int List(const std::vector<std::string>& words) {
   if (key) {
     const shifts::EffectivePlayer* player = shifts::FindPlayer(effective, *key);
     if (!player)
-      return Fail(absl::NotFoundError("the list " + name + " holds no player " + PlayerName(*key)));
+      return Fail(shifts::Refused(
+          shifts::Refusal::kPlayerNotListed,
+          absl::NotFoundError("the list " + name + " holds no player " + PlayerName(*key))));
     const shifts::Player* listed = shifts::ListedPlayer(list, *player);
     std::string text =
         PlayerName(*key) + " in " + name + ": " +
@@ -338,6 +350,22 @@ int List(const std::vector<std::string>& words) {
       Say(unchecked);
     const absl::Status printed = PrintResult(text);
     return printed.ok() ? kDone : Fail(printed);
+  }
+
+  // Whether the list is old: of another solver, other solver settings or another scanner than would make it
+  // now, which costs nothing and is said always; and, where it is asked for, of other evidence than the game
+  // holds now, which costs a read of the whole evidence file. A baseline whose solver section does not
+  // resolve says nothing of the settings, which are then unknown: `list` showed a list under such a baseline
+  // before it asked, and `solve` is the command that refuses it.
+  shifts::ListMadeNow now = shifts::MadeNowOfBuild();
+  if (const auto read = shifts::ReadMadeNow(); read.ok())
+    now = *read;
+  shifts::ListChecks::Made made_with = shifts::MadeWithOf(list, now);
+  if (arguments.Flag("--check-evidence")) {
+    const auto evidence = shifts::CheckListEvidence(game, list);
+    if (!evidence.ok())
+      return Fail(evidence.status());
+    made_with.evidence = *evidence;
   }
 
   const bool stays = list.bounds == "stay";
@@ -392,6 +420,13 @@ int List(const std::vector<std::string>& words) {
     for (const std::string& warning : list.warnings)
       warnings.Add(Node::Text(warning));
     document.Set("warnings", warnings);
+    // Each is same, other or unknown; the evidence's is not-asked without --check-evidence.
+    Node made = Node::Object();
+    made.Set("solver", Node::Text(shifts::MadeWithName(made_with.solver)));
+    made.Set("settings", Node::Text(shifts::MadeWithName(made_with.settings)));
+    made.Set("scanner", Node::Text(shifts::MadeWithName(made_with.scanner)));
+    made.Set("evidence", Node::Text(made_with.evidence ? shifts::MadeWithName(*made_with.evidence) : "not-asked"));
+    document.Set("made_with", made);
     const absl::Status printed = PrintResult(shifts::json::Print(document));
     return printed.ok() ? kDone : Fail(printed);
   }
@@ -490,8 +525,9 @@ int List(const std::vector<std::string>& words) {
   if (!roster.ok())
     return Fail(roster.status());
   const bool has_roster = !roster->sha256.empty();
-  const shifts::ListChecks checks =
-      shifts::CheckList(list, effective, has_roster ? &roster->roster : nullptr, settings->video, settings->review);
+  shifts::ListChecks checks = shifts::CheckList(
+      list, effective, has_roster ? &roster->roster : nullptr, settings->video, settings->review, &now);
+  checks.made_with.evidence = made_with.evidence;
   const std::vector<std::string> lines = shifts::CheckSentences(checks, list, times);
   if (!lines.empty()) {
     text += "to check (" + times.said + ")\n";

@@ -29,6 +29,7 @@
 #include "hstream/src/libs/shifts/ShiftCorrections.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftReview.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
@@ -710,6 +711,9 @@ void WhereTheGameChanged(const fs::path& scratch) {
       Said(Run(second).status()),
       "ABORTED: The list imported-first changed since it was read. Reopen before saving.",
       "a list that was replaced since");
+  expect(
+      RefusalOf(Run(second).status()) == Refusal::kChangedSinceRead,
+      "a step on a list that changed carries the word of a game that changed since it was read");
   same(Slurp(file), before, "nothing is written");
   CorrectionStep undo = Back(game, false);
   undo.drawn_from = &*reopened;

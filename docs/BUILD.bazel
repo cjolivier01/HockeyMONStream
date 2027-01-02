@@ -14,6 +14,10 @@ filegroup(
 # //scripts:session_comparison_test reads the page's copy of the tool's schema and lists.
 exports_files(["session-comparison.md"])
 
+# //src/libs/shifts:shift_refusal_test holds the page's two tables to the shift library's lists of a refusal's
+# words and of an answer's classes.
+exports_files(["shift-programs.md"])
+
 # Build the documentation site from all workspace source files.
 doxygen_docs(
     name = "site",

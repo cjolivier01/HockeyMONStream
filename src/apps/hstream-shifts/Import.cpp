@@ -34,7 +34,7 @@ void Say(const std::string& text) {
 }
 int Fail(const absl::Status& status) {
   Say(absl::IsCancelled(status) ? "stopped; nothing was imported" : std::string(status.message()));
-  return ExitStatusOf(status);
+  return EndWith(status);
 }
 
 // The file to import, whole. It may come through a pipe; the two signals that stop the tool end a wait for it.

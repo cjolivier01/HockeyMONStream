@@ -12,6 +12,8 @@
 
 #include "absl/status/status.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 
 // hstream-shifts, the command-line tool for shift videos. Each command is one source file; main.cpp
 // names them, and Commands.cpp reads what every command takes, watches for a stop and runs the command.
@@ -19,7 +21,9 @@
 // (ScanMain.cpp) and is started by the tool.
 namespace hm::shifts_tool {
 
-// One table of exit statuses for every command, so that a caller can tell "try again" from "wrong".
+// One table of exit statuses for every command, so that a caller can tell "try again" from "wrong". The
+// numbers are the shift library's (`ExitStatusOfClass`, ShiftRefusal.h), which a program that starts a command
+// reads them by.
 enum ExitStatus {
   kDone = 0,
   kFailed = 1, // an I/O error, a damaged file, an internal error
@@ -32,8 +36,24 @@ enum ExitStatus {
   kConfiguration = 78, // a baseline key is missing or malformed
   kStopped = 130, // a signal, a line `q` or `quit`, the end of input under --follow-stdin
 };
-// The status a library's answer ends a command with.
+// The status a library's answer ends a command with: the number of the answer's class (`AnswerClassOf`,
+// ShiftRefusal.h), so that a program that calls the library itself and one that starts a command read one
+// answer alike.
 int ExitStatusOf(const absl::Status& status);
+
+// Says why the command refuses, for a program that reads it: one line on the standard error,
+// `HSTREAM_SHIFTS refused=WORD`, flushed, where the answer carries a refusal's word (ShiftRefusal.h). A command
+// calls this directly after it has said the answer's sentence. The line is said at most once a process: a
+// command has one reason for its end. An answer without a word says no line.
+void SayRefusal(const absl::Status& status);
+// The same of a refusal the command makes itself.
+void SayRefusal(shifts::Refusal word);
+// The line of one player's video that a command goes on past: `HSTREAM_SHIFTS refused=WORD player=SIDE:NUMBER`,
+// one for each such player.
+void SayRefusal(shifts::Refusal word, const shifts::PlayerKey& player);
+// The end of a command that a library's answer ends, called when the answer's sentence is said:
+// `SayRefusal`, then `ExitStatusOf`.
+int EndWith(const absl::Status& status);
 
 // Whether the command was asked to stop: by SIGINT or SIGTERM and, where it was started with
 // --follow-stdin, by a line `q` or `quit` or the end of its standard input. It never blocks, so a
@@ -121,12 +141,12 @@ std::optional<std::chrono::milliseconds> AdmissionPatience(
 int Cut(const std::vector<std::string>& arguments);
 // import GAME --name NAME FILE --format table|times|list|rows ...
 int Import(const std::vector<std::string>& arguments);
-// list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] ...
+// list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] [--check-evidence] ...
 int List(const std::vector<std::string>& arguments);
 // video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) ...
 int Video(const std::vector<std::string>& arguments);
 // roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--known-as SOURCE SIDE:NUMBER=OTHER ...]
-// [--show] | roster GAME --suggest [--run N]
+// [--show] | roster GAME --suggest [--shifts NAME | --run N] [--json]
 int Roster(const std::vector<std::string>& arguments);
 // correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | ...) | correct GAME (--undo | --redo) |
 // correct GAME --sheet FILE [--apply]
@@ -141,13 +161,14 @@ int Correct(const std::vector<std::string>& arguments);
 // there.
 inline constexpr char kScanSynopsis[] =
     "scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
-    "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]";
+    "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]\n"
+    "  hstream-shifts scan --can-scan";
 inline constexpr char kScanSummary[] =
     "Reads the sweater numbers of a finished run from its Program archive and its telemetry into the game's "
     "evidence file.";
 int Scan(const std::vector<std::string>& arguments);
 int RunScanProgram(const std::vector<std::string>& arguments);
-// solve GAME [--run N] ... | solve --evidence FILE --roster FILE --out FILE ...
+// solve GAME [--shifts NAME | --run N] ... | solve --evidence FILE --roster FILE --out FILE ...
 int Solve(const std::vector<std::string>& arguments);
 // detect GAME [--run N] ...: the scan, through `RunScanProgram`, and then the solve in this process where the
 // game has a roster. It ends with the scan's status where that is not kDone, and with kStopped where a stop
@@ -161,10 +182,15 @@ int Sheet(const std::vector<std::string>& arguments);
 // the scan read, which a scan that has just run has said itself. `command` is the command that says it. The status the
 // command ends with: done, or what kept it from that, such as a key of the baseline, evidence that is missing or of
 // more than one run with no number to say which, a file that cannot be read, a suggestion that cannot be printed whole.
+// `list` names the run by its list's name, as `list --shifts` names a list; empty: by `run`, or the game's only
+// evidence. With `as_json` the suggestion is printed as one document for a program (docs/shift-programs.md),
+// which holds the numbers read whatever `numbers_read` says.
 int PrintRosterSuggestion(
     const std::string& command,
     const std::filesystem::path& game,
+    const std::string& list,
     const std::optional<int64_t>& run,
-    bool numbers_read);
+    bool numbers_read,
+    bool as_json);
 
 } // namespace hm::shifts_tool

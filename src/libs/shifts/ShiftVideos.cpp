@@ -16,6 +16,7 @@
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftRules.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
@@ -323,9 +324,11 @@ absl::Status OnAnotherFilesystem(const fs::path& videos) {
       "linked into place");
 }
 absl::Status LargerThanFree(const PlayerKey& player, uint64_t needed, const fs::path& game, uint64_t free_bytes) {
-  return absl::FailedPreconditionError(
-      "the video of " + PlayerName(player) + " is " + std::to_string(needed) + " bytes and " + game.string() + " has " +
-      std::to_string(free_bytes) + " free: nothing is cut");
+  return Refused(
+      Refusal::kNoRoom,
+      absl::FailedPreconditionError(
+          "the video of " + PlayerName(player) + " is " + std::to_string(needed) + " bytes and " + game.string() +
+          " has " + std::to_string(free_bytes) + " free: nothing is cut"));
 }
 
 // A file's bytes and their hash as the game holds them now; an empty hash where the file is not there.
@@ -823,7 +826,9 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     Inclusion inclusion) {
   const EffectivePlayer* player = FindPlayer(source.effective, key);
   if (!player)
-    return absl::NotFoundError("the list " + source.list_name + " holds no player " + PlayerName(key));
+    return Refused(
+        Refusal::kPlayerNotListed,
+        absl::NotFoundError("the list " + source.list_name + " holds no player " + PlayerName(key)));
   PlayerVideoPlan plan;
   plan.player = key;
   plan.clips = PlanClips(*player, source.list, settings, inclusion, source.times, source.review);
@@ -831,6 +836,7 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     return fitted;
   if (plan.clips.clips.empty()) {
     plan.nothing = NothingToCut(key, plan.clips, plan.unstartable, inclusion);
+    plan.why_nothing = plan.clips.shifts == 0 ? NothingToCutWhy::kNoShift : NothingToCutWhy::kEveryShiftLeftOut;
     return plan;
   }
   // A range holds a clip at least, so a video within its clips is within its ranges too.

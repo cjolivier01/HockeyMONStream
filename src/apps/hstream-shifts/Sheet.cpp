@@ -43,7 +43,7 @@ void Say(const std::string& text) {
 }
 int Fail(const absl::Status& status) {
   Say(absl::IsCancelled(status) ? "stopped; no sheet was written" : std::string(status.message()));
-  return ExitStatusOf(status);
+  return EndWith(status);
 }
 
 // The names in a directory, as far as they can be read.

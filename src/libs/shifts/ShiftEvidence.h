@@ -27,6 +27,11 @@ namespace hm::shifts {
 inline constexpr int32_t kEvidenceApplicationId = 0x48534556; // the letters HSEV
 inline constexpr int32_t kEvidenceUserVersion = 1;
 
+// The version of the scan this build runs, which a file's `scanner.version` row states and a list solved from
+// the file records by its number. A change that makes a scan store other values for the same run gets another
+// version.
+inline constexpr char kScannerVersion[] = "scan-1";
+
 // How many numbers a look's colour descriptor has.
 inline constexpr size_t kEvidenceColourValues = 69;
 

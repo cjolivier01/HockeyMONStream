@@ -23,6 +23,15 @@ struct GameEvidence {
 // NotFound where the game has none, or none of that number; FailedPrecondition, which names them, where the
 // game has the evidence of more than one run and no number says which, and where two labels carry the number.
 absl::StatusOr<GameEvidence> FindGameEvidence(const std::filesystem::path& game, const std::optional<int64_t>& run);
+// The same, or the evidence of the run a list's name states: with `named`, the file of that name with
+// `.evidence` after it, as `shifts--frame135-8.evidence` is for the list `shifts--frame135-8`, whether or not
+// the game holds that list yet. A run's number beside a name is not read. InvalidArgument, in `ChooseList`'s
+// words, for a name that is no list's; NotFound where the game holds no such file, as for an import's name,
+// whose list was never scanned.
+absl::StatusOr<GameEvidence> FindGameEvidence(
+    const std::filesystem::path& game,
+    const std::string& named,
+    const std::optional<int64_t>& run);
 
 // An evidence file read whole, with the hash of the bytes that were read: where the file changed between the
 // hashing and the reading, Aborted.

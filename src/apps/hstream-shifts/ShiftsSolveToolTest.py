@@ -88,7 +88,7 @@ ORIGIN_MS = 300000
 FIRST_SAMPLE_MS = 250
 HOME = "11,12,13,14,15,16,17,18,19,21"
 AWAY = "31,32,33,34,35,36,37,38,39,41"
-SOLVE = ("solve GAME [--run N] [--from TIME] [--to TIME]\n"
+SOLVE = ("solve GAME [--shifts NAME | --run N] [--from TIME] [--to TIME]\n"
          "  hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] "
          "[--to TIME]")
 DETECT = "detect GAME [--run N] [--work-dir DIR] [--game-id ID]"
@@ -326,7 +326,8 @@ def solve_usage(made):
             ((game, "--from", "25:00:00"), "--from is a game time: [[H:]MM:]SS[.mmm]"),
             ((game, "--to", "x"), "--to is a game time: [[H:]MM:]SS[.mmm]"),
             ((game, "--from", "10:00", "--to", "10:00"), "--to is a game time after --from"),
-            ((game, "--shifts", "x"), "unknown option --shifts"),
+            ((game, "--shifts", "shifts-3", "--run", "3"), "--shifts names a list and --run a run's: one of the two"),
+            ((*files, "--shifts", "shifts-3"), one),
             ((game, "--run", "3", "--run", "4"), "--run is given twice")):
         result = made.games.run("solve", *words)
         assert (result.returncode, result.stdout) == (USAGE, ""), (words, result)
@@ -399,7 +400,8 @@ def solve_by_files(made):
         f"hstream-shifts solve: {gone} is not there"), result
     result = made.games.run("solve", "--evidence", made.evidence, "--roster", gone, "--out", made.root / "x.json")
     assert (result.returncode, result.stdout, result.stderr) == (
-        MISSING, "", f"hstream-shifts solve: {gone} is not there: --roster names a roster's file\n"), result
+        MISSING, "", f"hstream-shifts solve: {gone} is not there: --roster names a roster's file\n" +
+        base.refusal("no-roster")), result
     result = made.games.run("solve", "--evidence", roster, "--roster", roster, "--out", made.root / "x.json")
     assert (result.returncode, result.stdout) == (REFUSED, ""), result
     assert "is not a shift evidence file" in result.stderr, result
@@ -473,12 +475,14 @@ def solve_by_files(made):
     result = made.games.run("solve", "--evidence", made.evidence, "--roster", nobody, "--out", made.root / "x.json")
     assert (result.returncode, result.stdout, result.stderr) == (
         MISSING, "", "hstream-shifts solve: The roster lists no player of either side: `hstream-shifts roster GAME "
-        "--set SIDE=LIST` types a side, and `roster GAME --suggest` prints the numbers the evidence shows\n"), result
+        "--set SIDE=LIST` types a side, and `roster GAME --suggest` prints the numbers the evidence shows\n" +
+        base.refusal("no-roster")), result
     twice = made.roster(home="7,07,11")
     result = made.games.run("solve", "--evidence", made.evidence, "--roster", twice, "--out", made.root / "x.json")
     assert (result.returncode, result.stdout, result.stderr) == (
         REFUSED, "", "hstream-shifts solve: The roster lists home:7 and home:07 as dressed: a read cannot tell the "
-        "two apart, so they are one number to the solver. Mark one of them as not dressed, or take it out\n"), result
+        "two apart, so they are one number to the solver. Mark one of them as not dressed, or take it out\n" +
+        base.refusal("roster-numbers-clash")), result
     # A directory that is not there to write into.
     result = made.games.run("solve", "--evidence", made.evidence, "--roster", roster, "--out", gone / "x.json")
     assert result.returncode == FAILED and result.stderr.startswith(
@@ -509,7 +513,7 @@ def solve_by_files(made):
     result = made.games.run("solve", "--evidence", unplaced, "--roster", roster, "--out", made.root / "x.json")
     assert (result.returncode, result.stdout, result.stderr) == (
         REFUSED, "", "hstream-shifts solve: The evidence does not state the game time at which its run begins: say "
-        "it with --game-start TIME\n"), result
+        "it with --game-start TIME\n" + base.refusal("game-start-wanted")), result
     placed = made.root / "placed.json"
     result = made.games.run(
         "solve", "--evidence", unplaced, "--roster", roster, "--out", placed, "--game-start", "5:00")
@@ -601,7 +605,7 @@ def solve_in_a_game(made, by_files):
     result = made.games.run("solve", game, "--run", "4")
     assert (result.returncode, result.stdout, result.stderr) == (
         MISSING, "", f"hstream-shifts solve: {game} has no evidence of run 4: `hstream-shifts scan` reads a run's "
-        "numbers into one\n"), result
+        "numbers into one\n" + base.refusal("no-evidence")), result
 
     # What a person does next. `list` reads the detected list like any other.
     result = made.games.run("list", game)
@@ -720,12 +724,13 @@ def solve_refusals(made):
     result = made.games.run("solve", game)
     assert (result.returncode, result.stdout, result.stderr) == (
         MISSING, "", f"hstream-shifts solve: {game} has no evidence: `hstream-shifts scan` reads a run's numbers "
-        "into one\n"), result
+        "into one\n" + base.refusal("no-evidence")), result
     game = made.new_game(home=None, away=None)
     result = made.games.run("solve", game)
     assert (result.returncode, result.stdout, result.stderr) == (
         MISSING, "", "hstream-shifts solve: the game has no roster: `hstream-shifts roster GAME --set SIDE=LIST` "
-        "types a side of one, and `roster GAME --suggest` prints the numbers the evidence shows\n"), result
+        "types a side of one, and `roster GAME --suggest` prints the numbers the evidence shows\n" +
+        base.refusal("no-roster")), result
     assert base.tree(game / "_hockeymon" / "shifts") == ["shifts-3.evidence"], base.tree(game / "_hockeymon")
     result = made.games.run("solve", made.root / "no-game")
     assert (result.returncode, result.stderr) == (
@@ -737,11 +742,11 @@ def solve_refusals(made):
         result = made.games.run("solve", bare)
         assert (result.returncode, result.stdout, result.stderr) == (
             MISSING, "", f"hstream-shifts solve: {bare} has no evidence: `hstream-shifts scan` reads a run's numbers "
-            "into one\n"), result
+            "into one\n" + base.refusal("no-evidence")), result
         result = made.games.run("solve", bare, "--run", "4")
         assert (result.returncode, result.stderr) == (
             MISSING, f"hstream-shifts solve: {bare} has no evidence of run 4: `hstream-shifts scan` reads a run's "
-            "numbers into one\n"), result
+            "numbers into one\n" + base.refusal("no-evidence")), result
     # Files beside the evidence that are none: another ending of the same length, a name that is no run's,
     # an import's name, the run's own list.
     game = made.new_game()
@@ -778,7 +783,7 @@ def solve_refusals(made):
     owner.write_text(base.OWNER)
     result = made.games.run("solve", game)
     assert (result.returncode, result.stdout) == (TRY_LATER, ""), result
-    assert result.stderr == "hstream-shifts solve:" + base.OWNED, result.stderr
+    assert result.stderr == "hstream-shifts solve:" + base.OWNED + base.refusal("game-owned"), result.stderr
     assert not (shifts / "shifts-3.json").exists()
     owner.unlink()
     with open(shifts / ".lock", "r+b") as lock:
@@ -1060,7 +1065,8 @@ def a_side_nobody_typed(made):
                         "be placed"), lines[3]
     # What `roster --suggest` takes and refuses.
     usage = base.usage_of(base.ROSTER)
-    alone = "--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone"
+    alone = ("--suggest prints the numbers a scan read and writes nothing: it goes with --shifts NAME or --run N, "
+             "and with --json, alone")
     for words, said in ((("--suggest", "--show"), alone), (("--suggest", "--set", "home=4"), alone),
                         (("--suggest", "--own", "home"), alone), (("--suggest", "--copy-from", game), alone),
                         (("--run", "3"), "--run goes with --suggest: it names the run whose evidence is read"),
@@ -1071,7 +1077,7 @@ def a_side_nobody_typed(made):
     result = made.games.run("roster", game, "--suggest", "--run", "4")
     assert (result.returncode, result.stdout, result.stderr) == (
         MISSING, "", f"hstream-shifts roster: {game} has no evidence of run 4: `hstream-shifts scan` reads a run's "
-        "numbers into one\n"), result
+        "numbers into one\n" + base.refusal("no-evidence")), result
     result = made.games.run("roster", made.root / "no-game", "--suggest")
     assert (result.returncode, result.stderr) == (
         MISSING, f"hstream-shifts roster: {made.root / 'no-game'} is not a game directory\n"), result
@@ -1127,7 +1133,8 @@ def a_side_nobody_typed(made):
     result = made.games.run("roster", broken, "--suggest")
     assert (result.returncode, result.stdout, result.stderr) == (
         REFUSED, "", "hstream-shifts roster: The roster lists home:7 and home:07 as dressed: a read cannot tell the "
-        "two apart, so they are one number to the solver. Mark one of them as not dressed, or take it out\n"), result
+        "two apart, so they are one number to the solver. Mark one of them as not dressed, or take it out\n" +
+        base.refusal("roster-numbers-clash")), result
     (broken / "_hockeymon" / "shifts" / "shifts-3.evidence").write_text("no evidence")
     result = made.games.run("roster", broken, "--suggest")
     assert (result.returncode, result.stdout) == (REFUSED, "") and result.stderr.startswith(
@@ -1169,7 +1176,7 @@ def detect_program(made):
     assert base.tree(shifts) == held, base.tree(shifts)
     on_path = {**environment, "PATH": f"{program.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
     missing = (f"hstream-shifts scan: {alone}/hstream-shifts-scan is not there: the scan is a program of its own, "
-               "which is built and installed beside hstream-shifts\n")
+               "which is built and installed beside hstream-shifts\n" + base.refusal("no-helper"))
     for words in ((game,), (game, "--run", "3"), (game, "--no-wait"), (game, "--work-dir", made.root)):
         result = run("detect", *words, env=on_path)
         assert (result.returncode, result.stdout, result.stderr) == (MISSING, "", missing), (words, result)
@@ -1302,6 +1309,7 @@ def detect_program(made):
     result = run("detect", bare)
     assert result.returncode == MISSING and result.stdout != "" and result.stderr.startswith(
         "hstream-shifts detect: the game has no roster, and shifts are found for the numbers of one: "), result
+    assert result.stderr.endswith("\n" + base.refusal("no-roster")), result.stderr
     # That suggestion is a result: where it cannot be written the detection fails, and says which text it was.
     with open("/dev/full", "wb") as full:
         result = subprocess.run([str(copied), "detect", str(bare)], stdout=full, stderr=subprocess.PIPE, text=True,
@@ -1411,10 +1419,11 @@ def detect_without_a_decoder(scans):
     held = base.tree(shifts)
     scanned = scans.scan(game)
     assert scanned.returncode == MISSING and scanned.stdout == "", scanned
-    (line,) = base.said(scanned.stderr)
+    line, word = base.said(scanned.stderr)
     assert line.startswith("hstream-shifts scan: this build cannot decode the archive's pictures: "), line
+    assert word == base.refusal("no-decoder").rstrip(), word
     result = scans.run("detect", game, "--work-dir", scans.work_of(game))
-    assert (result.returncode, result.stdout, base.said(result.stderr)) == (MISSING, "", [line]), result
+    assert (result.returncode, result.stdout, base.said(result.stderr)) == (MISSING, "", [line, word]), result
     assert base.tree(shifts) == held and scans.kept(game) == [], (base.tree(shifts), scans.kept(game))
 
 
@@ -1485,9 +1494,10 @@ def detect_end_to_end(made, scans):
         "  one side:  no number", "  the other: no number",
         "no number shows often enough for a side to be typed from it"], lines
     said = base.said(result.stderr)
-    assert said[-1] == (f"hstream-shifts detect: the game has no roster, and shifts are found for the numbers of one: "
-                        f"type it with `hstream-shifts roster {game} --set SIDE=LIST`, a side at least, and run "
-                        f"`hstream-shifts solve {game}`"), said
+    assert said[-2:] == [
+        f"hstream-shifts detect: the game has no roster, and shifts are found for the numbers of one: "
+        f"type it with `hstream-shifts roster {game} --set SIDE=LIST`, a side at least, and run "
+        f"`hstream-shifts solve {game}`", base.refusal("no-roster").rstrip()], said
     assert evidence.exists() and base.tree(shifts) == [".lock", "shifts-3.evidence", "work"], base.tree(shifts)
     before = evidence.stat()
     result = scans.run("roster", game, "--suggest")

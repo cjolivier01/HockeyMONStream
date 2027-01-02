@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "hstream/src/libs/shifts/ShiftProgress.h"
 #include "hstream/src/libs/shifts/ShiftShown.h"
 #include "src/apps/hstream-shifts/Commands.h"
 
@@ -27,6 +28,23 @@ volatile sig_atomic_t stop_signal = 0;
 bool follow_stdin = false;
 bool no_wait = false;
 bool input_stopped = false;
+// Whether the line of why the command refuses is said: it is said once.
+bool refusal_said = false;
+
+// The tool's table of exit statuses is the library's table of classes.
+static_assert(kDone == shifts::ExitStatusOfClass(shifts::AnswerClass::kDone));
+static_assert(kFailed == shifts::ExitStatusOfClass(shifts::AnswerClass::kFailed));
+static_assert(kUsage == shifts::ExitStatusOfClass(shifts::AnswerClass::kUsage));
+static_assert(kRefused == shifts::ExitStatusOfClass(shifts::AnswerClass::kRefused));
+static_assert(kMissing == shifts::ExitStatusOfClass(shifts::AnswerClass::kMissing));
+static_assert(kTryLater == shifts::ExitStatusOfClass(shifts::AnswerClass::kTryLater));
+static_assert(kConfiguration == shifts::ExitStatusOfClass(shifts::AnswerClass::kConfiguration));
+static_assert(kStopped == shifts::ExitStatusOfClass(shifts::AnswerClass::kStopped));
+
+// A refusal's line, whole and at once: the standard error is not buffered, and a line is one write.
+void SayRefusalLine(const shifts::RefusalLine& line) {
+  std::cerr << shifts::FormatRefusalLine(line) + "\n" << std::flush;
+}
 
 void Stop(int signal) {
   stop_signal = signal;
@@ -221,20 +239,28 @@ bool FollowsStdin() {
 }
 
 int ExitStatusOf(const absl::Status& status) {
-  switch (status.code()) {
-    case absl::StatusCode::kCancelled:
-      return kStopped;
-    case absl::StatusCode::kNotFound:
-      return kMissing;
-    case absl::StatusCode::kInvalidArgument:
-    case absl::StatusCode::kFailedPrecondition:
-    case absl::StatusCode::kAlreadyExists:
-      return kRefused;
-    case absl::StatusCode::kAborted:
-      return kTryLater;
-    default:
-      return kFailed;
-  }
+  return shifts::ExitStatusOfClass(shifts::AnswerClassOf(status));
+}
+
+void SayRefusal(shifts::Refusal word) {
+  if (refusal_said)
+    return;
+  refusal_said = true;
+  SayRefusalLine({shifts::RefusalWord(word), std::nullopt});
+}
+
+void SayRefusal(const absl::Status& status) {
+  if (const auto word = shifts::RefusalOf(status))
+    SayRefusal(*word);
+}
+
+void SayRefusal(shifts::Refusal word, const shifts::PlayerKey& player) {
+  SayRefusalLine({shifts::RefusalWord(word), player});
+}
+
+int EndWith(const absl::Status& status) {
+  SayRefusal(status);
+  return ExitStatusOf(status);
 }
 
 int RunCommand(const Command* command, const std::vector<std::string>& words, size_t first) {

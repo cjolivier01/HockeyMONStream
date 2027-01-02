@@ -33,7 +33,7 @@ void Say(const std::string& text) {
 }
 int Fail(const absl::Status& status) {
   Say(absl::IsCancelled(status) ? "stopped; nothing was written" : std::string(status.message()));
-  return ExitStatusOf(status);
+  return EndWith(status);
 }
 
 // The video a person names: a path, or the name of a file under GAME/shifts; the video or its sidecar.

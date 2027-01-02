@@ -34,6 +34,22 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# What a program reads of an answer in place of its sentence: the kind of answer a status is, with the exit
+# status a command ends with for it, and why a refusal was made, as a word set where the refusal is made.
+# ShiftRefusal.h owns both lists; docs/shift-programs.md says them, and shift_refusal_test holds the document's
+# two tables to the header's lists.
+cc_library(
+    name = "refusal",
+    srcs = ["ShiftRefusal.cpp"],
+    hdrs = ["ShiftRefusal.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings:cord",
+    ],
+)
+
 # The documents: a shift list, a game's corrections of it, and the game's roster.
 cc_library(
     name = "documents",
@@ -53,6 +69,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":json",
+        ":refusal",
         ":time",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
@@ -82,6 +99,7 @@ cc_library(
     deps = [
         ":documents",
         ":json",
+        ":refusal",
         ":time",
         "//src/libs/common:game_operation_owner",
         "//src/libs/common:game_storage",
@@ -100,6 +118,7 @@ cc_test(
     srcs = ["ShiftStorageTest.cpp"],
     deps = [
         ":documents",
+        ":refusal",
         ":storage",
         "//src/libs/common:game_operation_owner",
         "//src/libs/common:game_storage",
@@ -227,6 +246,22 @@ cc_test(
     ],
 )
 
+# What a person answered to a list's candidates, and that a candidate keeps its number across an answer, its
+# undo and its redo: the statements the test saves are the ones a correction's plan makes.
+cc_test(
+    name = "shift_answered_candidates_test",
+    size = "small",
+    srcs = ["ShiftAnsweredCandidatesTest.cpp"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":videos",
+    ],
+)
+
 cc_test(
     name = "shift_clips_test",
     size = "small",
@@ -250,6 +285,7 @@ cc_library(
         ":documents",
         ":effective",
         ":json",
+        ":refusal",
         ":settings",
         ":storage",
         ":time",
@@ -272,6 +308,7 @@ cc_library(
     deps = [
         ":documents",
         ":effective",
+        ":refusal",
         ":settings",
         ":time",
         ":videos",
@@ -313,6 +350,7 @@ cc_test(
         ":effective",
         ":file_component_cases",
         ":json",
+        ":refusal",
         ":settings",
         ":storage",
         ":videos",
@@ -349,6 +387,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":number_reader_header",
+        ":refusal",
         "//src/libs/assets:asset_manager",
         "//src/libs/onnx:session",
         "@com_google_absl//absl/status:status",
@@ -396,6 +435,7 @@ cc_test(
         ":number_reader",
         ":number_reader_fixtures",
         ":reader_cpus",
+        ":refusal",
     ],
 )
 
@@ -692,6 +732,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":json",
+        ":refusal",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
     ],
@@ -743,6 +784,7 @@ cc_library(
         ":number_reader",
         ":overlays",
         ":play",
+        ":refusal",
         ":run",
         ":scan_settings",
         ":storage",
@@ -829,6 +871,7 @@ cc_test(
     deps = [
         ":colour",
         ":numbers_read",
+        ":refusal",
         ":scan",
         ":scan_game",
         "//src/libs/common:game_storage",
@@ -1203,6 +1246,7 @@ cc_library(
         ":documents",
         ":evidence",
         ":json",
+        ":refusal",
         ":solver_front",
         ":solver_ground",
         ":solver_model",
@@ -1470,6 +1514,7 @@ cc_library(
         ":documents",
         ":effective",
         ":json",
+        ":refusal",
         ":settings",
         ":storage",
         ":time",
@@ -1510,6 +1555,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":evidence",
+        ":refusal",
         ":solver",
         ":storage",
         "@com_google_absl//absl/status",
@@ -1541,6 +1587,7 @@ cc_library(
         ":documents",
         ":effective",
         ":json",
+        ":refusal",
         ":settings",
         ":shown",
         ":storage",
@@ -1561,6 +1608,7 @@ cc_test(
         ":documents",
         ":effective",
         ":json",
+        ":refusal",
         ":settings",
         ":shown",
         ":steps",
@@ -1568,6 +1616,144 @@ cc_test(
         ":videos",
         "//src/libs/common:game_operation_owner",
         "//src/libs/common:game_storage",
+    ],
+)
+
+# What a scan's evidence suggests for a game's roster, as one value: the text of each side as `roster --set`
+# takes it, which side the scan's colours put first, each number's sightings and minutes, and the numbers the
+# scan read. `roster --suggest` prints it, as prose and as one JSON document.
+cc_library(
+    name = "suggestion",
+    srcs = ["ShiftSuggestion.cpp"],
+    hdrs = ["ShiftSuggestion.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":evidence",
+        ":game_evidence",
+        ":json",
+        ":numbers_read",
+        ":refusal",
+        ":scan_settings",
+        ":solver",
+        ":solver_settings",
+        ":solver_suggest",
+        ":storage",
+        "//src/libs/common:baseline_config",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# The suggestion on the solver's made-up games, held to the two functions it is put together from, and on a
+# game's directory.
+cc_test(
+    name = "shift_suggestion_test",
+    size = "small",
+    srcs = ["ShiftSuggestionTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    # A call the JSON library refuses ends the test: the document is built and printed with JSON-GLib.
+    env = {"G_DEBUG": "fatal-criticals"},
+    deps = [
+        ":documents",
+        ":evidence",
+        ":game_evidence",
+        ":json",
+        ":numbers_read",
+        ":refusal",
+        ":scan_settings",
+        ":solver",
+        ":solver_cases",
+        ":solver_settings",
+        ":storage",
+        ":suggestion",
+        "//src/libs/common:baseline_config",
+        "@yaml-cpp",
+    ],
+)
+
+# Whether a list is old: what this build and this baseline would make a list with now, held against what a
+# list records of its making, and the list's evidence held against the game's, which reads that file whole.
+cc_library(
+    name = "list_age",
+    srcs = ["ShiftListAge.cpp"],
+    hdrs = ["ShiftListAge.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":evidence",
+        ":json",
+        ":refusal",
+        ":solver",
+        ":solver_settings",
+        ":solver_vote",
+        ":storage",
+        "//src/libs/common:baseline_config",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# A list the solver makes now is held to be of now, and each thing a list records is changed in turn.
+cc_test(
+    name = "shift_list_age_test",
+    size = "small",
+    srcs = ["ShiftListAgeTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    # A call the JSON library refuses ends the test: the list's text is written and read with JSON-GLib.
+    env = {"G_DEBUG": "fatal-criticals"},
+    deps = [
+        ":documents",
+        ":effective",
+        ":evidence",
+        ":json",
+        ":list_age",
+        ":refusal",
+        ":shown",
+        ":solver",
+        ":solver_cases",
+        ":solver_model",
+        ":solver_settings",
+        ":solver_vote",
+        ":storage",
+        "//src/libs/common:baseline_config",
+        "@yaml-cpp",
+    ],
+)
+
+# The words and the classes: each spelling, the marks a status carries, the class of every status code, the
+# line a command says, and the document's two tables held to the header's lists, both ways. And each word
+# where the library makes its status, on games the test makes in memory and in a directory of its own; the
+# words of the scan and of the reader have their cases in shift_scan_test and number_reader_test.
+cc_test(
+    name = "shift_refusal_test",
+    size = "small",
+    srcs = ["ShiftRefusalTest.cpp"],
+    args = ["$(location //docs:shift-programs.md)"],
+    data = ["//docs:shift-programs.md"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":evidence",
+        ":game_evidence",
+        ":progress",
+        ":refusal",
+        ":shown",
+        ":solver",
+        ":storage",
+        ":videos",
+        ":work_directory",
+        "//src/libs/common:baseline_config",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/strings:cord",
     ],
 )
 
@@ -1581,9 +1767,12 @@ cc_test(
 # library nothing uses, only a use fails it.
 WINDOW_TARGETS = [
     ":game_evidence",
+    ":list_age",
     ":progress",
+    ":refusal",
     ":shown",
     ":steps",
+    ":suggestion",
 ]
 
 cc_test(

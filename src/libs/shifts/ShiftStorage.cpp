@@ -21,6 +21,7 @@
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 #include "yaml-cpp/yaml.h"
 
@@ -541,7 +542,9 @@ absl::StatusOr<std::unique_ptr<ShiftLock>> ShiftLock::Take(const std::filesystem
     if (errno != EWOULDBLOCK)
       return Failure("cannot take the shift lock " + place + "/" + kLock);
     if (!waiting.wait)
-      return absl::AbortedError("another shift command holds this game's shift lock, " + place + "/" + kLock);
+      return Refused(
+          Refusal::kLockHeld,
+          absl::AbortedError("another shift command holds this game's shift lock, " + place + "/" + kLock));
     if (waiting.cancelled && waiting.cancelled())
       return absl::CancelledError("stopped while waiting for the shift lock");
     const auto now = std::chrono::steady_clock::now();
@@ -680,10 +683,12 @@ absl::Status CheckGameIsFree(
         return absl::OkStatus();
       const game_operation::Owner& record = **owner;
       // An owner's record outlives a run that died, on purpose: only the desktop's review releases it.
-      return absl::AbortedError(
-          "an operation owns this game: " + record.kind + " " + record.id + " on " + record.host + ", process " +
-          std::to_string(record.process_id) + ", since " + Utc(record.started_unix_ms) +
-          ". Try again when it has ended; if it has died, the desktop's Review ownership releases the game");
+      return Refused(
+          Refusal::kGameOwned,
+          absl::AbortedError(
+              "an operation owns this game: " + record.kind + " " + record.id + " on " + record.host + ", process " +
+              std::to_string(record.process_id) + ", since " + Utc(record.started_unix_ms) +
+              ". Try again when it has ended; if it has died, the desktop's Review ownership releases the game"));
     }
     if (!absl::IsUnavailable(owner.status()))
       return owner.status();
@@ -790,7 +795,7 @@ absl::StatusOr<Origin> FindRunOrigin(const RunOriginRequest& request) {
       "its archives states one";
   for (const std::string& note : origin.notes)
     said += "; " + note;
-  return absl::FailedPreconditionError(said);
+  return Refused(Refusal::kGameStartWanted, absl::FailedPreconditionError(said));
 }
 
 absl::StatusOr<Origin> FindArchiveStart(const ArchiveStartRequest& request) {

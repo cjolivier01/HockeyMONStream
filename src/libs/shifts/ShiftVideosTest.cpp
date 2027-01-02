@@ -30,6 +30,7 @@
 #include "hstream/src/libs/shifts/ShiftClips.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "hstream/src/libs/shifts/ShiftVideos.h"
@@ -1126,6 +1127,7 @@ void Plans() {
       same(plan->prefix, "game-a-shifts-home-17-program_4k-3", "the video's name before its version");
       same(plan->next_name, "game-a-shifts-home-17-program_4k-3-v1.mp4", "the name it would get");
       expect(plan->current.empty() && plan->nothing.empty() && plan->notes.empty(), "Nothing is current yet");
+      expect(plan->why_nothing == NothingToCutWhy::kSomethingToCut, "A plan that holds a video says so as a value");
       const VideoSidecar& sidecar = plan->sidecar;
       expect(
           sidecar.side == "home" && sidecar.number == "17" && sidecar.form == "copy" && sidecar.created_utc.empty() &&
@@ -1181,6 +1183,7 @@ void Plans() {
           "home:17 has no shift to cut: of 4 shifts, 2 left out as uncertain, which --include-uncertain takes, 1 "
           "dropped, 1 outside the archive",
           "why nothing is cut");
+      expect(plan->why_nothing == NothingToCutWhy::kEveryShiftLeftOut, "and, as a value, that each shift is left out");
       const auto source = OpenVideoSource(Request(game));
       expect(
           Holds(
@@ -1201,9 +1204,13 @@ void Plans() {
           none->nothing,
           "home:17 has no shift to cut: of 1 shift, 1 not for review, which a review file leaves out",
           "why a review file holds nothing");
+    expect(
+        none.ok() && none->why_nothing == NothingToCutWhy::kEveryShiftLeftOut,
+        "A review file of nothing says as a value that each shift is left out");
     SaveList(game, Imported({}));
     const auto empty = PlanOf(game);
     expect(empty.ok() && empty->nothing == "home:17 has no shift", "A player without a shift");
+    expect(empty.ok() && empty->why_nothing == NothingToCutWhy::kNoShift, "and, as a value, that he has none");
   }
   // The names of other archives and other players.
   {
@@ -1799,6 +1806,7 @@ void Exports() {
           "the video of home:17 is " + std::to_string(needed) + " bytes and " + game.string() + " has " +
               std::to_string(needed - 1) + " free: nothing is cut"),
       "A video a byte larger than the free space: " + Said(exported.status()));
+  expect(RefusalOf(exported.status()) == Refusal::kNoRoom, "Its refusal carries the word of too little room");
   same(Tree(game), tree, "nothing was written");
   free = needed;
   exported = ExportPlayerVideo(*source, *more, how);
@@ -2223,6 +2231,9 @@ void Looks() {
   const std::string too_large = "FAILED_PRECONDITION: the video of home:17 is " + std::to_string(needed) +
       " bytes and " + game.string() + " has " + std::to_string(needed - 1) + " free: nothing is cut";
   same(look(tight), too_large, "a look at a video a byte larger than the free space");
+  expect(
+      RefusalOf(CheckPlayerVideoExport(*source, *plan, tight)) == Refusal::kNoRoom,
+      "The look's refusal carries the word of too little room, as the export's does");
   VideoExport silent = How();
   silent.free_bytes = [](int) -> absl::StatusOr<uint64_t> { return absl::UnknownError("the filesystem does not say"); };
   same(look(silent), "UNKNOWN: the filesystem does not say", "a look at a filesystem that does not say");

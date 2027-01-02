@@ -300,7 +300,7 @@ def sheets(games, maker):
     (game / "_hockeymon" / "game-operation.yaml").write_text(base.OWNER)
     result = games.run("sheet", game)
     assert (result.returncode, result.stdout, result.stderr) == (
-        TRY_LATER, "", "hstream-shifts sheet:" + base.OWNED), result
+        TRY_LATER, "", "hstream-shifts sheet:" + base.OWNED + base.refusal("game-owned")), result
     assert games.run("sheet", game, "--out", games.root / "while-owned.csv").returncode == DONE
     (game / "_hockeymon" / "game-operation.yaml").unlink()
     # A `shifts` that is no directory of the game itself is not written into.
@@ -1156,7 +1156,8 @@ def known_as(games):
             (("--known-as", "scoresheet", "home:4=7", "--known-as", "analyst"), how),
             (("--", "--known-as", "scoresheet", "home:4=7"), "roster takes a game directory"),
             (("--suggest", "--known-as", "scoresheet", "home:4=7"),
-             "--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone")):
+             "--suggest prints the numbers a scan read and writes nothing: it goes with --shifts NAME or --run N, "
+             "and with --json, alone")):
         result = games.run("roster", game, *arguments)
         assert result.returncode == USAGE and result.stdout == "", (arguments, result)
         assert result.stderr == f"hstream-shifts roster: {said}\n" + usage, (arguments, result.stderr)

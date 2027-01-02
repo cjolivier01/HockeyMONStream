@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftRules.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
@@ -199,7 +200,9 @@ absl::StatusOr<LoadedCorrections> LoadCorrections(const std::filesystem::path& f
 absl::Status CheckNoCompetingSave(const LoadedCorrections& loaded, const std::optional<std::string>& now) {
   const bool had = !loaded.sha256.empty();
   if (had != now.has_value() || (had && json::Sha256Hex(*now) != loaded.sha256))
-    return absl::AbortedError("Another editor saved these corrections. Reopen before saving.");
+    return Refused(
+        Refusal::kChangedSinceRead,
+        absl::AbortedError("Another editor saved these corrections. Reopen before saving."));
   return absl::OkStatus();
 }
 
@@ -304,9 +307,11 @@ absl::StatusOr<int64_t> RedoAction(json::Node* tree, const Corrections& loaded) 
 absl::Status CheckSameClock(const Clock& corrections, const Clock& list, bool* compared) {
   *compared = false;
   const auto differs = [](const std::string& what) {
-    return absl::FailedPreconditionError(
-        "the list is on another clock than the game's corrections were made on: " + what +
-        ". The corrections are not applied to it");
+    return Refused(
+        Refusal::kCorrectionsOtherClock,
+        absl::FailedPreconditionError(
+            "the list is on another clock than the game's corrections were made on: " + what +
+            ". The corrections are not applied to it"));
   };
   if (!corrections.first_chapters.empty() && !list.first_chapters.empty()) {
     *compared = true;

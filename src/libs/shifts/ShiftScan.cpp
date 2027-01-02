@@ -26,6 +26,7 @@
 #include "hstream/src/libs/recording/PublishedRecordings.h"
 #include "hstream/src/libs/shifts/ShiftColour.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "yaml-cpp/yaml.h"
 
 namespace hm::shifts {
@@ -424,10 +425,13 @@ absl::StatusOr<ArchiveLooks> LookAtArchive(const fs::path& archive, const ScanSe
     looks.looks_per_second = span > 0 ? static_cast<double>(looks.frames.size() - 1) / Seconds(span) : 0.0;
   }
   if (looks.looks_per_second < settings.refuse_below_looks_per_second)
-    return absl::FailedPreconditionError(
-        name + " gives " + Rate(looks.looks_per_second) + " looks a second, from " +
-        std::to_string(looks.frames.size()) + " key pictures: fewer than the " +
-        Rate(settings.refuse_below_looks_per_second) + " a scan takes (shifts.scan.refuse_below_looks_per_second)");
+    return Refused(
+        Refusal::kTooFewLooks,
+        absl::FailedPreconditionError(
+            name + " gives " + Rate(looks.looks_per_second) + " looks a second, from " +
+            std::to_string(looks.frames.size()) + " key pictures: fewer than the " +
+            Rate(settings.refuse_below_looks_per_second) +
+            " a scan takes (shifts.scan.refuse_below_looks_per_second)"));
   looks.index = std::move(*index);
   return looks;
 }
@@ -759,13 +763,42 @@ absl::StatusOr<ScanPlan> PlanScan(
   return plan;
 }
 
+namespace {
+// What a scan answers in a build whose libavcodec does not decode on the CPU: of an archive's pictures, or of
+// any archive's.
+absl::Status NoDecoder(const std::string& whose, const std::string& why) {
+  return Refused(
+      Refusal::kNoDecoder,
+      absl::UnimplementedError(
+          "this build cannot decode " + whose + " pictures: " + why +
+          ". A scan reads published files: run it on a desktop that holds the game. import, list and cut work here"));
+}
+} // namespace
+
+absl::Status ScanDecoderAnswer(bool h264, const std::string& h264_others, bool hevc, const std::string& hevc_others) {
+  if (h264 || hevc)
+    return absl::OkStatus();
+  const std::string others = h264_others + (h264_others.empty() || hevc_others.empty() ? "" : ", ") + hevc_others;
+  return NoDecoder(
+      "an archive's",
+      "libavcodec here has no software decoder for H.264 or for HEVC (" +
+          (others.empty() ? std::string("it has no decoder for either at all")
+                          : "it has " + others + ", which decode on hardware") +
+          "): the key-frame reader decodes on the CPU");
+}
+
+absl::Status CheckScanDecoder() {
+  std::string h264_others, hevc_others;
+  const bool h264 = media::KeyframeReader::DecodesInSoftware(media::Mp4Index::Codec::kH264, &h264_others);
+  const bool hevc = media::KeyframeReader::DecodesInSoftware(media::Mp4Index::Codec::kHevc, &hevc_others);
+  return ScanDecoderAnswer(h264, h264_others, hevc, hevc_others);
+}
+
 PictureSourceFactory ArchivePictures(const fs::path& archive, const media::Mp4Index& index) {
   return [archive, index]() -> absl::StatusOr<std::unique_ptr<PictureSource>> {
     auto reader = media::KeyframeReader::Open(archive, index);
     if (absl::IsUnimplemented(reader.status()))
-      return absl::UnimplementedError(
-          "this build cannot decode the archive's pictures: " + std::string(reader.status().message()) +
-          ". A scan reads published files: run it on a desktop that holds the game. import, list and cut work here");
+      return NoDecoder("the archive's", std::string(reader.status().message()));
     if (!reader.ok())
       return reader.status();
     return std::unique_ptr<PictureSource>(new ArchiveSource(std::move(*reader)));
@@ -989,7 +1022,8 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
   origin.person_ns = request.game_start_ns;
   auto begun = FindRunOrigin(origin);
   if (absl::IsFailedPrecondition(begun.status()))
-    return absl::FailedPreconditionError(
+    return Reworded(
+        begun.status(),
         std::string(begun.status().message()) + ". --game-start TIME says at which game time the run begins");
   if (!begun.ok())
     return begun.status();

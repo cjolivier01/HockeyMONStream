@@ -28,6 +28,7 @@
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "hstream/src/libs/shifts/ShiftProgress.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftRun.h"
 #include "hstream/src/libs/shifts/ShiftScan.h"
 #include "hstream/src/libs/shifts/ShiftScanSettings.h"
@@ -56,6 +57,7 @@ int Fail(const absl::Status& status, const std::string& kept = "") {
     return kStopped;
   }
   Say(std::string(status.message()) + (kept.empty() ? "" : " (" + kept + ")"));
+  SayRefusal(status);
   if (absl::IsUnimplemented(status))
     return kMissing;
   return ExitStatusOf(status);
@@ -125,9 +127,11 @@ class RunLock {
         const int error = errno;
         ::close(fd);
         if (error == EWOULDBLOCK)
-          return absl::AbortedError(
-              "another scan of this run is at work in " + directory.string() +
-              ": wait until it has ended, or stop it and scan again");
+          return shifts::Refused(
+              shifts::Refusal::kScanAtWork,
+              absl::AbortedError(
+                  "another scan of this run is at work in " + directory.string() +
+                  ": wait until it has ended, or stop it and scan again"));
         return absl::InternalError("the scan's lock " + file.string() + " cannot be taken: " + std::strerror(error));
       }
       // A scan that ended between the open and the lock took its file away: the lock has to be on the file
@@ -216,7 +220,20 @@ int Scan(const std::vector<std::string>& words) {
   const Arguments arguments(
       words,
       {"--run", "--database", "--archive", "--work-dir", "--game-start", "--game-id"},
-      {"--pairing-asserted", "--allow-drawn-picture", "--restart"});
+      {"--pairing-asserted", "--allow-drawn-picture", "--restart", "--can-scan"});
+  // Whether this build can scan at all, asked before anything is named: no game, no baseline, no model. Yes is
+  // the command's result and ends it well; no is the refusal a scan of any archive would end with here.
+  if (arguments.Flag("--can-scan")) {
+    if (words.size() != 1)
+      throw UsageError{"--can-scan asks whether this build can scan at all: it goes alone"};
+    if (const absl::Status decodes = shifts::CheckScanDecoder(); !decodes.ok())
+      return Fail(decodes);
+    const absl::Status printed =
+        PrintCommandResult("this build can scan: it decodes an archive's pictures on the CPU\n", "the answer");
+    if (!printed.ok())
+      Say(std::string(printed.message()));
+    return printed.ok() ? kDone : ExitStatusOf(printed);
+  }
   if (arguments.plain().size() != 1)
     throw UsageError{"scan takes a game directory"};
   shifts::GameScanRequest request;
@@ -303,8 +320,7 @@ int Scan(const std::vector<std::string>& words) {
     if (!status.ok()) {
       // The first refusal is the command's answer where no archive is taken.
       if (refused.ok())
-        refused =
-            absl::Status(status.code(), candidate.path.filename().string() + ": " + std::string(status.message()));
+        refused = shifts::Reworded(status, candidate.path.filename().string() + ": " + std::string(status.message()));
       Say(candidate.path.filename().string() + " is not scanned: " + std::string(status.message()));
       continue;
     }
@@ -314,8 +330,11 @@ int Scan(const std::vector<std::string>& words) {
     scanned.pairing = candidate.pairing;
     break;
   }
-  if (!archive)
+  if (!archive) {
+    // Each archive's refusal is said above; the word is the first one's, as the status is.
+    SayRefusal(refused);
     return ExitStatusOf(refused) == kDone ? kRefused : ExitStatusOf(refused);
+  }
   // A list of this run states the game's id as the run recorded it and the two files' names, and a list's
   // texts keep a list's rules. A run whose list could not be written is refused here, before a model is
   // fetched and a picture read, and not after the scan and the solve.
@@ -343,11 +362,21 @@ int Scan(const std::vector<std::string>& words) {
   }();
   const shifts::ScanThreads threads =
       shifts::SplitScanThreads(*settings, static_cast<int>(shifts::AllowedCpus().size()), managed);
-  auto opened = shifts::OpenNumberReader({threads.reader, settings->batch}, StopRequested);
+  // The first scan of a home fetches the reader's model: a line a second says how far that is, and none is
+  // said where the model is there.
+  shifts::StageTeller fetch("model", [](const std::string& line) { std::cout << line + "\n" << std::flush; });
+  auto opened = shifts::OpenNumberReader(
+      {threads.reader, settings->batch},
+      StopRequested,
+      shifts::ReleasedReaderModel(),
+      [&fetch](const shifts::ReaderModelFetch& fetched) {
+        fetch.Told(fetched.received, fetched.total, fetched.complete);
+      });
   if (!opened.ok()) {
     if (absl::IsCancelled(opened.status()))
       return Fail(opened.status());
     Say("the number reader's model could not be had: " + std::string(opened.status().message()));
+    SayRefusal(opened.status());
     return kMissing;
   }
   // What the scan is bound to is known before the pass over the telemetry, and with it what the run's launch
@@ -424,14 +453,18 @@ int Scan(const std::vector<std::string>& words) {
       continue;
     // A scan of this run that was begun under other conditions: say which, and leave it to the person.
     const auto begun = shifts::EvidenceWriter::Open(other, plan->binding);
-    return Fail(absl::FailedPreconditionError(
-        "a scan of this run was begun under other conditions and its work is kept in " + other.string() + ": " +
-        std::string(begun.ok() ? "it differs" : begun.status().message()) +
-        ". --restart drops that work and scans the run anew"));
+    return Fail(shifts::Refused(
+        shifts::Refusal::kScanWorkDiffers,
+        absl::FailedPreconditionError(
+            "a scan of this run was begun under other conditions and its work is kept in " + other.string() + ": " +
+            std::string(begun.ok() ? "it differs" : begun.status().message()) +
+            ". --restart drops that work and scans the run anew")));
   }
   auto writer = shifts::EvidenceWriter::Open(work_file, plan->binding);
   if (!writer.ok())
-    return Fail(writer.status(), "--restart drops this work and scans the run anew");
+    return Fail(
+        shifts::Refused(shifts::Refusal::kScanWorkDiffers, writer.status()),
+        "--restart drops this work and scans the run anew");
   const std::string kept = "the work is kept in " + work_file.string() + ": scan again to go on";
   if ((*writer)->instants() > 0 && !(*writer)->complete())
     Say("going on after instant " + std::to_string((*writer)->instants()) + " of " +

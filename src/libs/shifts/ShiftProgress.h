@@ -17,10 +17,12 @@
 
 #include "hstream/src/libs/shifts/ShiftList.h"
 
-// The progress lines of the shift commands: the one grammar every command says them in, a reader of one line,
-// and the writer a command that copies for a long time says them with. A program that starts a command reads
-// its standard output a line at a time and asks `ParseProgressLine` of each; a program that cuts a video itself
-// hands `ProgressWriter` a stream or a callback. docs/shift-videos.md lists the stages.
+// The lines of the shift commands that a program reads: the one grammar every command says its progress in,
+// the line a command says why it refused in, a reader of each, and the writers a command says its progress
+// with. A program that starts a command reads its standard output a line at a time and asks
+// `ParseProgressLine` of each, and its standard error and asks `ParseRefusalLine`; a program that cuts a
+// video itself hands `ProgressWriter` a stream or a callback. docs/shift-programs.md lists the stages and
+// the words.
 namespace hm::shifts {
 
 // One progress line: `HSTREAM_SHIFTS stage=STAGE[ player=SIDE:NUMBER] done=N total=M[ seconds=S]`. `done` of
@@ -47,8 +49,55 @@ std::string FormatProgressLine(const ProgressLine& line);
 // reader asks this of every line a command prints and shows the others as they are.
 std::optional<ProgressLine> ParseProgressLine(std::string_view text);
 
+// Why a command refused, as its line says it: `HSTREAM_SHIFTS refused=WORD[ player=SIDE:NUMBER]`. A command
+// says the line on its standard error, directly after the sentence of the refusal, where the refusal has a
+// word (ShiftRefusal.h), and at most once; a command that goes on past a player it cannot cut says one line for
+// each such player, with the player.
+struct RefusalLine {
+  // The word: a small letter, then up to 63 small letters, digits and hyphens. `RefusalFromWord` gives the
+  // refusal of a word this build knows; a reader that meets another shows the sentence and acts as for the
+  // command's exit status.
+  std::string word;
+  // Whose video, where the refusal is of one player's.
+  std::optional<PlayerKey> player;
+};
+// The line, without a line end. `ParseRefusalLine` reads it back as what was written where the word is one of
+// that grammar and the player one a command line names.
+std::string FormatRefusalLine(const RefusalLine& line);
+// What a line says, where it is a refusal's line as `FormatRefusalLine` writes one, with or without the line
+// end after it: nullopt for every other text.
+std::optional<RefusalLine> ParseRefusalLine(std::string_view text);
+
+// A line a command says for a program, of either grammar: what `ParseProgressLine` or `ParseRefusalLine` makes
+// of it, and neither for every other text. For a reader that has a command's two outputs as one stream, as a
+// relay of a child's lines has them; no line is of both grammars.
+struct ToolLine {
+  std::optional<ProgressLine> progress;
+  std::optional<RefusalLine> refusal;
+};
+ToolLine ParseToolLine(std::string_view text);
+
 // One progress line a second, the tool's rule for every long command.
 inline constexpr auto kProgressInterval = std::chrono::seconds(1);
+
+// The lines of a stage that is told from outside how far it is, as the fetch of a model is by the client
+// that fetches: a line at the first word of it, then at most one a second, and one when it is through, after
+// which nothing more is said. A stage nobody tells anything of says no line.
+class StageTeller {
+ public:
+  using Clock = std::function<std::chrono::steady_clock::time_point()>;
+  // `said` is given each line, without a line end. `now` is the clock; empty: the steady clock.
+  StageTeller(std::string stage, std::function<void(const std::string& line)> said, Clock now = {});
+  // `done` of `total`, which is 0 where nobody knows it yet; `through` with the last word of the stage.
+  void Told(uint64_t done, uint64_t total, bool through);
+
+ private:
+  const std::string stage_;
+  const std::function<void(const std::string& line)> said_;
+  const Clock now_;
+  bool begun_ = false, through_ = false;
+  std::chrono::steady_clock::time_point last_;
+};
 
 // Where a writer's lines go. Each function is given one whole line with its line end, under the writer's
 // lock, so two lines never mix.

@@ -166,11 +166,22 @@ struct ReaderModel {
   bool overridden = false;
 };
 
+// How far the fetch of the recogniser's file is: the bytes received and the bytes its server states, 0 where
+// it states none; `complete` once, when every byte is there.
+struct ReaderModelFetch {
+  uint64_t received = 0, total = 0;
+  bool complete = false;
+};
+// Told from the thread that fetches, more than once a second while the file is fetched and once when it is
+// complete. Never where the file is there already: the first scan of a home fetches it, and no later one.
+using ReaderModelFetched = std::function<void(const ReaderModelFetch&)>;
+
 // The file to load. Without the variable: the cached file, fetched and checked against the source's hash
 // where it is missing or another file. With it: the file it names, whatever its hash.
 absl::StatusOr<ReaderModel> LocateReaderModel(
     const ReaderModelSource& source,
-    const std::function<bool()>& cancelled = {});
+    const std::function<bool()>& cancelled = {},
+    const ReaderModelFetched& fetched = {});
 
 // Neither has a default here: the caller's settings name both.
 struct NumberReaderOptions {
@@ -186,10 +197,13 @@ struct OpenedNumberReader {
 };
 
 // The reader over the file of `source`, on the CPU on every build. The threads it starts may run where the
-// calling thread may: see ReaderCpus.h for narrowing that first.
+// calling thread may: see ReaderCpus.h for narrowing that first. Where the file cannot be had, which is a
+// file that is not there and cannot be fetched or one no reader can be made of, the answer carries the word
+// `no-model` (ShiftRefusal.h), whatever its code; a stop carries none. `fetched` hears how far a fetch is.
 absl::StatusOr<OpenedNumberReader> OpenNumberReader(
     const NumberReaderOptions& options,
     const std::function<bool()>& cancelled = {},
-    const ReaderModelSource& source = ReleasedReaderModel());
+    const ReaderModelSource& source = ReleasedReaderModel(),
+    const ReaderModelFetched& fetched = {});
 
 } // namespace hm::shifts

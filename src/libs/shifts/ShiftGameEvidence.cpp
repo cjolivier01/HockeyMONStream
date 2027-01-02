@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftSolver.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 
@@ -47,9 +48,11 @@ absl::StatusOr<GameEvidence> FindGameEvidence(const fs::path& game, const std::o
     if (!run || number == *run)
       names.push_back(name);
   if (names.empty())
-    return absl::NotFoundError(
-        game.string() + " has no evidence" + (run ? " of run " + std::to_string(*run) : std::string()) +
-        ": `hstream-shifts scan` reads a run's numbers into one");
+    return Refused(
+        Refusal::kNoEvidence,
+        absl::NotFoundError(
+            game.string() + " has no evidence" + (run ? " of run " + std::to_string(*run) : std::string()) +
+            ": `hstream-shifts scan` reads a run's numbers into one"));
   if (names.size() > 1)
     return absl::FailedPreconditionError(
         game.string() +
@@ -62,6 +65,31 @@ absl::StatusOr<GameEvidence> FindGameEvidence(const fs::path& game, const std::o
   evidence.name = names[0];
   evidence.file = directory / evidence.name;
   evidence.list_name = evidence.name.substr(0, evidence.name.size() - std::strlen(kEvidenceSuffix));
+  return evidence;
+}
+
+absl::StatusOr<GameEvidence> FindGameEvidence(
+    const fs::path& game,
+    const std::string& named,
+    const std::optional<int64_t>& run) {
+  if (named.empty())
+    return FindGameEvidence(game, run);
+  // What `ChooseList` refuses of a name that is no list's, in its words: asked of no list, it says that, or
+  // that the list is not there, which is no fault here.
+  if (const auto chosen = ChooseAmong({}, named, std::nullopt); absl::IsInvalidArgument(chosen.status()))
+    return chosen.status();
+  GameEvidence evidence;
+  evidence.list_name = named;
+  evidence.name = named + kEvidenceSuffix;
+  evidence.file = ShiftDirectory(game) / evidence.name;
+  // An import's list was never scanned, whatever stands under its name.
+  struct stat status {};
+  if (ParseListName(named)->imported || ::stat(evidence.file.c_str(), &status) != 0 || !S_ISREG(status.st_mode))
+    return Refused(
+        Refusal::kNoEvidence,
+        absl::NotFoundError(
+            game.string() + " has no evidence " + evidence.name +
+            ": `hstream-shifts scan` reads a run's numbers into one"));
   return evidence;
 }
 

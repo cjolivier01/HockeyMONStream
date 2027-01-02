@@ -23,7 +23,7 @@ const Command kCommands[] = {
      "or the league's shift rows.",
      Import},
     {"list",
-     "list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
+     "list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] [--check-evidence]\n"
      "      [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]",
      "Prints a list of the game with its corrections applied: each player's shifts, what to check, what to review.",
      List},
@@ -36,7 +36,7 @@ const Command kCommands[] = {
     {"roster",
      "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME]\n"
      "      [--known-as SOURCE SIDE:NUMBER=OTHER ...] [--show]\n"
-     "  hstream-shifts roster GAME --suggest [--run N]",
+     "  hstream-shifts roster GAME --suggest [--shifts NAME | --run N] [--json]",
      "Types, copies or shows the game's roster: the numbers each side wore, which side is the owner's, and what a "
      "scoresheet or an analyst's table calls a player; or prints the numbers a scan read, as a roster to type.",
      Roster},
@@ -50,7 +50,7 @@ const Command kCommands[] = {
      Correct},
     {"scan", kScanSynopsis, kScanSummary, RunScanProgram},
     {"solve",
-     "solve GAME [--run N] [--from TIME] [--to TIME]\n"
+     "solve GAME [--shifts NAME | --run N] [--from TIME] [--to TIME]\n"
      "  hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] [--to TIME]",
      "Finds each player's shifts from a run's evidence and the game's roster, and writes them as the run's list.",
      Solve},

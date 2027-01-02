@@ -15,6 +15,7 @@
 #include <system_error>
 #include <vector>
 
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "src/apps/hstream-shifts/Commands.h"
 
 namespace hm::shifts_tool {
@@ -40,6 +41,7 @@ int RunScanProgram(const std::vector<std::string>& arguments) {
   if (::access(program.c_str(), F_OK) != 0 && (errno == ENOENT || errno == ENOTDIR)) {
     Say(program + " is not there: the scan is a program of its own, which is built and installed beside " +
         "hstream-shifts");
+    SayRefusal(shifts::Refusal::kNoHelper);
     return kMissing;
   }
   // The command's words, with the two every command takes as this command was given them.

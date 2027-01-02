@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 
 namespace hm::shifts {
 namespace {
@@ -86,7 +87,9 @@ std::vector<fs::path> DefaultWorkCandidates() {
 
 absl::Status CheckNamedWorkDirectory(const fs::path& place) {
   if (!place.is_absolute() || !IsDirectory(place))
-    return absl::FailedPreconditionError(place.string() + " is not the full path of a directory that is there");
+    return Refused(
+        Refusal::kNoWorkDirectory,
+        absl::FailedPreconditionError(place.string() + " is not the full path of a directory that is there"));
   return absl::OkStatus();
 }
 
@@ -98,7 +101,9 @@ absl::StatusOr<WorkDirectory> ChooseWorkDirectory(const WorkDirectoryRequest& re
     if (const absl::Status there = CheckNamedWorkDirectory(place); !there.ok())
       return there;
     if (const std::string fault = PerUserDirectory(place, &chosen.directory); !fault.empty())
-      return absl::FailedPreconditionError(place.string() + " cannot hold a scan's work: " + fault);
+      return Refused(
+          Refusal::kNoWorkDirectory,
+          absl::FailedPreconditionError(place.string() + " cannot hold a scan's work: " + fault));
     const auto filesystem = probe(place);
     if (const std::string why = filesystem ? NotALocalDisk(filesystem->type) : std::string(); !why.empty())
       chosen.warnings.push_back(
@@ -127,10 +132,12 @@ absl::StatusOr<WorkDirectory> ChooseWorkDirectory(const WorkDirectoryRequest& re
     }
     passed += (passed.empty() ? "" : "; ") + place.string() + " " + why;
   }
-  return absl::FailedPreconditionError(
-      "no local disk was found for the scan's work (" +
-      (passed.empty() ? std::string("no place was looked at") : passed) +
-      "): name a directory on a local disk with --work-dir");
+  return Refused(
+      Refusal::kNoWorkDirectory,
+      absl::FailedPreconditionError(
+          "no local disk was found for the scan's work (" +
+          (passed.empty() ? std::string("no place was looked at") : passed) +
+          "): name a directory on a local disk with --work-dir"));
 }
 
 } // namespace hm::shifts

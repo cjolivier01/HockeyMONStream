@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "hstream/src/libs/shifts/ShiftClips.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftReview.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
@@ -78,7 +79,9 @@ absl::StatusOr<Span> SpanInVideo(const PublishedVideo& video, const ShiftHandle&
 absl::StatusOr<Span> SpanInList(const PlayerKey& key, const ShiftHandle& handle, const CorrectionContext& context) {
   const EffectivePlayer* player = FindPlayer(*context.effective, key);
   if (!player)
-    return absl::NotFoundError("the list " + context.list_name + " holds no player " + Name(key));
+    return Refused(
+        Refusal::kPlayerNotListed,
+        absl::NotFoundError("the list " + context.list_name + " holds no player " + Name(key)));
   const Player* listed = ListedPlayer(*context.list, *player);
   const size_t count = handle.candidate ? (listed ? listed->candidates.size() : 0) : player->shifts.size();
   if (handle.number < 1 || static_cast<size_t>(handle.number) > count)
@@ -97,11 +100,14 @@ absl::StatusOr<Span> SpanInList(const PlayerKey& key, const ShiftHandle& handle,
     if (!row)
       continue;
     if (row->stay_start_ms != span.start_ms || row->stay_end_ms != span.end_ms)
-      return absl::FailedPreconditionError(
-          Word(handle) + " of " + Name(key) + " is " + FromTo(span) + " of the game in the list " + context.list_name +
-          " and " + FromTo({row->stay_start_ms, row->stay_end_ms}) + " in " + video.file_name +
-          ", the newest video of his that holds a " + Word(handle) +
-          ": the list changed since that video was cut. Name the video you watched with --video, or cut it again");
+      return Refused(
+          Refusal::kListChangedSinceVideo,
+          absl::FailedPreconditionError(
+              Word(handle) + " of " + Name(key) + " is " + FromTo(span) + " of the game in the list " +
+              context.list_name + " and " + FromTo({row->stay_start_ms, row->stay_end_ms}) + " in " + video.file_name +
+              ", the newest video of his that holds a " + Word(handle) +
+              ": the list changed since that video was cut. Name the video you watched with --video, or cut it "
+              "again"));
     break;
   }
   return span;
@@ -251,7 +257,9 @@ absl::StatusOr<PlannedCorrection> PlanCorrection(const CorrectionRequest& reques
         return absl::InvalidArgumentError(Name(player) + " has his own shifts already");
       const EffectivePlayer* model = FindPlayer(*context.effective, request.other);
       if (!model)
-        return absl::NotFoundError("the list " + context.list_name + " holds no player " + Name(request.other));
+        return Refused(
+            Refusal::kPlayerNotListed,
+            absl::NotFoundError("the list " + context.list_name + " holds no player " + Name(request.other)));
       for (const EffectiveShift& shift : model->shifts)
         if (InPlayersVideo(shift, *context.video))
           plan.statements.push_back(Say(StatementKind::kOn, player, {shift.start_ms, shift.end_ms}, stamp));

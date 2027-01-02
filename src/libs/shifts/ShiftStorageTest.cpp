@@ -24,6 +24,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/recording/Database.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "yaml-cpp/yaml.h"
 
@@ -750,6 +751,7 @@ void Owners(const fs::path& root) {
               "ownership releases the game" &&
           std::chrono::steady_clock::now() - began < std::chrono::seconds(5),
       "An owner stops a write, with its record: " + Said(owned));
+  expect(RefusalOf(owned) == Refusal::kGameOwned, "An owner's refusal carries the word of an owned game");
   expect(token.ok() && owned.message().find(*token) == std::string::npos, "The owner's token is not said");
 
   // One document written by a command: refused while the game is owned, and nothing of the shift directory is made.

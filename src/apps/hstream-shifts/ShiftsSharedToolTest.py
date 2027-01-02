@@ -47,18 +47,19 @@ def own_team(games, maker):
     assert video() == (
         MISSING, base.INTRODUCED,
         "hstream-shifts video: the game has no roster, which says whose videos --own cuts: `hstream-shifts roster "
-        "GAME --set SIDE=LIST --own SIDE` types one\n", []), video()
+        "GAME --set SIDE=LIST --own SIDE` types one\n" + base.refusal("no-roster"), []), video()
     # A roster that names no side as the owner's.
     assert roster("--set", "home=17,4,22") == DONE
     assert video() == (
         MISSING, base.INTRODUCED,
         "hstream-shifts video: the game's roster does not say which side is the owner's: `hstream-shifts roster "
-        "GAME --own SIDE` does\n", []), video()
+        "GAME --own SIDE` does\n" + base.refusal("no-roster"), []), video()
     # An own side of which nobody is dressed but a goalie.
     assert roster("--set", "home=x17,g31", "--own", "home") == DONE
     assert video() == (
         MISSING, base.INTRODUCED,
-        "hstream-shifts video: the game's roster lists no dressed skater of its own side, home\n", []), video()
+        "hstream-shifts video: the game's roster lists no dressed skater of its own side, home\n" +
+        base.refusal("no-roster"), []), video()
     assert not shifts.exists(), "a refused video leaves no video directory"
 
     # The own team: the roster's dressed skaters of its own side, in the roster's order. home:22 has a shift in

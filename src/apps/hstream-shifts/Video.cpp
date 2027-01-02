@@ -13,6 +13,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/shifts/ShiftClips.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
 #include "hstream/src/libs/shifts/ShiftShown.h"
@@ -33,7 +34,7 @@ void Say(const std::string& text) {
 }
 int Fail(const absl::Status& status) {
   Say(absl::IsCancelled(status) ? "stopped; the video in work was not written" : std::string(status.message()));
-  return ExitStatusOf(status);
+  return EndWith(status);
 }
 
 std::string Count(size_t count, const char* one, const char* many) {
@@ -290,6 +291,9 @@ int Video(const std::vector<std::string>& words) {
           break;
         }
         Say(std::string(plan.status().message()));
+        // The command goes on to the next player: the line names the one it could not cut.
+        if (const auto word = shifts::RefusalOf(plan.status()))
+          SayRefusal(*word, player);
         status = status == kDone ? kMissing : status;
         break;
       }
@@ -300,8 +304,10 @@ int Video(const std::vector<std::string>& words) {
         if (const absl::Status printed = print(plan->nothing + "\n"); !printed.ok())
           return finish(unprinted(printed));
         ++nothing;
-        if (!whole_team)
+        if (!whole_team) {
+          SayRefusal(shifts::Refusal::kNothingToCut, player);
           status = status == kDone ? kRefused : status;
+        }
         break;
       }
       std::string lines = Held(*plan, inclusion) + "\n";

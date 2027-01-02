@@ -8,7 +8,8 @@
 namespace hm::shifts {
 namespace {
 constexpr std::string_view kRecord = "HSTREAM_SHIFTS stage=";
-constexpr size_t kMaximumStageCharacters = 32;
+constexpr std::string_view kRefusalRecord = "HSTREAM_SHIFTS refused=";
+constexpr size_t kMaximumStageCharacters = 32, kMaximumRefusalCharacters = 64;
 
 // The text up to the next blank or the text's end, taken off the front.
 std::string_view Word(std::string_view* text) {
@@ -97,6 +98,74 @@ std::optional<ProgressLine> ParseProgressLine(std::string_view text) {
   if (!text.empty())
     return std::nullopt;
   return line;
+}
+
+namespace {
+// Whether a text is a refusal's word as its line spells one.
+bool IsRefusalWord(std::string_view word) {
+  if (word.empty() || word.size() > kMaximumRefusalCharacters || word[0] < 'a' || word[0] > 'z')
+    return false;
+  for (const char character : word)
+    if (!(character >= 'a' && character <= 'z') && !(character >= '0' && character <= '9') && character != '-')
+      return false;
+  return true;
+}
+} // namespace
+
+std::string FormatRefusalLine(const RefusalLine& line) {
+  std::string text = std::string(kRefusalRecord) + line.word;
+  if (line.player)
+    text += " player=" + line.player->side + ":" + line.player->number;
+  return text;
+}
+
+std::optional<RefusalLine> ParseRefusalLine(std::string_view text) {
+  if (!text.empty() && text.back() == '\n')
+    text.remove_suffix(1);
+  if (text.substr(0, kRefusalRecord.size()) != kRefusalRecord)
+    return std::nullopt;
+  text.remove_prefix(kRefusalRecord.size());
+  RefusalLine line;
+  line.word = std::string(Word(&text));
+  if (!IsRefusalWord(line.word))
+    return std::nullopt;
+  if (Field(&text, "player")) {
+    line.player = ParsePlayerKey(Word(&text));
+    if (!line.player)
+      return std::nullopt;
+  }
+  if (!text.empty())
+    return std::nullopt;
+  return line;
+}
+
+ToolLine ParseToolLine(std::string_view text) {
+  ToolLine line;
+  line.progress = ParseProgressLine(text);
+  if (!line.progress)
+    line.refusal = ParseRefusalLine(text);
+  return line;
+}
+
+StageTeller::StageTeller(std::string stage, std::function<void(const std::string& line)> said, Clock now)
+    : stage_(std::move(stage)),
+      said_(std::move(said)),
+      now_(now ? std::move(now) : Clock([] { return std::chrono::steady_clock::now(); })) {}
+
+void StageTeller::Told(uint64_t done, uint64_t total, bool through) {
+  if (through_)
+    return;
+  const auto now = now_();
+  if (begun_ && !through && now - last_ < kProgressInterval)
+    return;
+  begun_ = true;
+  through_ = through;
+  last_ = now;
+  ProgressLine line;
+  line.stage = stage_;
+  line.done = done;
+  line.total = total;
+  said_(FormatProgressLine(line));
 }
 
 ProgressOutput ProgressToStream(std::ostream& stream, int descriptor) {

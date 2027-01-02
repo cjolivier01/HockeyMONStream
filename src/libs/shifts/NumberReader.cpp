@@ -10,6 +10,7 @@
 
 #include "hstream/src/libs/assets/AssetManager.h"
 #include "hstream/src/libs/onnx/OnnxSession.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 
 // This file is compiled without fused multiply-add (-ffp-contract=off): the band's edges and the resize's
 // coefficients are single IEEE operations, as the Python that made the reference results runs them.
@@ -352,7 +353,10 @@ const ReaderModelSource& ReleasedReaderModel() {
   return source;
 }
 
-absl::StatusOr<ReaderModel> LocateReaderModel(const ReaderModelSource& source, const std::function<bool()>& cancelled) {
+absl::StatusOr<ReaderModel> LocateReaderModel(
+    const ReaderModelSource& source,
+    const std::function<bool()>& cancelled,
+    const ReaderModelFetched& fetched) {
   ReaderModel model;
   const char* named = source.override_variable.empty() ? nullptr : std::getenv(source.override_variable.c_str());
   if (named != nullptr && *named != '\0') {
@@ -368,7 +372,12 @@ absl::StatusOr<ReaderModel> LocateReaderModel(const ReaderModelSource& source, c
     spec.sha256 = source.sha256;
     spec.target = std::filesystem::path(home) / ".hstream/models" / source.file_name;
     spec.on_demand = true;
-    const auto verified = hm::assets::AssetManager::EnsureCacheAsset(spec, {}, cancelled);
+    hm::assets::FetchTold told;
+    if (fetched)
+      told = [&fetched](const hm::assets::FetchProgress& progress) {
+        fetched({progress.received, progress.total, progress.complete});
+      };
+    const auto verified = hm::assets::AssetManager::EnsureCacheAsset(spec, {}, cancelled, told);
     if (!verified.ok())
       return verified.status();
     model.path = verified->target;
@@ -391,7 +400,8 @@ absl::StatusOr<ReaderModel> LocateReaderModel(const ReaderModelSource& source, c
 absl::StatusOr<OpenedNumberReader> OpenNumberReader(
     const NumberReaderOptions& options,
     const std::function<bool()>& cancelled,
-    const ReaderModelSource& source) {
+    const ReaderModelSource& source,
+    const ReaderModelFetched& fetched) {
   if (options.threads < 1)
     return absl::InvalidArgumentError(
         "The number reader needs at least one thread, not " + std::to_string(options.threads));
@@ -400,9 +410,14 @@ absl::StatusOr<OpenedNumberReader> OpenNumberReader(
         "The number reader's batch is 1 to " + std::to_string(kMaximumReaderBatch) + ", not " +
         std::to_string(options.batch));
   }
-  auto model = LocateReaderModel(source, cancelled);
+  // A model that cannot be had is something this computer lacks, whichever step says so: the fetch, the
+  // file's hash, or the runtime that is handed a file it makes no reader of. A stop is none of that.
+  const auto not_had = [](const absl::Status& status) {
+    return absl::IsCancelled(status) ? status : Refused(Refusal::kNoModel, status);
+  };
+  auto model = LocateReaderModel(source, cancelled, fetched);
   if (!model.ok())
-    return model.status();
+    return not_had(model.status());
   // The CPU on every build: one provider that every host has, so that a read means the same everywhere.
   auto session = hm::onnx::Session::Create(
       model->path.string(),
@@ -414,7 +429,7 @@ absl::StatusOr<OpenedNumberReader> OpenNumberReader(
       {},
       options.threads);
   if (!session.ok())
-    return session.status();
+    return not_had(session.status());
   OpenedNumberReader opened;
   opened.reader = std::make_unique<SessionReader>(std::move(*session), options.batch);
   opened.model = std::move(*model);

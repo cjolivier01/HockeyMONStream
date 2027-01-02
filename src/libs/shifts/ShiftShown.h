@@ -176,8 +176,9 @@ std::string Counted(size_t count, const char* one, const char* many);
 // that a read of his number supports, what a video of his holds and why not the rest, what is for review.
 std::string PlayerWords(const PlayerSummary& summary, const ShiftList& list, bool goalie);
 // What is said of a list's checks, a sentence each, in the order they are shown: what the list was made
-// from, the roster's three questions, each side with more skaters named than a side has on the ice, each
-// player back too soon, each long shift. `times` is where the times in them are counted from (`TimesOf`).
+// from and whether that is what would make it now, the roster's three questions, each side with more skaters
+// named than a side has on the ice, each player back too soon, each long shift. `times` is where the times
+// in them are counted from (`TimesOf`).
 std::vector<std::string> CheckSentences(const ListChecks& checks, const ShiftList& list, const ShownTimes& times);
 
 } // namespace hm::shifts

@@ -171,6 +171,15 @@ absl::StatusOr<VideoSource> OpenVideoSource(const VideoSourceRequest& request);
 
 // ---- One player's video -----------------------------------------------------------------------------------
 
+// Why a plan holds nothing to cut, for a caller that words it itself.
+enum class NothingToCutWhy {
+  kSomethingToCut, // the plan holds a video
+  kNoShift, // the player has no shift
+  // He has shifts and the video holds none of them: the plan's counts say why each is left out
+  // (`clips.dropped`, `clips.not_taken`, `clips.outside`, `unstartable`), of `clips.shifts` in all.
+  kEveryShiftLeftOut,
+};
+
 struct PlayerVideoPlan {
   PlayerKey player;
   // What the video holds, fitted to the pictures a cut can begin on.
@@ -189,8 +198,10 @@ struct PlayerVideoPlan {
   // removed, where the IDR picture before the range lies in that time, or before the archive's first one.
   size_t unstartable = 0;
   // Where no shift of his is left to cut, `clips.clips` is empty and this says how many shifts he has and why
-  // each is left out; the plan then holds nothing to export.
+  // each is left out; the plan then holds nothing to export. The sentence names a command-line option;
+  // `why_nothing` says the same to a caller that shows it in words of its own.
   std::string nothing;
+  NothingToCutWhy why_nothing = NothingToCutWhy::kSomethingToCut;
   std::vector<std::string> notes;
 };
 // NotFound for a player the list does not hold.

@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 
 namespace hm::shifts {
@@ -73,12 +74,12 @@ absl::StatusOr<ShiftSettings> ReadShiftSettings(const baseline_config::BaselineC
   else if (fault.ok())
     fault = review.status();
   if (!fault.ok())
-    return absl::Status(
-        fault.code(), std::string(fault.message()) + " (the baseline is " + baseline.path.string() + ")");
+    return ConfigurationFault(
+        absl::Status(fault.code(), std::string(fault.message()) + " (the baseline is " + baseline.path.string() + ")"));
   if (writes) {
     const auto patience = AdmissionPatience(baseline);
     if (!patience.ok())
-      return patience.status();
+      return ConfigurationFault(patience.status());
     settings.patience = *patience;
   }
   return settings;
@@ -87,7 +88,7 @@ absl::StatusOr<ShiftSettings> ReadShiftSettings(const baseline_config::BaselineC
 absl::StatusOr<ShiftSettings> ReadShiftSettings(bool writes) {
   const auto baseline = baseline_config::load();
   if (!baseline.ok())
-    return baseline.status();
+    return ConfigurationFault(baseline.status());
   return ReadShiftSettings(*baseline, writes);
 }
 
@@ -218,18 +219,25 @@ const PublishedVideo* NewestVideo(
 
 absl::StatusOr<std::vector<PlayerKey>> OwnTeam(const LoadedRoster& roster) {
   if (roster.sha256.empty())
-    return absl::NotFoundError(
-        "the game has no roster, which says whose videos --own cuts: `hstream-shifts roster GAME --set SIDE=LIST "
-        "--own SIDE` types one");
+    return Refused(
+        Refusal::kNoRoster,
+        absl::NotFoundError(
+            "the game has no roster, which says whose videos --own cuts: `hstream-shifts roster GAME --set SIDE=LIST "
+            "--own SIDE` types one"));
   if (roster.roster.own.empty())
-    return absl::NotFoundError(
-        "the game's roster does not say which side is the owner's: `hstream-shifts roster GAME --own SIDE` does");
+    return Refused(
+        Refusal::kNoRoster,
+        absl::NotFoundError(
+            "the game's roster does not say which side is the owner's: `hstream-shifts roster GAME --own SIDE` "
+            "does"));
   std::vector<PlayerKey> players;
   for (const RosterPlayer& player : roster.roster.side(roster.roster.own))
     if (player.dressed && !player.goalie)
       players.push_back({roster.roster.own, player.number});
   if (players.empty())
-    return absl::NotFoundError("the game's roster lists no dressed skater of its own side, " + roster.roster.own);
+    return Refused(
+        Refusal::kNoRoster,
+        absl::NotFoundError("the game's roster lists no dressed skater of its own side, " + roster.roster.own));
   return players;
 }
 
@@ -327,6 +335,16 @@ std::vector<std::string> CheckSentences(const ListChecks& checks, const ShiftLis
         "the archive " + checks.asserted_archive + " was paired with the run on a person's word, not by its name");
   if (checks.roster_changed)
     lines.push_back("the roster's numbers changed since this list was made with them");
+  // Whether the list is old, where that was asked. A list that does not record what made it says nothing.
+  if (checks.made_with.solver == MadeWith::kOther)
+    lines.push_back("this list was solved by another version of the solver than this one: solved now, it may differ");
+  if (checks.made_with.settings == MadeWith::kOther)
+    lines.push_back("the solver's settings changed since this list was solved with them");
+  if (checks.made_with.scanner == MadeWith::kOther)
+    lines.push_back(
+        "this list's evidence was read by another version of the scan than this one: scanned now, it may differ");
+  if (checks.made_with.evidence == MadeWith::kOther)
+    lines.push_back("the game's evidence is not the one this list was solved from: it was scanned anew since");
   for (const PlayerKey& player : checks.without_shift)
     lines.push_back(PlayerName(player) + " is on the roster and has no shift");
   for (const PlayerKey& player : checks.not_dressed_with_shift)

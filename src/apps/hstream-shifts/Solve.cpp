@@ -26,11 +26,13 @@
 #include "hstream/src/libs/shifts/ShiftList.h"
 #include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "hstream/src/libs/shifts/ShiftProgress.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
 #include "hstream/src/libs/shifts/ShiftScanSettings.h"
 #include "hstream/src/libs/shifts/ShiftShown.h"
 #include "hstream/src/libs/shifts/ShiftSolver.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
+#include "hstream/src/libs/shifts/ShiftSuggestion.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 #include "hstream/src/libs/shifts/SolverModel.h"
 #include "hstream/src/libs/shifts/SolverSettings.h"
@@ -49,7 +51,7 @@ void Say(const std::string& command, const std::string& text) {
 
 int Fail(const std::string& command, const absl::Status& status) {
   Say(command, absl::IsCancelled(status) ? "stopped; nothing was written" : std::string(status.message()));
-  return ExitStatusOf(status);
+  return EndWith(status);
 }
 
 std::string OneDecimal(double value) {
@@ -196,14 +198,15 @@ void SaySolveStep(int done, int total) {
 } // namespace
 
 int Solve(const std::vector<std::string>& words) {
-  const Arguments arguments(words, {"--run", "--evidence", "--roster", "--out", "--game-start", "--from", "--to"}, {});
+  const Arguments arguments(
+      words, {"--shifts", "--run", "--evidence", "--roster", "--out", "--game-start", "--from", "--to"}, {});
   const auto evidence_named = arguments.Value("--evidence"), roster_named = arguments.Value("--roster"),
              out_named = arguments.Value("--out");
   const bool by_files = evidence_named || roster_named || out_named;
   if (by_files && !(evidence_named && roster_named && out_named))
     throw UsageError{
         "--evidence FILE, --roster FILE and --out FILE go together: a solve without a game takes all three"};
-  if (by_files && (!arguments.plain().empty() || arguments.Value("--run")))
+  if (by_files && (!arguments.plain().empty() || arguments.Value("--run") || arguments.Value("--shifts")))
     throw UsageError{
         "a solve takes a game directory, with --run N where it has more than one run's evidence, or the three files "
         "and no game"};
@@ -214,9 +217,14 @@ int Solve(const std::vector<std::string>& words) {
   if (!by_files && arguments.Value("--game-start"))
     throw UsageError{
         "--game-start goes with --evidence: the evidence a scan left in a game states where its run begins"};
+  // The run is named by its number or, as `list` names a list, by its list's name.
+  const std::string named = arguments.Value("--shifts").value_or("");
   std::optional<int64_t> run;
-  if (const auto text = arguments.Value("--run"))
+  if (const auto text = arguments.Value("--run")) {
+    if (!named.empty())
+      throw UsageError{"--shifts names a list and --run a run's: one of the two"};
     run = RunNumber(*text);
+  }
   shifts::SolveRequest request;
   if (const auto text = arguments.Value("--game-start"))
     request.origin_ns = GameTime(text, "--game-start") * 1'000'000;
@@ -260,7 +268,7 @@ int Solve(const std::vector<std::string>& words) {
     std::error_code error;
     if (!fs::is_directory(game, error))
       return Fail("solve", absl::NotFoundError(game.string() + " is not a game directory"));
-    const auto found = shifts::FindGameEvidence(game, run);
+    const auto found = shifts::FindGameEvidence(game, named, run);
     if (!found.ok())
       return Fail("solve", found.status());
     evidence_file = found->file;
@@ -279,10 +287,13 @@ int Solve(const std::vector<std::string>& words) {
   if (roster->sha256.empty())
     return Fail(
         "solve",
-        absl::NotFoundError(
-            by_files ? roster_file.string() + " is not there: --roster names a roster's file"
-                     : "the game has no roster: `hstream-shifts roster GAME --set SIDE=LIST` types a side of one, and "
-                       "`roster GAME --suggest` prints the numbers the evidence shows"));
+        shifts::Refused(
+            shifts::Refusal::kNoRoster,
+            absl::NotFoundError(
+                by_files
+                    ? roster_file.string() + " is not there: --roster names a roster's file"
+                    : "the game has no roster: `hstream-shifts roster GAME --set SIDE=LIST` types a side of one, and "
+                      "`roster GAME --suggest` prints the numbers the evidence shows")));
 
   const auto began = std::chrono::steady_clock::now();
   auto read = shifts::ReadEvidenceWhole(evidence_file);
@@ -350,66 +361,51 @@ int Solve(const std::vector<std::string>& words) {
 int PrintRosterSuggestion(
     const std::string& command,
     const std::filesystem::path& game,
+    const std::string& list,
     const std::optional<int64_t>& run,
-    bool numbers_read) {
-  const auto baseline = baseline_config::load();
-  if (!baseline.ok()) {
-    Say(command, std::string(baseline.status().message()));
+    bool numbers_read,
+    bool as_json) {
+  // The settings and the one reading of the evidence are the library's (ShiftSuggestion.h): what a window
+  // that calls them shows of a game is what this prints of it.
+  const auto settings = shifts::ReadSuggestionSettings();
+  if (!settings.ok()) {
+    Say(command, std::string(settings.status().message()));
     return kConfiguration;
   }
-  const auto solver = shifts::ResolveSolverSettings(baseline->values);
-  if (!solver.ok()) {
-    Say(command, std::string(solver.status().message()) + " (the baseline is " + baseline->path.string() + ")");
-    return kConfiguration;
-  }
-  const auto scan = shifts::ResolveScanSettings(baseline->values);
-  if (!scan.ok()) {
-    Say(command, std::string(scan.status().message()) + " (the baseline is " + baseline->path.string() + ")");
-    return kConfiguration;
-  }
-  const auto found = shifts::FindGameEvidence(game, run);
-  if (!found.ok())
-    return Fail(command, found.status());
-  const auto roster = shifts::LoadRoster(shifts::RosterPath(game));
-  if (!roster.ok())
-    return Fail(command, roster.status());
-  const auto evidence = shifts::ReadEvidence(found->file);
-  if (!evidence.ok())
-    return Fail(command, evidence.status());
-  const auto made = shifts::SuggestGameRoster(*evidence, roster->roster, *solver);
+  const auto made = shifts::ReadRosterSuggestion(game, list, run, *settings);
   if (!made.ok())
     return Fail(command, made.status());
-  const shifts::SolverSuggestion& suggestion = made->suggestion;
   const std::string place = game.string();
   std::string said;
-  if (!suggestion.found) {
-    said = found->name +
+  if (as_json) {
+    said = shifts::json::Print(shifts::RosterSuggestionDocument(*made));
+  } else if (!made->found) {
+    said = made->evidence_name +
         " shows too few repeated reads of two-digit numbers for two sides to be told apart by their sweaters: no "
         "roster is suggested\n";
   } else {
-    const auto side = [](const std::vector<shifts::SolverSuggestedNumber>& numbers) {
-      return numbers.empty() ? std::string("no number") : shifts::SuggestedSideText(numbers);
+    const auto side = [&](size_t of) {
+      return made->sides[of].empty() ? std::string("no number") : made->SideText(of);
     };
-    said = "the numbers " + found->name + " shows again and again, on each of two sweater colours:\n";
+    said = "the numbers " + made->evidence_name + " shows again and again, on each of two sweater colours:\n";
     // The sides as a roster is typed, as far as either has a number.
     std::string typed;
-    const auto type = [&](const std::string& name, const std::vector<shifts::SolverSuggestedNumber>& numbers) {
-      if (!numbers.empty())
-        typed += " --set " + name + "=" + shifts::SuggestedSideText(numbers);
+    const auto type = [&](const std::string& name, size_t of) {
+      if (!made->sides[of].empty())
+        typed += " --set " + name + "=" + made->SideText(of);
     };
     if (made->first_is.empty()) {
-      said += "  one side:  " + side(suggestion.sides[0]) + "\n  the other: " + side(suggestion.sides[1]) + "\n";
-      type("home", suggestion.sides[0]);
-      type("away", suggestion.sides[1]);
+      said += "  one side:  " + side(0) + "\n  the other: " + side(1) + "\n";
+      type("home", 0);
+      type("away", 1);
       if (!typed.empty())
         said +=
             "nothing says which of the two is home. A goalie's number is among them as a skater's: type it as "
             "g and the number. As they stand:\n";
     } else {
-      said +=
-          "  on the sweaters of " + made->first_is + ", which the roster lists: " + side(suggestion.sides[0]) + "\n";
-      said += "  on the other sweaters: " + side(suggestion.sides[1]) + "\n";
-      type(made->first_is == "home" ? "away" : "home", suggestion.sides[1]);
+      said += "  on the sweaters of " + made->first_is + ", which the roster lists: " + side(0) + "\n";
+      said += "  on the other sweaters: " + side(1) + "\n";
+      type(made->first_is == "home" ? "away" : "home", 1);
       if (!typed.empty())
         said += "a goalie's number is among them as a skater's: type it as g and the number. As they stand:\n";
     }
@@ -417,12 +413,11 @@ int PrintRosterSuggestion(
                           : "  hstream-shifts roster " + place + typed + "\n";
   }
   // Every number the scan read, most read first: what the two sides were taken from, and what they left out.
-  if (numbers_read) {
-    const auto numbers = shifts::NumbersRead(*evidence, scan->summary_confidence);
-    said += numbers.empty()
-        ? "no number was read with a confidence of " + shifts::NumberText(scan->summary_confidence) + " or more\n"
-        : shifts::NumbersSummary(numbers, kSummaryNumbers) + "\n";
-  }
+  // The document holds them always.
+  if (numbers_read && !as_json)
+    said += made->numbers_read.empty()
+        ? "no number was read with a confidence of " + shifts::NumberText(settings->read_confidence) + " or more\n"
+        : shifts::NumbersSummary(made->numbers_read, kSummaryNumbers) + "\n";
   // The suggestion is what the command was asked for: it ends well only when all of it is written.
   if (const absl::Status printed = PrintCommandResult(said, "the suggestion"); !printed.ok()) {
     Say(command, std::string(printed.message()));
@@ -461,11 +456,12 @@ int Detect(const std::vector<std::string>& words) {
   if (!roster.ok())
     return Fail("detect", roster.status());
   if (roster->roster.home.empty() && roster->roster.away.empty()) {
-    if (const int suggested = PrintRosterSuggestion("detect", game, run, false); suggested != kDone)
+    if (const int suggested = PrintRosterSuggestion("detect", game, "", run, false, false); suggested != kDone)
       return suggested;
     Say("detect",
         "the game has no roster, and shifts are found for the numbers of one: type it with `hstream-shifts roster " +
             game + " --set SIDE=LIST`, a side at least, and run `hstream-shifts solve " + game + "`");
+    SayRefusal(shifts::Refusal::kNoRoster);
     return kMissing;
   }
   std::vector<std::string> solve = {"--", game};

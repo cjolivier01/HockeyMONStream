@@ -64,6 +64,63 @@ std::vector<NumberedCandidate> OpenCandidates(const Player& listed, const Effect
   return open;
 }
 
+const char* CandidateAnswerName(CandidateAnswer answer) {
+  switch (answer) {
+    case CandidateAnswer::kDropped:
+      return "dropped";
+    case CandidateAnswer::kGiven:
+      return "given";
+    case CandidateAnswer::kConfirmed:
+      break;
+  }
+  return "confirmed";
+}
+
+std::vector<AnsweredCandidate> AnsweredCandidates(
+    const Player& listed,
+    const EffectivePlayer& player,
+    const Corrections& corrections) {
+  // The time somebody has spoken of, or that a shift holds anyway: as `OpenCandidates` has it.
+  std::vector<Span> standing, spoken = player.off_time;
+  for (const EffectiveShift& shift : player.shifts)
+    if (Stands(shift)) {
+      AddSpan(&standing, shift.start_ms, shift.end_ms);
+      AddSpan(&spoken, shift.start_ms, shift.end_ms);
+    }
+  std::vector<AnsweredCandidate> answered;
+  for (size_t i = 0; i < listed.candidates.size(); ++i) {
+    const Candidate& candidate = listed.candidates[i];
+    if (2 * CoveredOf(spoken, candidate.start_ms, candidate.end_ms) < candidate.end_ms - candidate.start_ms)
+      continue;
+    const bool no = CoveredOf(player.off_time, candidate.start_ms, candidate.end_ms) >=
+        CoveredOf(standing, candidate.start_ms, candidate.end_ms);
+    // The newest statement of his that says so of the candidate's time.
+    const Statement* said = nullptr;
+    for (const Statement& statement : corrections.statements)
+      if (!statement.undone && statement.side == player.side && statement.number == player.number &&
+          (statement.kind == StatementKind::kOn) != no && statement.start_ms < candidate.end_ms &&
+          statement.end_ms > candidate.start_ms)
+        said = &statement;
+    if (!said)
+      continue;
+    AnsweredCandidate row;
+    row.candidate = {static_cast<int>(i) + 1, &candidate};
+    row.answer = no ? CandidateAnswer::kDropped : CandidateAnswer::kConfirmed;
+    row.action = said->action;
+    // Given: the same action says of another player that he was on for the very span.
+    if (no)
+      for (const Statement& statement : corrections.statements)
+        if (!statement.undone && statement.action == said->action && statement.kind == StatementKind::kOn &&
+            statement.start_ms == said->start_ms && statement.end_ms == said->end_ms &&
+            (statement.side != player.side || statement.number != player.number)) {
+          row.answer = CandidateAnswer::kGiven;
+          row.given_to = {statement.side, statement.number};
+        }
+    answered.push_back(row);
+  }
+  return answered;
+}
+
 const Player* ListedPlayer(const ShiftList& list, const EffectivePlayer& player) {
   for (const Player& listed : list.players)
     if (listed.side == player.side && listed.number == player.number)
@@ -140,13 +197,45 @@ PlayerSummary Summarize(
   return summary;
 }
 
+const char* MadeWithName(MadeWith made) {
+  switch (made) {
+    case MadeWith::kSame:
+      return "same";
+    case MadeWith::kOther:
+      return "other";
+    case MadeWith::kUnknown:
+      break;
+  }
+  return "unknown";
+}
+
+ListChecks::Made MadeWithOf(const ShiftList& list, const ListMadeNow& now) {
+  ListChecks::Made made;
+  if (!list.source.generator)
+    return made;
+  const Generator& recorded = *list.source.generator;
+  // Unknown where either side says nothing: a list that records too little is not an old one.
+  const auto compared = [](bool both_say, bool same) {
+    return !both_say ? MadeWith::kUnknown : same ? MadeWith::kSame : MadeWith::kOther;
+  };
+  made.solver = compared(!recorded.revision.empty() && !now.solver.empty(), recorded.revision == now.solver);
+  made.settings = compared(
+      !recorded.parameters_sha256.empty() && !now.parameters_sha256.empty(),
+      recorded.parameters_sha256 == now.parameters_sha256);
+  made.scanner = compared(recorded.scanner.has_value() && now.scanner.has_value(), recorded.scanner == now.scanner);
+  return made;
+}
+
 ListChecks CheckList(
     const ShiftList& list,
     const EffectiveList& effective,
     const Roster* roster,
     const VideoSettings& video,
-    const ReviewSettings& review) {
+    const ReviewSettings& review,
+    const ListMadeNow* now) {
   ListChecks checks;
+  if (now)
+    checks.made_with = MadeWithOf(list, *now);
   if (list.source.archive && list.source.archive->pairing == "asserted")
     checks.asserted_archive = list.source.archive->name;
   checks.roster_changed = roster && list.source.generator && !list.source.generator->roster_sha256.empty() &&

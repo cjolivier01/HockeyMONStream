@@ -17,6 +17,7 @@
 
 #include "absl/strings/str_cat.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 #include "hstream/src/libs/shifts/SolverFront.h"
 #include "hstream/src/libs/shifts/SolverGround.h"
@@ -305,17 +306,19 @@ absl::StatusOr<SolverSides> SolverSidesOf(const Roster& roster) {
         value = value * 10 + (digit - '0');
       std::string& spelled = side->spelled[static_cast<size_t>(value)];
       if (!spelled.empty())
-        return absl::InvalidArgumentError(absl::StrCat(
-            "The roster lists ",
-            name,
-            ":",
-            spelled,
-            " and ",
-            name,
-            ":",
-            player.number,
-            " as dressed: a read cannot tell the two apart, so they are one number to the solver. Mark one of "
-            "them as not dressed, or take it out"));
+        return Refused(
+            Refusal::kRosterNumbersClash,
+            absl::InvalidArgumentError(absl::StrCat(
+                "The roster lists ",
+                name,
+                ":",
+                spelled,
+                " and ",
+                name,
+                ":",
+                player.number,
+                " as dressed: a read cannot tell the two apart, so they are one number to the solver. Mark one of "
+                "them as not dressed, or take it out")));
       spelled = player.number;
       (player.goalie ? side->team.goalies : side->team.skaters).push_back(value);
     }
@@ -347,8 +350,10 @@ absl::StatusOr<SolveClock> SolveClockOf(const Evidence& evidence, const std::opt
         *stated_origin_ns,
         " ns: leave the start out, or scan the run again with it"));
   if (!origin && !stated_origin_ns)
-    return absl::FailedPreconditionError(
-        "The evidence does not state the game time at which its run begins: say it with --game-start TIME");
+    return Refused(
+        Refusal::kGameStartWanted,
+        absl::FailedPreconditionError(
+            "The evidence does not state the game time at which its run begins: say it with --game-start TIME"));
   clock.origin_ns = origin ? *origin : *stated_origin_ns;
   if (clock.origin_ns < 0)
     return absl::FailedPreconditionError("The evidence states a game time before 0 for the start of its run");
@@ -425,9 +430,11 @@ absl::StatusOr<SolveResult> SolveToList(
   if (!sides.ok())
     return sides.status();
   if (sides->home.empty && sides->away.empty)
-    return absl::NotFoundError(
-        "The roster lists no player of either side: `hstream-shifts roster GAME --set SIDE=LIST` types a side, "
-        "and `roster GAME --suggest` prints the numbers the evidence shows");
+    return Refused(
+        Refusal::kNoRoster,
+        absl::NotFoundError(
+            "The roster lists no player of either side: `hstream-shifts roster GAME --set SIDE=LIST` types a side, "
+            "and `roster GAME --suggest` prints the numbers the evidence shows"));
   const auto clock = SolveClockOf(whole_evidence, request.origin_ns);
   if (!clock.ok())
     return clock.status();

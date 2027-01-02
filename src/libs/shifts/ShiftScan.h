@@ -35,10 +35,9 @@
 // the functions at the end of this header know a game's layout. docs/shift-detection.md describes it all.
 namespace hm::shifts {
 
-// The reader's name in an evidence file, and the version of the scan: what `scanner.version` states. A
-// change that makes a scan store other values for the same run gets another version.
+// The reader's name in an evidence file. The version of the scan, what `scanner.version` states, is
+// `kScannerVersion` of ShiftEvidence.h, where a program that only reads evidence finds it too.
 inline constexpr char kScanReader[] = "stock";
-inline constexpr char kScannerVersion[] = "scan-1";
 
 // How far a step is, for a line a second: `done` of `total` of `stage`.
 struct ScanProgress {
@@ -161,6 +160,14 @@ using PictureSourceFactory = std::function<absl::StatusOr<std::unique_ptr<Pictur
 // Sources over media::KeyframeReader. Unimplemented, by name, in a build whose libavcodec decodes neither
 // codec in software, which is the Jetson's: a scan runs on a desktop.
 PictureSourceFactory ArchivePictures(const std::filesystem::path& archive, const media::Mp4Index& index);
+// Whether this build can scan at all, asked without an archive: OK where its libavcodec decodes H.264 or HEVC
+// on the CPU. Unimplemented, in the words a scan of an archive says it in, where it decodes neither, which is
+// the Jetson's build. It opens nothing and loads no model.
+absl::Status CheckScanDecoder();
+// What `CheckScanDecoder` answers of a build whose libavcodec decodes H.264 and HEVC on the CPU or does not,
+// with the names of its decoders for each that do not: the answer by itself, so that a test on a build that
+// decodes holds what a build that does not is told.
+absl::Status ScanDecoderAnswer(bool h264, const std::string& h264_others, bool hevc, const std::string& hevc_others);
 
 // ---- The scan.
 

@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "hstream/src/libs/shifts/ReaderCpus.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "src/libs/shifts/testdata/ShiftReaderFixtures.h"
 
 namespace {
@@ -943,10 +944,26 @@ void Session() {
     const auto refused = OpenNumberReader({1, 8}, {}, Named(other));
     Check(!refused.ok(), std::string("a graph with ") + name + " is refused");
     Check(absl::IsFailedPrecondition(refused.status()), std::string("as a model of another contract: ") + name);
+    Check(RefusalOf(refused.status()) == Refusal::kNoModel, std::string("with the word of a model not had: ") + name);
   }
   const fs::path rubbish = scratch / "graphs" / "rubbish.onnx";
   std::ofstream(rubbish, std::ios::binary) << "not a graph";
   Check(!OpenNumberReader({1, 8}, {}, Named(rubbish)).ok(), "a file that is no graph is refused");
+  // A model that cannot be had carries the word of one, whichever step finds it out and whatever its code: the
+  // runtime that makes no reader of a file, and a file that is not there. What the caller names wrongly and a
+  // stop carry none.
+  Check(
+      RefusalOf(OpenNumberReader({1, 8}, {}, Named(rubbish)).status()) == Refusal::kNoModel,
+      "a file that is no graph is a model that cannot be had");
+  const auto absent = OpenNumberReader({1, 8}, {}, Named(scratch / "graphs" / "absent.onnx"));
+  Check(
+      absl::IsNotFound(absent.status()) && RefusalOf(absent.status()) == Refusal::kNoModel,
+      "a file that is not there is a model that cannot be had: " + std::string(absent.status().message()));
+  Check(!RefusalOf(OpenNumberReader({0, 8}, {}, Named(good)).status()), "a wrong number of threads is no such lack");
+  const auto not_opened = OpenNumberReader({1, 8}, [] { return true; }, Named(good));
+  Check(
+      absl::IsCancelled(not_opened.status()) && !RefusalOf(not_opened.status()),
+      "a stop while the model is opened is a stop, without the word: " + std::string(not_opened.status().message()));
   ::unsetenv(kTestVariable);
 }
 

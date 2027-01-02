@@ -12,6 +12,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
 #include "hstream/src/libs/shifts/ShiftSteps.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
@@ -26,7 +27,7 @@ void Say(const std::string& text) {
 }
 int Fail(const absl::Status& status) {
   Say(absl::IsCancelled(status) ? "stopped; the roster was not changed" : std::string(status.message()));
-  return ExitStatusOf(status);
+  return EndWith(status);
 }
 
 // A roster as a person reads it and could type it again, a side a line.
@@ -103,25 +104,36 @@ int Roster(const std::vector<std::string>& words) {
       rest.push_back(word);
     }
   }
-  const Arguments arguments(rest, {"--own", "--copy-from", "--run"}, {"--show", "--suggest"});
+  const Arguments arguments(rest, {"--own", "--copy-from", "--shifts", "--run"}, {"--show", "--suggest", "--json"});
   if (arguments.plain().size() != 1)
     throw UsageError{"roster takes a game directory"};
   const fs::path game = arguments.plain()[0];
-  // --suggest prints what a scan read and changes nothing: it goes alone, but for the run's number.
+  // --suggest prints what a scan read and changes nothing: it goes alone, but for which run and in which form.
   if (arguments.Flag("--suggest")) {
     if (!typed.empty() || !known.empty() || arguments.Value("--own") || arguments.Value("--copy-from") ||
         arguments.Flag("--show"))
-      throw UsageError{"--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone"};
+      throw UsageError{
+          "--suggest prints the numbers a scan read and writes nothing: it goes with --shifts NAME or --run N, and "
+          "with --json, alone"};
+    // The run is named by its number or, as `list` names a list, by its list's name.
+    const std::string named = arguments.Value("--shifts").value_or("");
     std::optional<int64_t> run;
-    if (const auto text = arguments.Value("--run"))
+    if (const auto text = arguments.Value("--run")) {
+      if (!named.empty())
+        throw UsageError{"--shifts names a list and --run a run's: one of the two"};
       run = RunNumber(*text);
+    }
     std::error_code missing;
     if (!fs::is_directory(game, missing))
       return Fail(absl::NotFoundError(game.string() + " is not a game directory"));
-    return PrintRosterSuggestion("roster", game, run, true);
+    return PrintRosterSuggestion("roster", game, named, run, true, arguments.Flag("--json"));
   }
   if (arguments.Value("--run"))
     throw UsageError{"--run goes with --suggest: it names the run whose evidence is read"};
+  if (arguments.Value("--shifts"))
+    throw UsageError{"--shifts goes with --suggest: it names the list of the run whose evidence is read"};
+  if (arguments.Flag("--json"))
+    throw UsageError{"--json goes with --suggest: it prints the suggestion as a document for a program"};
   std::vector<std::pair<std::string, std::vector<shifts::RosterPlayer>>> sides;
   for (const std::string& text : typed) {
     const size_t equals = text.find('=');
@@ -153,8 +165,10 @@ int Roster(const std::vector<std::string>& words) {
     if (!loaded.ok())
       return Fail(loaded.status());
     if (loaded->sha256.empty())
-      return Fail(absl::NotFoundError(
-          "the game has no roster: `hstream-shifts roster GAME --set SIDE=LIST` types a side of one"));
+      return Fail(shifts::Refused(
+          shifts::Refusal::kNoRoster,
+          absl::NotFoundError(
+              "the game has no roster: `hstream-shifts roster GAME --set SIDE=LIST` types a side of one")));
     // The roster that was asked for is the command's result: it ends well only when all of it is written. A
     // command that changes the roster says its lines below for whoever reads them: its result is the document.
     if (const absl::Status printed = PrintCommandResult(Shown(loaded->roster), "the roster"); !printed.ok()) {

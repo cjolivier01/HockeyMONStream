@@ -93,7 +93,7 @@ IMPORT = ("import GAME --name NAME FILE --format table|times|list|rows [--player
           "      [--teams TEAM=SIDE,TEAM=SIDE] [--game-id ID]")
 IMPORT_SUMMARY = ("Makes the game's list imported-NAME from a table of shifts, a player's list of times, a detector's "
                   "document or the league's shift rows.\n")
-LIST = ("list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
+LIST = ("list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] [--check-evidence]\n"
         "      [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]")
 LIST_SUMMARY = ("Prints a list of the game with its corrections applied: each player's shifts, what to check, what to "
                 "review.\n")
@@ -103,7 +103,7 @@ VIDEO = ("video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) [--shifts 
 VIDEO_SUMMARY = "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.\n"
 ROSTER = ("roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME]\n"
           "      [--known-as SOURCE SIDE:NUMBER=OTHER ...] [--show]\n"
-          "  hstream-shifts roster GAME --suggest [--run N]")
+          "  hstream-shifts roster GAME --suggest [--shifts NAME | --run N] [--json]")
 ROSTER_SUMMARY = ("Types, copies or shows the game's roster: the numbers each side wore, which side is the owner's, "
                   "and what a scoresheet or an analyst's table calls a player; or prints the numbers a scan read, as "
                   "a roster to type.\n")
@@ -114,10 +114,11 @@ CORRECT = ("correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --
 CORRECT_SUMMARY = ("Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or "
                    "takes that back; or says what a sheet that a person changed says.\n")
 SCAN = ("scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
-        "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]")
+        "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]\n"
+        "  hstream-shifts scan --can-scan")
 SCAN_SUMMARY = ("Reads the sweater numbers of a finished run from its Program archive and its telemetry into the "
                 "game's evidence file.\n")
-SOLVE = ("solve GAME [--run N] [--from TIME] [--to TIME]\n"
+SOLVE = ("solve GAME [--shifts NAME | --run N] [--from TIME] [--to TIME]\n"
          "  hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] "
          "[--to TIME]")
 SOLVE_SUMMARY = ("Finds each player's shifts from a run's evidence and the game's roster, and writes them as the "
@@ -1496,6 +1497,12 @@ def usage_of(synopsis):
             switches + "\n")
 
 
+def refusal(word, player=None):
+    """The line a command says on its standard error directly after the sentence of a refusal, for a program
+    that reads why it refused: the refusal's word, and the player where `video` goes on past one."""
+    return f"HSTREAM_SHIFTS refused={word}" + (f" player={player}" if player else "") + "\n"
+
+
 def import_a_table(games):
     game = games.new()
     result = games.run("import", game, "--name", "first", games.table, "--format", "table", "--clock", "game")
@@ -1551,7 +1558,9 @@ def import_a_table(games):
                      "in_video": 1, "uncertain": 1, "dropped": 0, "to_review": 1, "candidates": 0},
                     {"side": "away", "number": "07", "shifts": 1, "on_ice_ms": 60000, "read_ms": 60000, "inferred": 0,
                      "in_video": 1, "uncertain": 0, "dropped": 0, "to_review": 0, "candidates": 0}],
-        "unnamed": [], "warnings": []}, summary.stdout
+        "unnamed": [], "warnings": [],
+        "made_with": {"solver": "unknown", "settings": "unknown", "scanner": "unknown",
+                      "evidence": "not-asked"}}, summary.stdout
     # A reader changes nothing: the look for a list takes no lock and writes no file.
     assert tree(game / "_hockeymon") == [".manifest.lock", "manifest.json", "shifts", "shifts/.lock",
                                          "shifts/imported-first.json", "shifts/work"], tree(game / "_hockeymon")
@@ -1786,9 +1795,11 @@ def import_a_document(games):
                                   {"stretches": 1, "length_ms": 60000}], summary["unnamed"]
     assert {key: value for key, value in summary.items() if key not in ("players", "unnamed")} == {
         "schema": "hstream-shifts-summary-v1", "list": "imported-detected", "game_id": "game-a",
-        "created_utc": document["created_utc"], "source": "imported", "bounds": "stay", "warnings": []}, summary
+        "created_utc": document["created_utc"], "source": "imported", "bounds": "stay", "warnings": [],
+        "made_with": {"solver": "unknown", "settings": "unknown", "scanner": "unknown",
+                      "evidence": "not-asked"}}, summary
     assert list(summary) == ["schema", "list", "game_id", "created_utc", "source", "bounds", "players", "unnamed",
-                             "warnings"], list(summary)
+                             "warnings", "made_with"], list(summary)
 
     # The other way round the same players are the other side's; and the clock the document declares has to be
     # the clock the command states.
@@ -2488,7 +2499,7 @@ def waits_and_owners(games):
     result = games.run(*second, "--no-wait")
     assert result.returncode == TRY_LATER and result.stdout == "", result
     assert result.stderr == ("hstream-shifts import: another shift command holds this game's shift lock, "
-                             f"{shifts}/.lock\n"), result.stderr
+                             f"{shifts}/.lock\n" + refusal("lock-held")), result.stderr
     assert not (shifts / "imported-b.json").exists()
     waiting = games.start(*second)
     time.sleep(1.5)
@@ -2542,7 +2553,8 @@ def waits_and_owners(games):
     assert result.returncode == TRY_LATER and result.stdout == "", result
     assert result.stderr == ("hstream-shifts import: an operation owns this game: pipeline made-up-run on host-a, "
                              "process 4242, since 2026-12-29T00:00:00Z. Try again when it has ended; if it has died, "
-                             "the desktop's Review ownership releases the game\n"), result.stderr
+                             "the desktop's Review ownership releases the game\n" + refusal("game-owned")), (
+                                 result.stderr)
     assert not (shifts / "imported-d.json").exists() and (shifts / "imported-a.json").read_text() == before
     # A reader is not stopped by an owner: it changes nothing.
     assert games.run("list", game, "--shifts", "imported-a").returncode == DONE
@@ -2840,7 +2852,10 @@ def videos(games, maker):
     # still cut, and the status says that something was missing.
     result = games.run("video", game, "--player", "home:99", "--player", "home:17", "--player", "home:22")
     assert result.returncode == MISSING, result
-    assert result.stderr == "hstream-shifts video: the list imported-first holds no player home:99\n", result.stderr
+    # Each player the command goes on past has a line of his own for a program, in the players' order.
+    assert result.stderr == ("hstream-shifts video: the list imported-first holds no player home:99\n" +
+                             refusal("player-not-listed", "home:99") +
+                             refusal("nothing-to-cut", "home:22")), result.stderr
     assert result.stdout == (INTRODUCED + "home:17: 2 of 3 shifts: 1 left out as uncertain\n"
                              f"home:17: current: {first}\n"
                              "home:22 has no shift to cut: of 1 shift, 1 left out as uncertain, which "
@@ -2848,13 +2863,15 @@ def videos(games, maker):
                              "0 videos written, 1 current, 1 player with nothing to cut\n"), result.stdout
     # A player who is named and has nothing to cut is a refusal.
     result = games.run("video", game, "--player", "home:22")
-    assert result.returncode == REFUSED and result.stderr == "", result
+    assert result.returncode == REFUSED and result.stderr == refusal("nothing-to-cut", "home:22"), result
     assert result.stdout == (INTRODUCED + "home:22 has no shift to cut: of 1 shift, 1 left out as uncertain, which "
                              "--include-uncertain takes\n"), result.stdout
     # The status is of the first thing that went otherwise than asked: a refusal, then a player who is missing.
     result = games.run("video", game, "--player", "home:22", "--player", "home:99")
     assert result.returncode == REFUSED, result
-    assert result.stderr == "hstream-shifts video: the list imported-first holds no player home:99\n", result.stderr
+    assert result.stderr == (refusal("nothing-to-cut", "home:22") +
+                             "hstream-shifts video: the list imported-first holds no player home:99\n" +
+                             refusal("player-not-listed", "home:99")), result.stderr
     assert tree(game) == sorted(after + [f"shifts/{name}" for name in (
         four.name, four.name + ".hstream-shift-video.json", nine.name, nine.name + ".hstream-shift-video.json")])
 
@@ -3482,7 +3499,7 @@ def video_stops(games, maker):
     result = games.run(*base, "--no-wait")
     assert result.returncode == TRY_LATER and result.stdout == held, result
     assert result.stderr == ("hstream-shifts video: another shift command holds this game's shift lock, "
-                             f"{state / 'shifts' / '.lock'}\n"), result.stderr
+                             f"{state / 'shifts' / '.lock'}\n" + refusal("lock-held")), result.stderr
     assert not (game / "shifts").exists()
     # A signal ends the wait, and so does a line `q` under --follow-stdin: nothing is written.
     for number in (signal.SIGINT, signal.SIGTERM):
@@ -3546,7 +3563,8 @@ def video_stops(games, maker):
     os.close(read_end)
     errors = planning.stderr.read()
     assert planning.wait(timeout=60) == TRY_LATER, (planning.returncode, errors)
-    assert errors == ("hstream-shifts video: the list imported-first holds no player home:99\n"
+    assert errors == ("hstream-shifts video: the list imported-first holds no player home:99\n" +
+                      refusal("player-not-listed", "home:99") +
                       f"hstream-shifts video: {grown / ARCHIVE} changed since its index was read\n"), errors
     assert said.lstrip(b"x").decode() == INTRODUCED, said[-400:]
 
@@ -3560,7 +3578,8 @@ def video_stops(games, maker):
     assert result.returncode == TRY_LATER and result.stdout == INTRODUCED + "home:4: 1 of 1 shift\n", result
     assert result.stderr == ("hstream-shifts video: an operation owns this game: pipeline made-up-run on host-a, "
                              "process 4242, since 2026-12-29T00:00:00Z. Try again when it has ended; if it has died, "
-                             "the desktop's Review ownership releases the game\n"), result.stderr
+                             "the desktop's Review ownership releases the game\n" + refusal("game-owned")), (
+                                 result.stderr)
     assert tree(game) == left
     # A reader is not stopped by an owner: a dry run and a video that is current write nothing.
     assert games.run("video", game, "--player", "home:4", "--dry-run").returncode == DONE
@@ -3763,7 +3782,8 @@ def video_stops(games, maker):
     result = games.run("video", game, "--player", "home:99", "--player", "home:4")
     assert result.returncode == MISSING and (game / "shifts" / video_name(4)).is_file(), result
     assert result.stderr.startswith(
-        "hstream-shifts video: the list imported-first holds no player home:99\n"
+        "hstream-shifts video: the list imported-first holds no player home:99\n" +
+        refusal("player-not-listed", "home:99") +
         "hstream-shifts video: the videos are written, but the game's inventory could not be refreshed: "), result.stderr
 
 
@@ -4233,7 +4253,7 @@ def rosters(games):
     result = games.run("roster", game)
     assert result.returncode == MISSING and result.stdout == "", result
     assert result.stderr == ("hstream-shifts roster: the game has no roster: `hstream-shifts roster GAME --set "
-                             "SIDE=LIST` types a side of one\n"), result.stderr
+                             "SIDE=LIST` types a side of one\n" + refusal("no-roster")), result.stderr
     assert games.run("roster", game, "--show").returncode == MISSING
     # A look for a roster makes nothing: the game still has no state.
     assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
@@ -4391,7 +4411,7 @@ def rosters(games):
                             ((game, "--show=yes"), "--show takes no value"),
                             ((game, "--show", "--show"), "--show is given twice"),
                             ((game, "--suggest", "--show"), "--suggest prints the numbers a scan read and writes "
-                             "nothing: it goes with --run N alone"),
+                             "nothing: it goes with --shifts NAME or --run N, and with --json, alone"),
                             ((game, "--run", "3"), "--run goes with --suggest: it names the run whose evidence is "
                              "read"),
                             ((game, "--names", "scoresheet"), "unknown option --names")):
@@ -4435,7 +4455,7 @@ def rosters(games):
     result = games.run("roster", game, "--set", "home=4", "--no-wait")
     assert result.returncode == TRY_LATER and result.stdout == "", result
     assert result.stderr == ("hstream-shifts roster: another shift command holds this game's shift lock, "
-                             f"{game}/_hockeymon/shifts/.lock\n"), result.stderr
+                             f"{game}/_hockeymon/shifts/.lock\n" + refusal("lock-held")), result.stderr
     # A reader takes no lock.
     assert games.run("roster", game).returncode == DONE
     waiting = games.start("roster", game, "--set", "home=4")
@@ -4451,7 +4471,7 @@ def rosters(games):
     (game / "_hockeymon" / "game-operation.yaml").write_text(OWNER)
     result = games.run("roster", game, "--set", "home=5")
     assert result.returncode == TRY_LATER and result.stdout == "", result
-    assert result.stderr == "hstream-shifts roster:" + OWNED, result.stderr
+    assert result.stderr == "hstream-shifts roster:" + OWNED + refusal("game-owned"), result.stderr
     assert path.read_text() == before and games.run("roster", game).returncode == DONE
     (game / "_hockeymon" / "game-operation.yaml").unlink()
     # A stop before the save: under --follow-stdin the end of the input is one.
@@ -4718,8 +4738,10 @@ def corrections(games):
         before = path.read_text()
         code, out, errors = correct(*arguments)
         assert (code, out) == (status, ""), (arguments, code, out, errors)
-        assert errors == "hstream-shifts correct:" + TRUST + f"hstream-shifts correct: {said}\n" or errors == (
-            f"hstream-shifts correct: {said}\n"), (arguments, errors)
+        # A player the list does not hold is a refusal a program acts on: its word follows the sentence.
+        word = refusal("player-not-listed") if said.endswith("holds no player home:44") else ""
+        assert errors == "hstream-shifts correct:" + TRUST + f"hstream-shifts correct: {said}\n" + word or errors == (
+            f"hstream-shifts correct: {said}\n" + word), (arguments, errors)
         assert path.read_text() == before, arguments
 
     # What `correct` does not take.
@@ -4811,7 +4833,7 @@ def corrections(games):
     result = games.run("correct", game, "--undo", "--no-wait")
     assert result.returncode == TRY_LATER and result.stdout == "", result
     assert result.stderr == ("hstream-shifts correct: another shift command holds this game's shift lock, "
-                             f"{shifts}/.lock\n"), result.stderr
+                             f"{shifts}/.lock\n" + refusal("lock-held")), result.stderr
     waiting = games.start("correct", game, "--undo")
     time.sleep(1.5)
     assert waiting.poll() is None, "a correction must wait for the shift lock"
@@ -4825,7 +4847,7 @@ def corrections(games):
     (game / "_hockeymon" / "game-operation.yaml").write_text(OWNER)
     result = games.run("correct", game, "--redo")
     assert result.returncode == TRY_LATER and result.stdout == "" and result.stderr == (
-        "hstream-shifts correct:" + OWNED), result
+        "hstream-shifts correct:" + OWNED + refusal("game-owned")), result
     (game / "_hockeymon" / "game-operation.yaml").unlink()
     result = games.run("correct", game, "--redo", "--follow-stdin")
     assert result.returncode == STOPPED and result.stdout == "", result
@@ -4894,7 +4916,8 @@ def corrections(games):
                     ("list", clocked), ("list", clocked, "--review", "3")):
         result = games.run(*command)
         assert result.returncode == REFUSED and result.stdout == "", (command, result)
-        assert result.stderr == f"hstream-shifts {command[0]}: " + apart, (command, result.stderr)
+        assert result.stderr == f"hstream-shifts {command[0]}: " + apart + refusal("corrections-other-clock"), (
+            command, result.stderr)
     assert (other / "corrections.json").read_text() == before
     # The list they were made on is still corrected, and still shown.
     assert games.run("list", clocked, "--run", "3").returncode == DONE
@@ -5029,7 +5052,10 @@ def through_videos(games, maker):
              "changed since that video was cut. Name the video you watched with --video, or cut it again")):
         code, out, errors = correct(*arguments)
         assert (code, out) == (REFUSED, ""), (arguments, code, out, errors)
-        assert errors == "hstream-shifts correct:" + TRUST + f"hstream-shifts correct: {said}\n", (arguments, errors)
+        # The one of them a program acts on, by cutting the video again, says its word after the sentence.
+        word = refusal("list-changed-since-video") if "the list changed since that video was cut" in said else ""
+        assert errors == "hstream-shifts correct:" + TRUST + f"hstream-shifts correct: {said}\n" + word, (
+            arguments, errors)
     assert path.read_text() == before
     # A sidecar that does not read is said, and one of a video that was moved away with its sidecar is read
     # where it is.
@@ -5089,13 +5115,15 @@ def through_videos(games, maker):
     # Times of a player no video would hold a shift of, and of one the list does not hold.
     result = games.run("list", game, "--format", "times", "--player", "home:22")
     assert result.returncode == REFUSED and result.stdout == "" and result.stderr.endswith(
-        "hstream-shifts list: home:22 has no shift a video of his holds\n"), result
+        "hstream-shifts list: home:22 has no shift a video of his holds\n" + refusal("nothing-to-cut")), result
     result = games.run("list", game, "--format", "times", "--player", "home:44")
     assert result.returncode == MISSING and result.stderr.endswith(
-        "hstream-shifts list: the list imported-first holds no player home:44\n"), result
+        "hstream-shifts list: the list imported-first holds no player home:44\n" +
+        refusal("player-not-listed")), result
     result = games.run("list", game, "--player", "home:44")
     assert result.returncode == MISSING and result.stdout == "" and result.stderr.endswith(
-        "hstream-shifts list: the list imported-first holds no player home:44\n"), result
+        "hstream-shifts list: the list imported-first holds no player home:44\n" +
+        refusal("player-not-listed")), result
     result = games.run("list", game, "--format", "times", "--player", "home:17", "--archive", "another.mp4")
     assert result.returncode == MISSING and result.stderr.endswith(
         "hstream-shifts list: another.mp4 is not in the game directory\n"), result
@@ -5311,13 +5339,14 @@ def own_team(games, maker):
     result = games.run("video", game, "--own")
     assert result.returncode == MISSING and result.stdout == INTRODUCED, result
     assert result.stderr == ("hstream-shifts video: the game has no roster, which says whose videos --own cuts: "
-                             "`hstream-shifts roster GAME --set SIDE=LIST --own SIDE` types one\n"), result.stderr
+                             "`hstream-shifts roster GAME --set SIDE=LIST --own SIDE` types one\n" +
+                             refusal("no-roster")), result.stderr
     assert tree(game) == before
     assert games.run("roster", game, "--set", "home=4,17,22,g31,x9,44", "--set", "away=9").returncode == DONE
     result = games.run("video", game, "--own")
     assert result.returncode == MISSING and result.stderr == (
         "hstream-shifts video: the game's roster does not say which side is the owner's: `hstream-shifts roster GAME "
-        "--own SIDE` does\n"), result
+        "--own SIDE` does\n" + refusal("no-roster")), result
     assert games.run("roster", game, "--own", "home").returncode == DONE
     # The roster's four dressed skaters: one with a shift, one with two, one whose only shift is uncertain,
     # and one the list does not hold. The goalie and the player who is not dressed are not asked for.
@@ -5383,7 +5412,8 @@ def own_team(games, maker):
     assert games.run("roster", game, "--set", "home=g31,x9").returncode == DONE
     result = games.run("video", game, "--own")
     assert result.returncode == MISSING and result.stderr == (
-        "hstream-shifts video: the game's roster lists no dressed skater of its own side, home\n"), result
+        "hstream-shifts video: the game's roster lists no dressed skater of its own side, home\n" +
+        refusal("no-roster")), result
     roster = game / "_hockeymon" / "shifts" / "roster.json"
     roster.write_text("{")
     result = games.run("video", game, "--own")
@@ -5457,7 +5487,7 @@ def video_states(games, maker):
     result = games.run("list", game, "--format", "times", "--player", "home:4")
     assert (result.returncode, result.stdout) == (REFUSED, ""), result
     assert result.stderr.startswith(listed) and result.stderr.endswith(
-        "hstream-shifts list: home:4 has no shift a video of his holds\n"), result.stderr
+        "hstream-shifts list: home:4 has no shift a video of his holds\n" + refusal("nothing-to-cut")), result.stderr
     assert correct("--undo")[0] == DONE
 
     # Taken back, the first video is the cut of now again and the second is not; `list` speaks of the newest.
@@ -6203,9 +6233,12 @@ def list_checks(games):
     # roster's skater then has none. The roster is the one the list was made with: its hash is over numbers,
     # roles and dressed marks alone.
     assert lines[3] == "corrections: 1 statement applies", lines
-    assert lines[-4:] == [
+    # Its generator is not this build's solver, which `list` says among what to check; the scanner it names is
+    # this build's, and it records no settings, so nothing is said of either.
+    assert lines[-5:] == [
         f"to check (times are positions in {ARCHIVE})",
         f"  the archive {ARCHIVE} was paired with the run on a person's word, not by its name",
+        "  this list was solved by another version of the solver than this one: solved now, it may differ",
         "  home:15 is on the roster and has no shift",
         "  home:5: shift 1 lasts 00:16:40.000"], lines
     assert games.run("roster", game, "--own", "home").returncode == DONE
@@ -6588,10 +6621,12 @@ def said_only(result, *patterns):
         assert re.fullmatch(pattern, line), (line, pattern)
 
 
-def refused(result, *lines, status=REFUSED):
-    """A scan that did not start: its status, the lines it said, and nothing on its standard output."""
+def refused(result, *lines, status=REFUSED, word=None):
+    """A scan that did not start: its status, the lines it said, and nothing on its standard output. `word`:
+    the refusal's word for a program, which is then the line after them."""
     assert result.returncode == status and result.stdout == "", result
-    assert said(result.stderr) == ["hstream-shifts scan: " + line for line in lines], result.stderr
+    assert said(result.stderr) == ["hstream-shifts scan: " + line for line in lines] + (
+        [refusal(word).rstrip()] if word else []), result.stderr
 
 
 def finished(result, evidence, instants, looks, added, decoded=None, numbers="17:60", first=0, flagged=0,
@@ -6671,7 +6706,7 @@ def scans(games, maker, table):
 
 def scan_usage(made):
     game = made.games.new()
-    usage = f"Usage: hstream-shifts {SCAN} [--no-wait] [--follow-stdin]\n"
+    usage = usage_of(SCAN)
     takes = "scan takes a game directory"
     number = "--run is the run's number, as its database and its archives carry it"
     pair = "--database FILE and --archive FILE name a pair: give both or neither"
@@ -6865,9 +6900,10 @@ def scan_sources(made):
                            (("shifts", "scan", "warn_below_looks_per_second"), "5"))
     result = made.scan(game, config=config)
     assert result.returncode == REFUSED and result.stdout == "", result
-    (line,) = said(result.stderr)
+    line, word = said(result.stderr)
     assert line.startswith(f"hstream-shifts scan: {SCAN_ARCHIVE} is not scanned: ") and (
         "shifts.scan.refuse_below_looks_per_second" in line), line
+    assert word == refusal("too-few-looks").rstrip(), word
     # Two archives of the run, its 4K copy and its master, neither of which is scanned: each is said, and the
     # command's status is that of what kept the first of them out, whichever comes second.
     for first_is_no_movie in (True, False):
@@ -6910,6 +6946,7 @@ def scan_sources(made):
         "launch:\n  start-time-ns: 171000000000\n", ""))
     result = made.scan(game)
     assert result.returncode == REFUSED and result.stdout == "" and "--game-start" in result.stderr, result
+    assert result.stderr.endswith("\n" + refusal("game-start-wanted")), result.stderr
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
 
     # A run whose list could not be written. A solve copies the game's id and the names of the run's two files
@@ -6966,10 +7003,11 @@ def scan_no_pictures(made):
         # A build whose libavcodec has no software decoder, the Jetson's, refuses by name before the long pass.
         # An x86-64 host's libavcodec has one: a scan that says otherwise there is wrong.
         assert platform.machine() != "x86_64" and result.stdout == "", (platform.machine(), result)
-        (line,) = said(result.stderr)
+        line, word = said(result.stderr)
         assert line.startswith("hstream-shifts scan: this build cannot decode the archive's pictures: ") and (
             line.endswith(". A scan reads published files: run it on a desktop that holds the game. import, list "
                           "and cut work here")), line
+        assert word == refusal("no-decoder").rstrip(), word
         assert sorted(os.listdir(game)) == [SCAN_ARCHIVE, SCAN_DATABASE, "notes.txt"] and made.kept(game) == []
         return False
     # Where it decodes, the first picture fails: the scan ends with a failure that names the picture, the game
@@ -6995,8 +7033,9 @@ def scan_no_pictures(made):
     damaged.write_bytes(b"no work of a scan\n" * 300)
     result = made.scan(game)
     assert result.returncode == FAILED and progress(result.stdout)[1] == [], result
-    assert said(result.stderr)[-1] == (f"hstream-shifts scan: {damaged}: file is not a database (--restart drops this "
-                                       "work and scans the run anew)"), result.stderr
+    assert said(result.stderr)[-2:] == [
+        f"hstream-shifts scan: {damaged}: file is not a database (--restart drops this work and scans the run anew)",
+        refusal("scan-work-differs").rstrip()], result.stderr
     assert made.kept(game) == [kept, lock] and damaged.stat().st_size == 5400, made.kept(game)
     result = made.scan(game, "--restart")
     assert result.returncode == FAILED and progress(result.stdout)[0][-1] == ("scan", 0, 12), result
@@ -7143,7 +7182,7 @@ def scan_again(made, game, whole):
     # other line, comes before its name. So is one that is not written in full.
     for directory in (made.work / "no-such-directory", "work"):
         refused(made.run("scan", game, "--restart", "--work-dir", directory),
-                f"{directory} is not the full path of a directory that is there")
+                f"{directory} is not the full path of a directory that is there", word="no-work-directory")
     assert evidence.stat().st_ino == before.st_ino and made.kept(game) == [], made.kept(game)
     # Asked for, the scan is made anew and gives the same evidence. What it takes away first is the run's work:
     # the files named by the run's id and the work's ending with something between them. A note of that run,
@@ -7292,6 +7331,7 @@ def scan_launches(made):
     evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
     result = made.scan(game)
     assert result.returncode == REFUSED and result.stdout == "" and "--game-start" in result.stderr, result
+    assert result.stderr.endswith("\n" + refusal("game-start-wanted")), result.stderr
     result = made.scan(game, "--game-start", "2:51")
     finished(result, evidence, 60, 360, 60, flagged=106)
     assert said(result.stderr)[-2:] == [
@@ -7409,9 +7449,10 @@ def scan_stopped(made):
         work.rename(elsewhere)
         result = made.scan(game, config=config)
         assert result.returncode == REFUSED and progress(result.stdout)[1] == [], result
-        assert said(result.stderr)[-1] == (
+        assert said(result.stderr)[-2:] == [
             "hstream-shifts scan: a scan of this run was begun under other conditions and its work is kept in "
-            f"{elsewhere}: it differs. --restart drops that work and scans the run anew"), result.stderr
+            f"{elsewhere}: it differs. --restart drops that work and scans the run anew",
+            refusal("scan-work-differs").rstrip()], result.stderr
         assert made.kept(game) == [elsewhere.name, f"{SCAN_RUN}.scanning"], made.kept(game)
         elsewhere.rename(work)
     # A scan under other settings is another scan: it says where the work of the first is and leaves it.
@@ -7419,10 +7460,11 @@ def scan_stopped(made):
                           (("shifts", "scan", "gate", "share"), "0.25"))
     result = made.scan(game, config=other)
     assert result.returncode == REFUSED and progress(result.stdout)[1] == [], result
-    last = said(result.stderr)[-1]
+    last, word = said(result.stderr)[-2:]
     assert last.startswith("hstream-shifts scan: a scan of this run was begun under other conditions and its work "
                            f"is kept in {work}: ") and last.endswith(
                                ". --restart drops that work and scans the run anew"), last
+    assert word == refusal("scan-work-differs").rstrip(), word
     assert "gate.share" in last, last
     assert made.kept(game) == [work.name, f"{SCAN_RUN}.scanning"], made.kept(game)
     # Under the same settings the scan goes on after the last instant that was kept.
@@ -7476,20 +7518,21 @@ def scan_publishing(made, whole):
     owner.parent.mkdir()
     owner.write_text(OWNER)
 
-    def kept(result, why):
-        """A scan that is complete and was not published: what it says, and its work file."""
+    def kept(result, why, word):
+        """A scan that is complete and was not published: what it says, with the word of what kept it from
+        the game after it, and its work file."""
         assert result.returncode == TRY_LATER and progress(result.stdout)[1] == [], result
         last = re.fullmatch(r"hstream-shifts scan: %s \(the scan is complete and its work is kept in "
                             r"(%s/%s-[0-9a-f]{16}\.evidence-work): scan again to publish it\)" % (
-                                re.escape(why), re.escape(str(made.per_user(game))), SCAN_RUN), said(result.stderr)[-1])
-        assert last, result.stderr
+                                re.escape(why), re.escape(str(made.per_user(game))), SCAN_RUN), said(result.stderr)[-2])
+        assert last and said(result.stderr)[-1] == refusal(word).rstrip(), result.stderr
         assert made.kept(game) == [Path(last.group(1)).name, f"{SCAN_RUN}.scanning"], made.kept(game)
         return Path(last.group(1))
 
     # An operation owns the game: the scan is made, since it reads published files alone, and is not
     # published. Its work is kept, and the game's shift directory is not even made.
     result = made.scan(game)
-    work = kept(result, SCAN_OWNED)
+    work = kept(result, SCAN_OWNED, "game-owned")
     assert progress(result.stdout)[0][-1] == ("scan", 60, 60) and not shifts.exists(), result.stdout
     # Another scan of the same run is at work in the same place: this one stands back, whatever it is asked.
     lock = os.open(made.per_user(game) / f"{SCAN_RUN}.scanning", os.O_RDWR)
@@ -7497,9 +7540,9 @@ def scan_publishing(made, whole):
     for more in ((), ("--restart",)):
         result = made.scan(game, *more)
         assert result.returncode == TRY_LATER and progress(result.stdout)[1] == [], result
-        assert said(result.stderr)[-1] == (
+        assert said(result.stderr)[-2:] == [
             f"hstream-shifts scan: another scan of this run is at work in {made.per_user(game)}: wait until it has "
-            "ended, or stop it and scan again"), result.stderr
+            "ended, or stop it and scan again", refusal("scan-at-work").rstrip()], result.stderr
         assert work.exists()
     os.close(lock)
     # The owner is gone, and another shift command holds the game's shift lock.
@@ -7508,7 +7551,7 @@ def scan_publishing(made, whole):
     held = os.open(shifts / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(held, fcntl.LOCK_EX)
     result = made.scan(game, "--no-wait")
-    assert kept(result, f"another shift command holds this game's shift lock, {shifts}/.lock") == work
+    assert kept(result, f"another shift command holds this game's shift lock, {shifts}/.lock", "lock-held") == work
     assert [step[0] for step in progress(result.stdout)[0]] == ["telemetry"] * len(progress(result.stdout)[0])
     # Without --no-wait the scan waits for that command and says so, and a signal ends the wait: the work is
     # kept as it was.
@@ -7538,15 +7581,17 @@ def scan_publishing(made, whole):
 
     # Work that a scan of the run under other settings left is dropped only where the command says so.
     owner.write_text(OWNER)
-    left = kept(made.scan(game, config=made.baseline((("shifts", "scan", "gate", "share"), "0.25"))), SCAN_OWNED)
+    left = kept(made.scan(game, config=made.baseline((("shifts", "scan", "gate", "share"), "0.25"))), SCAN_OWNED,
+                "game-owned")
     result = made.scan(game, config=made.baseline((("shifts", "scan", "gate", "share"), "0.75")))
     assert result.returncode == REFUSED and left.exists(), result
-    assert said(result.stderr)[-1].startswith(
+    assert said(result.stderr)[-2].startswith(
         f"hstream-shifts scan: a scan of this run was begun under other conditions and its work is kept in {left}: ")
+    assert said(result.stderr)[-1] == refusal("scan-work-differs").rstrip(), result.stderr
     # A scan that was killed leaves the journal of its last commit beside its work: that goes with the work.
     journal = left.with_name(left.name + "-journal")
     journal.write_bytes(b"what a commit that did not end left\n")
-    again = kept(made.scan(game, "--restart"), SCAN_OWNED)
+    again = kept(made.scan(game, "--restart"), SCAN_OWNED, "game-owned")
     assert again != left and not left.exists() and not journal.exists() and again.exists(), (again, left)
     owner.unlink()
     finished(made.scan(game), evidence, 60, 360, 0)
@@ -7574,7 +7619,7 @@ def scan_program(made):
     # Started by itself the program takes the command's words and is the command: its lines, its usage under
     # the tool's name, its statuses.
     game = made.games.new()
-    usage = f"Usage: hstream-shifts {SCAN} [--no-wait] [--follow-stdin]\n"
+    usage = usage_of(SCAN)
     for arguments in (("--help",), (game, "-h")):
         result = made.run(*arguments, tool=program)
         assert (result.returncode, result.stdout, result.stderr) == (DONE, usage + SCAN_SUMMARY, ""), result
@@ -7609,8 +7654,8 @@ def scan_program(made):
         result = made.run(*arguments, tool=alone / tool.name, more=on_path)
         assert (result.returncode, result.stdout) == (MISSING, ""), (arguments, result)
         assert result.stderr == (f"hstream-shifts scan: {alone}/hstream-shifts-scan is not there: the scan is a "
-                                 "program of its own, which is built and installed beside hstream-shifts\n"), (
-                                     arguments, result.stderr)
+                                 "program of its own, which is built and installed beside hstream-shifts\n" +
+                                 refusal("no-helper")), (arguments, result.stderr)
     result = made.run("scan", "--help", tool=alone / tool.name)
     assert (result.returncode, result.stdout, result.stderr) == (DONE, usage + SCAN_SUMMARY, ""), result
     result = made.run("list", game, tool=alone / tool.name)
@@ -7848,8 +7893,9 @@ def scan_readers(made):
     for model in (made.root / "no-such.onnx", garbage, renamed):
         result = made.scan(game, model=model)
         assert result.returncode == MISSING and result.stdout == "", (model, result)
-        (line,) = said(result.stderr)
+        line, word = said(result.stderr)
         assert line.startswith("hstream-shifts scan: the number reader's model could not be had: "), line
+        assert word == refusal("no-model").rstrip(), word
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
 
 
@@ -7868,8 +7914,8 @@ def scan_default_work(made, whole):
     owner.write_text(OWNER)
     result = made.run("scan", game)
     assert result.returncode == TRY_LATER, result
-    work = re.search(r" its work is kept in (\S+): scan again to publish it\)$", said(result.stderr)[-1])
-    assert work, result.stderr
+    work = re.search(r" its work is kept in (\S+): scan again to publish it\)$", said(result.stderr)[-2])
+    assert work and said(result.stderr)[-1] == refusal("game-owned").rstrip(), result.stderr
     work = Path(work.group(1))
     assert work.parent.parent == made.home / ".hstream" and re.fullmatch(
         r"hstream-shifts-%d-[0-9a-f]{16}" % os.geteuid(), work.parent.name), work

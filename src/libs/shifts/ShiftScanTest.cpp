@@ -19,12 +19,14 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
 #include "hstream/src/libs/shifts/ShiftColour.h"
 #include "hstream/src/libs/shifts/ShiftNumbersRead.h"
+#include "hstream/src/libs/shifts/ShiftRefusal.h"
 #include "src/libs/shifts/testdata/ShiftScanGame.h"
 
 namespace {
@@ -1704,6 +1706,51 @@ void Archives(const fs::path& root) {
     Check(
         !gone.ok() && !gone.status().message().empty(),
         "a source for an archive that is not there: " + std::string(gone.status().message()));
+    // Whether this build scans at all, asked without an archive: a build that has a source of pictures for an
+    // archive says yes, and one that says no has none for any, each no in the same words and with the word of
+    // a build without a decoder.
+    const absl::Status decodes = CheckScanDecoder();
+    const auto source = ArchivePictures(plain, looks->index)();
+    Check(!source.ok() || decodes.ok(), "a build that decodes an archive says that it can scan");
+    Check(decodes.ok() || absl::IsUnimplemented(source.status()), "a build that cannot scan decodes no archive");
+    Check(
+        decodes.ok() ||
+            (absl::IsUnimplemented(decodes) && RefusalOf(decodes) == Refusal::kNoDecoder &&
+             RefusalOf(source.status()) == Refusal::kNoDecoder && RefusalOf(gone.status()) == Refusal::kNoDecoder &&
+             decodes.message().rfind(
+                 "this build cannot decode an archive's pictures: libavcodec here has no software decoder for "
+                 "H.264 or for HEVC (",
+                 0) == 0 &&
+             source.status().message().rfind("this build cannot decode the archive's pictures: ", 0) == 0),
+        "a build that cannot scan says so by the decoder's word: " + std::string(decodes.message()));
+    Check(!decodes.ok() || !RefusalOf(gone.status()), "an archive that is not there is no lack of a decoder");
+    // The answer for each build there can be, whatever this one is. One codec decoded on the CPU is enough.
+    Check(
+        ScanDecoderAnswer(true, "", true, "").ok() && ScanDecoderAnswer(true, "", false, "hevc_v4l2m2m").ok() &&
+            ScanDecoderAnswer(false, "h264_v4l2m2m", true, "").ok(),
+        "a build that decodes either codec on the CPU can scan");
+    const std::string cannot =
+        "this build cannot decode an archive's pictures: libavcodec here has no software "
+        "decoder for H.264 or for HEVC (";
+    const std::string desktop =
+        "): the key-frame reader decodes on the CPU. A scan reads published files: run it "
+        "on a desktop that holds the game. import, list and cut work here";
+    for (const auto& [h264_others, hevc_others, named] :
+         {std::tuple<std::string, std::string, std::string>{"", "", "it has no decoder for either at all"},
+          {"h264_v4l2m2m", "", "it has h264_v4l2m2m, which decode on hardware"},
+          {"", "hevc_v4l2m2m", "it has hevc_v4l2m2m, which decode on hardware"},
+          {"h264_v4l2m2m, h264_nvv4l2",
+           "hevc_v4l2m2m",
+           "it has h264_v4l2m2m, h264_nvv4l2, hevc_v4l2m2m, which decode on hardware"}}) {
+      const absl::Status none = ScanDecoderAnswer(false, h264_others, false, hevc_others);
+      Check(
+          absl::IsUnimplemented(none) && RefusalOf(none) == Refusal::kNoDecoder &&
+              AnswerClassOf(none) == AnswerClass::kMissing,
+          "a build that decodes neither codec on the CPU cannot scan: something is missing, by the decoder's word");
+      Check(
+          std::string(none.message()) == cannot + named + desktop,
+          "the build's decoders are named in the refusal: " + std::string(none.message()));
+    }
     Check(
         looks->frames.size() == 36 && looks->frames[0] == 0 && looks->frames[1] == 10 && looks->frames[35] == 350,
         "every key picture is a look");
@@ -1736,6 +1783,7 @@ void Archives(const fs::path& root) {
               "slow.mp4 gives 0.50 looks a second, from 6 key pictures: fewer than the 0.75 a scan takes "
               "(shifts.scan.refuse_below_looks_per_second)",
       "an archive below the look rate's floor: " + std::string(refused.status().message()));
+  Check(RefusalOf(refused.status()) == Refusal::kTooFewLooks, "its refusal carries the word of too few looks");
   settings.refuse_below_looks_per_second = 0.5;
   Check(LookAtArchive(slow, settings).ok(), "at the floor itself it is taken");
   settings = Settings();
@@ -1745,6 +1793,7 @@ void Archives(const fs::path& root) {
       absl::IsFailedPrecondition(one.status()) &&
           one.status().message().rfind("one.mp4 gives 0.00 looks a second, from 1 key pictures", 0) == 0,
       "an archive with one key picture: " + std::string(one.status().message()));
+  Check(RefusalOf(one.status()) == Refusal::kTooFewLooks, "one key picture is too few looks too");
   // An archive without a key picture has no look.
   SyntheticMp4 keyless;
   keyless.hevc = true;
@@ -2143,6 +2192,9 @@ void Games(const fs::path& root) {
           found.status().message().substr(found.status().message().size() - 58) ==
               ". --game-start TIME says at which game time the run begins",
       "a run that records no start: " + std::string(found.status().message()));
+  Check(
+      RefusalOf(found.status()) == Refusal::kGameStartWanted,
+      "the word of a wanted game start travels with what the refusal says to pass");
   // A completed receipt in the game that names the database says when the run began.
   fs::create_directories(hm::game_storage::StateDirectory(other));
   std::ofstream(hm::game_storage::StateDirectory(other) / "hstream-job-s.yaml")
