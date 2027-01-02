@@ -66,7 +66,8 @@ saved the roster as revision 1: /home/me/Videos/game-a/_hockeymon/shifts/roster.
 A typed side is worth more than a suggested one: the suggestion finds about
 nine of ten numbers that were worn, adds one in twenty that nobody wore, and
 takes a goalie for a skater. A side nobody typed is solved with the suggested
-numbers all the same, and the list says so.
+numbers all the same, where the typed side's numbers say which of the two
+sweater colours is its, and the list says so ("Find a run's shifts").
 
 **3. Solve.** `detect` again finds the scan done and solves; `solve` alone
 does the same and takes seconds:
@@ -956,8 +957,8 @@ import. The game's root gains no file. A game that had no private state gets
 its `_hockeymon` with the first list, and the desktop shows such a game as it
 shows a game without settings.
 
-`solve` leaves the run's list, saved as an import's is. `scan` leaves the
-same and one file more, the run's evidence, published the
+`solve` leaves the run's list, saved as an import's is. `scan` leaves no
+list: it leaves the run's evidence, in the same directory, published the
 same way and under the same look and lock. While it scans it writes nothing
 into the game: its work is a file on a local disk of the host, which it
 removes when the evidence is published (`docs/shift-detection.md`, "Where the
@@ -1676,14 +1677,18 @@ away:
 - `--show` prints the roster after a change; `roster GAME` alone prints it.
 - `--suggest` prints a roster the evidence of a scan suggests, and writes
   nothing: the numbers each of two sweater colours shows again and again, as
-  the `--set` words to type them with, and after them every number the scan
-  read with the looks that read it, the most read first. Where the roster
-  lists one side's players, the side that holds more of their numbers is said
-  to be that side and the other is the one to type; where it lists neither,
-  nothing says which of the two is home. A goalie's number is among them as a
-  skater's. `--run N` names the run where the game has the evidence of more
-  than one; no other option goes with `--suggest`. `docs/shift-detection.md`,
-  "Without a roster", has the rules and how good they were measured to be.
+  the `--set` words to type them with, and after them the numbers the scan
+  read at `shifts.scan.summary_confidence` or above, the 40 read most with
+  their looks, the most read first. Where the roster lists one side's players
+  and one of the two sides holds more of their skaters' numbers than the
+  other, that side is said to be the listed one and the other is the one to
+  type. Where neither holds more of them, as where a typed number shows too
+  seldom to be suggested, and where the roster lists neither side or both,
+  nothing says which of the two is home. A goalie's number is among them as
+  a skater's. `--run N` names the run where the game has the evidence of
+  more than one; no other option goes with `--suggest`.
+  `docs/shift-detection.md`, "Without a roster", has the rules and how good
+  they were measured to be.
 
 What `roster GAME` alone prints is its result, as what `list` prints is, and
 so is what `--suggest` prints (and what `detect` prints of it for a game
@@ -1757,10 +1762,10 @@ as it is.
 
 | Exit status | Meaning |
 | --- | --- |
-| 0 | the roster is saved, or shown, or says that already |
+| 0 | the roster is saved, or shown, or says that already; for `--suggest`, the suggestion is printed |
 | 1 | it failed: a file could not be read or written, a roster is not JSON, the roster or the suggestion that was asked for could not be written to the standard output, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes: a side that is not written as one among it |
-| 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none |
+| 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none; for `--suggest`, the evidence of more than one run without `--run`, a file that is no evidence, two dressed players of a side under one number |
 | 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster, the evidence a suggestion is read from |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command |
 | 78 | the baseline's `workflow.poll_interval_ms` is missing or malformed, which only a command that changes the roster reads; for `--suggest`, a key of `shifts.solver` or `shifts.scan` |
@@ -1802,21 +1807,25 @@ What it says:
   candidates, and the list's file.
 - Then a line a side: its skaters and their shifts, and in how much of the
   play fewer than five of them are named. Where they apply, the line goes on
-  with the numbers the side was solved with because the roster lists nobody
-  of it; the numbers found worn that the roster does not list
-  (`worn and not on the roster: 21`) and the listed numbers taken off for
-  them (`on the roster, hardly seen and taken off for it: 75`), both for a
-  person to confirm; and the listed numbers no look read (`never read: 66`).
+  with what the side was solved with because the roster lists nobody of it:
+  the numbers taken from the evidence, that there is no number to suggest,
+  or that nothing says which of the two sweater colours is its; the numbers
+  found worn that the roster does not list
+  (`worn and not on the roster: 21`), the numbers found worn that the roster
+  lists as not dressed (`worn, and on the roster as not dressed: 21`) and
+  the listed numbers taken off for them
+  (`on the roster, hardly seen and taken off for it: 75`), all for a person
+  to confirm; and the listed numbers no look read (`never read: 66`).
 - Then the list's warnings, a line each, which `list` prints again: a side
   nobody typed, sweaters that could not be told apart by colour, players
   whose sweaters show no number, fewer than three decoders with a say, a run
   that drew into its own picture, a frame rate the play was not measured at,
   a detector that boxes bodies twice, a solve between two game times.
-  A warning is a sentence of the list, which a window and a page show as
-  well: it says what is so and names no command. Under the warnings `solve`
-  says how a command answers two of them, a line each: `roster GAME --set
-  SIDE=LIST` for a side nobody typed, `correct` with `--same-as` or `--on`
-  for a player whose sweater shows no number.
+  A warning is a sentence of the list, which a window and a page are to show
+  as well and none shows yet: it says what is so and names no command. Under
+  the warnings `solve` says how a command answers two of them, a line each:
+  `roster GAME --set SIDE=LIST` for a side nobody typed, `correct` with
+  `--same-as` or `--on` for a player whose sweater shows no number.
 - Last, how long reading the evidence and the solve took, and the most memory
   the process held.
 
@@ -1832,19 +1841,31 @@ their files.
 shifts; a goalie is listed without any, because no shift is found for a
 goalie; a sweater that shows no number (`u1` to `u9`) is listed without any
 too, and `correct --on` or `--same-as` gives him his. A player marked `x`,
-not dressed, is left out. Two dressed players of one side whose numbers are
-one value, `7` and `07`, are refused: a read cannot tell them apart. A side
-the roster lists nobody of is solved with the numbers the evidence suggests
-for it, and the list warns of it. A game without a roster is not solved: it
-ends with status 69 and the two commands that make one.
+not dressed, is not given to the solver and is left out, unless the reads
+show his number worn all the same: the solver then finds it as it finds a
+number the roster lacks and lists it with the shifts it found, `solve` says
+`worn, and on the roster as not dressed`, and `list` asks about him. Two
+dressed players of one side whose numbers are one value, `7` and `07`, are
+refused: a read cannot tell them apart. A side the roster lists nobody of is
+solved with the numbers the evidence suggests for it, and the list warns of
+it. Those are the numbers of the sweater colour that is not the typed side's,
+and the typed side's colour is the one that shows more of its skaters'
+numbers again and again. Where neither colour does, as with a typed side of
+one number that is seldom read, nothing says which colour is whose: the side
+nobody typed is solved without a player, and the list says so. A game
+without a roster is not solved: it ends with status 69 and the two commands
+that make one.
 
 **`--from TIME` and `--to TIME`** are game times. Nothing before the one and
 after the other is solved, and no shift reaches outside them. Two times with
-nothing of the run between them are refused, with where the run lies. They
-are for
-an archive that begins before the game does or ends after it: a warm-up and
-the handshakes are skating bodies with numbers on them, and what the solver
-makes of them was not measured.
+nothing of the run between them are refused, with where the run lies. The
+list states whole milliseconds, and a period or a stretch of play that a
+game time cuts so short that its two ends are one millisecond is left out
+of it: a solve from a whistle as the list states it, or up to a puck drop
+as the list states it, holds nothing of the stretch on the other side of
+that time. The two options are for an archive that begins before the game does
+or ends after it: a warm-up and the handshakes are skating bodies with
+numbers on them, and what the solver makes of them was not measured.
 
 **Solving again** writes the run's list anew: after the roster changed, after
 a scan with `--restart`, with another baseline. The game's corrections are

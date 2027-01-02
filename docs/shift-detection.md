@@ -1289,7 +1289,8 @@ the tracks.
 
 **Set by hand or by a sweep: `shifts.solver` of `configs/baseline.yaml`.** The keys are named as the
 measured program named its parameters, a block a part: `shifts.solver.front`, `shifts.solver.paths`,
-`shifts.solver.presence`, `shifts.solver.lineup`, `shifts.solver.vote` and `shifts.solver.suggest`.
+`shifts.solver.presence`, `shifts.solver.lineup`, `shifts.solver.vote` and `shifts.solver.suggest`, but for
+three keys of `suggest`, which the program has as literals: `min_looks`, `rounds` and `contest_margin_s`.
 `ResolveSolverFrontSettings`, `ResolveSolverPathsSettings`, `ResolveSolverPresenceSettings`,
 `ResolveSolverLineupSettings`, `ResolveSolverVoteSettings` and `ResolveSolverSuggestSettings` read them, and
 `ResolveSolverModelId` reads `shifts.solver.model`; `ResolveSolverSettings` reads all of it at once for a
@@ -1889,7 +1890,9 @@ inside it. For each shift the vote says:
   reader's floor. Without a colour model every such read counts. A shift without a read is **inferred**: the
   decoders placed him by the count of five and by his line-mates, and nothing in the picture says it is he.
 - `votes`: the mean number of decoders that show him over the shift's seconds of play, or over all its
-  seconds where it has none: from 2 to 3 with three decoders.
+  seconds where it has none: from about 2 to 3 with three decoders. The seconds of a hole the clean-up
+  closed count too, with the votes they have, so a mean can lie a little under 2: of 5,228 shifts of
+  twelve solves of recorded games 8 did, the least at 1.889.
 - `posterior`: decoder P's mean probability that he is on over the same seconds; 0.5 where decoder P had no
   say.
 - `confidence`: how probably he is on the ice for more than half of the shift's seconds of play. It is the
@@ -1933,9 +1936,9 @@ whatever the solver's own floor is.
 2. **Two sides.** The looks of the counting sightings of two-digit numbers other than 10 whose colour is whole
    are split in two groups by their 69 colour numbers, each number brought to a mean of 0 and a spread of 1
    over those looks: first by the side of the mean each look lies on along the direction the looks vary most
-   in, then each look to the nearer of the two groups' means, until no look changes its group, for
-   `suggest.rounds` rounds at most, 50. With fewer such looks than `suggest.min_looks`, 40, nothing is
-   suggested.
+   in, as the port finds that direction ("The vote: the port"), then each look to the nearer of the two
+   groups' means, until no look changes its group, for `suggest.rounds` rounds at most, 50. With fewer such
+   looks than `suggest.min_looks`, 40, nothing is suggested.
 3. **Whose a sighting is.** Every look with a whole colour goes to the nearer group's mean, and a sighting
    belongs to a side when `suggest.side_share` of its looks do, 0.7. A sighting whose looks are divided belongs
    to neither.
@@ -1946,7 +1949,11 @@ whatever the solver's own floor is.
    number is not suggested where another number the side shows more often stands on the tracker ids of
    `suggest.max_shared` of its sightings or more, 0.4: it is that number misread, a 15 beside a 5.
 5. **Which side is which.** Nothing in the evidence says which of the two sides is at home. Where one side's
-   numbers are known, the side that holds more of them is that side.
+   numbers are known, the side that holds more of them is that side. Where both hold as many, none among
+   that, the known numbers say nothing of the two, and `SuggestRoster` says so (`known_first`): a typed side
+   of one or two numbers can be so, since the suggestion misses about one number in eight that was worn.
+   `roster --suggest` then prints the two sides as it does for a game without a roster, and a solve takes no
+   number for the side nobody typed ("The list a solve writes").
 
 A goalie cannot be told from a skater by his number: a goalie's number is suggested as a skater's.
 
@@ -1970,9 +1977,16 @@ names the evidence and the roster and places the list.
 - **Who is solved.** The dressed players of the roster who wear a number, by its value: a skater is given to
   the solver as a skater, a goalie as a goalie. Two dressed players of one side whose numbers are one value,
   as `7` and `07` are, are refused by name: a read cannot tell them apart. A player marked as not dressed is
-  not the solver's and is not in the list. A side the roster lists nobody of is solved with the numbers
-  `SuggestRoster` finds for it, the other side's numbers known, and the list says so in a warning. A roster
-  that lists nobody at all is refused: there is nobody to find shifts for.
+  not given to the solver. He is in the list only where decoder T finds his number worn all the same, which it
+  does as for any number its roster lacks: he is then listed with the shifts found, as a number found beyond
+  the roster, with the listed number that was taken off for it where one was; `solve` says of him `worn, and
+  on the roster as not dressed`, and `list` asks about him. A side the roster lists nobody of is solved with
+  the numbers `SuggestRoster` finds for it, the other side's numbers known, and the list says so in a
+  warning. They are the numbers of the side that is not the typed one, and the typed one is the side that
+  holds more of the typed skaters' numbers. Where the two hold as many of them and either holds a number at
+  all, a number of either side may be a team-mate's of the typed players: no number is taken, the side nobody
+  typed has no player, and the warning says that the evidence does not say which sweaters are the typed
+  side's. A roster that lists nobody at all is refused: there is nobody to find shifts for.
 - **Who is listed.** For each side: its skaters as the solver has them, which is the roster's order, with
   their shifts and candidates, a number the solver found beyond the roster last; then its goalies, with the
   role `goalie` and no shift, because no decoder gives a goalie one; then the dressed players whose sweaters
@@ -1987,14 +2001,17 @@ names the evidence and the roster and places the list.
 - **Numbers.** A confidence, the mean votes and the mean posterior are kept to three decimals.
 - **`best_look`.** Of the looks that count for a shift's reads, the one the reader is surest of, the first of
   those that are as sure: its instant's game time and sample, its text and confidence, its box on the
-  stitched canvas and in the archive's picture, in whole pixels. It is what a person is shown to see why the shift
-  is his. A look of an instant that has no Program camera has no place in the picture and is passed over,
+  stitched canvas and in the archive's picture, in whole pixels. It is what a person is to be shown to see why
+  the shift is his; no command shows it yet. A look of an instant that has no Program camera has no place in
+  the picture and is passed over,
   and no shift has a look where the evidence does not state the picture's size. An inferred shift has none.
 - **A side's report** (`teams.home`, `teams.away`): what told the side's sweaters from the other's (the
   colour learnt in this game, or the roster alone), how many of its numbers were read at all, the mean chest
   colour of the looks the colour model puts on its side, the numbers found beyond the roster with the looks
   and bodies that showed them, the listed numbers taken off for them, and the numbers never read.
-- **The play and the periods** are the evidence's, in game time, and `play_source` is `telemetry`.
+- **The play and the periods** are the evidence's, in game time, each end to the nearest millisecond, and
+  `play_source` is `telemetry`. A stretch and a period whose two ends are one millisecond then are left out,
+  as a shift of which nothing is left is.
 - **What binds it.** `source` names the run (`database`, `run_id`, `sample_count`), the archive the scan read
   with what the evidence states of it and the game time of its first picture, the evidence by its name, the
   SHA-256 of its bytes and its looks, and what made the list (`generator`): the solver's version (`solve-1`),
@@ -2003,15 +2020,21 @@ names the evidence and the roster and places the list.
   `list` compares with the game's roster of today. `clock` states the origin and where it was read, and what
   the run's synchronization was as far as the evidence has it: the frame rate, the two offsets, the cameras'
   starts and first chapters.
-- **Warnings**, each one line, where they apply: a side nobody typed and what it was solved with; no colour
-  model; players whose sweaters show no number; fewer than three decoders with a say, and which; a run that
-  drew into its own picture and was scanned on a person's word; a frame rate the play model was not fitted
-  on; a detector that boxes bodies twice; a solve between two game times.
+- **Warnings**, each one line, where they apply: a side nobody typed and what it was solved with, its
+  numbers from the evidence, no number, or none because nothing says which sweaters are the typed side's; no
+  colour model; players whose sweaters show no number; fewer than three decoders with a say, and which; a run
+  that drew into its own picture and was scanned on a person's word; a frame rate the play model was not
+  fitted on; a detector that boxes bodies twice; a solve between two game times.
 
 **Between two game times.** A request can name a game time before which and one after which nothing is
 solved. The evidence is cut to them first, its play and its periods too, so the decoders see a shorter run;
 then no shift, candidate or unnamed stretch reaches outside them. Two times between which the evidence
-holds no instant are refused, with the game times the run lies between. It is for an archive that begins before
+holds no instant are refused, with the game times the run lies between. The cut is made on the run's clock,
+to the nanosecond, and the list states milliseconds: where the run's origin is no whole millisecond, as the
+time of a launch's first pair mostly is not, the game time the list states for a whistle or a puck drop lies
+up to half a millisecond beside it, and a solve from that whistle on, or up to that puck drop, can cut a
+piece that short off the play there. The piece's two ends are one millisecond, and it is in no list, nor is
+a period that is cut so. It is for an archive that begins before
 the game does or ends after it: the decoders were measured on archives that begin within 25 s of the opening
 faceoff and end at the final whistle, and what they make of a warm-up was not measured.
 
@@ -2083,7 +2106,10 @@ solved again.
   is read into. All his shifts are inferred or low in confidence. Where the solver discovers a number the
   roster lacks, the listed number it saw least is taken off for it; a scratch on a side with nothing
   discovered stays. Three scratches on a test game's scoresheet were shown for 73 s in all. A person has to
-  say that he did not play: `roster --set` with `x` before his number, and `solve` again.
+  say that he did not play: `roster --set` with `x` before his number, and `solve` again. The mark keeps him
+  from the solver. It does not keep the solver from a number the reads show worn: such a number is found
+  again as one its roster lacks and is listed with the shifts found, and `solve` and `list` say that the
+  roster marks it.
 - **What the solver changed in the roster** is to be confirmed by a person: `solve` names the numbers it
   found worn and not listed, and the listed numbers it took off for them, and `list` names them after it.
 - **Penalties.** Five skaters are always assumed. During a penalty one shown player of the short side is
@@ -2105,7 +2131,10 @@ solved again.
 - **A number is not a person.** Two players who swap sweaters, or a number worn by somebody else than the
   roster's owner thinks, are followed by number.
 - **A side nobody typed** is solved with suggested numbers: nine in ten of the numbers worn, some that nobody
-  wore, and the goalie's as a skater's. The list warns of it and `solve` prints the numbers it took.
+  wore, and the goalie's as a skater's. The list warns of it and `solve` prints the numbers it took. Which of
+  the two sweater colours is the typed side's is read off the typed numbers, so a typed side whose numbers
+  are not among the suggested ones, or are as many on either colour, says nothing of it: the other side is
+  then solved without a player, and the list warns of that.
 
 Not settled: the confidence weights and decoder P's rates are for about two looks a second of the stock
 reader, and another look rate or reader needs them fitted again. Every game measured had one owner's side and
@@ -2128,11 +2157,17 @@ that program.
   three decimals lay 0.00009 of a thousandth from it, far more than two libraries differ by.
 - **The direction looks vary most in.** The program takes it from a decomposition of the looks' colours by
   its linear algebra library. Here the looks' scatter is multiplied into a vector again and again, begun from
-  its widest column, until no part of the vector moves by 10^-13. Only the side of the mean a look lies on
-  along it is used, and only as the first guess of the two groups. The direction's sign is free, and with it
-  which group is called the first: here the direction's largest part is above 0. Where one side's numbers are
-  known the order does not hang on it. On the made-up cases below the two groups came out in the program's
-  order every time.
+  its widest column, until no part of the vector moves by 10^-13, for 10,000 turns at most. Multiplying turns
+  the vector towards the direction the looks vary most in, the faster the more that direction stands out. It
+  does not get there where the widest column stands across that direction, or so nearly that the turns end
+  first. That takes a coincidence which colours measured from pictures are not expected to have: the plainest
+  is a widest colour number that varies with no other, whose column the multiplying never leaves. A made-up
+  game can be so; its first guess is then not the program's, and its two groups need not be (`TheTwoGroups`
+  of `shift_solver_test` has such a game). Only the side of the mean a look lies on along the direction is
+  used, and only as the first guess of the two groups. The direction's sign is free, and with it which group
+  is called the first: here the direction's largest part is above 0. Where one side's numbers are known and
+  one of the two groups holds more of them, the order does not hang on it. On the table's made-up cases below
+  the two groups came out in the program's order every time.
 - **A sighting's minute** is its first read's time divided by 60 and rounded down as the program's language
   divides, by the remainder and not by the quotient's rounding.
 
@@ -2148,9 +2183,9 @@ differs by design: with two readers the program's stored answers were made with 
 for two readers, and the model file holds the stock reader's alone, so those confidences differ; against the
 program run with the model file's weights they are equal.
 
-The command takes 4 to 8 s on one thread for a game of 61 to 84 minutes with 26 to 31 skaters, 0.6 s of it
-reading the evidence, and holds 250 to 370 MB at its largest; the program takes 20 to 27 s for the solve
-alone on the same machine.
+The command takes 4 to 8 s on one thread for a game of 61 to 84 minutes with 26 to 31 skaters, 0.6 to 1.0 s
+of it reading the evidence, and holds 250 to 370 MB at its largest; the program takes 20 to 27 s for the
+solve alone on the same machine.
 
 And the commands whole, on a private copy of one of those games: `detect` scanned the run and, for want of a
 roster, printed the numbers to type, 21 of the 30 that skaters wore and none that nobody wore; the numbers
@@ -2248,7 +2283,14 @@ All on made-up numbers.
   first whole and nothing of the second, and from a game time inside the second, which keeps that period and
   its play from the game time on; two game times with nothing between them to their refusal; a roster's
   numbers that are none; and what an evidence states of its frame period, its scanner, its archive's frames
-  and its picture's size, at the edges of each.
+  and its picture's size, at the edges of each. On a run whose origin is a frame's time it solves from a
+  whistle on and up to a puck drop, each at the game time the whole run's list states for it, with an origin
+  a sixth of a millisecond above a millisecond and one a sixth below: the piece of play, and the period,
+  whose two ends are one millisecond then are in no list. It holds the list of a roster that marks a worn
+  number as not dressed to the list of the roster without that number, but for the roster's hash. And it
+  holds a typed side whose numbers do not say which sweaters are its: a typed number of each team that is
+  read in two minutes alone, and a number of each team together, for which no number is taken and the list
+  says why, beside two numbers of one colour and one of the other, which tell.
 - The edges that single edits of the sources showed open are held one by one in the same test. For the
   list: a Program camera that is not the whole canvas and that pans from instant to instant, in a straight
   picture and in a turned one; a look at the run's first sample and under a camera one pixel wide or high,
@@ -2259,13 +2301,18 @@ All on made-up numbers.
   first shifts begin at 0; votes with more than three decimals; an evidence without an instant, in which no
   decoder has a say; a solve up to the very game time a period begins at, which holds nothing of it, and up
   to an instant's own game time, which holds the instant; one game time alone, which the list warns of as
-  of two; the warnings of a scan's notes and the refusals of two game times by their whole sentences; and
+  of two; the warnings of a scan's notes, of the decoders that had a say and of a typed side that told
+  nothing, and the refusals of two game times, by their whole sentences; and
   what cannot be hashed, each by its words, with a file whose last piece is one byte. For the suggestion: a
   sighting with exactly the share of a side's looks that is asked for; a number all of whose sightings
   share an id, where all is the share asked for; two numbers a side shows equally often on one id, which
-  are both suggested; known numbers that neither side holds, which leave the sides in their order; a
-  colour that lacks its first number or its last; and the evidence's first look and first read, which
-  count for their sighting like every other.
+  are both suggested; known numbers that neither side holds, and known numbers of which each side holds as
+  many, which leave the sides in their order and of which the suggestion says that they told nothing, beside
+  known numbers of which one side holds more, the first as it stood or the second; a widest colour number
+  that varies with no other, where the direction is not found and no number is suggested, beside the same
+  bodies with that number a hundredth apart between the sweaters, where it is found; a colour that lacks its
+  first number or its last; and the evidence's first look and first read, which count for their sighting
+  like every other.
 - `//src/libs/shifts:solver_settings_test` has the two blocks' keys, each missing and malformed by its whole
   message, and the text the settings hash is taken of.
 - `//src/libs/shifts:solver_vote_cases_test` holds the table to the script that names its runs.
