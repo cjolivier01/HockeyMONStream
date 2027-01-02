@@ -243,8 +243,8 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
       launch.drew.push_back(std::string("labels of the ") + feature + " analytics (player-analytics." + layer + ")");
   if (On(At(resolved, {"output", "rink-map", "enable"})))
     launch.drew.push_back("a rink map burnt into the picture (output.rink-map.enable)");
-  // The sample application's own drawing element stands before the sinks and draws every object's box and
-  // label.
+  // The sample application's own drawing element stands before the sinks and draws the boxes and labels of
+  // the objects it is given.
   if (On(At(resolved, {"pipeline", "osd", "enable"})))
     launch.drew.push_back("the boxes and labels of the application's drawing element (pipeline.osd.enable)");
   // A launch can hand the cropper its private settings as one text (`properties.plugin-private-config`, in

@@ -13,8 +13,8 @@
 // into its own picture, whether its Program picture is the cropped one, and what binds the run to its
 // recordings. docs/shift-detection.md, "Digits the run drew".
 //
-// The product's two launchers archive a document each. Both are `hstream-run-configuration-v1` with the
-// launch's settings under `resolved`, and they differ in what the cropper's section,
+// Two documents are read, the configurator's and the AMD launcher's. Both are `hstream-run-configuration-v1`
+// with the launch's settings under `resolved`, and they differ in what the cropper's section,
 // `resolved.pipeline.hmplaycropper`, says. A setting of the cropper has up to six places in that section: its
 // own key, and the same name among the section's `properties` and `private-properties`, each spelled with
 // dashes or with underscores.
@@ -55,7 +55,8 @@ struct RunLaunch {
   bool no_crop = false;
   std::string no_crop_key;
   // What the launch drew on its players or burnt into the picture, each as a few words with the key that
-  // says so: boxes, the play tracker's marks, an analytics layer whose feature ran, a rink map.
+  // says so: boxes, the play tracker's marks, an analytics layer whose feature ran, a rink map, the
+  // application's drawing element, and a cropper whose private settings are one text, which is not read.
   std::vector<std::string> drew;
   ScoreboardLaunch scoreboard;
   // The Program output's size (`output-width`, `output-height` of the cropper in the configurator's

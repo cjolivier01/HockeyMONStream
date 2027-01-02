@@ -168,10 +168,10 @@ archived in its database for them (`ShiftLaunch.*`).
 - **Refused**: a launch that drew boxes on its players (`plot-player-tracking`), the play tracker's marks
   (`plot-play-tracking`), an analytics layer whose feature ran (`player-analytics.draw-pose`, `draw-jerseys`,
   `draw-actions`, `draw-teams`), or burnt a rink map in (`output.rink-map.enable`); a launch with the sample
-  application's own drawing element on (`pipeline.osd.enable`), which stands before the sinks and draws every
-  object's box and label; and a launch that hands the cropper its private settings as one text
-  (`plugin-private-config`), which a scan does not take apart. Digits drawn there would be read as sweater
-  numbers. `--allow-drawn-picture` scans such a run on a person's word, and the evidence says so
+  application's own drawing element on (`pipeline.osd.enable`), which stands before the sinks and draws the
+  boxes and labels of the objects it is given; and a launch that hands the cropper its private settings as
+  one text (`plugin-private-config`), which a scan does not take apart. Digits drawn there would be read as
+  sweater numbers. `--allow-drawn-picture` scans such a run on a person's word, and the evidence says so
   (`allowed.drawn_picture`).
 - **Refused**: a run launched without the Program crop (`no-crop`). Its picture is the whole canvas. The
   refusal names the key that says so.
@@ -187,7 +187,7 @@ archived in its database for them (`ShiftLaunch.*`).
 The keys above are the cropper's, `resolved.pipeline.hmplaycropper.<key>`. A launch can state each in up to
 six places of that section: under its own name, and under the same name among the section's `properties` and
 `private-properties`, each spelled with dashes or with underscores. Which of them a run used depends on the
-launcher that started it, and the two launchers archive different documents.
+program that started it: the configurator and the AMD launcher archive different documents.
 
 - **The configurator's document**, which the NVIDIA application archives. Before it archives, the
   configurator maps the canonical settings onto the cropper's keys: `plot.debug_play_tracker` with
