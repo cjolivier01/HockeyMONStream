@@ -52,9 +52,9 @@ struct PreviewChannel {
   GstElement* sink{nullptr};
 };
 
-// What a preview is given of its application, once, when it is made. But for the four functions each
-// member is a reference to a member of the application object, which outlives the preview, and is
-// named for that member. The comments say who writes each and on which thread the preview uses it.
+// What a preview is given of its application, once, when it is made. But for the functions each member
+// is a reference to a member of the application object, which outlives the preview, and is named for
+// that member. The comments say who writes each and on which thread the preview uses it.
 struct PreviewApplication {
   // What the launch asked for. Written while the command line is read, before any graph.
   // `--ui-preview-windows`: the desktop's window for each channel it shows.
@@ -118,6 +118,14 @@ struct PreviewApplication {
   void (*report_last_render_sample)(GstElement* sink);
   // Selects the configuration's video converter before elements are made, or says why it cannot.
   absl::Status (*select_video_converter_for_element_creation)(const NvDsConfig& config, const char* context);
+
+  // The operator's pause and resume of the stage's pipelines by a key, as the application does them for
+  // the keys p and r of its input. The windows' thread calls them for its keys P and R, on that thread and
+  // under `pipeline_access_mu`, and pauses and resumes no pipeline itself: the application notes a pause an
+  // operator made by a key, which its timed run's no-progress watchdog does not count. They are the last
+  // members, so a side that makes no window of its own, and so has no key to take, may leave them out.
+  std::function<void()> pause_by_key;
+  std::function<void()> resume_by_key;
 };
 
 class Preview {
@@ -160,8 +168,8 @@ class Preview {
   virtual absl::Status OpenWindows(const std::vector<std::shared_ptr<HmApp>>& app_contexts) = 0;
   // For context `i`: gives each of its render sinks that takes a window one, and records it as
   // `windows[i]`. The first context's is the launch's window where the launch named one; any other is
-  // made, noted in `owned_windows`, and has a thread take its keys and its closing: `p` pauses, `r`
-  // resumes, `q` and a closed window quit.
+  // made, noted in `owned_windows`, and has a thread take its keys and its closing: `p` and `r` ask the
+  // application's pause and resume by a key, `q` and a closed window quit.
   virtual void MakeWindows(
       const std::vector<std::shared_ptr<HmApp>>& app_contexts,
       guint i,

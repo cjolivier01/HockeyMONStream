@@ -142,8 +142,10 @@ scripts/reference_run.py measure --runs 3 --source-fps 59.94 MEMORY \
   is the measuring script.
 
 Run it once before measuring. The first run on a host compiles the detector
-for that GPU, which takes minutes. On monster that run then stopped itself,
-having seen no video progress for 60 seconds, and printed no progress record.
+for that GPU, which takes minutes, and is no measurement. Until the timed
+run's no-progress watchdog left the models' initialization out of its minute,
+that run then stopped itself on monster, having seen no video progress for 60
+seconds, and printed no progress record.
 
 ## How it is measured
 

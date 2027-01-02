@@ -1,5 +1,6 @@
 #include <unistd.h>
 #include "hstream/src/libs/common/GameOperationOwner.h"
+#include "hstream/src/libs/common/PacedPlayback.h"
 #include "hstream/src/libs/common/Status.h"
 #include "src/apps/hstream-cli/PipelineApp.h"
 #include "src/apps/hstream-cli/WebPreviewSession.h"
@@ -8,7 +9,10 @@
 #include <sys/select.h>
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -23,8 +27,19 @@ void Check(bool value, const char* message) {
     throw std::runtime_error(message);
 }
 std::string output;
+// Called when the application prints its runtime commands: playPipelines does that once its pipelines are
+// started and before it runs its loop, and a test has no other place to stand between the two.
+std::function<void()> at_runtime_commands;
 void Capture(const gchar* text) {
   output += text;
+  if (at_runtime_commands && std::strstr(text, "Runtime commands:"))
+    at_runtime_commands();
+}
+// What the application says on its error stream: kept for the checks, and passed on to the test's log.
+std::string errors;
+void CaptureErrors(const gchar* text) {
+  errors += text;
+  std::fputs(text, stderr);
 }
 // Makes this thread's next select() answer as the kernel does when a signal handler runs during the call.
 thread_local bool interrupt_next_poll = false;
@@ -439,6 +454,52 @@ struct PipelineSeekAdmissionTestAccess {
     waiting->pipeline.common_elements.hmplaycropper_bin.playcropper = nullptr;
     gst_object_unref(cropper);
 
+    // A pause of the process is no time without progress either. While it stands the minute starts over at
+    // every look, as it does while the cropper waits. Where it ends the minute starts over once more: a
+    // desktop continues the process it stopped and then says so, and the look and the command come from two
+    // timers that are both due by then. A watchdog that is not armed stays so, and a run without a limit
+    // keeps no such time. The stage has no pipeline here, so the commands pause and resume none.
+    const auto command = [&run](const char* line) { return run.handle_runtime_command_line(line); };
+    run.time_limit_ns_ = limit;
+    Check(command("process-pause 7") && run.process_pause_active_, "A pause of the process was not taken");
+    run.timed_run_last_progress_wall_ = stale();
+    Clock::time_point looked = Clock::now();
+    Check(
+        run.check_for_interrupt() && !run.quit_ && watched() >= looked,
+        "A limited run was stopped while its process was paused");
+    run.timed_run_last_progress_wall_ = stale();
+    looked = Clock::now();
+    Check(
+        command("process-resume 7") && !run.process_pause_active_ && watched() >= looked,
+        "The end of a process's pause left the watchdog the time the process stood");
+    Check(run.check_for_interrupt() && !run.quit_, "A limited run was stopped at the look after its process's pause");
+    run.timed_run_last_progress_wall_ = stale();
+    Check(
+        !run.check_for_interrupt() && run.quit_,
+        "A limited run was not stopped after a minute without progress that followed a pause of its process");
+    run.quit_ = FALSE;
+    // The resume starts the minute over because it ended a pause. Said once more for the same generation it
+    // ends none: the minute stays as it was, and a run that stalls is stopped on time.
+    const Clock::time_point spent = stale();
+    run.timed_run_last_progress_wall_ = spent;
+    Check(
+        command("process-resume 7") && !run.process_pause_active_ && watched() == spent,
+        "A resume of a process's pause that was over already started the watchdog's minute again");
+    Check(
+        !run.check_for_interrupt() && run.quit_,
+        "A limited run that stalled was kept from its watchdog by a second resume of its process's pause");
+    run.quit_ = FALSE;
+    run.timed_run_last_progress_wall_ = none;
+    Check(
+        command("process-pause 8") && run.check_for_interrupt() && command("process-resume 8") && watched() == none,
+        "A pause of the process armed a watchdog that was not armed");
+    run.time_limit_ns_ = 0;
+    run.timed_run_last_progress_wall_ = earlier;
+    Check(
+        command("process-pause 9") && run.check_for_interrupt() && watched() == earlier,
+        "A run without a limit kept the watchdog's time while its process was paused");
+    Check(command("process-resume 9") && !run.process_pause_active_, "A pause of the process was not ended");
+
     // The horizon of a pipeline whose sources give no duration is the limit. Without a limit it has none.
     auto bare = std::make_shared<HmApp>("timed-run", "", 0);
     bare->pipeline.pipeline = gst_pipeline_new("timed-run");
@@ -517,8 +578,467 @@ struct PipelineSeekAdmissionTestAccess {
     bare->pipeline.pipeline = nullptr;
   }
 
+  // The operator's keys and the no-progress watchdog. A pause that an operator made by a key is no time
+  // without progress: the minute starts over at every look while a pipeline of the stage stands paused under
+  // that note, and once more where a key resumes. Two handlers take such keys, the application's input (p
+  // and r) and a window the application made (P and R, on a thread of that window's), and both pass one
+  // place: pause_by_key notes the pause where pause_pipeline answered that a pipeline is paused, which it
+  // also answers for a pipeline that stood paused already, whoever paused it, and nowhere else; and
+  // resume_by_key forgets the note whatever the pipelines make of the key, and starts the minute over where
+  // there was a note to forget. A key r that ended no pause leaves the minute as it was. A pipeline that a
+  // key could not pause, and one that something else paused and no key was pressed on, are a run that makes
+  // no progress, and the watchdog ends it after its minute as before. And the look trusts the note only while
+  // a pipeline of the stage does not play: a note that stands over pipelines which all play is forgotten
+  // there, however it came to stand, and a stall behind it is stopped after its minute. A watchdog that is
+  // not armed stays so through all of it. The pipelines are stand-ins with no element. The run's input is the
+  // desktop's empty pipe: a key is written into it and taken by one tick of the control timer's function.
+  void CheckKeyPause() {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point none{};
+    const auto stale = [] { return Clock::now() - std::chrono::seconds(61); };
+    const int stdin_before = dup(STDIN_FILENO);
+    int ends[2];
+    Check(pipe(ends) == 0 && dup2(ends[0], STDIN_FILENO) == STDIN_FILENO, "Could not put stdin on a pipe");
+    {
+      PipelineApplication run;
+      run.time_limit_ns_ = 5 * GST_SECOND;
+      auto context = std::make_shared<HmApp>("key-pause", "", 0);
+      context->pipeline.pipeline = gst_pipeline_new("key-pause");
+      run.stage_app_contexts_[0] = {context};
+      const auto watched = [&run] { return run.timed_run_last_progress_wall_; };
+      const auto noted = [&run] { return run.key_pause_active_.load(); };
+      const auto state_of = [](const std::shared_ptr<HmApp>& of) {
+        GstState now = GST_STATE_VOID_PENDING;
+        gst_element_get_state(of->pipeline.pipeline, &now, nullptr, 0);
+        return now;
+      };
+      const auto is = [&](GstState state) { return state_of(context) == state; };
+      const auto becomes = [&](GstState state) {
+        return gst_element_set_state(context->pipeline.pipeline, state) == GST_STATE_CHANGE_SUCCESS;
+      };
+      const auto key = [&](char byte) { return write(ends[1], &byte, 1) == 1 && run.event_thread_func(); };
+      // A minute has gone by with no picture: the look stops the run.
+      const auto stopped_after_a_minute = [&] {
+        run.timed_run_last_progress_wall_ = stale();
+        const bool stopped = !run.check_for_interrupt() && run.quit_;
+        run.quit_ = FALSE;
+        return stopped;
+      };
+      // A minute has gone by with no picture: the look stops nothing and starts the minute over.
+      const auto held_past_a_minute = [&] {
+        run.timed_run_last_progress_wall_ = stale();
+        const Clock::time_point looked = Clock::now();
+        const bool held = run.check_for_interrupt() && !run.quit_ && watched() >= looked;
+        run.quit_ = FALSE;
+        return held;
+      };
+
+      // A pipeline that is not playing and is not paused: the key pauses nothing and notes nothing.
+      Check(becomes(GST_STATE_READY), "The stand-in pipeline did not become ready");
+      Check(key('p') && is(GST_STATE_READY) && !noted(), "The key p noted a pause over a pipeline that is not paused");
+      Check(stopped_after_a_minute(), "A limited run that the key p could not pause was not stopped after its minute");
+
+      // A pipeline that stands paused, and not by a key, with no key pressed on it.
+      Check(becomes(GST_STATE_PAUSED), "The stand-in pipeline did not pause");
+      Check(
+          !noted() && stopped_after_a_minute(),
+          "A limited run whose pipeline was paused, and not by a key, was not stopped after its minute");
+
+      // The key p on that pipeline. pause_pipeline answers that it is paused, whoever paused it, so the key
+      // notes a pause it did not make, and the watchdog stays off for as long as the pipeline stands paused.
+      // Where whatever paused it plays it again the note is left over a pipeline that plays: the look forgets
+      // it, and a stall is stopped after its minute.
+      Check(
+          key('p') && is(GST_STATE_PAUSED) && noted(),
+          "The key p did not note a pause over a pipeline that stood paused already");
+      Check(
+          held_past_a_minute() && noted(),
+          "A limited run was stopped while its pipeline stood paused under the key p's note");
+      Check(becomes(GST_STATE_PLAYING), "The stand-in pipeline did not play");
+      Check(
+          stopped_after_a_minute() && !noted(),
+          "The key p's note over a pipeline that something else paused kept the watchdog off once it played");
+
+      // The key p pauses a pipeline that plays, and the pause it made holds the watchdog off past its minute.
+      Check(
+          key('p') && is(GST_STATE_PAUSED) && noted(),
+          "The key p did not pause the pipeline, or did not note that it had");
+      Check(held_past_a_minute() && noted(), "A limited run was stopped while the key p held it paused");
+
+      // The key r ends the pause, and the minute starts over there.
+      run.timed_run_last_progress_wall_ = stale();
+      Clock::time_point looked = Clock::now();
+      Check(
+          key('r') && is(GST_STATE_PLAYING) && !noted() && watched() >= looked,
+          "The key r left the pause noted, or left the watchdog the time the pause took");
+      Check(run.check_for_interrupt() && !run.quit_, "A limited run was stopped at the look after the key r");
+      Check(stopped_after_a_minute(), "A limited run was not stopped after a minute without progress past the key r");
+
+      // The key r with no pause by a key noted ends none and leaves the minute as it was: a run that stalls
+      // is not kept from its watchdog by that key.
+      const Clock::time_point spent = stale();
+      run.timed_run_last_progress_wall_ = spent;
+      Check(
+          key('r') && is(GST_STATE_PLAYING) && !noted() && watched() == spent,
+          "The key r started the watchdog's minute again where no pause by a key was noted");
+      Check(
+          !run.check_for_interrupt() && run.quit_,
+          "A limited run that stalled was kept from its watchdog by a key r that ended no pause");
+      run.quit_ = FALSE;
+
+      // A watchdog that is not armed stays so under a pause by a key, at the look and where the key r ends
+      // the pause: a player scan and the detection benchmark come to their loop unarmed, and their first
+      // observation arms them.
+      Check(
+          key('p') && is(GST_STATE_PAUSED) && noted(),
+          "The key p did not pause the pipeline of a run whose watchdog is not armed");
+      run.timed_run_last_progress_wall_ = none;
+      Check(
+          run.check_for_interrupt() && !run.quit_ && noted() && watched() == none,
+          "A pause by a key armed a watchdog that was not armed");
+      Check(
+          key('r') && is(GST_STATE_PLAYING) && !noted() && watched() == none,
+          "The key r armed a watchdog that was not armed");
+
+      // The key r on a pipeline that it cannot resume: the operator's pause is over all the same, and what
+      // stands there is a pipeline that no key holds.
+      Check(key('p') && is(GST_STATE_PAUSED) && noted(), "The key p did not pause the pipeline a second time");
+      Check(becomes(GST_STATE_READY), "The stand-in pipeline did not become ready under the key's pause");
+      run.timed_run_last_progress_wall_ = stale();
+      looked = Clock::now();
+      Check(
+          key('r') && is(GST_STATE_READY) && !noted() && watched() >= looked,
+          "The key r kept the note of a pause over a pipeline it could not resume");
+      Check(stopped_after_a_minute(), "A limited run whose pipeline the key r could not resume was not stopped");
+
+      // The same place from a second thread, as the thread of the application's own window calls it for its
+      // keys P and R: under the lock that thread holds, while the looks stay on this one.
+      Check(becomes(GST_STATE_PLAYING), "The stand-in pipeline did not play again");
+      const auto on_the_windows_thread = [&run](void (PipelineApplication::*seat)()) {
+        std::thread([&run, seat] {
+          std::lock_guard<std::mutex> lock(run.pipeline_access_mu_);
+          (run.*seat)();
+        }).join();
+      };
+      on_the_windows_thread(&PipelineApplication::pause_by_key);
+      Check(is(GST_STATE_PAUSED) && noted(), "A pause by a key on a second thread paused nothing, or was not noted");
+      Check(held_past_a_minute() && noted(), "A limited run was stopped while a key of a second thread held it paused");
+      run.timed_run_last_progress_wall_ = stale();
+      looked = Clock::now();
+      on_the_windows_thread(&PipelineApplication::resume_by_key);
+      Check(
+          is(GST_STATE_PLAYING) && !noted() && watched() >= looked,
+          "A resume by a key on a second thread left the pause noted, or left the watchdog the time the pause took");
+      Check(
+          stopped_after_a_minute(), "A limited run was not stopped after its minute past a resume on a second thread");
+
+      // A note that stands over pipelines which all play holds nothing, however it came to stand: the look
+      // forgets it, and a stall is stopped after its minute, at that look. Three ways to leave one there.
+      // The stage's pipeline is made again under the pause, as a restart behind a calibration makes it.
+      Check(key('p') && is(GST_STATE_PAUSED) && noted(), "The key p did not pause the pipeline that is made again");
+      gst_element_set_state(context->pipeline.pipeline, GST_STATE_NULL);
+      gst_object_unref(context->pipeline.pipeline);
+      context->pipeline.pipeline = gst_pipeline_new("key-pause-again");
+      Check(becomes(GST_STATE_PLAYING) && noted(), "The pipeline made again did not play under the note");
+      Check(
+          stopped_after_a_minute() && !noted(),
+          "The note of a pause by a key kept the watchdog off a pipeline that was made again and plays");
+      // A resume that does not pass resume_by_key, as the window's key R was before it asked the application.
+      Check(key('p') && is(GST_STATE_PAUSED) && noted(), "The key p did not pause the pipeline that is resumed aside");
+      Check(
+          resume_pipeline(context.get()) && is(GST_STATE_PLAYING) && noted(),
+          "A resume past resume_by_key did not play the pipeline under the note");
+      Check(
+          stopped_after_a_minute() && !noted(),
+          "The note of a pause by a key kept the watchdog off a pipeline that a resume past resume_by_key plays");
+      // A note written late by another thread, behind a resume, as the two handlers can leave one.
+      std::thread([&run] { run.key_pause_active_.store(true); }).join();
+      Check(is(GST_STATE_PLAYING) && noted(), "The late note was not written over a playing pipeline");
+      Check(
+          stopped_after_a_minute() && !noted(),
+          "A note written over a playing pipeline by another thread kept the watchdog off");
+
+      // A pipeline whose change to PAUSED is under way does not play, and a note over it holds: the stand-in
+      // is given the state such a change leaves a pipeline in, and gets its own back.
+      const auto under_way = [&](bool changing) {
+        GstElement* pipeline = context->pipeline.pipeline;
+        GST_OBJECT_LOCK(pipeline);
+        GST_STATE_NEXT(pipeline) = changing ? GST_STATE_PAUSED : GST_STATE_VOID_PENDING;
+        GST_STATE_PENDING(pipeline) = changing ? GST_STATE_PAUSED : GST_STATE_VOID_PENDING;
+        GST_STATE_RETURN(pipeline) = changing ? GST_STATE_CHANGE_ASYNC : GST_STATE_CHANGE_SUCCESS;
+        GST_OBJECT_UNLOCK(pipeline);
+      };
+      run.key_pause_active_.store(true);
+      under_way(true);
+      Check(
+          is(GST_STATE_PLAYING) && held_past_a_minute() && noted(),
+          "A pause by a key was forgotten while a pipeline's change of state was under way");
+      under_way(false);
+      Check(
+          stopped_after_a_minute() && !noted(),
+          "A note over a pipeline that has settled in PLAYING held the watchdog off");
+
+      // Two pipelines, both paused by the key; one is played again past resume_by_key. The other still stands
+      // paused by the operator, and the note holds.
+      auto second = std::make_shared<HmApp>("key-pause-second", "", 0);
+      second->pipeline.pipeline = gst_pipeline_new("key-pause-second");
+      Check(
+          gst_element_set_state(second->pipeline.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          "The second stand-in pipeline did not play");
+      run.stage_app_contexts_[0] = {context, second};
+      Check(
+          key('p') && is(GST_STATE_PAUSED) && state_of(second) == GST_STATE_PAUSED && noted(),
+          "The key p did not pause both pipelines of the stage");
+      Check(
+          resume_pipeline(second.get()) && state_of(second) == GST_STATE_PLAYING,
+          "A resume past resume_by_key did not play the second pipeline");
+      Check(
+          held_past_a_minute() && noted(),
+          "A pause by a key was forgotten while a pipeline of the stage still stood paused");
+      Check(
+          key('r') && is(GST_STATE_PLAYING) && state_of(second) == GST_STATE_PLAYING && !noted(),
+          "The key r did not resume both pipelines of the stage");
+
+      // The key p under a pause of the process. The process's pause pauses a paced pipeline itself; the key p
+      // then finds it paused, and its pause is noted; the process's resume plays the pipeline and ends the
+      // process's pause, and the key's note is left over a pipeline that plays. The look forgets it, and a
+      // stall is stopped after its minute. The stand-in is paced as far as the process's pause asks: it has
+      // the owner of a paced playback, on a pad of no element.
+      auto paced = std::make_shared<HmApp>("key-pause-paced", "", 0);
+      paced->pipeline.pipeline = gst_pipeline_new("key-pause-paced");
+      GstPad* ingress = GST_PAD(gst_object_ref_sink(gst_pad_new("ingress", GST_PAD_SRC)));
+      Check(
+          hm::gst::PacedPlayback::Create(
+              paced->pipeline.pipeline, ingress, {20000, 5000, 0, 128, 200 * GST_MSECOND, 1, 4096, 2, GST_SECOND}) !=
+                  nullptr &&
+              gst_element_set_state(paced->pipeline.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          "The paced stand-in pipeline was not made, or did not play");
+      run.stage_app_contexts_[0] = {paced};
+      Check(
+          run.handle_runtime_command_line("process-pause 3") && run.process_pause_active_ &&
+              state_of(paced) == GST_STATE_PAUSED && !noted(),
+          "A pause of the process did not pause the paced pipeline");
+      Check(
+          key('p') && state_of(paced) == GST_STATE_PAUSED && noted(),
+          "The key p under a pause of the process was not noted");
+      Check(
+          held_past_a_minute() && noted(),
+          "A limited run was stopped while its process stood paused with the key p's note beside it");
+      Check(
+          run.handle_runtime_command_line("process-resume 3") && !run.process_pause_active_ &&
+              state_of(paced) == GST_STATE_PLAYING && noted(),
+          "The resume of the process did not play the paced pipeline under the key's note");
+      Check(
+          stopped_after_a_minute() && !noted(),
+          "A key p's note taken under a pause of the process kept the watchdog off the pipeline its resume plays");
+
+      // A resume started each pipeline's rate measurement again, on a timer of the default context that holds
+      // the context's own structure. Nothing here runs that context; the timers are taken away all the same.
+      pause_perf_measurement(&context->perf_struct);
+      pause_perf_measurement(&second->perf_struct);
+      pause_perf_measurement(&paced->perf_struct);
+      run.stage_app_contexts_.clear();
+      for (const auto& of : {context, second, paced}) {
+        gst_element_set_state(of->pipeline.pipeline, GST_STATE_NULL);
+        gst_object_unref(of->pipeline.pipeline);
+        of->pipeline.pipeline = nullptr;
+      }
+      gst_object_unref(ingress);
+    }
+    if (stdin_before >= 0) {
+      dup2(stdin_before, STDIN_FILENO);
+      close(stdin_before);
+    }
+    close(ends[0]);
+    close(ends[1]);
+  }
+
+  // The watchdog's minute and the stage's loop, made as run() makes them: createMainLoop, which arms the
+  // watchdog and then pauses each pipeline for its models, where a detector's missing engine is built for
+  // minutes, and playPipelines, whose loop has the timer that looks. The minute is of the loop's time. A run
+  // that comes to its loop with its minute long gone plays on: here until its operator's q. The minute is
+  // spent twice there: before playPipelines, as in the pause for the models, and inside it where it prints
+  // its runtime commands, which is the one place a case can act from inside it. By the code that print stands
+  // behind the pipelines' start, where an engine is built on a device that gets no such pause, and ahead of
+  // the loop; the case starts no pipeline, so what it holds is that the minute starts over behind the print.
+  // A minute that goes by while the loop runs still stops the run, at the timer's next look. So it does where
+  // an earlier loop left a pause by a key noted and a pipeline of this stage stands paused that no key
+  // paused: playPipelines forgets the note where it has started the stage's pipelines. It forgets it there
+  // and not where the loop starts: a window the application made takes its keys from createMainLoop on, and a
+  // pause by its key between the pipelines' start and the loop's is the operator's, which the loop respects.
+  // And a run that comes to its loop with a watchdog that is not armed, as the detection benchmark and a
+  // player scan do, is not armed by the loop's start: its first observation arms it. The stage has one
+  // context, which keeps its loop turning; it has no pipeline, or a stand-in with no element whose state the
+  // case sets, and playPipelines is given no pipeline to start.
+  void CheckWatchdogAndLoop() {
+    using Clock = std::chrono::steady_clock;
+    const int stdin_before = dup(STDIN_FILENO);
+    int ends[2];
+    Check(pipe(ends) == 0 && dup2(ends[0], STDIN_FILENO) == STDIN_FILENO, "Could not put stdin on a pipe");
+    // What the test does from inside a loop, on the loop's own thread, and what came of it.
+    struct Turn {
+      PipelineApplication* stage;
+      int input;
+      bool looked = false, armed = false, minute_gone = false, plays_on = false, gave_up = false;
+    };
+    // Half a second into the loop, which is more than the 0.4 s between two looks of its timer: whether the
+    // watchdog is armed by then, one more look, and then, for a run that is still playing, the operator's q.
+    const GSourceFunc look_then_quit = [](gpointer data) -> gboolean {
+      auto* turn = static_cast<Turn*>(data);
+      turn->looked = true;
+      {
+        std::lock_guard<std::mutex> lock(turn->stage->playback_timing_mu_);
+        turn->armed = turn->stage->timed_run_last_progress_wall_ != Clock::time_point{};
+      }
+      const char q = 'q';
+      turn->plays_on = turn->stage->check_for_interrupt() && write(turn->input, &q, 1) == 1;
+      return G_SOURCE_REMOVE;
+    };
+    // A minute goes by with no picture, while the loop runs.
+    const GSourceFunc minute_goes_by = [](gpointer data) -> gboolean {
+      auto* turn = static_cast<Turn*>(data);
+      turn->minute_gone = true;
+      std::lock_guard<std::mutex> lock(turn->stage->playback_timing_mu_);
+      turn->stage->timed_run_last_progress_wall_ = Clock::now() - std::chrono::seconds(61);
+      return G_SOURCE_REMOVE;
+    };
+    // Nothing of the stage ended its loop in twenty seconds.
+    const GSourceFunc give_up = [](gpointer data) -> gboolean {
+      auto* turn = static_cast<Turn*>(data);
+      turn->gave_up = true;
+      g_main_loop_quit(turn->stage->main_loop_);
+      return G_SOURCE_REMOVE;
+    };
+    struct Case {
+      // The minute is spent before playPipelines and again behind its printed runtime commands.
+      bool minute_gone_before_loop;
+      // An earlier loop left a pause by a key noted; this stage's pipeline stands paused, and no key paused it.
+      bool key_pause_left;
+      // A key pauses the stage's pipeline between the pipelines' start and the loop's, as a key of the
+      // application's window can.
+      bool key_pause_at_start;
+      // The run is the detection benchmark, whose watchdog createMainLoop leaves unarmed.
+      bool unarmed;
+      const char* failed;
+    };
+    const Case cases[] = {
+        {true,
+         false,
+         false,
+         false,
+         "A limited run whose minute went by before its loop began was stopped for making no progress"},
+        {false,
+         false,
+         false,
+         false,
+         "A limited run was not stopped after a minute without progress while its loop ran"},
+        {false,
+         true,
+         false,
+         false,
+         "A pause by a key that an earlier loop left kept the watchdog off a stage whose loop began"},
+        {false,
+         false,
+         true,
+         false,
+         "A pause by a key between the pipelines' start and the loop's start was forgotten where the loop began"},
+        {false, false, false, true, "The start of a stage's loop armed a watchdog that was not armed"},
+    };
+    for (const Case& test : cases) {
+      PipelineApplication stage;
+      stage.time_limit_ns_ = 5 * GST_SECOND;
+      stage.benchmark_detection_ = test.unarmed;
+      auto context = std::make_shared<HmApp>("watchdog-loop", "", 0);
+      stage.stage_app_contexts_[0] = {context};
+      if (test.key_pause_left || test.key_pause_at_start) {
+        context->pipeline.pipeline = gst_pipeline_new("watchdog-loop");
+        Check(
+            gst_element_set_state(
+                context->pipeline.pipeline, test.key_pause_left ? GST_STATE_PAUSED : GST_STATE_PLAYING) ==
+                GST_STATE_CHANGE_SUCCESS,
+            "The stage's stand-in pipeline did not take its state");
+      }
+      std::vector<std::shared_ptr<HmApp>> nothing_to_start;
+      std::map<int, guintptr> windows;
+      {
+        // The stage's cleanup runs when this goes out of scope, before the application does.
+        CleanupStack cleanup;
+        Check(
+            stage.createMainLoop(nothing_to_start, windows, cleanup).ok(),
+            "A stage without a pipeline did not make its loop");
+        Check(
+            (stage.timed_run_last_progress_wall_ != Clock::time_point{}) != test.unarmed,
+            test.unarmed ? "createMainLoop armed the detection benchmark's watchdog before its first frame"
+                         : "createMainLoop did not arm a limited run's watchdog");
+        stage.key_pause_active_ = test.key_pause_left;
+        // What the case does from inside playPipelines, where it prints its runtime commands.
+        const bool acts_inside = test.minute_gone_before_loop || test.key_pause_at_start;
+        bool acted_inside = false;
+        if (test.minute_gone_before_loop) {
+          stage.timed_run_last_progress_wall_ = Clock::now() - std::chrono::seconds(61);
+          at_runtime_commands = [&] {
+            std::lock_guard<std::mutex> lock(stage.playback_timing_mu_);
+            stage.timed_run_last_progress_wall_ = Clock::now() - std::chrono::seconds(61);
+            acted_inside = true;
+          };
+        } else if (test.key_pause_at_start) {
+          at_runtime_commands = [&] {
+            stage.pause_by_key();
+            acted_inside = true;
+          };
+        }
+        Turn turn{&stage, ends[1]};
+        // A case in which the minute goes by while the loop runs lets it go by a tenth of a second in; a
+        // case that is to play on looks once more at half a second and then has its operator's q. The
+        // unarmed run is given no time: its watchdog is left as the application left it.
+        const bool plays_on = acts_inside || test.unarmed;
+        const guint minute =
+            test.minute_gone_before_loop || test.unarmed ? 0 : g_timeout_add(100, minute_goes_by, &turn);
+        const guint look = plays_on ? g_timeout_add(500, look_then_quit, &turn) : 0;
+        const guint guard = g_timeout_add_seconds(20, give_up, &turn);
+        errors.clear();
+        const absl::Status played = stage.playPipelines(nothing_to_start, cleanup);
+        at_runtime_commands = nullptr;
+        Check(
+            acted_inside == acts_inside,
+            "playPipelines did not print its runtime commands, which is where a case acts from inside it");
+        if (minute && !turn.minute_gone)
+          g_source_remove(minute);
+        if (look && !turn.looked)
+          g_source_remove(look);
+        if (!turn.gave_up)
+          g_source_remove(guard);
+        // A key that no loop took is not left for the next one.
+        for (char left = 0; stage.read_stdin_char(&left);) {
+        }
+        const bool stopped_by_watchdog = errors.find("Timed run saw no video-time progress") != std::string::npos;
+        const bool noted = stage.key_pause_active_.load();
+        Check(
+            plays_on ? !stopped_by_watchdog && turn.looked && turn.plays_on && turn.armed != test.unarmed &&
+                    noted == test.key_pause_at_start && turn.minute_gone == test.key_pause_at_start
+                     : stopped_by_watchdog && turn.minute_gone && !turn.gave_up && !noted,
+            test.failed);
+        Check(played.ok() && stage.quit_ && !turn.gave_up, "A stage's loop was not ended by its own run");
+        stage.stage_app_contexts_.clear();
+      }
+      if (context->pipeline.pipeline) {
+        gst_element_set_state(context->pipeline.pipeline, GST_STATE_NULL);
+        gst_object_unref(context->pipeline.pipeline);
+        context->pipeline.pipeline = nullptr;
+      }
+    }
+    if (stdin_before >= 0) {
+      dup2(stdin_before, STDIN_FILENO);
+      close(stdin_before);
+    }
+    close(ends[0]);
+    close(ends[1]);
+  }
+
   void Run() {
     CheckTimedRun();
+    CheckKeyPause();
+    CheckWatchdogAndLoop();
     CheckOwnershipCancellation();
     CheckStopObserver();
     CheckInterruptAfterDestruction();
@@ -624,6 +1144,7 @@ int main() {
   pthread_sigmask(SIG_UNBLOCK, &interrupt, nullptr);
   gst_init(nullptr, nullptr);
   g_set_print_handler(Capture);
+  g_set_printerr_handler(CaptureErrors);
   try {
     PipelineSeekAdmissionTestAccess fixture;
     fixture.Run();

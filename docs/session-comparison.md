@@ -876,8 +876,11 @@ scripts/session_comparison.py record \
 - **A seed that lacks an engine makes the recording that builds it differ
   from the next.** A launch that finds no engine compiles the detector for
   that GPU, which takes minutes; it says `TensorRT engine cache miss` where
-  the next says `hit`, the kept lines differ, and the run can meet the
-  application's own watchdog. So the engine seed holds every engine the
+  the next says `hit`, the kept lines differ, and a timed run of an
+  application from before its no-progress watchdog left the models'
+  initialization out of its minute can meet that watchdog, where the build
+  outlasts the minute, and play nothing or a few of its frames.
+  So the engine seed holds every engine the
   sessions use before the recordings that count: the standard profile's,
   and the low-memory profile's, which runs the detector at another batch
   and precision. The engine cache's key holds where the model lies, so an

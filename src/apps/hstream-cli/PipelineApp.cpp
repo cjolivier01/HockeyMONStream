@@ -654,6 +654,23 @@ bool pipeline_waiting_for_user_input(AppCtx* context) {
   return waiting;
 }
 
+// Whether every pipeline of a stage plays: its state is PLAYING and no change of it is under way. Asked
+// without waiting. It goes by the state the pipeline is in and not by what its last change returned: a
+// pipeline that an element's error has passed still plays, and answers a failure for that return.
+bool stage_pipelines_play(const std::vector<std::shared_ptr<HmApp>>& contexts) {
+  for (const auto& context : contexts) {
+    GstElement* pipeline = context ? context->pipeline.pipeline : nullptr;
+    if (!pipeline)
+      continue;
+    GstState current = GST_STATE_VOID_PENDING;
+    GstState pending = GST_STATE_VOID_PENDING;
+    gst_element_get_state(pipeline, &current, &pending, /*timeout=*/0);
+    if (current != GST_STATE_PLAYING || pending != GST_STATE_VOID_PENDING)
+      return false;
+  }
+  return true;
+}
+
 absl::Status configure_paced_local_playback(HmApp& app) {
   if (!render_playback_realtime() || hm::gst::PacedPlayback::Find(app.pipeline.pipeline))
     return absl::OkStatus();
@@ -1053,6 +1070,8 @@ PipelineApplication::PipelineApplication()
       .manages_its_own_window = manages_its_own_window,
       .report_last_render_sample = report_last_render_sample,
       .select_video_converter_for_element_creation = select_video_converter_for_element_creation,
+      .pause_by_key = [this] { pause_by_key(); },
+      .resume_by_key = [this] { resume_by_key(); },
   });
   // const char* plugin_path = getenv("GST_PLUGIN_PATH");
   // if (plugin_path) {
@@ -2708,6 +2727,10 @@ absl::Status PipelineApplication::playPipelines(
       });
     }
   }
+  // The stage's pipelines play: a pause that a key made before this is over. It is forgotten here and not
+  // where the loop starts, because a window the application made takes its keys from createMainLoop on, on a
+  // thread of its own: a pause by its key P from here on is the loop's to respect.
+  key_pause_active_.store(false, std::memory_order_release);
 
   publish_inspector_topology();
   print_runtime_commands();
@@ -2739,6 +2762,10 @@ absl::Status PipelineApplication::playPipelines(
   // now is found before the loop's first turn.
   if (const guint held_ms = test_delay_ms("HM_TEST_MAIN_LOOP_START_DELAY_MS"))
     g_usleep(static_cast<gulong>(held_ms) * 1000);
+  // A timed run's no-progress watchdog is this loop's timer, and its minute is of the loop's time. The stage
+  // armed it before it paused its pipelines for their models, where a detector's missing engine is built for
+  // longer than that minute.
+  refresh_timed_run_watchdog();
   g_main_loop_run(main_loop_);
   hm::game_operation::StopCancellationWatch();
   report_stop_looks("loop-ended");
@@ -3952,6 +3979,34 @@ void PipelineApplication::record_timed_run_progress(uint64_t processed_ns) {
   }
 }
 
+void PipelineApplication::refresh_timed_run_watchdog() {
+  std::lock_guard<std::mutex> lock(playback_timing_mu_);
+  if (timed_run_last_progress_wall_ != std::chrono::steady_clock::time_point{})
+    timed_run_last_progress_wall_ = std::chrono::steady_clock::now();
+}
+
+void PipelineApplication::pause_by_key() {
+  const auto stage = stage_app_contexts_.find(current_stage_);
+  if (stage == stage_app_contexts_.end())
+    return;
+  for (const auto& context : stage->second)
+    if (context && pause_pipeline(context.get()))
+      key_pause_active_.store(true, std::memory_order_release);
+}
+
+void PipelineApplication::resume_by_key() {
+  const auto stage = stage_app_contexts_.find(current_stage_);
+  if (stage != stage_app_contexts_.end())
+    for (const auto& context : stage->second)
+      if (context)
+        resume_pipeline(context.get());
+  // The operator's pause is over, whatever the pipelines make of the key, and the no-progress watchdog counts
+  // again from here. A key that found no pause noted ended none and leaves the minute as it was: a run that
+  // stalls is not kept from the watchdog by the key r.
+  if (key_pause_active_.exchange(false, std::memory_order_acq_rel))
+    refresh_timed_run_watchdog();
+}
+
 void PipelineApplication::request_timed_run_stop() {
   timed_run_stop_requested_.store(true, std::memory_order_release);
   GMainContext* context = main_loop_ ? g_main_loop_get_context(main_loop_) : g_main_context_default();
@@ -4490,15 +4545,25 @@ gboolean PipelineApplication::check_for_interrupt() {
   }
   if (time_limit_ns_ > 0) {
     const auto stage = stage_app_contexts_.find(current_stage_);
-    if (stage != stage_app_contexts_.end() &&
-        std::any_of(stage->second.begin(), stage->second.end(), [](const auto& context) {
-          return pipeline_waiting_for_user_input(context.get());
-        })) {
+    // A pause by a key holds the watchdog off only while a pipeline of the stage does not play. A note of
+    // one that stands over pipelines which all play has outlived its pause, whatever played them again (a
+    // pipeline the application made again, a resume that did not pass resume_by_key, the process's resume of
+    // a pipeline the key was pressed on, a note written late by the other handler's thread): it is forgotten
+    // here, and the minute runs as it stands.
+    bool key_paused = key_pause_active_.load(std::memory_order_acquire);
+    if (key_paused && (stage == stage_app_contexts_.end() || stage_pipelines_play(stage->second))) {
+      key_pause_active_.store(false, std::memory_order_release);
+      key_paused = false;
+    }
+    if (process_pause_active_ || key_paused ||
+        (stage != stage_app_contexts_.end() &&
+         std::any_of(stage->second.begin(), stage->second.end(), [](const auto& context) {
+           return pipeline_waiting_for_user_input(context.get());
+         }))) {
       // Unrestricted sinks can enter PLAYING before the operator releases the
-      // first Program frame. Preserve the no-progress budget across that wait.
-      std::lock_guard<std::mutex> lock(playback_timing_mu_);
-      if (timed_run_last_progress_wall_ != std::chrono::steady_clock::time_point{})
-        timed_run_last_progress_wall_ = std::chrono::steady_clock::now();
+      // first Program frame. Preserve the no-progress budget across that wait,
+      // and across a pause of the process or one the operator made with a key.
+      refresh_timed_run_watchdog();
       return TRUE;
     }
   }
@@ -6567,7 +6632,14 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
         }
       }
       process_clock_paused_.clear();
+      // The desktop continues the process and then says so. The no-progress watchdog looks from a timer of
+      // its own, which can come after this command: it must not find the time the process stood. A resume
+      // that finds no pause noted, as a second one of the same generation does, ended none and leaves the
+      // minute as it was.
+      const bool ended_a_pause = process_pause_active_;
       process_pause_active_ = false;
+      if (ended_a_pause)
+        refresh_timed_run_watchdog();
       hm::scoreboard::CameraClock::SetPaused(false);
       set_uri_playlist_process_paused(FALSE);
       // The pipelines play again. A browser is told first, on its signaling socket: the line below reaches
@@ -8818,14 +8890,10 @@ gboolean PipelineApplication::event_thread_func() {
     case 'p':
       if (runtime_seek_blocks_pause_.load(std::memory_order_acquire))
         break;
-      for (i = 0; i < app_ctx.size(); i++)
-        if (app_ctx[i])
-          pause_pipeline(app_ctx[i].get());
+      pause_by_key();
       break;
     case 'r':
-      for (i = 0; i < app_ctx.size(); i++)
-        if (app_ctx[i])
-          resume_pipeline(app_ctx[i].get());
+      resume_by_key();
       break;
     case 'q':
       // Stop finalizes ordinary playback archives. A timed player scan still

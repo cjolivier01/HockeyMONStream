@@ -964,13 +964,17 @@ application replaces both:
   bound. By the same mechanism a Stop can too; no run of one was counted.
   Keeping that event behind the pictures queued in a video stage, as EOS is
   kept, would close it for both.
-- **A timed NVIDIA run whose detector engine takes more than a minute to
-  build ends with nothing and exits 0.** The no-progress watchdog of a timed
-  run is armed before the models are prepared, so the first check after a
-  78-second TensorRT build stopped the run: "Timed run saw no video-time
-  progress for 60 wall-clock seconds", a 336-byte Matroska file and "App run
-  successful". The next start, with the engine cached, ran. The Jetson Orin
-  did the same after a ten-minute build.
+- **A timed NVIDIA run whose detector engine took more than a minute to
+  build ended with nothing and exited 0.** The no-progress watchdog of a
+  timed run counted from where it is armed, before the models are prepared,
+  so the first check after a 78-second TensorRT build stopped the run: "Timed
+  run saw no video-time progress for 60 wall-clock seconds", a 336-byte
+  Matroska file and "App run successful". The next start, with the engine
+  cached, ran. The Jetson Orin did the same after a ten-minute build. Mended
+  since: the watchdog's minute begins where the stage's main loop does
+  (`playPipelines`), behind the pause in which the engine is built, and it
+  starts over while the process is paused or a pause an operator made by a
+  key holds a pipeline paused ([crash diagnostics](crash-diagnostics.md)).
 - **On the Jetson the reference run's command faulted on the GPU.** Asked for
   the reference recording's 4K Program archive
   (`--enable-sinks=ENCODE_PROGRAM_4K_FILE`) on the Jetson AGX Orin,
@@ -1552,14 +1556,15 @@ application replaces both:
   "valid scoreboard selector POST must succeed". Seen while
   [https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
   was reviewed, whose build of that test for the Jetson is master's file.
-- **An NVIDIA run that builds its detector engine at its start can end without
-  a frame.** With an empty TensorRT cache, a one-second Program run on the RTX
-  4090 built the engine in 104 s and then stood 60 s without video progress,
-  until the timed run's watchdog stopped it: exit 0 and an archive of 336
-  bytes. The same launch with the engine in the cache wrote its archive. Seen
-  once, on master's NVIDIA code, and not looked into there; the entry above
-  on a timed NVIDIA run whose engine takes more than a minute to build has
-  the same ending, and names where the watchdog is armed.
+- **An NVIDIA run that built its detector engine at its start could end
+  without a frame.** With an empty TensorRT cache, a one-second Program run on
+  the RTX 4090 built the engine in 104 s and then stood 60 s without video
+  progress, until the timed run's watchdog stopped it: exit 0 and an archive
+  of 336 bytes. The same launch with the engine in the cache wrote its
+  archive. Seen once, on master's NVIDIA code, and not looked into there; the
+  entry above on a timed NVIDIA run whose engine took more than a minute to
+  build has the same ending, names where the watchdog is armed, and says how
+  it was mended.
 - **An ordinary NVIDIA launch can publish a reference edit and then refuse.**
   With no saved frame count and a user default or
   `HM_STITCH_CALIBRATION_FRAME_COUNT` other than four, `--stitch-frame-time`
