@@ -25,13 +25,13 @@
 // Stills: what a person is shown of a player's shifts as pictures. A detection keeps, for each shift and each
 // candidate that a read of the player's number supports, the surest of those reads: a sample of the archive
 // that was scanned and a box in that archive's pixels (`best_look`). Cut out of that one key picture, the box
-// shows who was read. All of a player's crops on one sheet show the shift that is somebody else's.
+// shows who was read. All of a player's crops on one grid show the shift that is somebody else's.
 //
 // Three things are made here: the crops of a player's shifts, a picture in memory each, with what a caller
-// shows beside it; the key pictures around one shift; and the sheet, a grid of the crops as one PNG. What
+// shows beside it; the key pictures around one shift; and the grid, all of the crops as one PNG. What
 // maps a shift to its look reads no file. The pictures are read through media::KeyframeReader, which decodes
 // on the CPU: the library that holds this is linked by who asks for pictures, and by nothing else.
-// docs/shift-videos.md, "A sheet of stills".
+// docs/shift-videos.md, "A grid of stills".
 //
 // The pictures show children. Nothing here writes one anywhere but where its caller says.
 namespace hm::shifts {
@@ -64,7 +64,7 @@ enum class StillReason {
 // picture`, `its look was cut away`. Empty for a cell that has a look.
 const char* StillReasonWords(StillReason reason);
 
-// One cell of a player's sheet: a shift of his, or a candidate of the list.
+// One cell of a player's grid: a shift of his, or a candidate of the list.
 struct StillCell {
   // A shift as `EffectiveShifts` numbers it, or a candidate as the list does: shift 5, candidate c3.
   bool candidate = false;
@@ -141,7 +141,7 @@ struct StillRegion {
 // What a crop shows of a picture around a look's box: the box with `margin` of its larger side added on each
 // side, widened or heightened to a cell's shape, so that nothing is stretched. A region that would reach over
 // the picture's edge is moved inside the picture; one that is wider or higher than the picture is centred on
-// it and reaches over it on both sides, and what lies outside the picture is shown as the sheet's ground.
+// it and reaches over it on both sides, and what lies outside the picture is shown as the grid's ground.
 StillRegion StillCropRegion(
     const std::array<int64_t, 4>& archive_box,
     int picture_width,
@@ -199,49 +199,49 @@ absl::StatusOr<KeyPictureShown> ReadKeyPicture(
     StillPictures& pictures,
     int longest_side);
 
-// ---- The sheet.
+// ---- The grid.
 
-struct StillSheetShape {
+struct StillGridShape {
   int columns = 0, rows = 0; // the cells a row holds, and the rows
-  int width = 0, height = 0; // the sheet's pixels
+  int width = 0, height = 0; // the grid's pixels
 };
-// A sheet of `cells` cells: as many columns as there are cells, up to `columns`; a strip at the top; under
-// each cell's picture its caption; `gap` between two cells and around the sheet. InvalidArgument for no cell,
-// and for a sheet of more than `kMaximumSheetPixels` pixels.
-inline constexpr int64_t kMaximumSheetPixels = int64_t{100} * 1000 * 1000;
-absl::StatusOr<StillSheetShape> StillSheetShapeOf(size_t cells, const StillSettings& settings);
-// Where a cell's picture lies on a sheet: the cell at `index`, from 0, row by row. Its caption is the strip
+// A grid of `cells` cells: as many columns as there are cells, up to `columns`; a strip at the top; under
+// each cell's picture its caption; `gap` between two cells and around the grid. InvalidArgument for no cell,
+// and for a grid of more than `kMaximumGridPixels` pixels.
+inline constexpr int64_t kMaximumGridPixels = int64_t{100} * 1000 * 1000;
+absl::StatusOr<StillGridShape> StillGridShapeOf(size_t cells, const StillSettings& settings);
+// Where a cell's picture lies on a grid: the cell at `index`, from 0, row by row. Its caption is the strip
 // of `caption_height` under it.
-StillRegion StillCellPlace(size_t index, const StillSheetShape& shape, const StillSettings& settings);
+StillRegion StillCellPlace(size_t index, const StillGridShape& shape, const StillSettings& settings);
 
-// What a sheet says beside its cells.
-struct StillSheet {
-  // The strip at the top: whose sheet it is, such as `home:17  shifts-3`.
+// What a grid says beside its cells.
+struct StillGrid {
+  // The strip at the top: whose grid it is, such as `home:17  shifts-3`.
   std::string title;
   // The game time of the archive's first picture: a caption says a look's time as a position in the archive,
   // which is what a player shows while the archive plays.
   int64_t archive_start_ms = 0;
 };
-// The colours of a sheet, as red, green and blue: its ground, a cell without a look, what is written, the
+// The colours of a grid, as red, green and blue: its ground, a cell without a look, what is written, the
 // outline of a read's box, the outline and the frame of a place, the frame of a shift a person dropped.
 inline constexpr std::array<uint8_t, 3> kStillGround = {24, 24, 28}, kStillEmptyCell = {52, 52, 60},
                                         kStillText = {236, 236, 236}, kStillReadBox = {80, 220, 120},
                                         kStillPlaceBox = {255, 170, 40}, kStillDropped = {220, 70, 70};
 // How wide a box's outline is, and how wide the frame around a cell's picture, in pixels.
 inline constexpr int kStillOutline = 2, kStillFrame = 3;
-// The sheet: every crop at its place with the look's box outlined, and under it its caption: the cell's
+// The grid: every crop at its place with the look's box outlined, and under it its caption: the cell's
 // name, what became of a shift that is not as it was detected, the look's position in the archive, and what
 // was read and how surely. A place is marked: its box and a frame around its picture are amber where a
 // read's box is green, and its caption says `place` and whom the list read there. A cell without a look
 // says why in the picture's place. A shift a person dropped has a red frame.
-absl::StatusOr<media::RgbPicture> DrawStillSheet(
+absl::StatusOr<media::RgbPicture> DrawStillGrid(
     const std::vector<StillCrop>& crops,
-    const StillSheet& sheet,
+    const StillGrid& grid,
     const StillSettings& settings);
 // A picture as the bytes of a PNG file.
 absl::StatusOr<std::string> EncodeStillPng(const media::RgbPicture& picture);
 
-// ---- A game's layout: which list and which archive a game's stills are of, and where a sheet goes.
+// ---- A game's layout: which list and which archive a game's stills are of, and where a grid goes.
 
 struct GameStillsRequest {
   std::filesystem::path game;
@@ -277,25 +277,25 @@ absl::StatusOr<GameStills> OpenGameStills(const GameStillsRequest& request);
 // archive or the archive is not in the game; FailedPrecondition where it is another file than the list knew.
 absl::StatusOr<media::Mp4Index> ReadGameStillArchive(const GameStills& stills);
 
-// A sheet's name before its version: GAME-shifts-SIDE-NUMBER-ROUTE[-N]-stills, a video's name with the
+// A grid's name before its version: GAME-shifts-SIDE-NUMBER-ROUTE[-N]-stills, a video's name with the
 // form `stills`, which no video has. Empty where the game directory's name gives a file no name.
 std::string StillsPrefix(const std::filesystem::path& game, const GameStills& stills, const PlayerKey& player);
 // PREFIX-vK.png.
 std::string StillsFileName(const std::string& prefix, int64_t version);
 
-// How a sheet is written into a game.
+// How a grid is written into a game.
 struct StillsPublication {
   std::chrono::milliseconds patience{0}; // how long a busy game admission is asked again
-  Waiting waiting; // for the shift lock; `cancelled` also stops the write before the sheet has its name
-  // Called with the name the sheet is about to get, before it gets it.
+  Waiting waiting; // for the shift lock; `cancelled` also stops the write before the grid has its name
+  // Called with the name the grid is about to get, before it gets it.
   std::function<void(const std::string& file_name)> before_publish;
 };
-// Writes a sheet into GAME/shifts/ under the first version no entry there has, without replacing a file,
+// Writes a grid into GAME/shifts/ under the first version no entry there has, without replacing a file,
 // and answers its path. Under the game's shift lock, as a player's video is written: the game is asked for an
 // owner; what a dead command left under `_hockeymon/shifts/work/` is removed; the bytes are written there,
 // synchronized, and linked into GAME/shifts, which is made where it is not there and refused where it is a
 // symbolic link, no directory, or on another filesystem than the game's private state. Cancelled, and
-// nothing published, where it is stopped before that. A failure after the sheet has its name says that it
+// nothing published, where it is stopped before that. A failure after the grid has its name says that it
 // stands and is left. Nothing is registered in the game's inventory: the caller refreshes it, as after a
 // video.
 absl::StatusOr<std::filesystem::path> PublishGameStills(

@@ -1,4 +1,4 @@
-// The shape of a sheet of stills: every value comes from the baseline's `shifts.stills`, and a key that is
+// The shape of a grid of stills: every value comes from the baseline's `shifts.stills`, and a key that is
 // missing or that is not what it has to be is refused by its name.
 #include <cstdlib>
 #include <iostream>

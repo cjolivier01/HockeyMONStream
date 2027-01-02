@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Runs the built hstream-shifts where it makes pictures: `stills`, a sheet of one player's shifts.
+"""Runs the built hstream-shifts where it makes pictures: `stills`, a grid of one player's shifts.
 
 The pictures are drawn here: an archive this host's ffmpeg encodes from pictures of one colour each with a
 bright rectangle where a player would stand, every picture a key picture, and a list written by hand whose
-looks name pictures of it. No picture of anybody. What is held: the sheet a player gets, read back pixel by
+looks name pictures of it. No picture of anybody. What is held: the grid a player gets, read back pixel by
 pixel (which picture each cell shows, where the look's box is outlined, what a cell without a look is); its
 name under the game's `shifts/` and the name's version; each way to choose the list; `--out` and what it
 refuses; a shift that was given to a player, which shows as a place; the shift lock, a game's owner, a stop;
@@ -58,7 +58,7 @@ PLAYER = (300, 100, 40, 80)
 YELLOW = (240, 240, 40)
 # The game time of the archive's first picture.
 ORIGIN_MS = 300000
-# The sheet's colours (ShiftStills.h), and its shape as the shipped baseline has it.
+# The grid's colours (ShiftStills.h), and its shape as the shipped baseline has it.
 GROUND, EMPTY, READ, PLACE, DROPPED = (24, 24, 28), (52, 52, 60), (80, 220, 120), (255, 170, 40), (220, 70, 70)
 COLUMNS, CELL_WIDTH, CELL_HEIGHT, CAPTION, GAP = 6, 240, 320, 24, 6
 # Stands in for a libavcodec without a decoder that decodes on the CPU.
@@ -210,13 +210,13 @@ def near(colour, wanted, by=14):
 
 
 def cell(index):
-    """Where a cell's picture lies on a sheet of the shipped shape: its left and its top."""
+    """Where a cell's picture lies on a grid of the shipped shape: its left and its top."""
     return GAP + (index % COLUMNS) * (CELL_WIDTH + GAP), GAP + CAPTION + GAP + (index // COLUMNS) * (
         CELL_HEIGHT + CAPTION + GAP)
 
 
 def size(cells):
-    """A sheet's width and height for that many cells."""
+    """A grid's width and height for that many cells."""
     columns = min(cells, COLUMNS)
     rows = (cells + columns - 1) // columns
     return GAP + columns * (CELL_WIDTH + GAP), GAP + CAPTION + GAP + rows * (CELL_HEIGHT + CAPTION + GAP)
@@ -249,7 +249,7 @@ class Stills:
     def run(self, *arguments, **options):
         return self.games.run("stills", *arguments, **options)
 
-    def sheet_name(self, player="home-17", version=1):
+    def grid_name(self, player="home-17", version=1):
         return f"game-a-shifts-{player}-program_4k-3-stills-v{version}.png"
 
 
@@ -259,8 +259,8 @@ def said(result):
 
 
 def wrote(result, file, holds, rest, cells):
-    """What a `stills` that wrote a sheet says: the progress of its reading, then where the sheet is and what
-    it holds. Answers the sheet's bytes as the command counted them."""
+    """What a `stills` that wrote a grid says: the progress of its reading, then where the grid is and what
+    it holds. Answers the grid's bytes as the command counted them."""
     lines = result.stdout.splitlines()
     steps = [line for line in lines if line.startswith("HSTREAM_SHIFTS")]
     others = [line for line in lines if not line.startswith("HSTREAM_SHIFTS")]
@@ -270,7 +270,7 @@ def wrote(result, file, holds, rest, cells):
     assert steps[0].endswith(f"done=0 total={total}") and steps[-1].endswith(f"done={total} total={total}"), steps
     assert others[0] == f"wrote {file}: {holds}; {rest}", others
     width, height = size(cells)
-    told = re.fullmatch(rf"the sheet is {width}x{height} pixels, (\d+) bytes, cut out of {re.escape(ARCHIVE)}",
+    told = re.fullmatch(rf"the grid is {width}x{height} pixels, (\d+) bytes, cut out of {re.escape(ARCHIVE)}",
                         others[1])
     assert told and len(others) == 2, others
     assert int(told.group(1)) == Path(file).stat().st_size, (told.group(1), Path(file).stat().st_size)
@@ -281,21 +281,21 @@ HOLDS_17 = "home:17 in the list shifts-3: 3 shifts and 2 candidates"
 REST_17 = "3 reads; without a look: 2 no read of the number"
 
 
-def a_sheet(made):
-    """One player's sheet, end to end: what the command says, where the sheet lies, and its pixels."""
+def a_grid(made):
+    """One player's grid, end to end: what the command says, where the grid lies, and its pixels."""
     game = made.game()
-    sheets = game / "shifts"
+    grids = game / "shifts"
     result = made.run(game, "--player", "home:17")
     assert (result.returncode, result.stderr) == (DONE, ""), result
-    file = sheets / made.sheet_name()
+    file = grids / made.grid_name()
     assert wrote(result, file, HOLDS_17, REST_17, 5) == 3
     # The game's root gains the directory of its players' files and nothing else; that directory holds the
-    # sheet alone; nothing is left where the sheet was staged.
+    # grid alone; nothing is left where the grid was staged.
     assert sorted(os.listdir(game)) == ["_hockeymon", ARCHIVE, "notes.txt", "shifts"], os.listdir(game)
-    assert os.listdir(sheets) == [made.sheet_name()], os.listdir(sheets)
+    assert os.listdir(grids) == [made.grid_name()], os.listdir(grids)
     assert base.tree(game / "_hockeymon" / "shifts") == [".lock", "shifts-3.json", "work"], base.tree(game)
-    # The inventory names what the command touched of the private state, with this producer, and not the sheet:
-    # a sheet is registered nowhere, as no video is.
+    # The inventory names what the command touched of the private state, with this producer, and not the grid:
+    # a grid is registered nowhere, as no video is.
     rows = [("_hockeymon/shifts", "directory", "saved-state", "shifts"),
             ("_hockeymon/shifts/.lock", "file", "recovery", "shifts"),
             ("_hockeymon/shifts/shifts-3.json", "file", "saved-state", "shifts"),
@@ -308,60 +308,60 @@ def a_sheet(made):
     os.umask(mask)
     assert file.stat().st_mode & 0o777 == 0o666 & ~mask, oct(file.stat().st_mode)
 
-    # The sheet: five cells in one row, each 240 by 320, under a strip for the title.
-    sheet = read_png(file)
-    assert (sheet.width, sheet.height) == size(5) == (1236, 386), (sheet.width, sheet.height)
-    assert pixel(sheet, 0, 0) == GROUND and pixel(sheet, 1235, 385) == GROUND
+    # The grid: five cells in one row, each 240 by 320, under a strip for the title.
+    grid = read_png(file)
+    assert (grid.width, grid.height) == size(5) == (1236, 386), (grid.width, grid.height)
+    assert pixel(grid, 0, 0) == GROUND and pixel(grid, 1235, 385) == GROUND
     # The title strip is written: some of it is neither the ground nor near it.
-    assert any(min(pixel(sheet, x, y)) > 150 for y in range(GAP, GAP + CAPTION) for x in range(GAP, 300))
+    assert any(min(pixel(grid, x, y)) > 150 for y in range(GAP, GAP + CAPTION) for x in range(GAP, 300))
     # A crop shows the box with a quarter of its height around it, widened to the cell's shape: 90 by 120 of the
     # archive's pixels around the player's middle, each of them 2.67 of the cell's. So the player fills the
     # cell's middle, the picture's own colour its corners, and the box is outlined just outside him.
     for index, picture in ((0, 10), (2, 52), (3, 73)):
         left, top = cell(index)
-        assert near(pixel(sheet, left + 120, top + 160), YELLOW), (index, pixel(sheet, left + 120, top + 160))
+        assert near(pixel(grid, left + 120, top + 160), YELLOW), (index, pixel(grid, left + 120, top + 160))
         for x, y in ((8, 8), (231, 8), (8, 311), (231, 311)):
-            corner = pixel(sheet, left + x, top + y)
+            corner = pixel(grid, left + x, top + y)
             assert near(corner, ground(picture)), (index, x, y, corner)
         # The box is 107 by 213 of the cell's pixels from 67,53; its outline is the two pixels outside it.
         for x, y in ((65, 160), (66, 160), (174, 160), (175, 160), (120, 51), (120, 52), (120, 266), (120, 267)):
-            assert pixel(sheet, left + x, top + y) == READ, (index, x, y, pixel(sheet, left + x, top + y))
+            assert pixel(grid, left + x, top + y) == READ, (index, x, y, pixel(grid, left + x, top + y))
         # Inside the outline the player, outside it the picture's ground: a few pixels from the edge, which the
         # encoder and the enlargement soften.
-        assert near(pixel(sheet, left + 78, top + 160), YELLOW) and near(pixel(sheet, left + 162, top + 160), YELLOW)
-        assert near(pixel(sheet, left + 54, top + 160), ground(picture)), pixel(sheet, left + 54, top + 160)
-        assert near(pixel(sheet, left + 186, top + 160), ground(picture)), pixel(sheet, left + 186, top + 160)
+        assert near(pixel(grid, left + 78, top + 160), YELLOW) and near(pixel(grid, left + 162, top + 160), YELLOW)
+        assert near(pixel(grid, left + 54, top + 160), ground(picture)), pixel(grid, left + 54, top + 160)
+        assert near(pixel(grid, left + 186, top + 160), ground(picture)), pixel(grid, left + 186, top + 160)
         # Between two cells, and between a cell and its caption's end, the ground.
-        assert pixel(sheet, left - 3, top + 100) == GROUND and pixel(sheet, left + 120, top - 3) == GROUND
+        assert pixel(grid, left - 3, top + 100) == GROUND and pixel(grid, left + 120, top - 3) == GROUND
         # Its caption is written.
-        assert any(min(pixel(sheet, x, y)) > 150 for y in range(top + 320, top + 344) for x in range(left, left + 240))
+        assert any(min(pixel(grid, x, y)) > 150 for y in range(top + 320, top + 344) for x in range(left, left + 240))
     # The pictures are each their own: the three grounds differ.
     assert len({ground(picture) for picture in (10, 52, 73)}) == 3
     # The cells without a look, a guess and a candidate without a read: the empty cell's colour, with words.
     for index in (1, 4):
         left, top = cell(index)
         for x, y in ((3, 3), (236, 3), (3, 316), (236, 316)):
-            assert pixel(sheet, left + x, top + y) == EMPTY, (index, x, y, pixel(sheet, left + x, top + y))
-        assert any(min(pixel(sheet, x, y)) > 150 for y in range(top + 100, top + 220) for x in range(left, left + 240))
+            assert pixel(grid, left + x, top + y) == EMPTY, (index, x, y, pixel(grid, left + x, top + y))
+        assert any(min(pixel(grid, x, y)) > 150 for y in range(top + 100, top + 220) for x in range(left, left + 240))
 
-    # A second sheet is the next version; the first stays as it was.
+    # A second grid is the next version; the first stays as it was.
     before = file.read_bytes()
     result = made.run(game, "--player", "home:17")
-    second = sheets / made.sheet_name(version=2)
+    second = grids / made.grid_name(version=2)
     assert result.returncode == DONE and wrote(result, second, HOLDS_17, REST_17, 5) == 3, result
-    assert file.read_bytes() == before and second.read_bytes() == before, "the same list gives the same sheet"
-    assert sorted(os.listdir(sheets)) == [made.sheet_name(), made.sheet_name(version=2)], os.listdir(sheets)
+    assert file.read_bytes() == before and second.read_bytes() == before, "the same list gives the same grid"
+    assert sorted(os.listdir(grids)) == [made.grid_name(), made.grid_name(version=2)], os.listdir(grids)
     # A version somebody else took, whatever stands there, is passed over: a video's name never is one.
-    (sheets / made.sheet_name(version=3)).mkdir()
-    (sheets / "game-a-shifts-home-17-program_4k-3-v9.mp4").write_bytes(b"a video")
+    (grids / made.grid_name(version=3)).mkdir()
+    (grids / "game-a-shifts-home-17-program_4k-3-v9.mp4").write_bytes(b"a video")
     result = made.run(game, "--player", "home:17")
-    assert result.returncode == DONE and (sheets / made.sheet_name(version=4)).is_file(), result
+    assert result.returncode == DONE and (grids / made.grid_name(version=4)).is_file(), result
 
     # Each way to choose the list, and the game's id where the directory's name is not it.
     for words in (("--shifts", "shifts-3"), ("--run", "3"), ("--run=3",), ("--game-id", "game-a")):
         result = made.run(game, "--player", "home:17", *words)
         assert result.returncode == DONE and result.stderr == "", (words, result)
-    assert len(os.listdir(sheets)) == 9, os.listdir(sheets)
+    assert len(os.listdir(grids)) == 9, os.listdir(grids)
     result = made.run(game, "--player", "home:17", "--run", "4")
     assert (result.returncode, result.stdout, said(result)) == (
         MISSING, "", ["hstream-shifts stills: the game has no list of run 4"]), result
@@ -373,72 +373,72 @@ def a_sheet(made):
 
 def other_players(made, game):
     """A player without a look, a goalie, a player nobody speaks of, and a player of one shift."""
-    sheets = game / "shifts"
-    count = len(os.listdir(sheets))
-    # Nothing to show: the sheet is not written, and why is said.
+    grids = game / "shifts"
+    count = len(os.listdir(grids))
+    # Nothing to show: the grid is not written, and why is said.
     result = made.run(game, "--player", "away:9")
     assert (result.returncode, result.stdout) == (REFUSED, ""), result
     assert said(result) == ["hstream-shifts stills: away:9 in the list shifts-3: 1 shift and 0 candidates, and the "
-                            "list holds a look of none of them (1 no read of the number): a sheet of his would hold "
+                            "list holds a look of none of them (1 no read of the number): a grid of his would hold "
                             "no picture"], said(result)
     result = made.run(game, "--player", "home:31")
     assert (result.returncode, result.stdout) == (REFUSED, ""), result
     assert said(result) == ["hstream-shifts stills: home:31 has no shift and no candidate in the list shifts-3: a "
-                            "sheet of his would hold nothing"], said(result)
+                            "grid of his would hold nothing"], said(result)
     result = made.run(game, "--player", "away:77")
     assert (result.returncode, result.stdout) == (MISSING, ""), result
     assert said(result) == ["hstream-shifts stills: the list shifts-3 holds no player away:77"], said(result)
-    assert len(os.listdir(sheets)) == count, "nothing was written"
-    # One shift: a sheet of one cell, as wide as one cell.
+    assert len(os.listdir(grids)) == count, "nothing was written"
+    # One shift: a grid of one cell, as wide as one cell.
     result = made.run(game, "--player", "home:23")
-    file = sheets / made.sheet_name("home-23")
+    file = grids / made.grid_name("home-23")
     assert result.returncode == DONE and wrote(
         result, file, "home:23 in the list shifts-3: 1 shift and 0 candidates", "1 read", 1) == 1, result
-    sheet = read_png(file)
-    assert (sheet.width, sheet.height) == size(1) == (252, 386), (sheet.width, sheet.height)
+    grid = read_png(file)
+    assert (grid.width, grid.height) == size(1) == (252, 386), (grid.width, grid.height)
     left, top = cell(0)
-    assert near(pixel(sheet, left + 8, top + 8), ground(31)) and near(pixel(sheet, left + 120, top + 160), YELLOW)
+    assert near(pixel(grid, left + 8, top + 8), ground(31)) and near(pixel(grid, left + 120, top + 160), YELLOW)
 
 
 def given(made):
-    """A shift that is given to a player whose sweater shows no number: his sheet shows it, as a place."""
+    """A shift that is given to a player whose sweater shows no number: his grid shows it, as a place."""
     game = made.game()
     result = made.games.run("correct", game, "--player", "home:23", "--give", "1", "--to", "home:u1")
     assert result.returncode == DONE, result
     result = made.run(game, "--player", "home:u1")
-    file = game / "shifts" / made.sheet_name("home-u1")
+    file = game / "shifts" / made.grid_name("home-u1")
     # The made-up list states nothing of its clock but where it begins, and the command says what it takes on
     # trust, as every command that applies the game's corrections does.
     assert (result.returncode, said(result)) == (DONE, [
         "hstream-shifts stills: the game's corrections and the list shifts-3 state nothing of their clocks that can "
         "be compared: that they are on one clock is taken on trust"]), result
     assert wrote(result, file, "home:u1 in the list shifts-3: 1 shift and 0 candidates", "0 reads, 1 place", 1) == 1
-    sheet = read_png(file)
+    grid = read_png(file)
     left, top = cell(0)
     # The picture is the one the list read 23 on; its box is outlined in the place's colour, and so is the cell.
-    assert near(pixel(sheet, left + 8, top + 8), ground(31)) and near(pixel(sheet, left + 120, top + 160), YELLOW)
-    assert pixel(sheet, left + 65, top + 160) == PLACE and pixel(sheet, left + 120, top + 52) == PLACE
+    assert near(pixel(grid, left + 8, top + 8), ground(31)) and near(pixel(grid, left + 120, top + 160), YELLOW)
+    assert pixel(grid, left + 65, top + 160) == PLACE and pixel(grid, left + 120, top + 52) == PLACE
     for x, y in ((0, 0), (2, 100), (239, 319), (120, 1), (237, 200), (120, 318)):
-        assert pixel(sheet, left + x, top + y) == PLACE, (x, y, pixel(sheet, left + x, top + y))
-    assert near(pixel(sheet, left + 3, top + 3), ground(31)), pixel(sheet, left + 3, top + 3)
+        assert pixel(grid, left + x, top + y) == PLACE, (x, y, pixel(grid, left + x, top + y))
+    assert near(pixel(grid, left + 3, top + 3), ground(31)), pixel(grid, left + 3, top + 3)
     # And whom it was taken from shows it as a dropped shift of his own: a read, in a red frame.
     result = made.run(game, "--player", "home:23")
     assert result.returncode == DONE, result
-    sheet = read_png(game / "shifts" / made.sheet_name("home-23"))
-    assert pixel(sheet, left, top) == DROPPED and pixel(sheet, left + 65, top + 160) == READ
+    grid = read_png(game / "shifts" / made.grid_name("home-23"))
+    assert pixel(grid, left, top) == DROPPED and pixel(grid, left + 65, top + 160) == READ
 
 
 def outputs(made, game):
     """`--out FILE.png`: a file the person names, outside the game or in it, and what is refused of it."""
     outside = made.root / "outside"
     outside.mkdir()
-    sheets = game / "shifts"
-    count = len(os.listdir(sheets))
+    grids = game / "shifts"
+    count = len(os.listdir(grids))
     file = outside / "seventeen.png"
     result = made.run(game, "--player", "home:17", "--out", file)
     assert result.returncode == DONE and wrote(result, file, HOLDS_17, REST_17, 5) == 3, result
     assert os.listdir(outside) == ["seventeen.png"], os.listdir(outside)
-    assert read_png(file).width == 1236 and len(os.listdir(sheets)) == count
+    assert read_png(file).width == 1236 and len(os.listdir(grids)) == count
     # It is not replaced.
     before = file.read_bytes()
     result = made.run(game, "--player", "home:23", "--out", file)
@@ -450,39 +450,39 @@ def outputs(made, game):
     assert result.returncode == DONE and (outside / "here.png").is_file(), result
     # Refused before a picture is read: a name that is no PNG's, a directory that is not there, the game's
     # private state, and the name of a video beside it.
-    kept = (" lies in the game's private state, which holds what the game keeps: a sheet of stills goes under "
-            f"{sheets}, which is where it is written without --out, or outside the game")
+    kept = (" lies in the game's private state, which holds what the game keeps: a grid of stills goes under "
+            f"{grids}, which is where it is written without --out, or outside the game")
     state = game / "_hockeymon" / "shifts" / "seventeen.png"
     (outside / "clip.MP4").write_bytes(b"a video")
     for out, status, text in (
-            (outside / "seventeen.jpg", REFUSED, f"{outside / 'seventeen.jpg'} does not end in .png: a sheet of stills "
+            (outside / "seventeen.jpg", REFUSED, f"{outside / 'seventeen.jpg'} does not end in .png: a grid of stills "
              "is a PNG picture"),
             (outside / "none" / "s.png", MISSING, f"{outside / 'none' / 's.png'} cannot be written: {outside / 'none'} "
              "is not a directory"),
             (state, REFUSED, f"{state}{kept}"),
             (outside / "clip.png", REFUSED, f"{outside / 'clip.png'} has the name of the video clip.MP4 beside it but "
              "for its ending, and a picture that is named as a video is removed when another program cleans the game "
-             "directory of extracted frames: give the sheet another name")):
+             "directory of extracted frames: give the grid another name")):
         result = made.run(game, "--player", "home:17", "--out", out)
         assert (result.returncode, result.stdout) == (status, ""), (out, result)
         assert said(result) == [f"hstream-shifts stills: {text}"], (out, said(result))
         assert not out.exists(), out
     assert sorted(os.listdir(outside)) == ["clip.MP4", "here.png", "seventeen.png"], os.listdir(outside)
-    # A player's video under the game's shifts: a sheet may not take its name, and keeps its own beside it.
+    # A player's video under the game's shifts: a grid may not take its name, and keeps its own beside it.
     video = "game-a-shifts-home-17-program_4k-3-v1.mp4"
-    (sheets / video).write_bytes(b"a video")
-    result = made.run(game, "--player", "home:17", "--out", sheets / (video[:-4] + ".png"))
+    (grids / video).write_bytes(b"a video")
+    result = made.run(game, "--player", "home:17", "--out", grids / (video[:-4] + ".png"))
     assert result.returncode == REFUSED and "has the name of the video " + video in result.stderr, result
     # A file in the game under a name of the person's own is written, into the game's shifts.
-    result = made.run(game, "--player", "home:17", "--out", sheets / "mine.png")
-    assert result.returncode == DONE and (sheets / "mine.png").is_file(), result
+    result = made.run(game, "--player", "home:17", "--out", grids / "mine.png")
+    assert result.returncode == DONE and (grids / "mine.png").is_file(), result
     # A game an operation owns: a file outside the game is written all the same, one inside it is not.
     (game / "_hockeymon" / "game-operation.yaml").write_text(base.OWNER)
     result = made.run(game, "--player", "home:17", "--out", outside / "owned.png")
     assert result.returncode == DONE and (outside / "owned.png").is_file(), result
-    result = made.run(game, "--player", "home:17", "--out", sheets / "owned.png")
+    result = made.run(game, "--player", "home:17", "--out", grids / "owned.png")
     assert (result.returncode, said(result)) == (TRY_LATER, [OWNED]), result
-    assert not (sheets / "owned.png").exists()
+    assert not (grids / "owned.png").exists()
     (game / "_hockeymon" / "game-operation.yaml").unlink()
 
 
@@ -492,7 +492,7 @@ def usage(made):
     game = made.games.new()
     for arguments, text in (
             ((), "stills takes a game directory"),
-            ((game,), "stills takes whose sheet to make: --player SIDE:NUMBER"),
+            ((game,), "stills takes whose grid to make: --player SIDE:NUMBER"),
             ((game, game, "--player", "home:17"), "stills takes a game directory"),
             ((game, "--player", "17"), "--player is SIDE:NUMBER, such as home:17"),
             ((game, "--player", "home:171"), "--player is SIDE:NUMBER, such as home:17"),
@@ -500,7 +500,7 @@ def usage(made):
             ((game, "--player", "home:17", "--shifts", "shifts-3", "--run", "3"),
              "--shifts names a list and --run a run's: one of the two"),
             ((game, "--player", "home:17", "--run", "three"), "--run is a run's number"),
-            ((game, "--player", "home:17", "--out", "dir/"), "--out names the file the sheet is written to"),
+            ((game, "--player", "home:17", "--out", "dir/"), "--out names the file the grid is written to"),
             ((game, "--player", "home:17", "--out"), "--out needs a value"),
             ((game, "--player", "home:17", "--archive", ARCHIVE), "unknown option --archive"),
             ((game, "--player", "home:17", "--restart"), "unknown option --restart"),
@@ -527,7 +527,7 @@ def usage(made):
     assert (result.returncode, result.stdout, result.stderr) == (DONE, USAGE_TEXT + STILLS_SUMMARY, ""), result
     result = by_itself("--stills", game)
     assert (result.returncode, result.stderr) == (
-        USAGE, "hstream-shifts stills: stills takes whose sheet to make: --player SIDE:NUMBER\n" + USAGE_TEXT), result
+        USAGE, "hstream-shifts stills: stills takes whose grid to make: --player SIDE:NUMBER\n" + USAGE_TEXT), result
     # A game without a list, or a build without a decoder: something that is missing, said by the command.
     result = by_itself("--stills", game, "--player", "home:31")
     assert result.returncode == MISSING and said(result)[0].startswith("hstream-shifts stills: "), result
@@ -550,7 +550,7 @@ def usage(made):
                             env=made.games.environment(None), text=True, capture_output=True, timeout=60,
                             stdin=subprocess.DEVNULL)
     assert (result.returncode, result.stdout) == (MISSING, ""), result
-    assert result.stderr == (f"hstream-shifts stills: {alone}/hstream-shifts-scan is not there: a sheet of stills is "
+    assert result.stderr == (f"hstream-shifts stills: {alone}/hstream-shifts-scan is not there: a grid of stills is "
                              "made by the scan's program, which is built and installed beside hstream-shifts\n"), (
                                  result.stderr)
     result = subprocess.run([str(alone / made.games.tool.name), "stills", "--help"], env=made.games.environment(None),
@@ -578,7 +578,7 @@ def refusals(made):
     empty = made.games.new()
     result = made.run(empty, "--player", "home:17")
     assert result.returncode == MISSING and said(result)[0].startswith("hstream-shifts stills: "), result
-    assert sorted(os.listdir(empty)) == ["notes.txt"], "a refused sheet leaves a game without state as it was"
+    assert sorted(os.listdir(empty)) == ["notes.txt"], "a refused grid leaves a game without state as it was"
     # The archive is not there; then it is another file of its name.
     game = made.game()
     (game / ARCHIVE).unlink()
@@ -604,7 +604,7 @@ def refusals(made):
     assert (result.returncode, said(result)) == (
         REFUSED, [f"hstream-shifts stills: {ARCHIVE} has {PICTURES} pictures and had {PICTURES + 1} when the list was "
                   "made: it is another file"]), result
-    # A look at a sample the archive does not have: the archive is not what was scanned, and no sheet is written.
+    # A look at a sample the archive does not have: the archive is not what was scanned, and no grid is written.
     listed = players()
     listed[0]["shifts"][0]["best_look"]["sample_id"] = PICTURES + 5
     game = made.game(listed)
@@ -619,13 +619,13 @@ def refusals(made):
     result = made.run(game, "--player", "home:17")
     assert (result.returncode, result.stdout) == (REFUSED, ""), result
     assert said(result) == ["hstream-shifts stills: home:17 in the list imported-first: 2 shifts and 0 candidates, and "
-                            "the list holds a look of none of them (2 imported: no look): a sheet of his would hold "
+                            "the list holds a look of none of them (2 imported: no look): a grid of his would hold "
                             "no picture"], said(result)
     # A game whose directory's name gives a file no name has to be told one.
     odd = made.game(name="+++")
     result = made.run(odd, "--player", "home:17", "--game-id", "game-a")
     assert (result.returncode, said(result)) == (
-        REFUSED, ["hstream-shifts stills: the name of the game directory gives a sheet no name: it holds no letter and "
+        REFUSED, ["hstream-shifts stills: the name of the game directory gives a grid no name: it holds no letter and "
                   "no digit; --out names a file"]), result
     result = made.run(odd, "--player", "home:17", "--game-id", "game-a", "--out", made.root / "odd.png")
     assert result.returncode == DONE and (made.root / "odd.png").is_file(), result
@@ -634,7 +634,7 @@ def refusals(made):
 def waits_owners_and_stops(made):
     """The shift lock, a game's owner, and what stops the command."""
     game = made.game()
-    sheets = game / "shifts"
+    grids = game / "shifts"
     state = game / "_hockeymon"
     lock_file = state / "shifts" / ".lock"
     lock_file.touch()
@@ -644,15 +644,15 @@ def waits_owners_and_stops(made):
         result = made.run(game, "--player", "home:17", "--no-wait")
         assert (result.returncode, said(result)) == (TRY_LATER, [
             f"hstream-shifts stills: another shift command holds this game's shift lock, {lock_file}"]), result
-        assert not sheets.exists() and base.tree(state / "shifts") == [".lock", "shifts-3.json"], base.tree(state)
+        assert not grids.exists() and base.tree(state / "shifts") == [".lock", "shifts-3.json"], base.tree(state)
         # Waiting for it: the command says that it waits, and writes when the lock is let go.
         process = made.games.start("stills", game, "--player", "home:17")
         assert process.stderr.readline() == "hstream-shifts stills: waiting for another shift command that changes " \
             "this game\n"
-        assert not sheets.exists()
+        assert not grids.exists()
         fcntl.flock(held, fcntl.LOCK_UN)
         out, err = process.communicate(timeout=60)
-        assert process.returncode == DONE and (sheets / made.sheet_name()).is_file(), (out, err)
+        assert process.returncode == DONE and (grids / made.grid_name()).is_file(), (out, err)
         # A stop while it waits: nothing more is written, and nothing is left staged.
         fcntl.flock(held, fcntl.LOCK_EX)
         for stop in (signal.SIGTERM, signal.SIGINT):
@@ -661,14 +661,14 @@ def waits_owners_and_stops(made):
             process.send_signal(stop)
             out, err = process.communicate(timeout=60)
             assert process.returncode == STOPPED, (stop, out, err)
-            assert err.splitlines()[-1] == "hstream-shifts stills: stopped; no sheet was written", err
+            assert err.splitlines()[-1] == "hstream-shifts stills: stopped; no grid was written", err
         fcntl.flock(held, fcntl.LOCK_UN)
-    assert os.listdir(sheets) == [made.sheet_name()], os.listdir(sheets)
+    assert os.listdir(grids) == [made.grid_name()], os.listdir(grids)
     assert base.tree(state / "shifts") == [".lock", "shifts-3.json", "work"], base.tree(state / "shifts")
 
     # The end of the input it follows stops it before its first picture; an input that stays open does not.
     result = made.run(game, "--player", "home:17", "--follow-stdin")
-    assert (result.returncode, said(result)) == (STOPPED, ["hstream-shifts stills: stopped; no sheet was written"]), (
+    assert (result.returncode, said(result)) == (STOPPED, ["hstream-shifts stills: stopped; no grid was written"]), (
         result)
     assert result.stdout == "HSTREAM_SHIFTS stage=stills player=home:17 done=0 total=3\n", result.stdout
     read_end, write_end = os.pipe()
@@ -679,25 +679,25 @@ def waits_owners_and_stops(made):
     # A line `q` stops it as the end does.
     result = made.run(game, "--player", "home:17", "--follow-stdin", input="q\n", stdin=None)
     assert result.returncode == STOPPED, result
-    assert sorted(os.listdir(sheets)) == [made.sheet_name(), made.sheet_name(version=2)], os.listdir(sheets)
+    assert sorted(os.listdir(grids)) == [made.grid_name(), made.grid_name(version=2)], os.listdir(grids)
 
     # An operation owns the game: nothing is written, and the owner's record is said.
     (state / "game-operation.yaml").write_text(base.OWNER)
     result = made.run(game, "--player", "home:17")
     assert (result.returncode, said(result)) == (TRY_LATER, [OWNED]), result
-    assert len(os.listdir(sheets)) == 2
+    assert len(os.listdir(grids)) == 2
     (state / "game-operation.yaml").unlink()
 
-    # The flush of the game's shifts fails after the sheet has its name: the sheet stands, which is said, and
+    # The flush of the game's shifts fails after the grid has its name: the grid stands, which is said, and
     # the command fails.
-    environment = base.slow(types.SimpleNamespace(directory=sheets), directory_error=errno.EIO)
+    environment = base.slow(types.SimpleNamespace(directory=grids), directory_error=errno.EIO)
     environment["HM_CONFIG_ROOT"] = made.games.environment(None)["HM_CONFIG_ROOT"]
     result = subprocess.run([str(made.games.tool), "stills", str(game), "--player", "home:17"], env=environment,
                             text=True, capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
-    third = sheets / made.sheet_name(version=3)
+    third = grids / made.grid_name(version=3)
     assert result.returncode == FAILED and third.is_file(), result
-    assert said(result) == [f"hstream-shifts stills: the sheet is written as {third}, but a step after that failed: "
-                            f"cannot synchronize {sheets}: Input/output error. The file is left as it is"], said(result)
+    assert said(result) == [f"hstream-shifts stills: the grid is written as {third}, but a step after that failed: "
+                            f"cannot synchronize {grids}: Input/output error. The file is left as it is"], said(result)
     # A shifts that is a symbolic link is refused by name.
     linked = made.game()
     elsewhere = made.root / "elsewhere"
@@ -705,7 +705,7 @@ def waits_owners_and_stops(made):
     (linked / "shifts").symlink_to(elsewhere)
     result = made.run(linked, "--player", "home:17")
     assert (result.returncode, said(result)) == (
-        REFUSED, [f"hstream-shifts stills: {linked / 'shifts'} is a symbolic link or no directory: a sheet of stills "
+        REFUSED, [f"hstream-shifts stills: {linked / 'shifts'} is a symbolic link or no directory: a grid of stills "
                   "is written into a directory of the game itself"]), result
     assert os.listdir(elsewhere) == []
 
@@ -731,7 +731,7 @@ def configuration(made, game):
     config = made.games.config(base.changed(shipped, ("workflow", "poll_interval_ms"), None))
     result = made.run(game, "--player", "home:17", config=config)
     assert result.returncode == CONFIGURATION and "workflow.poll_interval_ms" in result.stderr, result
-    # Another shape gives another sheet: two cells a row of 64 by 96, no gap.
+    # Another shape gives another grid: two cells a row of 64 by 96, no gap.
     text = shipped
     for key, value in (("columns", "2"), ("cell_width", "64"), ("cell_height", "96"), ("caption_height", "16"),
                        ("gap", "0")):
@@ -739,8 +739,8 @@ def configuration(made, game):
     out = made.root / "small.png"
     result = made.run(game, "--player", "home:17", "--out", out, config=made.games.config(text))
     assert result.returncode == DONE, result
-    sheet = read_png(out)
-    assert (sheet.width, sheet.height) == (128, 16 + 3 * (96 + 16)), (sheet.width, sheet.height)
+    grid = read_png(out)
+    assert (grid.width, grid.height) == (128, 16 + 3 * (96 + 16)), (grid.width, grid.height)
 
 
 def no_decoder(made, game):
@@ -788,7 +788,7 @@ def main(tool, maker, baseline, schema):
             print("SKIPPED: this host's ffmpeg encodes no H.264 from the pictures the test draws: the cases that read "
                   "pictures did not run")
             return
-        game = a_sheet(made)
+        game = a_grid(made)
         other_players(made, game)
         given(made)
         outputs(made, game)

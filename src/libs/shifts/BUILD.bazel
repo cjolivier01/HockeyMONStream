@@ -1431,10 +1431,10 @@ cc_test(
     ],
 )
 
-# ---- Stills: what a person is shown of a player's shifts as pictures. docs/shift-videos.md, "A sheet of
+# ---- Stills: what a person is shown of a player's shifts as pictures. docs/shift-videos.md, "A grid of
 # stills".
 
-# The crops of a player's shifts, the key pictures around one shift, and the sheet of a player's crops as
+# The crops of a player's shifts, the key pictures around one shift, and the grid of a player's crops as
 # one PNG. It reads key pictures, so it links the key-frame reader and with it libavcodec, and it draws with
 # OpenCV: it is linked by who asks for pictures, the program `hstream-shifts stills` runs in, and by nothing
 # a command or a window links without asking. Of OpenCV it names the three libraries it uses
@@ -1463,8 +1463,8 @@ cc_library(
 )
 
 # Pictures drawn by formula behind a stand-in for the archive's reader, so on every host: which look a
-# shift has, the crop around a box, a stop between two pictures, the sheet's geometry and what stands where
-# on it, the archive that is not the list's, and a sheet written into a made-up game.
+# shift has, the crop around a box, a stop between two pictures, the grid's geometry and what stands where
+# on it, the archive that is not the list's, and a grid written into a made-up game.
 cc_test(
     name = "shift_stills_test",
     size = "small",

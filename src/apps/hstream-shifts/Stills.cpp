@@ -1,8 +1,8 @@
 // hstream-shifts stills: one picture of a player, a crop for each of his shifts at the surest read of his
 // number, numbered as `list` numbers them, so that the shift that shows somebody else stands out on one
-// sheet. The crops are cut out of key pictures of the archive the list was scanned from, which takes the
+// grid. The crops are cut out of key pictures of the archive the list was scanned from, which takes the
 // decoder: the command is a command of the program hstream-shifts-scan (ScanMain.cpp), which the tool starts
-// (ScanProgram.cpp). docs/shift-videos.md, "A sheet of stills".
+// (ScanProgram.cpp). docs/shift-videos.md, "A grid of stills".
 //
 // The picture shows children. It is written where the person says: by default into GAME/shifts/, never into
 // the game's private state.
@@ -40,7 +40,7 @@ void Say(const std::string& text) {
 }
 // A build that cannot decode is a thing that is missing, whatever code it comes with, as for a scan.
 int Fail(const absl::Status& status) {
-  Say(absl::IsCancelled(status) ? "stopped; no sheet was written" : std::string(status.message()));
+  Say(absl::IsCancelled(status) ? "stopped; no grid was written" : std::string(status.message()));
   return absl::IsUnimplemented(status) ? kMissing : ExitStatusOf(status);
 }
 
@@ -118,7 +118,7 @@ int Stills(const std::vector<std::string>& words) {
   const fs::path game = arguments.plain()[0];
   const auto named = arguments.Value("--player");
   if (!named)
-    throw UsageError{"stills takes whose sheet to make: --player SIDE:NUMBER"};
+    throw UsageError{"stills takes whose grid to make: --player SIDE:NUMBER"};
   const auto player = shifts::ParsePlayerKey(*named);
   if (!player)
     throw UsageError{"--player is SIDE:NUMBER, such as home:17"};
@@ -132,7 +132,7 @@ int Stills(const std::vector<std::string>& words) {
   }
   const auto out = arguments.Value("--out");
   if (out && fs::path(*out).filename().empty())
-    throw UsageError{"--out names the file the sheet is written to"};
+    throw UsageError{"--out names the file the grid is written to"};
   request.game_id = GameIdOf(game, arguments.Value("--game-id"));
 
   // Every value comes from the baseline, and none has a fallback here.
@@ -189,7 +189,7 @@ int Stills(const std::vector<std::string>& words) {
   if (!cells.ok())
     return Fail(cells.status());
 
-  // What the sheet holds: his shifts and the candidates nobody has answered, and what each shows.
+  // What the grid holds: his shifts and the candidates nobody has answered, and what each shows.
   size_t shifts = 0, candidates = 0, reads = 0, places = 0;
   size_t why[6] = {};
   for (const shifts::StillCell& cell : *cells) {
@@ -209,12 +209,12 @@ int Stills(const std::vector<std::string>& words) {
         shifts::StillReason::kImported})
     if (const size_t count = why[static_cast<size_t>(reason)]; count > 0)
       without += (without.empty() ? "" : ", ") + std::to_string(count) + " " + shifts::StillReasonWords(reason);
-  // A sheet without a picture shows nothing: it is not written, and why is said.
+  // A grid without a picture shows nothing: it is not written, and why is said.
   if (reads + places == 0) {
     Say(cells->empty() ? Name(*player) + " has no shift and no candidate in the list " + stills->list_name +
-                ": a sheet of his would hold nothing"
+                ": a grid of his would hold nothing"
                        : holds + ", and the list holds a look of none of them (" + without +
-                "): a sheet of his would hold no picture");
+                "): a grid of his would hold no picture");
     return kRefused;
   }
 
@@ -232,10 +232,10 @@ int Stills(const std::vector<std::string>& words) {
     return Fail(crops.status());
   pictures->reset();
 
-  shifts::StillSheet sheet;
-  sheet.title = Name(*player) + "  " + stills->list_name;
-  sheet.archive_start_ms = stills->archive_start_ms;
-  const auto drawn = shifts::DrawStillSheet(*crops, sheet, *settings);
+  shifts::StillGrid grid;
+  grid.title = Name(*player) + "  " + stills->list_name;
+  grid.archive_start_ms = stills->archive_start_ms;
+  const auto drawn = shifts::DrawStillGrid(*crops, grid, *settings);
   if (!drawn.ok())
     return Fail(drawn.status());
   const auto png = shifts::EncodeStillPng(*drawn);
@@ -256,7 +256,7 @@ int Stills(const std::vector<std::string>& words) {
     if (absl::IsAlreadyExists(status))
       return Fail(absl::AlreadyExistsError(*out + " exists, and stills does not replace a file"));
     if (has_name) {
-      Say(written.string() + " holds the whole sheet and has its name, but a step after that failed: " +
+      Say(written.string() + " holds the whole grid and has its name, but a step after that failed: " +
           std::string(status.message()) + ". The file is left as it is");
       return kFailed;
     }
@@ -268,7 +268,7 @@ int Stills(const std::vector<std::string>& words) {
     const std::string prefix = shifts::StillsPrefix(game, *stills, *player);
     if (prefix.empty())
       return Fail(absl::InvalidArgumentError(
-          "the name of the game directory gives a sheet no name: it holds no letter and no digit; --out names a "
+          "the name of the game directory gives a grid no name: it holds no letter and no digit; --out names a "
           "file"));
     shifts::StillsPublication how;
     how.patience = *patience;
@@ -279,8 +279,8 @@ int Stills(const std::vector<std::string>& words) {
     if (!published.ok())
       return Fail(published.status());
     written = *published;
-    // The sheet is registered nowhere, as no video is. The command took the game's shift lock and staged the
-    // sheet under the game's private state, so the inventory is refreshed once, as after a video.
+    // The grid is registered nowhere, as no video is. The command took the game's shift lock and staged the
+    // grid under the game's private state, so the inventory is refreshed once, as after a video.
     if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok()) {
       Say(written.string() +
           " is written, but the game's inventory could not be refreshed: " + std::string(refreshed.message()));
@@ -290,14 +290,14 @@ int Stills(const std::vector<std::string>& words) {
 
   std::string said = "wrote " + written.string() + ": " + holds + "; " + Count(reads, "read", "reads") +
       (places > 0 ? ", " + Count(places, "place", "places") : std::string()) +
-      (without.empty() ? std::string() : "; without a look: " + without) + "\n" + "the sheet is " +
+      (without.empty() ? std::string() : "; without a look: " + without) + "\n" + "the grid is " +
       std::to_string(drawn->width) + "x" + std::to_string(drawn->height) + " pixels, " + std::to_string(png->size()) +
       " bytes, cut out of " + stills->archive_name + "\n";
-  // What the command says is how a person learns the sheet's name, which the command chose: it goes through
+  // What the command says is how a person learns the grid's name, which the command chose: it goes through
   // the tool's writer of a result (Commands.h), and where it cannot be written the command fails and says
-  // that the sheet is.
+  // that the grid is.
   if (const absl::Status printed = PrintCommandResult(said, "what it holds"); !printed.ok()) {
-    Say(absl::IsCancelled(printed) ? "stopped after the sheet was written: " + written.string()
+    Say(absl::IsCancelled(printed) ? "stopped after the grid was written: " + written.string()
                                    : written.string() + " is written; " + std::string(printed.message()));
     return ExitStatusOf(printed);
   }

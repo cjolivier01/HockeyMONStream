@@ -1616,9 +1616,9 @@ shifts:
     # found as one more often than one. Of 3,383 hand-recorded stays of
     # skaters in eight games, 12 lasted five minutes or more.
     long_shift_seconds: 300
-  # The sheet of stills: one picture a player, a cell for each of his shifts
+  # The grid of stills: one picture a player, a cell for each of his shifts
   # at the surest read of his number, so that the shift that shows somebody
-  # else stands out. docs/shift-videos.md, "A sheet of stills".
+  # else stands out. docs/shift-videos.md, "A grid of stills".
   stills:
     # The cells a row holds at most. Six of these cells are 1,482 pixels wide.
     columns: 6
@@ -1628,10 +1628,10 @@ shifts:
     cell_width: 240
     cell_height: 320
     # The strip under a cell's picture that says which shift it is and what
-    # the picture shows, and the strip at the sheet's top that says whose
-    # sheet it is.
+    # the picture shows, and the strip at the grid's top that says whose
+    # grid it is.
     caption_height: 24
-    # The space between two cells and around the sheet.
+    # The space between two cells and around the grid.
     gap: 6
     # How much more than the read's box a crop shows on each side, as a share
     # of the box's larger side: the stick, the skates and who stands beside

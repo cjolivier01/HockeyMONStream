@@ -176,6 +176,6 @@ int RunScanProgram(const std::vector<std::string>& arguments) {
 }
 
 int RunStillsProgram(const std::vector<std::string>& arguments) {
-  return RunProgram("stills", "a sheet of stills is made by the scan's program", {kStillsWord}, arguments);
+  return RunProgram("stills", "a grid of stills is made by the scan's program", {kStillsWord}, arguments);
 }
 } // namespace hm::shifts_tool

@@ -230,8 +230,8 @@ cc_binary(
     linkshared = True,
 )
 
-# The built tool where it makes pictures: `stills`, a sheet of one player's shifts, on an archive this host's
-# ffmpeg encodes from pictures drawn in the test and a list written by hand; the sheet read back pixel by
+# The built tool where it makes pictures: `stills`, a grid of one player's shifts, on an archive this host's
+# ffmpeg encodes from pictures drawn in the test and a list written by hand; the grid read back pixel by
 # pixel, its name and version, `--out`, a shift that was given, the lock, an owner, a stop, each exit status.
 # The command is the scan's program's, started through the tool. The cases that read pictures need this
 # host's ffmpeg to encode and this build to decode; where either cannot, the test says SKIPPED and holds what

@@ -53,7 +53,7 @@ struct ReviewSettings {
 };
 absl::StatusOr<ReviewSettings> ResolveReviewSettings(const YAML::Node& baseline);
 
-// `shifts.stills`: the shape of a sheet of stills, one picture a player with a cell for each of his shifts,
+// `shifts.stills`: the shape of a grid of stills, one picture a player with a cell for each of his shifts,
 // and how far around a shift its key pictures are offered.
 struct StillSettings {
   // The cells a row holds at most: `columns`.
@@ -61,9 +61,9 @@ struct StillSettings {
   // A cell's picture, in pixels: `cell_width`, `cell_height`.
   int cell_width = 0, cell_height = 0;
   // The strip under a cell's picture that says which shift it is and what the picture shows, and the strip
-  // at the sheet's top that says whose it is: `caption_height`, in pixels.
+  // at the grid's top that says whose it is: `caption_height`, in pixels.
   int caption_height = 0;
-  // The space between two cells and around the sheet, in pixels: `gap`.
+  // The space between two cells and around the grid, in pixels: `gap`.
   int gap = 0;
   // How much more than a look's box a crop shows on each side, as a share of the box's larger side: `margin`.
   double margin = 0;

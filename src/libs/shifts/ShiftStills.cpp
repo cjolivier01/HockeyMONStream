@@ -28,9 +28,9 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr int64_t kMillisecond = 1'000'000; // in nanoseconds
-// The file a sheet is staged as under `work/`: one, since a sheet is written under the game's shift lock.
-constexpr char kStagedSheet[] = "stills.png";
-// How many versions are tried for a sheet whose names others take meanwhile.
+// The file a grid is staged as under `work/`: one, since a grid is written under the game's shift lock.
+constexpr char kStagedGrid[] = "stills.png";
+// How many versions are tried for a grid whose names others take meanwhile.
 constexpr int kMaximumAttempts = 1000;
 // The suffixes of the files that another program's cleaning of a game directory takes for videos.
 constexpr const char* kVideoSuffixes[] = {".mp4", ".mkv", ".m4v", ".mov", ".avi"};
@@ -198,7 +198,7 @@ StillCrop CropOf(const media::RgbPicture& picture, const StillCell& cell, const 
   return crop;
 }
 
-// ---- The sheet.
+// ---- The grid.
 
 // Fills what a rectangle and an image share.
 void Fill(cv::Mat* image, const cv::Rect& place, const cv::Scalar& colour) {
@@ -240,21 +240,21 @@ std::string Sureness(double confidence) {
   return text[0] == '0' ? std::string(text + 1) : std::string(text);
 }
 
-// The scale at which a strip of a sheet is written: its letters a little over half the strip high.
+// The scale at which a strip of a grid is written: its letters a little over half the strip high.
 double TextScale(const StillSettings& settings) {
   // OpenCV's plain font is 22 pixels from its baseline to the top of a capital letter at a scale of 1.
   return 0.55 * settings.caption_height / 22.0;
 }
 
-// The font a sheet is written in, and the space between a strip's left edge and its first letter.
+// The font a grid is written in, and the space between a strip's left edge and its first letter.
 constexpr int kFont = cv::FONT_HERSHEY_SIMPLEX;
 constexpr int kTextPad = 3;
 
-// Writes a line into a rectangle of a sheet, from its left edge, centred between its top and its bottom. A
+// Writes a line into a rectangle of a grid, from its left edge, centred between its top and its bottom. A
 // line that is wider than the rectangle is written smaller, and cut off where it still does not fit: nothing
 // is written outside the rectangle.
-void Write(cv::Mat* sheet, const cv::Rect& place, const std::string& text, double scale) {
-  const cv::Rect inside = place & cv::Rect(0, 0, sheet->cols, sheet->rows);
+void Write(cv::Mat* grid, const cv::Rect& place, const std::string& text, double scale) {
+  const cv::Rect inside = place & cv::Rect(0, 0, grid->cols, grid->rows);
   if (text.empty() || inside.width <= 2 * kTextPad || inside.height < 4)
     return;
   int baseline = 0;
@@ -263,7 +263,7 @@ void Write(cv::Mat* sheet, const cv::Rect& place, const std::string& text, doubl
     scale = std::max(0.3, scale * (inside.width - 2 * kTextPad) / size.width);
     size = cv::getTextSize(text, kFont, scale, 1, &baseline);
   }
-  cv::Mat strip = (*sheet)(inside);
+  cv::Mat strip = (*grid)(inside);
   cv::putText(
       strip,
       text,
@@ -276,7 +276,7 @@ void Write(cv::Mat* sheet, const cv::Rect& place, const std::string& text, doubl
 }
 
 // Writes words into the middle of a rectangle, on as many lines as they need.
-void WriteWords(cv::Mat* sheet, const cv::Rect& place, const std::string& words, double scale) {
+void WriteWords(cv::Mat* grid, const cv::Rect& place, const std::string& words, double scale) {
   int baseline = 0;
   std::vector<std::string> lines;
   std::string line;
@@ -299,7 +299,7 @@ void WriteWords(cv::Mat* sheet, const cv::Rect& place, const std::string& words,
   for (const std::string& written : lines) {
     const int width = cv::getTextSize(written, kFont, scale, 1, &baseline).width;
     const int indent = std::max(0, (place.width - width) / 2 - kTextPad);
-    Write(sheet, cv::Rect(place.x + indent, top, place.width - indent, height) & place, written, scale);
+    Write(grid, cv::Rect(place.x + indent, top, place.width - indent, height) & place, written, scale);
     top += height;
   }
 }
@@ -329,7 +329,7 @@ absl::Status WriteAll(int fd, std::string_view bytes) {
     if (count >= 0)
       bytes.remove_prefix(static_cast<size_t>(count));
     else if (errno != EINTR)
-      return Failure("cannot write the staged sheet");
+      return Failure("cannot write the staged grid");
   }
   return absl::OkStatus();
 }
@@ -675,20 +675,20 @@ absl::StatusOr<KeyPictureShown> ReadKeyPicture(
   return absl::ResourceExhaustedError("a key picture does not fit in memory");
 }
 
-absl::StatusOr<StillSheetShape> StillSheetShapeOf(size_t cells, const StillSettings& settings) {
+absl::StatusOr<StillGridShape> StillGridShapeOf(size_t cells, const StillSettings& settings) {
   if (cells == 0)
-    return absl::InvalidArgumentError("a sheet of stills has a cell at least");
-  StillSheetShape shape;
+    return absl::InvalidArgumentError("a grid of stills has a cell at least");
+  StillGridShape shape;
   const size_t columns = std::min<size_t>(cells, static_cast<size_t>(std::max(1, settings.columns)));
   const size_t rows = (cells + columns - 1) / columns;
   const int64_t width = settings.gap + static_cast<int64_t>(columns) * (settings.cell_width + settings.gap);
   const int64_t height = settings.gap + settings.caption_height + settings.gap +
       static_cast<int64_t>(rows) * (settings.cell_height + settings.caption_height + settings.gap);
-  if (width * height > kMaximumSheetPixels)
+  if (width * height > kMaximumGridPixels)
     return absl::InvalidArgumentError(
-        "a sheet of " + std::to_string(cells) + " cells of " + std::to_string(settings.cell_width) + "x" +
+        "a grid of " + std::to_string(cells) + " cells of " + std::to_string(settings.cell_width) + "x" +
         std::to_string(settings.cell_height) + " pixels would be " + std::to_string(width) + "x" +
-        std::to_string(height) + " pixels, and a sheet has " + std::to_string(kMaximumSheetPixels) +
+        std::to_string(height) + " pixels, and a grid has " + std::to_string(kMaximumGridPixels) +
         " at most: smaller cells make one (shifts.stills.cell_width, shifts.stills.cell_height)");
   shape.columns = static_cast<int>(columns);
   shape.rows = static_cast<int>(rows);
@@ -697,7 +697,7 @@ absl::StatusOr<StillSheetShape> StillSheetShapeOf(size_t cells, const StillSetti
   return shape;
 }
 
-StillRegion StillCellPlace(size_t index, const StillSheetShape& shape, const StillSettings& settings) {
+StillRegion StillCellPlace(size_t index, const StillGridShape& shape, const StillSettings& settings) {
   const int column = static_cast<int>(index % static_cast<size_t>(std::max(1, shape.columns)));
   const int row = static_cast<int>(index / static_cast<size_t>(std::max(1, shape.columns)));
   StillRegion place;
@@ -709,11 +709,11 @@ StillRegion StillCellPlace(size_t index, const StillSheetShape& shape, const Sti
   return place;
 }
 
-absl::StatusOr<media::RgbPicture> DrawStillSheet(
+absl::StatusOr<media::RgbPicture> DrawStillGrid(
     const std::vector<StillCrop>& crops,
-    const StillSheet& sheet,
+    const StillGrid& grid,
     const StillSettings& settings) try {
-  const auto shape = StillSheetShapeOf(crops.size(), settings);
+  const auto shape = StillGridShapeOf(crops.size(), settings);
   if (!shape.ok())
     return shape.status();
   cv::Mat drawn(shape->height, shape->width, CV_8UC3, Colour(kStillGround));
@@ -721,7 +721,7 @@ absl::StatusOr<media::RgbPicture> DrawStillSheet(
   Write(
       &drawn,
       cv::Rect(settings.gap, settings.gap, shape->width - 2 * settings.gap, settings.caption_height),
-      sheet.title,
+      grid.title,
       scale);
   for (size_t i = 0; i < crops.size(); ++i) {
     const StillCrop& crop = crops[i];
@@ -760,14 +760,14 @@ absl::StatusOr<media::RgbPicture> DrawStillSheet(
     Write(
         &drawn,
         cv::Rect(place.left, place.top + place.height, place.width, settings.caption_height),
-        StillCaption(crop.cell, sheet.archive_start_ms),
+        StillCaption(crop.cell, grid.archive_start_ms),
         scale);
   }
   return Packed(drawn);
 } catch (const cv::Exception& error) {
-  return absl::InternalError(std::string("the sheet could not be drawn: ") + error.what());
+  return absl::InternalError(std::string("the grid could not be drawn: ") + error.what());
 } catch (const std::bad_alloc&) {
-  return absl::ResourceExhaustedError("the sheet does not fit in memory");
+  return absl::ResourceExhaustedError("the grid does not fit in memory");
 }
 
 absl::StatusOr<std::string> EncodeStillPng(const media::RgbPicture& picture) try {
@@ -871,7 +871,7 @@ absl::StatusOr<std::filesystem::path> PublishGameStills(
     const std::string& prefix,
     std::string_view png,
     const StillsPublication& how) {
-  const fs::path sheets = game / kVideoDirectory;
+  const fs::path grids = game / kVideoDirectory;
   const auto stopped = [&] { return how.waiting.cancelled && how.waiting.cancelled(); };
   if (const absl::Status free = CheckGameIsFree(game, how.patience, how.waiting.cancelled); !free.ok())
     return free;
@@ -887,76 +887,76 @@ absl::StatusOr<std::filesystem::path> PublishGameStills(
     return opened.status();
   const Closing work{*opened};
 
-  // GAME/shifts, a directory of the game itself: the staged sheet is linked into it, which a link to another
+  // GAME/shifts, a directory of the game itself: the staged grid is linked into it, which a link to another
   // disk could not take.
   const Closing root{::open(game.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
   if (root.fd < 0)
     return Failure("cannot open " + game.string());
   if (::mkdirat(root.fd, kVideoDirectory, 0777) != 0 && errno != EEXIST)
-    return Failure("cannot make " + sheets.string());
+    return Failure("cannot make " + grids.string());
   const Closing directory{::openat(root.fd, kVideoDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
   if (directory.fd < 0)
     return absl::FailedPreconditionError(
-        sheets.string() +
-        " is a symbolic link or no directory: a sheet of stills is written into a directory of the game itself");
+        grids.string() +
+        " is a symbolic link or no directory: a grid of stills is written into a directory of the game itself");
   struct stat staged_on {
   }, published_on{};
   if (::fstat(work.fd, &staged_on) != 0 || ::fstat(directory.fd, &published_on) != 0)
-    return Failure("cannot look at " + sheets.string());
+    return Failure("cannot look at " + grids.string());
   if (staged_on.st_dev != published_on.st_dev)
     return absl::FailedPreconditionError(
-        sheets.string() +
-        " is on another filesystem than the game's private state: a sheet of stills is staged there and linked "
+        grids.string() +
+        " is on another filesystem than the game's private state: a grid of stills is staged there and linked "
         "into place");
 
   absl::Status status;
   {
-    // The sheet gets the mode any new file of this user gets, as a player's video has.
-    Closing staged{::openat(work.fd, kStagedSheet, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666)};
+    // The grid gets the mode any new file of this user gets, as a player's video has.
+    Closing staged{::openat(work.fd, kStagedGrid, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666)};
     if (staged.fd < 0) {
-      status = Failure("cannot create the staged sheet");
+      status = Failure("cannot create the staged grid");
     } else {
       status = WriteAll(staged.fd, png);
       if (status.ok() && ::fsync(staged.fd) != 0)
-        status = Failure("cannot synchronize the staged sheet");
+        status = Failure("cannot synchronize the staged grid");
       const int closed = ::close(staged.fd);
       staged.fd = -1;
       if (closed != 0 && status.ok())
-        status = Failure("cannot close the staged sheet");
+        status = Failure("cannot close the staged grid");
     }
   }
   if (status.ok() && stopped())
-    status = absl::CancelledError("stopped before the sheet was written");
+    status = absl::CancelledError("stopped before the grid was written");
   if (!status.ok()) {
-    ::unlinkat(work.fd, kStagedSheet, 0);
+    ::unlinkat(work.fd, kStagedGrid, 0);
     return status;
   }
 
   // Published under the first version no entry of the directory has, without replacing a file: a name that
   // appears meanwhile is passed over.
   std::string name;
-  int64_t version = HighestVersion(Entries(sheets), prefix);
+  int64_t version = HighestVersion(Entries(grids), prefix);
   for (int attempt = 0; name.empty(); ++attempt) {
     const std::string candidate = StillsFileName(prefix, ++version);
     if (how.before_publish)
       how.before_publish(candidate);
-    if (::linkat(work.fd, kStagedSheet, directory.fd, candidate.c_str(), 0) == 0) {
+    if (::linkat(work.fd, kStagedGrid, directory.fd, candidate.c_str(), 0) == 0) {
       name = candidate;
     } else if (errno != EEXIST || attempt >= kMaximumAttempts) {
-      status = Failure("cannot write the sheet as " + (sheets / candidate).string());
-      ::unlinkat(work.fd, kStagedSheet, 0);
+      status = Failure("cannot write the grid as " + (grids / candidate).string());
+      ::unlinkat(work.fd, kStagedGrid, 0);
       return status;
     }
   }
-  ::unlinkat(work.fd, kStagedSheet, 0);
-  const fs::path published = sheets / name;
-  // The sheet has its name. The flush of its directory is what makes the name last through a power cut, and
-  // it can still fail: a sheet that has its name is not taken back.
+  ::unlinkat(work.fd, kStagedGrid, 0);
+  const fs::path published = grids / name;
+  // The grid has its name. The flush of its directory is what makes the name last through a power cut, and
+  // it can still fail: a grid that has its name is not taken back.
   if (::fsync(directory.fd) != 0) {
-    status = Failure("cannot synchronize " + sheets.string());
+    status = Failure("cannot synchronize " + grids.string());
     return absl::Status(
         status.code(),
-        "the sheet is written as " + published.string() +
+        "the grid is written as " + published.string() +
             ", but a step after that failed: " + std::string(status.message()) + ". The file is left as it is");
   }
   return published;
@@ -965,7 +965,7 @@ absl::StatusOr<std::filesystem::path> PublishGameStills(
 absl::Status CheckStillsOutput(const std::filesystem::path& game, const std::filesystem::path& file) {
   const std::string name = file.filename().string();
   if (name.empty() || Lowered(file.extension().string()) != ".png")
-    return absl::InvalidArgumentError(file.string() + " does not end in .png: a sheet of stills is a PNG picture");
+    return absl::InvalidArgumentError(file.string() + " does not end in .png: a grid of stills is a PNG picture");
   std::error_code error;
   const fs::path named = file.has_parent_path() ? file.parent_path() : fs::path(".");
   if (!fs::is_directory(named, error))
@@ -977,7 +977,7 @@ absl::Status CheckStillsOutput(const std::filesystem::path& game, const std::fil
   if (!relative.empty() && *relative.begin() != "..")
     return absl::InvalidArgumentError(
         file.string() +
-        " lies in the game's private state, which holds what the game keeps: a sheet of stills "
+        " lies in the game's private state, which holds what the game keeps: a grid of stills "
         "goes under " +
         (game / kVideoDirectory).string() +
         ", which is where it is written without --out, or "
@@ -996,7 +996,7 @@ absl::Status CheckStillsOutput(const std::filesystem::path& game, const std::fil
       return absl::InvalidArgumentError(
           file.string() + " has the name of the video " + entry +
           " beside it but for its ending, and a picture that is named as a video is removed when another "
-          "program cleans the game directory of extracted frames: give the sheet another name");
+          "program cleans the game directory of extracted frames: give the grid another name");
   }
   return absl::OkStatus();
 }

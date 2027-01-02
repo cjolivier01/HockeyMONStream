@@ -1,4 +1,4 @@
-// Stills: which look a shift has, the crop around a look's box, the key pictures around a shift, the sheet
+// Stills: which look a shift has, the crop around a look's box, the key pictures around a shift, the grid
 // and where it is written. The pictures are drawn here by formula behind a stand-in for the archive's reader,
 // and the archives are written by hand: no picture of anybody, on every host. Every game, player, number and
 // time is made up.
@@ -98,7 +98,7 @@ constexpr char kArchive[] = "game-a-program_4k_output-with-audio-3.mp4";
 constexpr CorrectionSettings kCorrect{0.5, 6000};
 const PlayerKey kPlayer{"home", "17"};
 
-// A sheet whose cells are 60 by 80: a box of 20 by 40 with half its height around it is such a cell to the
+// A grid whose cells are 60 by 80: a box of 20 by 40 with half its height around it is such a cell to the
 // pixel, so a crop of it is a copy.
 StillSettings Shape() {
   StillSettings settings;
@@ -625,7 +625,7 @@ void Crops() {
   // The fourth shares the first one's picture.
   same(Rgb(At((*crops)[3].picture, 0, 0)), "180,80,30", "a second crop of one picture");
 
-  // A region larger than the picture: the picture is shown whole, smaller, with the sheet's ground beside it.
+  // A region larger than the picture: the picture is shown whole, smaller, with the grid's ground beside it.
   {
     Drawn small;
     small.width = 30;
@@ -865,7 +865,7 @@ void KeyPictures() {
   expect(ReadKeyPicture(marked, unread, drawn, 0)->box == std::nullopt, "No look, no box");
 }
 
-// ---- The sheet.
+// ---- The grid.
 
 StillCrop Flat(StillCell cell, const StillSettings& settings, std::array<uint8_t, 3> colour, std::array<int, 4> box) {
   StillCrop crop;
@@ -892,41 +892,41 @@ int Written(const media::RgbPicture& picture, int left, int top, int width, int 
   return count;
 }
 
-void Sheets() {
+void Grids() {
   const StillSettings settings = Shape();
   // The shape: as many columns as there are cells, up to three; a strip at the top; a caption under each cell.
   const auto shape = [&](size_t cells) {
-    const auto made = StillSheetShapeOf(cells, settings);
+    const auto made = StillGridShapeOf(cells, settings);
     return made.ok() ? std::to_string(made->columns) + "x" + std::to_string(made->rows) + " " +
             std::to_string(made->width) + "x" + std::to_string(made->height)
                      : Said(made.status());
   };
-  same(shape(1), "1x1 68x132", "a sheet of one cell");
+  same(shape(1), "1x1 68x132", "a grid of one cell");
   same(shape(2), "2x1 132x132", "of two");
   same(shape(3), "3x1 196x132", "of a full row");
   same(shape(4), "3x2 196x236", "of a full row and one");
   same(shape(6), "3x2 196x236", "of two full rows");
   same(shape(7), "3x3 196x340", "of two full rows and one");
-  same(shape(0), "INVALID_ARGUMENT: a sheet of stills has a cell at least", "of no cell");
+  same(shape(0), "INVALID_ARGUMENT: a grid of stills has a cell at least", "of no cell");
   // Where a cell's picture lies.
-  const StillSheetShape four = *StillSheetShapeOf(4, settings);
+  const StillGridShape four = *StillGridShapeOf(4, settings);
   same(Region(StillCellPlace(0, four, settings)), "4,28 60x80", "the first cell");
   same(Region(StillCellPlace(2, four, settings)), "132,28 60x80", "the last of the first row");
   same(Region(StillCellPlace(3, four, settings)), "4,132 60x80", "the first of the second row");
-  // A sheet of more pixels than a sheet may have is refused by the two keys that make it so.
+  // A grid of more pixels than a grid may have is refused by the two keys that make it so.
   StillSettings huge = settings;
   huge.cell_width = 1024;
   huge.cell_height = 1024;
   huge.columns = 32;
   same(
-      Said(StillSheetShapeOf(512, huge).status()),
-      "INVALID_ARGUMENT: a sheet of 512 cells of 1024x1024 pixels would be 32900x16796 pixels, and a sheet has "
+      Said(StillGridShapeOf(512, huge).status()),
+      "INVALID_ARGUMENT: a grid of 512 cells of 1024x1024 pixels would be 32900x16796 pixels, and a grid has "
       "100000000 at most: smaller cells make one (shifts.stills.cell_width, shifts.stills.cell_height)",
-      "a sheet that is too large");
+      "a grid that is too large");
   huge.columns = 1;
   // One column of such cells is 1,032 pixels wide: 92 rows are 99,531,240 pixels, and 93 are 100,612,776.
-  expect(StillSheetShapeOf(92, huge).ok(), "A sheet just under the most pixels");
-  expect(!StillSheetShapeOf(93, huge).ok(), "And one just over it");
+  expect(StillGridShapeOf(92, huge).ok(), "A grid just under the most pixels");
+  expect(!StillGridShapeOf(93, huge).ok(), "And one just over it");
 
   // Four cells: a read, a place, a dropped shift without a look, a candidate.
   StillCell place = Read(2, 31, {0, 0, 20, 40});
@@ -942,18 +942,18 @@ void Sheets() {
       Flat(place, settings, {40, 50, 60}, {-10, 30, 30, 100}),
       Blank(dropped),
       Flat(candidate, settings, {70, 80, 90}, {20, 20, 20, 40})};
-  StillSheet sheet;
-  sheet.title = "home:17  shifts-3";
-  sheet.archive_start_ms = 5000;
-  const auto drawn = DrawStillSheet(crops, sheet, settings);
-  expect(drawn.ok(), "A sheet of four cells: " + Said(drawn.status()));
+  StillGrid grid;
+  grid.title = "home:17  shifts-3";
+  grid.archive_start_ms = 5000;
+  const auto drawn = DrawStillGrid(crops, grid, settings);
+  expect(drawn.ok(), "A grid of four cells: " + Said(drawn.status()));
   if (!drawn.ok())
     return;
   const media::RgbPicture& picture = *drawn;
   expect(
       picture.width == 196 && picture.height == 236 && picture.stride == 588 && picture.pixels.size() == 588u * 236u,
-      "The sheet has its shape's size");
-  // The ground: the sheet's corners, between two cells, and where the second row has no cell.
+      "The grid has its shape's size");
+  // The ground: the grid's corners, between two cells, and where the second row has no cell.
   for (const auto& [x, y] : std::vector<std::pair<int, int>>{
            {0, 0}, {195, 235}, {65, 60}, {100, 26}, {100, 180}, {170, 200}, {3, 28}, {64, 28}})
     same(Rgb(At(picture, x, y)), Rgb(kStillGround), "ground at " + std::to_string(x) + "," + std::to_string(y));
@@ -1015,24 +1015,24 @@ void Sheets() {
   late.state = ShiftState::kEdited;
   same(StillCaption(late, 5000), "12 edited  00:00  7 .01", "a look before the archive begins is at its start");
   // Without a title the top strip is the ground.
-  const auto untitled = DrawStillSheet(crops, StillSheet(), settings);
-  expect(untitled.ok() && Written(*untitled, 4, 4, 188, 20) == 0, "A sheet without a title");
+  const auto untitled = DrawStillGrid(crops, StillGrid(), settings);
+  expect(untitled.ok() && Written(*untitled, 4, 4, 188, 20) == 0, "A grid without a title");
 
   // A crop that is no cell's picture is refused by its cell.
   std::vector<StillCrop> wrong = crops;
   wrong[0].picture.width = 59;
   same(
-      Said(DrawStillSheet(wrong, sheet, settings).status()),
+      Said(DrawStillGrid(wrong, grid, settings).status()),
       "INVALID_ARGUMENT: the crop of 1 is not a cell's picture: it is 59x80 and a cell is 60x80",
       "a crop of another size");
   wrong = crops;
   wrong[3].picture.pixels.pop_back();
-  expect(absl::IsInvalidArgument(DrawStillSheet(wrong, sheet, settings).status()), "A crop that lacks a byte");
+  expect(absl::IsInvalidArgument(DrawStillGrid(wrong, grid, settings).status()), "A crop that lacks a byte");
   same(
-      Said(DrawStillSheet({}, sheet, settings).status()),
-      "INVALID_ARGUMENT: a sheet of stills has a cell at least",
+      Said(DrawStillGrid({}, grid, settings).status()),
+      "INVALID_ARGUMENT: a grid of stills has a cell at least",
       "no crop");
-  // A sheet with nothing between its cells, and cells as small as a sheet's may be.
+  // A grid with nothing between its cells, and cells as small as a grid's may be.
   StillSettings tight = settings;
   tight.gap = 0;
   tight.cell_width = 32;
@@ -1040,28 +1040,28 @@ void Sheets() {
   tight.caption_height = 8;
   std::vector<StillCrop> little = {
       Flat(Read(1, 31, {0, 0, 2, 2}), tight, {1, 2, 3}, {0, 0, 32, 32}), Blank(Empty(2, StillReason::kAdded))};
-  const auto packed = DrawStillSheet(little, sheet, tight);
-  expect(packed.ok() && packed->width == 64 && packed->height == 48, "A sheet without gaps: " + Said(packed.status()));
+  const auto packed = DrawStillGrid(little, grid, tight);
+  expect(packed.ok() && packed->width == 64 && packed->height == 48, "A grid without gaps: " + Said(packed.status()));
   // And one whose strips are higher than its cells: nothing is written outside a strip.
   tight.caption_height = 128;
   little[0] = Flat(Read(1, 31, {0, 0, 2, 2}), tight, {1, 2, 3}, {0, 0, 32, 32});
-  const auto tall = DrawStillSheet(little, sheet, tight);
-  expect(tall.ok() && tall->height == 128 + 32 + 128, "A sheet of tall strips: " + Said(tall.status()));
+  const auto tall = DrawStillGrid(little, grid, tight);
+  expect(tall.ok() && tall->height == 128 + 32 + 128, "A grid of tall strips: " + Said(tall.status()));
 
-  // The sheet as a PNG, read back: the same pixels, red first.
+  // The grid as a PNG, read back: the same pixels, red first.
   const auto png = EncodeStillPng(picture);
   expect(png.ok() && png->size() > 100 && png->compare(0, 8, "\x89PNG\r\n\x1a\n") == 0, "A PNG: " + Said(png.status()));
   if (png.ok()) {
     const std::vector<uint8_t> bytes(png->begin(), png->end());
     const cv::Mat read = cv::imdecode(bytes, cv::IMREAD_COLOR);
-    expect(read.cols == 196 && read.rows == 236 && read.channels() == 3, "The PNG has the sheet's size");
+    expect(read.cols == 196 && read.rows == 236 && read.channels() == 3, "The PNG has the grid's size");
     bool equal = read.cols == 196 && read.rows == 236;
     for (int y = 0; equal && y < 236; ++y)
       for (int x = 0; equal && x < 196; ++x) {
         const cv::Vec3b pixel = read.at<cv::Vec3b>(y, x);
         equal = At(picture, x, y) == std::array<int, 3>{pixel[2], pixel[1], pixel[0]};
       }
-    expect(equal, "The PNG holds the sheet's pixels");
+    expect(equal, "The PNG holds the grid's pixels");
   }
   same(
       Said(EncodeStillPng(media::RgbPicture()).status()),
@@ -1124,12 +1124,12 @@ void Archives() {
   same(
       StillsPrefix(game, *stills, kPlayer),
       "game-a-shifts-home-17-program_4k-3-stills",
-      "a sheet's name before its version");
+      "a grid's name before its version");
   same(
       StillsPrefix(game / ".", *stills, {"away", "u1"}),
       "game-a-shifts-away-u1-program_4k-3-stills",
       "of a game named with a point at its end");
-  same(StillsFileName("p-stills", 12), "p-stills-v12.png", "a sheet's file name");
+  same(StillsFileName("p-stills", 12), "p-stills-v12.png", "a grid's file name");
   // The name is a video's with the form `stills`, which no video has: no version of a video is taken for it.
   expect(
       HighestVersion(
@@ -1137,7 +1137,7 @@ void Archives() {
            "game-a-shifts-home-17-program_4k-3-review-v9.mp4",
            "game-a-shifts-home-17-program_4k-3-stills-v2.png"},
           "game-a-shifts-home-17-program_4k-3-stills") == 2,
-      "A sheet's versions are its own");
+      "A grid's versions are its own");
   // The index of the list's own archive, held to what the list knew.
   const auto index = ReadGameStillArchive(*stills);
   expect(
@@ -1307,7 +1307,7 @@ void Archives() {
     same(
         StillsPrefix(imports, *imported_stills, kPlayer),
         "game-a-shifts-home-17-archive-stills",
-        "a sheet of a list without an archive");
+        "a grid of a list without an archive");
   }
   // A game without the list that was asked for, and a game directory whose name gives a file no name.
   GameStillsRequest other_run = Request(game);
@@ -1367,43 +1367,43 @@ constexpr char kOwner[] =
 void Published() {
   const fs::path game = NewGame();
   SaveList(game, OnePlayer());
-  const fs::path sheets = game / "shifts", state = game / "_hockeymon";
+  const fs::path grids = game / "shifts", state = game / "_hockeymon";
   const std::string prefix = "game-a-shifts-home-17-program_4k-3-stills";
   const std::string png = "\x89PNG made-up bytes";
   StillsPublication how;
-  // The first sheet is version 1, the next the next; what stands in the directory under other names does not
+  // The first grid is version 1, the next the next; what stands in the directory under other names does not
   // count, and nothing is left where it was staged.
   auto written = PublishGameStills(game, prefix, png, how);
-  expect(written.ok() && *written == sheets / (prefix + "-v1.png"), "The first sheet: " + Said(written.status()));
-  same(Slurp(sheets / (prefix + "-v1.png")), png, "the sheet's bytes");
-  Spit(sheets / "game-a-shifts-home-17-program_4k-3-v7.mp4", "a video");
-  Spit(sheets / "game-a-shifts-home-18-program_4k-3-stills-v5.png", "another player's sheet");
+  expect(written.ok() && *written == grids / (prefix + "-v1.png"), "The first grid: " + Said(written.status()));
+  same(Slurp(grids / (prefix + "-v1.png")), png, "the grid's bytes");
+  Spit(grids / "game-a-shifts-home-17-program_4k-3-v7.mp4", "a video");
+  Spit(grids / "game-a-shifts-home-18-program_4k-3-stills-v5.png", "another player's grid");
   written = PublishGameStills(game, prefix, png + "2", how);
-  expect(written.ok() && written->filename() == prefix + "-v2.png", "The second sheet: " + Said(written.status()));
-  same(Slurp(sheets / (prefix + "-v1.png")), png, "the first sheet stays as it was");
-  same(Tree(state / "shifts" / "work"), "", "nothing is left where the sheet was staged");
+  expect(written.ok() && written->filename() == prefix + "-v2.png", "The second grid: " + Said(written.status()));
+  same(Slurp(grids / (prefix + "-v1.png")), png, "the first grid stays as it was");
+  same(Tree(state / "shifts" / "work"), "", "nothing is left where the grid was staged");
   // A version that is taken, by whatever: the one after it.
-  Spit(sheets / (prefix + "-v3.png.part"), "somebody's");
-  fs::create_directory(sheets / (prefix + "-v4.png"));
+  Spit(grids / (prefix + "-v3.png.part"), "somebody's");
+  fs::create_directory(grids / (prefix + "-v4.png"));
   written = PublishGameStills(game, prefix, png, how);
   expect(
       written.ok() && written->filename() == prefix + "-v5.png",
-      "A sheet after names that are taken: " + Said(written.status()));
+      "A grid after names that are taken: " + Said(written.status()));
   // A name that appears between the look at the directory and the link is passed over, and not replaced.
   std::vector<std::string> tried;
   how.before_publish = [&](const std::string& name) {
     tried.push_back(name);
     if (tried.size() == 1)
-      Spit(sheets / name, "a sheet that came first");
+      Spit(grids / name, "a grid that came first");
   };
   written = PublishGameStills(game, prefix, png, how);
   expect(
       written.ok() && written->filename() == prefix + "-v7.png" &&
           tried == std::vector<std::string>({prefix + "-v6.png", prefix + "-v7.png"}),
       "A name that was taken meanwhile: " + Said(written.status()));
-  same(Slurp(sheets / (prefix + "-v6.png")), "a sheet that came first", "the sheet that came first is not replaced");
+  same(Slurp(grids / (prefix + "-v6.png")), "a grid that came first", "the grid that came first is not replaced");
   how.before_publish = nullptr;
-  // A file that a command that died left where a sheet is staged goes with the next one.
+  // A file that a command that died left where a grid is staged goes with the next one.
   Spit(state / "shifts" / "work" / "stills.png", "left by a command that died");
   written = PublishGameStills(game, prefix, png, how);
   expect(
@@ -1415,11 +1415,8 @@ void Published() {
   const std::string before = Tree(game);
   how.waiting.cancelled = [] { return true; };
   written = PublishGameStills(game, prefix, png, how);
-  same(
-      Said(written.status()),
-      "CANCELLED: stopped before the sheet was written",
-      "a stop before the sheet has its name");
-  same(Tree(game), before, "a stopped sheet leaves the game as it was");
+  same(Said(written.status()), "CANCELLED: stopped before the grid was written", "a stop before the grid has its name");
+  same(Tree(game), before, "a stopped grid leaves the game as it was");
   how.waiting.cancelled = nullptr;
 
   // An operation owns the game: nothing is written, and the owner's record is said.
@@ -1471,69 +1468,69 @@ void Published() {
   same(
       Said(written.status()),
       "FAILED_PRECONDITION: " + (linked / "shifts").string() +
-          " is a symbolic link or no directory: a sheet of stills is written into a directory of the game itself",
+          " is a symbolic link or no directory: a grid of stills is written into a directory of the game itself",
       "a shifts that is a symbolic link");
   expect(fs::is_empty(elsewhere), "Nothing is written through the link");
   same(Tree(linked / "_hockeymon" / "shifts" / "work"), "", "and nothing is left staged");
   fs::remove(linked / "shifts");
   Spit(linked / "shifts", "a file");
   expect(absl::IsFailedPrecondition(PublishGameStills(linked, prefix, png, how).status()), "A shifts that is a file");
-  // A game without private state: the first sheet makes it, as the first document would.
+  // A game without private state: the first grid makes it, as the first document would.
   const fs::path fresh = NewGame();
   written = PublishGameStills(fresh, prefix, png, how);
   expect(
       written.ok() && fs::is_regular_file(fresh / "shifts" / (prefix + "-v1.png")),
       "A game without private state: " + Said(written.status()));
-  same(Tree(fresh / "_hockeymon" / "shifts"), ".lock work", "what the first sheet makes of the private state");
-  // The sheet is a file of the mode a new file of this user gets.
+  same(Tree(fresh / "_hockeymon" / "shifts"), ".lock work", "what the first grid makes of the private state");
+  // The grid is a file of the mode a new file of this user gets.
   const mode_t mask = ::umask(0);
   ::umask(mask);
   expect(
       (fs::status(*written).permissions() & fs::perms::all) == static_cast<fs::perms>(0666 & ~mask),
-      "The sheet has a new file's mode");
+      "The grid has a new file's mode");
 }
 
 void Outputs() {
   const fs::path game = NewGame();
-  const fs::path sheets = game / "shifts";
-  fs::create_directories(sheets);
+  const fs::path grids = game / "shifts";
+  fs::create_directories(grids);
   fs::create_directories(game / "_hockeymon" / "shifts");
   const fs::path outside = game.parent_path() / "outside";
   fs::create_directory(outside);
   const auto check = [&](const fs::path& file) { return Said(CheckStillsOutput(game, file)); };
-  same(check(outside / "sheet.png"), "OK", "a picture outside the game");
-  same(check(sheets / "sheet.png"), "OK", "one under the game's shifts");
-  same(check(game / "sheet.png"), "OK", "one in the game directory");
-  same(check(outside / "sheet.PNG"), "OK", "an ending in capital letters");
+  same(check(outside / "grid.png"), "OK", "a picture outside the game");
+  same(check(grids / "grid.png"), "OK", "one under the game's shifts");
+  same(check(game / "grid.png"), "OK", "one in the game directory");
+  same(check(outside / "grid.PNG"), "OK", "an ending in capital letters");
   // A name that is no picture's.
-  for (const char* name : {"sheet", "sheet.jpg", "sheet.png.txt", ".png", "sheet.pngx"})
+  for (const char* name : {"grid", "grid.jpg", "grid.png.txt", ".png", "grid.pngx"})
     same(
         check(outside / name),
-        "INVALID_ARGUMENT: " + (outside / name).string() + " does not end in .png: a sheet of stills is a PNG picture",
+        "INVALID_ARGUMENT: " + (outside / name).string() + " does not end in .png: a grid of stills is a PNG picture",
         std::string("a name that is no PNG's: ") + name);
   // A directory that is not there.
   same(
-      check(outside / "none" / "sheet.png"),
-      "NOT_FOUND: " + (outside / "none" / "sheet.png").string() + " cannot be written: " + (outside / "none").string() +
+      check(outside / "none" / "grid.png"),
+      "NOT_FOUND: " + (outside / "none" / "grid.png").string() + " cannot be written: " + (outside / "none").string() +
           " is not a directory",
       "a directory that is not there");
   // The game's private state, at any depth and however it is named.
   const std::string kept =
-      " lies in the game's private state, which holds what the game keeps: a sheet of stills goes under " +
-      sheets.string() + ", which is where it is written without --out, or outside the game";
+      " lies in the game's private state, which holds what the game keeps: a grid of stills goes under " +
+      grids.string() + ", which is where it is written without --out, or outside the game";
   for (const fs::path& file :
-       {game / "_hockeymon" / "sheet.png",
-        game / "_hockeymon" / "shifts" / "sheet.png",
-        game / "shifts" / ".." / "_hockeymon" / "shifts" / "sheet.png"})
+       {game / "_hockeymon" / "grid.png",
+        game / "_hockeymon" / "shifts" / "grid.png",
+        game / "shifts" / ".." / "_hockeymon" / "shifts" / "grid.png"})
     same(check(file), "INVALID_ARGUMENT: " + file.string() + kept, "a picture in the game's private state");
   fs::create_directory_symlink(game / "_hockeymon" / "shifts", outside / "link");
   same(
-      check(outside / "link" / "sheet.png"),
-      "INVALID_ARGUMENT: " + (outside / "link" / "sheet.png").string() + kept,
+      check(outside / "link" / "grid.png"),
+      "INVALID_ARGUMENT: " + (outside / "link" / "grid.png").string() + kept,
       "a link into the private state");
   // A directory whose name begins as the private state's is none of it.
   fs::create_directory(game / "_hockeymon2");
-  same(check(game / "_hockeymon2" / "sheet.png"), "OK", "a directory that is named nearly as the private state");
+  same(check(game / "_hockeymon2" / "grid.png"), "OK", "a directory that is named nearly as the private state");
   // The stem of a video beside it, by each ending another program's cleaning takes for a video's, in small and
   // in capital letters.
   for (const char* video : {"clip.mp4", "clip.mkv", "clip.m4v", "clip.mov", "clip.avi", "clip.MP4", "clip.Mov"}) {
@@ -1542,7 +1539,7 @@ void Outputs() {
         check(outside / "clip.png"),
         "INVALID_ARGUMENT: " + (outside / "clip.png").string() + " has the name of the video " + video +
             " beside it but for its ending, and a picture that is named as a video is removed when another program "
-            "cleans the game directory of extracted frames: give the sheet another name",
+            "cleans the game directory of extracted frames: give the grid another name",
         std::string("the stem of ") + video);
     fs::remove(outside / video);
   }
@@ -1567,20 +1564,20 @@ void Outputs() {
   // A name in the directory the command stands in.
   const fs::path here = fs::current_path();
   fs::current_path(outside);
-  same(Said(CheckStillsOutput(game, "sheet.png")), "OK", "a name without a directory");
+  same(Said(CheckStillsOutput(game, "grid.png")), "OK", "a name without a directory");
   expect(
       absl::IsInvalidArgument(CheckStillsOutput(game, "a.b.png")),
       "A name without a directory, beside a video of its stem");
   fs::current_path(here);
   // A player video's own name: what `video` writes under GAME/shifts.
-  Spit(sheets / "game-a-shifts-home-17-program_4k-3-v1.mp4", "a video");
+  Spit(grids / "game-a-shifts-home-17-program_4k-3-v1.mp4", "a video");
   expect(
-      absl::IsInvalidArgument(CheckStillsOutput(game, sheets / "game-a-shifts-home-17-program_4k-3-v1.png")),
+      absl::IsInvalidArgument(CheckStillsOutput(game, grids / "game-a-shifts-home-17-program_4k-3-v1.png")),
       "The stem of a player's video");
   same(
-      check(sheets / "game-a-shifts-home-17-program_4k-3-stills-v1.png"),
+      check(grids / "game-a-shifts-home-17-program_4k-3-stills-v1.png"),
       "OK",
-      "a sheet's own name beside the player's video");
+      "a grid's own name beside the player's video");
 }
 
 } // namespace
@@ -1597,7 +1594,7 @@ int main() {
   Regions();
   Crops();
   KeyPictures();
-  Sheets();
+  Grids();
   Archives();
   Published();
   Outputs();

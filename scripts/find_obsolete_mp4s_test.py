@@ -458,7 +458,7 @@ class PlexLinksTest(unittest.TestCase):
             'b_telemetry-1/shifts/b_telemetry-1-sheet-shifts-3-v2.csv',
             'tracking-/shifts/tracking--sheet-shifts-3-v1.csv',
             'tracking-/shifts/tracking--sheet-shifts-3-v2.csv',
-            # A sheet of stills as `hstream-shifts stills` names one, GAME-shifts-SIDE-NUMBER-KIND[-N]-stills-vK.png:
+            # A grid of stills as `hstream-shifts stills` names one, GAME-shifts-SIDE-NUMBER-KIND[-N]-stills-vK.png:
             # of an archive without a number, of a player without one, and in those games.
             'game/shifts/game-shifts-away-u1-tracking-stills-v1.png',
             'game/shifts/game-shifts-home-07-stitched-44288-stills-v12.png',

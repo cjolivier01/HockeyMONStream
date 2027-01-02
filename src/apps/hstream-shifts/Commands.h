@@ -147,7 +147,7 @@ inline constexpr char kScanSummary[] =
 int Scan(const std::vector<std::string>& arguments);
 int RunScanProgram(const std::vector<std::string>& arguments);
 // stills GAME --player SIDE:NUMBER [--shifts NAME | --run N] [--out FILE.png] [--game-id ID]
-// A sheet of stills is cut out of an archive's key pictures, which takes the decoder: the command is the
+// A grid of stills is cut out of an archive's key pictures, which takes the decoder: the command is the
 // second one of the scan's program (ScanMain.cpp). `Stills` is the command, in that program; `RunStillsProgram`
 // is the tool's `stills`, which starts the program as `RunScanProgram` does, with `kStillsWord` before the
 // command's words: the program's first word then, which no scan takes, so that a game directory of any name
