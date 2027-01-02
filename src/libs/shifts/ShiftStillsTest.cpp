@@ -1212,11 +1212,19 @@ void Archives() {
     expect(pictures.ok(), "This build decodes: " + Said(pictures.status()));
     expect(CheckStillDecoder().ok(), "And says so before anything is opened");
   } else {
-    const std::string begins =
-        "this build cannot decode the archive's pictures: libavcodec here has no software decoder for H.264 (";
+    // The reader's own refusal, whose words its own test holds, between whose pictures they are and where
+    // stills are made: the whole sentence.
+    const auto reader = media::KeyframeReader::Open(game / kArchive, *index);
+    const std::string reason(reader.status().message());
+    const std::string ends = "): the key-frame reader decodes on the CPU";
     expect(
-        unimplemented(pictures.status(), begins) && unimplemented(pictures.status(), ")" + where),
-        "A build without a software decoder: " + Said(pictures.status()));
+        unimplemented(reader.status(), "libavcodec here has no software decoder for H.264 (") &&
+            reason.size() > ends.size() && reason.compare(reason.size() - ends.size(), ends.size(), ends) == 0,
+        "The reader's refusal: " + Said(reader.status()));
+    same(
+        Said(pictures.status()),
+        "UNIMPLEMENTED: this build cannot decode the archive's pictures: " + reason + where,
+        "a build without a software decoder for the archive's codec");
     std::cout << "NOTE: this build decodes no H.264 in software: the archive's pictures are refused by name\n";
   }
   // Before anything is opened: refused where the build decodes neither codec.
@@ -1224,14 +1232,41 @@ void Archives() {
       media::KeyframeReader::DecodesInSoftware(media::Mp4Index::Codec::kHevc);
   const absl::Status decoder = CheckStillDecoder();
   expect(decoder.ok() == either, "Whether this build decodes at all: " + Said(decoder));
+#ifdef HSTREAM_TEST_NO_SOFTWARE_DECODER
+  // This program is the one that stands in for a build without a software decoder: it has to be one.
+  expect(!either, "The stand-in for a build without a software decoder decodes");
+#endif
   if (!either) {
-    const std::string begins =
-        "this build cannot decode an archive's pictures: libavcodec here has no software decoder for H.264 or for "
-        "HEVC (";
-    expect(
-        unimplemented(decoder, begins) && unimplemented(decoder, ")" + where),
-        "The refusal before anything is opened: " + Said(decoder));
+    // The whole sentence: the decoders libavcodec has for the two codecs, which all decode on hardware, by name,
+    // or that it has none at all.
+    std::string h264, hevc;
+    media::KeyframeReader::DecodesInSoftware(media::Mp4Index::Codec::kH264, &h264);
+    media::KeyframeReader::DecodesInSoftware(media::Mp4Index::Codec::kHevc, &hevc);
+    const std::string others = h264.empty() ? hevc : hevc.empty() ? h264 : h264 + ", " + hevc;
+    same(
+        Said(decoder),
+        "UNIMPLEMENTED: this build cannot decode an archive's pictures: libavcodec here has no software decoder "
+        "for H.264 or for HEVC (" +
+            (others.empty() ? std::string("it has no decoder for either at all")
+                            : "it has " + others + ", which decode on hardware") +
+            ")" + where,
+        "the refusal before anything is opened");
   }
+#ifdef HSTREAM_TEST_NO_SOFTWARE_DECODER
+  // And in this program, whose libavcodec lists no decoder, both sentences to the letter.
+  same(
+      Said(decoder),
+      "UNIMPLEMENTED: this build cannot decode an archive's pictures: libavcodec here has no software decoder for "
+      "H.264 or for HEVC (it has no decoder for either at all)" +
+          where,
+      "the refusal before anything is opened, where libavcodec lists no decoder");
+  same(
+      Said(pictures.status()),
+      "UNIMPLEMENTED: this build cannot decode the archive's pictures: libavcodec here has no software decoder for "
+      "H.264 (it has no decoder for it at all): the key-frame reader decodes on the CPU" +
+          where,
+      "the refusal of the archive's pictures, where libavcodec lists no decoder");
+#endif
 
   // The game's archive as the list does not know it: gone, and another file of its name.
   const fs::path elsewhere = NewGame();

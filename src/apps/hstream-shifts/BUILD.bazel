@@ -221,11 +221,12 @@ py_test(
 )
 
 # Preloaded by the stills tool test into the program that reads pictures, to stand in for a libavcodec
-# without a decoder that decodes on the CPU, which is what the Jetson has.
+# without a decoder that decodes on the CPU, which is what the Jetson has. The source stands beside the
+# library's test, which links it into a program of its own.
 cc_binary(
     name = "no_software_decoder_shim.so",
     testonly = True,
-    srcs = ["NoSoftwareDecoderShim.c"],
+    srcs = ["//src/libs/shifts:NoSoftwareDecoderShim.c"],
     linkshared = True,
 )
 

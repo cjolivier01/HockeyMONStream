@@ -1485,6 +1485,38 @@ cc_test(
     ],
 )
 
+# A libavcodec without a decoder, for two tests: linked into the program below, and preloaded as a shared
+# library by the stills tool test (`//src/apps/hstream-shifts:no_software_decoder_shim.so`).
+exports_files(["NoSoftwareDecoderShim.c"])
+
+# The same cases in a program whose libavcodec lists no decoder at all, which is how the Jetson's answers for an
+# archive's codecs as far as decoding on the CPU goes: the library's refusals for such a build, to the letter, on
+# a host that decodes. The shim is one of the program's own sources, so the key-frame reader's question finds
+# its answer before libavcodec's; the test fails if the program decodes all the same.
+cc_test(
+    name = "shift_stills_no_decoder_test",
+    size = "small",
+    srcs = [
+        "NoSoftwareDecoderShim.c",
+        "ShiftStillsTest.cpp",
+    ],
+    local_defines = ["HSTREAM_TEST_NO_SOFTWARE_DECODER"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":stills",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/media:keyframe_reader",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/media:synthetic_mp4",
+        "@opencv_linux//:images",
+    ],
+)
+
 cc_test(
     name = "shift_still_settings_test",
     size = "small",
