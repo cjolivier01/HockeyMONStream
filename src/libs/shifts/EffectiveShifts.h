@@ -10,8 +10,8 @@
 #include "hstream/src/libs/shifts/ShiftSettings.h"
 
 // A list's shifts as a person's statements leave them. This is how whatever shows a person shifts or cuts
-// them reads a list: never without the game's corrections applied. (`hstream-shifts list` still prints a list
-// as it was written; `video` reads through this.) The function is pure, and it is written so that a new
+// them reads a list: never without the game's corrections applied. (`hstream-shifts list`, `video` and
+// `correct` read a list's shifts through this.) The function is pure, and it is written so that a new
 // detection cannot bring back a shift a person removed. docs/shift-videos.md has the rules with what each is
 // for.
 //

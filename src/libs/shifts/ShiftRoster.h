@@ -30,7 +30,7 @@ inline constexpr size_t kMaximumRosterBytes = size_t{64} << 10;
 
 struct RosterPlayer {
   std::string number; // the number worn: the key, once on its side
-  bool goalie = false; // the document's `role`: `goalie`; a skater has none
+  bool goalie = false; // the document's `role`: `goalie`; a skater's is `skater`, or none, as an edit writes it
   bool dressed = true; // the document's `dressed`; false marks a player of the season who did not play
   // The document's `known_as`: the number a scoresheet lists the player under and the one an analyst's table
   // uses, where they are not the number worn. Empty: the number worn.

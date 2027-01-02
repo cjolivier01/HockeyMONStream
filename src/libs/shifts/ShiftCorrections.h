@@ -88,8 +88,8 @@ absl::StatusOr<std::string> PrintCorrectionsForSave(const LoadedCorrections& loa
 
 // ---- Edits of a game's corrections ---------------------------------------------------------------------------
 // What a command that corrects does to the document's tree before the one save. Each changes the tree where
-// it stands and keeps what it does not speak of, members a newer build wrote among them. Nothing is ever
-// removed: a statement that is taken back stays in the file, marked `void`.
+// it stands and keeps what it does not speak of, members a newer build wrote among them. No statement is ever
+// removed: one that is taken back stays in the file, marked `void`.
 
 // The tree an edit begins from: the loaded document itself, which the edit then changes where it stands, or a
 // new one for a game without corrections. What was loaded takes one edit and one save.

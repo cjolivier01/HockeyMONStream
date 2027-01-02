@@ -696,20 +696,26 @@ A player's line says, each part only where it has something to say:
   with an archive of 13.5 GB on a local disk and videos of three players,
   `list` took 0.05 s, against 0.01 s without a video. A video is held to each
   way it can have been cut: with `--include-uncertain` or without, with
-  `--no-trim` or without. So a correction that changes no picture of a video
-  leaves it current: a stay that grows where no play is, or past the
-  archive's end. Where that archive cannot be opened the line says `video not
-  checked`, and the reason is said once on the standard error. The game's id
-  is its directory's name for this, as for `video` without `--game-id`.
+  `--no-trim` or without. So a correction after which a cut would write the
+  same ranges under the same chapters leaves the video current: a stay that
+  grows where no play is, or past the archive's end. One that moves no
+  picture and changes a chapter's words does not: a shift the video does not
+  hold, taken out of the list by a span-scoped `off`, makes `Shift 1 of 3`
+  into `Shift 1 of 2`, and the video is out of date. Where that archive
+  cannot be opened the line says `video not checked`, and the reason is said
+  once on the standard error. The game's id is its directory's name for
+  this, as for `video` without `--game-id`.
 
 The line `corrections:` says how many statements of the game's corrections
 apply to this list, and how many of them say what the list says already, as a
 confirmation does. A statement that was taken back is not counted, so a list
 whose every statement was taken back prints what the list without corrections
-prints. After the players come the time nobody was named for, the periods,
-which are estimates from the play and never a game clock, a side's report,
-the numbers read often that no roster holds, the checks and the list's
-warnings, each where the list has any.
+prints. That is said of a list that is shown: the corrections keep the clock
+they were made on through every undo, so a list on another clock is still
+refused ("A game's corrections"). After the players come the time nobody was
+named for, the periods, which are estimates from the play and never a game
+clock, a side's report, the numbers read often that no roster holds, the
+checks and the list's warnings, each where the list has any.
 
 The checks are questions for a person, not faults. A goalie, by the list or
 by the roster, is not counted among a side's skaters, is not asked for a
@@ -756,10 +762,13 @@ of "A game's corrections", then `not in the video` where a player's video
 leaves it out, and `for review`. A candidate's line begins with its number,
 written `c2`, and ends with the decoder that shows it. The times are positions
 in the list's own archive, which is what a player shows while that archive
-plays; a list that names no archive prints game time, and the line under the
-shifts says which. Last come his videos under `GAME/shifts`, each with whether
-a cut made now would write it again as it is (`current`, `out of date`, or
-`not checked` without its archive).
+plays, where the list names its archive and says where it begins; any other
+list prints game time, one that says where its run begins and names no
+archive among them. The line under the shifts says which, and a time typed
+to `correct --player` is taken by the same rule ("Times"). Last come his
+videos under `GAME/shifts`, each with whether a cut made now would write it
+again as it is (`current`, `out of date`, or `not checked` without its
+archive).
 
 `--review N` prints what to look at first: "What to look at first" has it.
 
@@ -803,7 +812,9 @@ on no roster and what is to check are not in it.
 `list` writes nothing into the game and takes no lock: a document is replaced
 whole, so a reader finds the one from before a save or the one after it. It
 reads the baseline's `shifts` section, since what a video holds and what is
-for review are settings, and ends with status 78 where a key of it is missing.
+for review are settings, and ends with status 78 where a key of it is
+missing; but for `--format chapters`, which prints a video's chapters from
+its sidecar and reads no baseline.
 
 ### The document
 
@@ -920,7 +931,7 @@ the output is gone, it says what the system said and ends with status 1.
 | 65 | refused by name: a line or a member of the imported file, a game id or an archive name that is not UTF-8, an archive start that is neither recorded nor given, a given start that is not the recorded one, a document of another schema, more than one list to choose from; for `list` also corrections that were made on another clock, and a player whose clips are asked for and who has none |
 | 69 | the game directory, the file to import or the list asked for is not there; for `list` also a player the list does not hold, and a video whose chapters are asked for |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command. `list` writes nothing and never returns it |
-| 78 | `import`: the baseline's `workflow.poll_interval_ms` is missing or is not a whole number of milliseconds from 1 to 60000. `list`: a key of the baseline's `shifts` section is missing or malformed, said by its name |
+| 78 | `import`: the baseline's `workflow.poll_interval_ms` is missing or is not a whole number of milliseconds from 1 to 60000. `list`, but for `--format chapters`: a key of the baseline's `shifts` section is missing or malformed, said by its name |
 | 130 | it was stopped |
 
 `cut` writes into no game and reads no baseline: it never returns 78, and its
@@ -1345,8 +1356,9 @@ later.
 
 The statements of a player are applied in the order of the file, so a later
 one wins where two speak of the same time. A statement with `"void": true` was
-taken back and is passed over. Then each shift has a state, which `list
---player` and `video --dry-run` print at the end of its line:
+taken back and is passed over. Then each shift has a state. `list --player`
+prints it after the shift's reads, before `not in the video` and
+`for review`, and `video --dry-run` at the end of the shift's line:
 
 | State | When | In a video |
 | --- | --- | --- |
@@ -1384,8 +1396,10 @@ lock and is refused where somebody else saved meanwhile ("Another editor saved
 these corrections. Reopen before saving."). `correct` reads, changes and saves
 under the lock, so no other command's save lies between; the rule is for an
 editor that holds the document open. `redo` lists the actions that were taken
-back, in that order, and `action` numbers what one command said: its
-statements are taken back together.
+back and can still be brought back, in the order they were taken back: a redo
+takes the last of them out of the list, and a new command empties it.
+`action` numbers what one command said: its statements are taken back
+together.
 
 ### Sizes and times to expect
 
@@ -1602,8 +1616,8 @@ most:
 | `own` | `home` or `away`; left out until somebody says |
 | `teams.home`, `teams.away` | a side's `players`, 64 at most; a side that is left out has none |
 | `players[].number` | the number worn in this game, the key, once on its side; the same number on the other side is another player |
-| `players[].role` | `goalie`; a skater has none |
-| `players[].dressed` | `false` for a player who did not play; left out otherwise |
+| `players[].role` | `goalie`. `roster` writes none for a skater; a reader also takes `skater`, and refuses any other word |
+| `players[].dressed` | `false` for a player who did not play. `roster` leaves it out otherwise; a reader also takes `true` |
 | `players[].known_as` | the number another source has the same player under, where it is not the number worn: `scoresheet` and `analyst`, each one or two digits. No command takes it from a person yet; `roster` shows it, keeps it where a side is typed again, and copies it with its player under `--copy-from` |
 
 It holds no name and no note about a player. A sweater without a number is
@@ -1686,10 +1700,29 @@ not written, and the command says so.
 A shift's number is its place among all of the player's shifts in game order:
 the ones a video holds, the ones left out, and the ones a person dropped,
 which stay in the list as dropped. `list --player`, a video's chapters
-("Shift 5 of 14") and its sidecar all use it. So dropping, confirming and
-giving away renumber nothing: a person who watched one video and dropped
-shift 5 can drop shift 9 next. Adding a shift before others, cutting one in
-two, a span-scoped `off` over a whole shift, and a new detection renumber.
+("Shift 5 of 14") and its sidecar all use it. So dropping a shift that no
+other shift of the player overlaps renumbers nothing, and neither does
+confirming one that no other shift of his touches or overlaps: a person who
+watched one video and dropped shift 5 can drop shift 9 next. Giving a shift
+away is a drop for the one player and an `on` for the other.
+
+What can renumber a player's shifts:
+
+- a shift added before others, as a shift given to him can be;
+- a shift cut in two;
+- a span-scoped `off` over a whole shift;
+- a new detection;
+- an `on` that touches or overlaps more than one of his shifts, which a
+  confirmation is where the shift touches or overlaps another: an `on` joins
+  the standing shifts it touches or overlaps into one shift, with a dropped
+  one of which it covers half or more. The whole of the joined shift then
+  counts as spoken for, the part nobody looked at too: a video holds it, and
+  it is no longer shown for review;
+- a drop of a shift that another shift of his overlaps. Where the dropped
+  time covers half of the other shift or more, that one is dropped with it
+  and keeps its number; otherwise the dropped time is cut out of it as a
+  span-scoped `off` cuts it, which can cut it in two, or leave a piece
+  shorter than `shifts.correct.minimum_piece_seconds`, which goes with it.
 
 That is why a number is taken through what the person looked at:
 
@@ -1725,18 +1758,24 @@ second after the first.
   through the sidecar's ranges. Both have to lie in one range: the video shows
   other time between two, and a span over a join would speak of time nobody
   saw. A position the video does not have is refused.
-- With `--player` they are positions in the list's own archive, which is what
-  a player shows while that archive plays. A list that names no archive takes
-  game time only.
+- With `--player` they are on the clock `list` prints that list's times on,
+  by one rule for both commands, so a time read off `list --player` is the
+  time the command takes: positions in the list's own archive, which is what
+  a player shows while that archive plays, where the list names its archive
+  and says where it begins. Any other list takes game time only, and has to
+  be told so with `--clock game`: one that names no archive, also where it
+  says where its run begins, and one that names its archive and not where it
+  begins. Without `--clock game` the command is refused there, and nothing
+  is written.
 - With `--clock game` they are game time, whatever else is named.
 
 ### Undo and redo
 
 `--undo` takes back the newest command whose statements still apply, all of
 its statements together, and prints them. `--redo` brings back what was taken
-back last. Nothing is removed from the file: a statement that is taken back
-stays, marked `void`. A new command after an undo ends what a redo can bring
-back.
+back last. No statement is removed from the file: one that is taken back
+stays, marked `void`, and a redo takes that mark away again. A new command
+after an undo ends what a redo can bring back.
 
 ```
 $ hstream-shifts correct ~/Videos/game-a --undo
@@ -1747,10 +1786,13 @@ home:22: 1 shift, on ice 00:00:08.000, video holds 0: 1 uncertain, 1 to review
 home:4: 1 shift, on ice 00:00:18.000
 ```
 
-With every command taken back, `list` prints what it printed before the
-first, but for the state of a video that was cut in between, which is out of
-date now. A video that is cut then is the first video's bytes again, under the
-next version, and `list` prints its first bytes.
+With every command taken back, `list` prints of the list they were made on
+what it printed before the first, but for the state of a video that was cut
+in between, which is out of date now. A video that is cut then is the first
+video's bytes again, under the next version, and `list` prints its first
+bytes. One thing stays: the corrections keep the `clock` their commands gave
+them, so a list of the game that is on another clock, which `list` printed
+before the first command, stays refused.
 
 ### What it does to a game, and what it refuses
 
@@ -1778,7 +1820,7 @@ takes back the command before.
 | 0 | the statements are written, or the list said that already |
 | 1 | it failed: a file could not be read or written, a document is not JSON, or a step failed after the save, where the line says that the corrections are saved: their directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes |
-| 65 | refused by name: a number the video or the player does not have, with what it has; a number that is another span in the newest video; a time that is no position, or lies over a join; a list without an archive that is given no `--clock game`; a shift given to the player who has it; a line-mate with no shift a video holds; a list on another clock; a document of another schema |
+| 65 | refused by name: a number the video or the player does not have, with what it has; a number that is another span in the newest video; a time that is no position, or lies over a join; a time typed without `--clock game` for a list that names no archive, or not where its archive begins; a shift given to the player who has it; a line-mate with no shift a video holds; a list on another clock; a document of another schema |
 | 69 | not there: the game directory, a list, the video's sidecar, a player the list does not hold, anything to undo or to redo |
 | 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command |
 | 78 | a key of the baseline's `shifts` section is missing or malformed, said by its name; or `workflow.poll_interval_ms` is |
@@ -1823,7 +1865,7 @@ times are positions in game-a-program_4k_output-with-audio-3.mp4
 review, and the N surest open candidates; of two that are as sure the earlier
 stands first. In a list that carries play, the candidates with no play in
 them come after all the others, and the line above them says how many they
-are (`20 of 411 candidates, the surest first, the 125 with no play in them
+are (`20 of 411 candidates, the surest first, the 116 with no play in them
 last`): they lie in an intermission or after the last whistle, where a
 decoder is as sure as anywhere and nobody gains time on the ice. In one game
 they were the 20 surest of 411. Such a candidate's line ends with `no play in
@@ -1931,7 +1973,10 @@ holds the same rules on every host by where each range begins and ends.
   number through a video's sidecar or through the list, a time through the
   sidecar's ranges or the list's archive.
 - `ShiftReview` says which shifts are for review and which candidates are
-  open, orders both, sums up a player and checks a list. It is pure.
+  open, orders both, sums up a player and checks a list. It also says which
+  clock a list's times are on for a person (`ArchiveOriginMs`): `list`
+  prints by it and `PlanCorrection` takes a time typed for a player by it,
+  so the two are one rule. It is pure.
 - `EffectiveShifts` applies the statements to a list, and is a pure function.
   `list`, `video` and `correct` read a list's shifts through it.
 - `ShiftClips` plans a player's clips (`PlanClips`), also pure, and hashes a
