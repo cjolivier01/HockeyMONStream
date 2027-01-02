@@ -94,9 +94,10 @@ SOLVE = ("solve GAME [--run N] [--from TIME] [--to TIME]\n"
 DETECT = "detect GAME [--run N] [--work-dir DIR] [--game-id ID]"
 
 
-def write_evidence(path, game, archive=None, origin=True, complete=True, frames_apart=15, **more):
+def write_evidence(path, game, archive=None, origin=True, complete=True, frames_apart=15, periods=None, **more):
     """One of the solver's made-up games as an evidence file: every box 60 by 150 pixels of a canvas of 4000 by
-    1000 that the Program camera shows whole, a read row where the stock reader read something, one period."""
+    1000 that the Program camera shows whole, a read row where the stock reader read something, and one period
+    from the first puck drop to the last whistle, or the `periods` given, each a (start_ns, end_ns)."""
     if path.exists():
         path.unlink()
     database = sqlite3.connect(path)
@@ -122,7 +123,10 @@ def write_evidence(path, game, archive=None, origin=True, complete=True, frames_
                          [(sample, ordinal, ns, track, left / 4, top / 4)
                           for sample, ordinal, ns, track, left, top in game["tracks"]])
     database.executemany("INSERT INTO play VALUES (?,?)", game["play"])
-    if game["play"]:
+    if periods is not None:
+        database.executemany("INSERT INTO periods VALUES (?,?,?)",
+                             [(number + 1, start, end) for number, (start, end) in enumerate(periods)])
+    elif game["play"]:
         database.execute("INSERT INTO periods VALUES (1,?,?)", (game["play"][0][0], game["play"][-1][1]))
     bound = {
         "run.id": RUN, "game.id": "game-a", "database.name": DATABASE, "run.samples": "12400",
@@ -558,8 +562,10 @@ def solve_by_files(made):
     assert ("warning: solved between two game times a person gave: what the evidence holds outside them was left "
             "out") in result.stdout.splitlines(), result.stdout
     cut = json.loads(part.read_text())
-    # The run's seconds 70.25 to 165.25: the second stretch of play whole, and the third up to the end.
+    # The run's seconds 70.25 to 165.25: the second stretch of play whole, and the third up to the end. The
+    # period goes on beyond both game times and is cut at each.
     assert cut["play"] == [[300000 + 80000 - 250, 300000 + 130000 - 250], [300000 + 150000 - 250, 465000]], cut["play"]
+    assert cut["periods"] == [{"number": 1, "start_ms": 370000, "end_ms": 465000}], cut["periods"]
     assert 0 < shifts_in(cut) < 30 and cut["warnings"] == [
         "solved between two game times a person gave: what the evidence holds outside them was left out"], (
             cut["warnings"])
@@ -570,30 +576,56 @@ def solve_by_files(made):
     # A run whose origin is a frame's time, as a launch states the time of its first pair: no bound of the play
     # is a whole millisecond of game time then, and the list states each to the nearest. A solve from a whistle
     # as the list states it, and one up to a puck drop, is a solve like another: the piece of play shorter than
-    # a millisecond that such a game time cuts off is left out of the list. The origins are 10,250 and 10,270
-    # frames of 1001/60000 s, a sixth of a millisecond above a millisecond and a sixth below one.
+    # a millisecond that such a game time cuts off, and the period that piece is all of, are left out of the
+    # list, and the solver is not given them. The origins are 10,250 and 10,270 frames of 1001/60000 s, a sixth
+    # of a millisecond above a millisecond and a sixth below one. Two periods here, the first stretch of play
+    # and the other two: the whistle ends the first and the puck drop begins the second, so nothing else of the
+    # evidence lies at either cut, and each solve is the solve of the run's twin, the same evidence at the whole
+    # millisecond its game times round to, where the same game time cuts at the whistle, or the puck drop,
+    # itself.
     def game_time(ms):
         return "%d:%02d:%02d.%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000)
 
+    def solved(listed):
+        """What of a list does not depend on its evidence file's name and bytes, or on its origin."""
+        return {member: listed.get(member) for member in ("players", "unnamed", "play", "periods", "teams",
+                                                          "warnings")}
+
+    stretches = made.game["play"]
+    two_periods = [(stretches[0][0], stretches[0][1]), (stretches[1][0], stretches[-1][1])]
     for origin in (171004166666, 171337833333):
-        framed = write_evidence(made.root / f"framed-{origin}.evidence", made.game, made.archive, **{
-            "origin.ns": str(origin), "origin.source": "launch.first-sample-time-ns"})
-        out = made.root / f"framed-{origin}.json"
+        rounded = (origin + 500000) // 1000000 * 1000000
+        framed, twin = (
+            write_evidence(made.root / f"{name}-{origin}.evidence", made.game, made.archive, periods=two_periods, **{
+                "origin.ns": str(begins), "origin.source": "launch.first-sample-time-ns"})
+            for name, begins in (("framed", origin), ("twin", rounded)))
+        out, twin_out = made.root / f"framed-{origin}.json", made.root / f"twin-{origin}.json"
         result = made.games.run("solve", "--evidence", framed, "--roster", roster, "--out", out)
         assert result.returncode == DONE and result.stderr == "", result
         whole = json.loads(out.read_text())
-        assert len(whole["play"]) == 3 and whole["clock"]["origin_ns"] == origin, whole["play"]
+        assert len(whole["play"]) == 3 and len(whole["periods"]) == 2 and whole["clock"]["origin_ns"] == origin, (
+            whole["play"], whole["periods"])
+        result = made.games.run("solve", "--evidence", twin, "--roster", roster, "--out", twin_out)
+        assert result.returncode == DONE and result.stderr == "", result
+        whole_twin = json.loads(twin_out.read_text())
+        assert whole_twin["clock"]["origin_ns"] == rounded != origin and solved(whole_twin) == solved(whole), (
+            origin, "the twin's whole list")
         first_whistle, second_drop = whole["play"][0][1], whole["play"][1][0]
-        for option, at, play in (("--from", first_whistle, whole["play"][1:]),
-                                 ("--to", second_drop, whole["play"][:1])):
+        assert (first_whistle, second_drop) == (whole["periods"][0]["end_ms"], whole["periods"][1]["start_ms"])
+        for option, at, play, period in (("--from", first_whistle, whole["play"][1:], whole["periods"][1]),
+                                         ("--to", second_drop, whole["play"][:1], whole["periods"][0])):
             result = made.games.run("solve", "--evidence", framed, "--roster", roster, "--out", out,
                                     option, game_time(at))
             assert (result.returncode, result.stderr) == (DONE, ""), (origin, option, result)
             listed = json.loads(out.read_text())
             assert listed["play"] == play and 0 < shifts_in(listed) < 30, (origin, option, listed["play"])
-            # The period is cut at the game time, where it goes on beyond it.
-            period = dict(whole["periods"][0], **({"start_ms": at} if option == "--from" else {"end_ms": at}))
+            # The period on this side of the game time, whole, and nothing of the other.
             assert listed["periods"] == [period], (origin, option, listed["periods"])
+            result = made.games.run("solve", "--evidence", twin, "--roster", roster, "--out", twin_out,
+                                    option, game_time(at))
+            assert (result.returncode, result.stderr) == (DONE, ""), (origin, option, result)
+            assert solved(json.loads(twin_out.read_text())) == solved(listed), (
+                origin, option, "the solve of the twin", base.shifts_of(listed))
     return document
 
 
@@ -1208,6 +1240,24 @@ def a_side_nobody_typed(made):
         solved = json.loads((typed / "_hockeymon" / "shifts" / "shifts-3.json").read_text())
         assert numbers(solved, "home") == [number] and numbers(solved, "away") == [], solved["players"]
         assert solved["warnings"][0] == untold, solved["warnings"]
+    # A typed side without a skater, a goalie alone whose number nobody wears: it tells nothing of the sweaters
+    # either, away gets no number, and the solver is left with nobody to find shifts for. The list says that of
+    # its decoders, and not that the evidence lacks something: it states the evidence's eight stretches of play.
+    alone = made.new_game(home="g30", away=None, evidence=made.long, archive=False)
+    result = made.games.run("solve", alone)
+    assert result.returncode == DONE and result.stderr == "", result
+    _, lines = progress(result.stdout)
+    assert lines[0].startswith("solved shifts-3.evidence with the roster of revision 1: 0 skaters, 0 shifts "), lines[0]
+    solved = json.loads((alone / "_hockeymon" / "shifts" / "shifts-3.json").read_text())
+    assert [(player["side"], player["number"], player.get("role")) for player in solved["players"]] == [
+        ("home", "30", "goalie")] and len(solved["play"]) == 8, (solved["players"], solved["play"])
+    assert solved["warnings"] == [
+        untold,
+        "the two sides' sweaters could not be told apart by colour: too few looks read a number only one side's "
+        "roster lists. A number both sides wear cannot be placed",
+        "of the solver's three decoders only these had a say: paths: the roster gives the solver no skater"], (
+            solved["warnings"])
+    assert ["warning: " + warning for warning in solved["warnings"]] == lines[3:6], lines
     # Evidence in which no number is read surely enough to be named.
     faint = made.cases.make_game(seed=6, minutes=10)
     faint["looks"] = [(k, ordinal, track, left, top, colour, (band[0], min(band[1], 500)),

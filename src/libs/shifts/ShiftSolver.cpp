@@ -455,6 +455,22 @@ absl::StatusOr<SolveResult> SolveToList(
           " of the game"));
     evidence = &cut;
   }
+  // Of the play and the periods, what a list states. A list states each end to the nearest millisecond of
+  // game time, and a stretch or a period whose two ends are one millisecond then is in none, as a shift of
+  // which nothing is left is in none. The decoders are not given it either: to them it would be play, and a
+  // period, like another, and the list would hold the shifts of a run whose play it does not state. A scan
+  // writes none that short. A game time cuts one: where the run's origin is no whole millisecond, a solve
+  // from the game time the list states for a whistle, or up to the one it states for a puck drop, leaves a
+  // piece shorter than a millisecond of the play beside it.
+  const auto unstated = [&](const auto& piece) { return clock->Ms(piece.end_ns) <= clock->Ms(piece.start_ns); };
+  if (std::any_of(evidence->play.begin(), evidence->play.end(), unstated) ||
+      std::any_of(evidence->periods.begin(), evidence->periods.end(), unstated)) {
+    if (evidence != &cut)
+      cut = whole_evidence;
+    cut.play.erase(std::remove_if(cut.play.begin(), cut.play.end(), unstated), cut.play.end());
+    cut.periods.erase(std::remove_if(cut.periods.begin(), cut.periods.end(), unstated), cut.periods.end());
+    evidence = &cut;
+  }
   const auto view = MakeSolverEvidence(*evidence);
   if (!view.ok())
     return view.status();
@@ -572,22 +588,13 @@ absl::StatusOr<SolveResult> SolveToList(
   generator.roster_sha256 = RosterSha256(roster);
   list.source.generator = generator;
 
-  // The periods and the play, each end to the nearest millisecond of game time. One whose two ends are one
-  // millisecond then is in no list, as a shift of which nothing is left is in none: where the run's origin
-  // is no whole millisecond, a solve from the game time the list states for a whistle, or up to the one it
-  // states for a puck drop, can cut a piece shorter than a millisecond off the play beside it.
+  // The periods and the play as the solver was given them, each end to the nearest millisecond of game time.
   list.play_source = "telemetry";
-  for (const EvidencePeriod& period : evidence->periods) {
-    const int64_t start_ms = clock->Ms(period.start_ns), end_ms = clock->Ms(period.end_ns);
-    if (end_ms > start_ms)
-      list.periods.push_back({period.number, start_ms, end_ms});
-  }
+  for (const EvidencePeriod& period : evidence->periods)
+    list.periods.push_back({period.number, clock->Ms(period.start_ns), clock->Ms(period.end_ns)});
   list.play.emplace();
-  for (const EvidenceStretch& stretch : evidence->play) {
-    const int64_t start_ms = clock->Ms(stretch.start_ns), end_ms = clock->Ms(stretch.end_ns);
-    if (end_ms > start_ms)
-      list.play->push_back({start_ms, end_ms});
-  }
+  for (const EvidenceStretch& stretch : evidence->play)
+    list.play->push_back({clock->Ms(stretch.start_ns), clock->Ms(stretch.end_ns)});
 
   // The players. A shift does not begin before the run does, and where a solve was given two game times,
   // none reaches outside them: a decoder lets a stay begin in the stoppage before the first play it sees.
@@ -717,10 +724,20 @@ absl::StatusOr<SolveResult> SolveToList(
     std::string had;
     for (const SolverDecoder decoder : vote.decoders)
       had += (had.empty() ? "" : ", ") + std::string(SolverDecoderName(decoder));
+    // And why, which is one of two things or both. A decoder has a say where it has somebody to find and its
+    // part of the evidence: decoders P and L a skater and an instant, decoder T somebody it is given, for
+    // which a goalie will do, and play, tracks and looks. The solver is left without a skater only where it
+    // was given none, by the roster or as a number suggested for a side nobody typed, and decoder T found
+    // none beyond that; and an evidence without an instant has no look.
+    std::string why;
+    if (paths.skaters.empty())
+      why = teams.a.goalies.empty() && teams.b.goalies.empty() ? "the roster gives the solver no skater and no goalie"
+                                                               : "the roster gives the solver no skater";
+    if (view->play.empty() || view->tracks() == 0 || view->looks() == 0)
+      why += std::string(why.empty() ? "" : ", and ") + "the evidence holds no play, no tracked box or no look";
     list.warnings.push_back(
         "of the solver's three decoders " +
-        (had.empty() ? std::string("none had a say") : "only these had a say: " + had) +
-        ": the evidence holds no play, no tracked box or no look");
+        (had.empty() ? std::string("none had a say") : "only these had a say: " + had) + ": " + why);
   }
   if (Stated(evidence->meta, evidence_key::kAllowedDrawnPicture) == "1")
     list.warnings.push_back(

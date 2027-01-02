@@ -116,7 +116,8 @@ struct SolveResult {
 //   sample, and none reaches outside the two game times a request gives. Two game times between which the
 //   evidence holds no instant are refused with the game times the run lies between. The play and the periods
 //   are the evidence's, each end to the nearest millisecond; a stretch and a period whose two ends are one
-//   millisecond then, as a game time can cut one, are in no list.
+//   millisecond then, as a game time can cut one, are in no list and are not given to the solver: the
+//   decoders see the play and the periods the list states.
 //   Numbers: a confidence, the mean votes and the mean posterior are kept to three decimals, rounded as
 //   the measured program rounds them.
 //   `best_look`: of the looks that count for the shift's reads, the one the reader is surest of, the

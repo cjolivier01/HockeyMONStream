@@ -1318,6 +1318,20 @@ bool Warns(const ShiftList& list, const std::string& words) {
 bool WarnsWhole(const ShiftList& list, const std::string& sentence) {
   return std::find(list.warnings.begin(), list.warnings.end(), sentence) != list.warnings.end();
 }
+int64_t ShiftsOf(const ShiftList& list) {
+  int64_t shifts = 0;
+  for (const Player& player : list.players)
+    shifts += static_cast<int64_t>(player.shifts.size());
+  return shifts;
+}
+// A list's text with another list's origin in the two places that state one: what of a list does not depend
+// on the part of a millisecond its run begins at.
+std::string TextAtTheOriginOf(ShiftList list, const ShiftList& other) {
+  list.clock.origin_ns = other.clock.origin_ns;
+  if (list.source.archive && other.source.archive)
+    list.source.archive->start_time_ms = other.source.archive->start_time_ms;
+  return Take(PrintShiftList(list), "a list's text");
+}
 constexpr char kHome[] = "11,12,13,14,15,16,17,18,19,21";
 constexpr char kAway[] = "31,32,33,34,35,36,37,38,39,41";
 
@@ -1868,6 +1882,26 @@ void TheListsOfOtherGames() {
         "no_play: the list says which decoders had a say");
     Expect(ValidateShiftList(result.list).ok(), "no_play: a list all the same");
   }
+  // Play and looks and no tracked box, and play and tracks and no look: decoder T has no say without either,
+  // the other two have theirs, and the sentence is that one.
+  for (const bool tracked : {false, true}) {
+    Evidence evidence = Scanned("same_twice");
+    if (tracked) {
+      evidence.looks.clear();
+      evidence.reads.clear();
+    } else {
+      evidence.tracks10.clear();
+    }
+    const std::string what = tracked ? "An evidence without a look" : "An evidence without a tracked box";
+    const SolveResult result = Take(SolveToList(evidence, RosterOf(kHome, kAway), baseline, model, Request()), what);
+    Expect(
+        !evidence.instants.empty() && result.list.play && result.list.play->size() == 3 &&
+            WarnsWhole(
+                result.list,
+                "of the solver's three decoders only these had a say: lineup, presence: the evidence holds no play, "
+                "no tracked box or no look"),
+        what + ": the list says which decoders had a say");
+  }
   // An evidence without an instant: no decoder has a say, and the list says so and holds the roster's players
   // without a shift. Two game times hold no less of it than it has, so they are not refused.
   {
@@ -1897,6 +1931,80 @@ void TheListsOfOtherGames() {
         cut.ok() && cut->shifts == 0 &&
             Warns(cut->list, "solved between two game times a person gave: what the evidence holds outside them"),
         "No instant, between two game times: the same list, and not a refusal: " + cut.status().ToString());
+  }
+  // A roster that gives the solver no skater, on evidence that holds play, tracks and looks. Decoders P and L
+  // have nobody to find, and the list says that and not a want of the evidence. A goalie is somebody on the
+  // roster to decoder T, which has a say beside him and finds no number; a sweater without a number and a
+  // player who is not dressed are not given to the solver, and with them alone no decoder has a say. The
+  // goalies' numbers, 30 and 40, are numbers nobody wears. The sentences whole.
+  {
+    const std::string paths_alone = "of the solver's three decoders only these had a say: paths: ";
+    const std::string none = "of the solver's three decoders none had a say: ";
+    const std::string no_skater = "the roster gives the solver no skater";
+    const std::string nobody = "the roster gives the solver no skater and no goalie";
+    const std::string lacking = "the evidence holds no play, no tracked box or no look";
+    const auto decoders = [](const ShiftList& list) {
+      std::vector<std::string> said;
+      for (const std::string& warning : list.warnings)
+        if (warning.rfind("of the solver's three decoders", 0) == 0)
+          said.push_back(warning);
+      return said;
+    };
+    struct Typed {
+      const char* game;
+      const char* home;
+      const char* away;
+      std::string sentence;
+    };
+    // The third roster is of ten minutes in which every number shows again and again: a typed side without
+    // a skater tells nothing of the sweaters, so the side nobody typed gets no number, and nobody is solved.
+    for (const Typed& typed : std::vector<Typed>{
+             {"same_twice", "g30", "g40", paths_alone + no_skater},
+             {"same_twice", "g30", "", paths_alone + no_skater},
+             {"number_the_roster_lacks", "g30", "", paths_alone + no_skater},
+             {"same_twice", "u1,x21,g30", "u2", paths_alone + no_skater},
+             {"same_twice", "u1", "", none + nobody},
+             {"same_twice", "x17,x18", "", none + nobody},
+             {"number_the_roster_lacks", "u1", "x31", none + nobody}}) {
+      const std::string what =
+          std::string(typed.game) + " with home typed as " + typed.home + " and away as [" + typed.away + "]";
+      const Evidence evidence = Scanned(typed.game);
+      const SolveResult result =
+          Take(SolveToList(evidence, RosterOf(typed.home, typed.away), baseline, model, Request()), what);
+      Expect(
+          result.skaters == 0 && result.shifts == 0 && result.candidates == 0 && !evidence.looks.empty() &&
+              !evidence.tracks10.empty() && result.list.play && !result.list.play->empty() &&
+              result.list.play->size() == evidence.play.size(),
+          what + ": no skater is solved, on evidence with looks and tracks whose play the list states");
+      Expect(
+          decoders(result.list) == std::vector<std::string>({typed.sentence}),
+          what + ": the list says which decoders had a say, and why: " +
+              (decoders(result.list).empty() ? std::string("nothing") : decoders(result.list)[0]));
+      Expect(ValidateShiftList(result.list).ok(), what + ": a list: " + ValidateShiftList(result.list).ToString());
+    }
+    // Both at once: no skater, and an evidence without play, or without an instant.
+    const SolveResult still =
+        Take(SolveToList(Scanned("no_play"), RosterOf("g30", "g40"), baseline, model, Request()), "goalies, no play");
+    Expect(
+        decoders(still.list) == std::vector<std::string>({none + no_skater + ", and " + lacking}),
+        "Two goalies and no play: no decoder had a say, for both reasons");
+    Evidence empty = Scanned("same_twice");
+    empty.instants.clear();
+    empty.looks.clear();
+    empty.reads.clear();
+    empty.tracks10.clear();
+    empty.play.clear();
+    empty.periods.clear();
+    const SolveResult bare =
+        Take(SolveToList(empty, RosterOf("u1", "u2"), baseline, model, Request()), "nobody to solve, no instant");
+    Expect(
+        decoders(bare.list) == std::vector<std::string>({none + nobody + ", and " + lacking}),
+        "Nobody the solver is given and no instant: no decoder had a say, for both reasons");
+    // The longest the sentence gets is a warning a list takes, and it names no command and no option.
+    const std::string longest = none + nobody + ", and " + lacking;
+    Expect(
+        longest.size() <= 256 && longest.find('`') == std::string::npos && longest.find("--") == std::string::npos,
+        "The sentence at its longest: " + std::to_string(longest.size()) + " characters");
   }
   // What a scan noted of its run.
   {
@@ -2556,6 +2664,12 @@ void BetweenTwoGameTimes() {
   // periods, the first two stretches of play and the rest; the whistle ends the first, the puck drop
   // begins the second. The two origins are 10,250 and 10,270 frames of 1001/60000 s: a sixth of a
   // millisecond above a millisecond, and a sixth below one.
+  //   The solver is not given the piece either. Each run has a twin: the same evidence at the whole
+  // millisecond its game times round to, where the same game time cuts at the whistle, and at the puck
+  // drop, itself, and leaves nothing. The whistle ends a period and the puck drop begins one, and no instant
+  // and no tracked box lies within a millisecond of either, so with the piece out the two cuts hold the same
+  // evidence: a solve of the run is the solve of its twin but for the origin the list states. Given the
+  // piece, the decoders would take it for play and for a period, and place skaters by it.
   {
     const auto stretches = [](const std::vector<Span>& play, const std::vector<Span>& all, size_t first, size_t past) {
       bool same = play.size() == past - first;
@@ -2611,11 +2725,45 @@ void BetweenTwoGameTimes() {
       Expect(
           before.play && stretches(*before.play, stated, 0, 2) && one_period(before.periods, whole.periods[0]),
           what + ": up to the puck drop that begins the second period, the play before it and the first period");
-      int64_t shifts = 0;
-      for (const ShiftList* list : {&after, &before})
-        for (const Player& player : list->players)
-          shifts += static_cast<int64_t>(player.shifts.size());
+      const int64_t shifts = ShiftsOf(after) + ShiftsOf(before);
       Expect(shifts > 20, what + ": and the shifts of both parts: " + std::to_string(shifts));
+      // What each cut holds of the stretch on the other side of its game time, on the run's clock: a sixth
+      // of a millisecond of the stretch the whistle ends where the origin lies above its millisecond, and of
+      // the stretch the puck drop begins where it lies below. The other cut of each run ends short of its
+      // stretch by as much.
+      const auto run_ns = [&clock](int64_t game_ms) {
+        return game_ms * 1000000 - clock.origin_ns + clock.first_sample_ns;
+      };
+      const int64_t before_the_whistle = framed.play[1].end_ns - run_ns(*from.from_ms);
+      const int64_t after_the_drop = run_ns(*to.to_ms) - framed.play[2].start_ns;
+      Expect(
+          (before_the_whistle == 166'666 && after_the_drop == -166'666) ||
+              (before_the_whistle == -166'667 && after_the_drop == 166'667),
+          what + ": one of its two cuts holds a sixth of a millisecond of the play beyond its game time: " +
+              std::to_string(before_the_whistle) + " ns before the whistle, " + std::to_string(after_the_drop) +
+              " ns after the puck drop");
+      // The twin, and the same three solves of it.
+      Evidence twin = framed;
+      twin.meta["origin.ns"] = std::to_string((origin + 500'000) / 1'000'000 * 1'000'000);
+      const ShiftList whole_twin =
+          Take(SolveToList(twin, roster, baseline, model, Request()), what + ": its twin").list;
+      Expect(
+          whole_twin.clock.origin_ns.value_or(1) % 1'000'000 == 0 &&
+              whole_twin.clock.origin_ns != whole.clock.origin_ns &&
+              TextAtTheOriginOf(whole_twin, whole) == Take(PrintShiftList(whole), what + ": the list's text"),
+          what + ": its twin at a whole millisecond is the same list but for the origin");
+      const ShiftList after_twin =
+          Take(SolveToList(twin, roster, baseline, model, from), what + ": its twin, from the whistle").list;
+      Expect(
+          TextAtTheOriginOf(after_twin, after) == Take(PrintShiftList(after), what + ": the list's text"),
+          what + ": from the whistle on, the solve of its twin: " + std::to_string(ShiftsOf(after)) + " shifts, and " +
+              std::to_string(ShiftsOf(after_twin)) + " of the twin");
+      const ShiftList before_twin =
+          Take(SolveToList(twin, roster, baseline, model, to), what + ": its twin, up to the puck drop").list;
+      Expect(
+          TextAtTheOriginOf(before_twin, before) == Take(PrintShiftList(before), what + ": the list's text"),
+          what + ": up to the puck drop, the solve of its twin: " + std::to_string(ShiftsOf(before)) + " shifts, and " +
+              std::to_string(ShiftsOf(before_twin)) + " of the twin");
     }
   }
 }
@@ -3359,6 +3507,65 @@ void TheEvidenceBetweenTwoGameTimes() {
   }
 }
 
+// What no list states, the solver is not given, whatever the evidence holds and with no game time given. The
+// evidence here is cut by hand, on the run's clock, at the game time a list states for the puck drop that
+// begins the second period, where the run's origin lies a sixth of a millisecond below a millisecond: it ends
+// with a sixth of a millisecond of play, which is all of the second period it holds. Solved whole, it gives
+// the list of the same evidence without the two; and so with the piece of play alone, and with the period
+// alone.
+void WhatNoListStates() {
+  const Roster roster = RosterOf(kHome, kAway);
+  Evidence framed = Scanned("two_lines");
+  framed.meta["origin.ns"] = "171337833333";
+  framed.meta["origin.source"] = "launch.first-sample-time-ns";
+  Expect(framed.play.size() >= 4, "What no list states: four stretches of play");
+  if (framed.play.size() < 4)
+    return;
+  framed.periods = {
+      {1, framed.play[0].start_ns, framed.play[1].end_ns}, {2, framed.play[2].start_ns, framed.play.back().end_ns}};
+  const SolveClock clock = Take(SolveClockOf(framed, std::nullopt), "What no list states: the clock");
+  const int64_t drop_ns = clock.Ms(framed.play[2].start_ns) * 1000000 - clock.origin_ns + clock.first_sample_ns;
+  const Evidence with_both = CutByHand(framed, std::numeric_limits<int64_t>::min(), drop_ns);
+  Expect(
+      with_both.play.size() == 3 && with_both.play[2].end_ns - with_both.play[2].start_ns == 166'667 &&
+          with_both.periods.size() == 2 && with_both.periods[1].end_ns - with_both.periods[1].start_ns == 166'667,
+      "What no list states: the evidence cut by hand ends with 166,667 ns of play, which are its second period");
+  if (with_both.play.size() != 3 || with_both.periods.size() != 2)
+    return;
+  Evidence without = with_both;
+  without.play.pop_back();
+  without.periods.pop_back();
+  Evidence play_alone = with_both;
+  play_alone.periods.pop_back();
+  Evidence period_alone = with_both;
+  period_alone.play.pop_back();
+  const ShiftList reference =
+      Take(SolveToList(without, roster, baseline, model, Request()), "What no list states: without the piece").list;
+  Expect(
+      reference.play && reference.play->size() == 2 && reference.periods.size() == 1 && ShiftsOf(reference) > 10 &&
+          reference.warnings.empty(),
+      "What no list states: the evidence without the piece is a run of two stretches, a period and its shifts");
+  const std::string text = Take(PrintShiftList(reference), "What no list states: the list's text");
+  for (const auto& [what, evidence] : std::vector<std::pair<std::string, const Evidence*>>{
+           {"a piece of play and the period it is all of", &with_both},
+           {"a piece of play", &play_alone},
+           {"a period", &period_alone}}) {
+    const auto solved = SolveToList(*evidence, roster, baseline, model, Request());
+    Expect(solved.ok(), "Evidence that holds " + what + " shorter than a millisecond: " + solved.status().ToString());
+    if (!solved.ok())
+      continue;
+    const absl::Status valid = ValidateShiftList(solved->list);
+    Expect(valid.ok(), "Evidence that holds " + what + " shorter than a millisecond, a list: " + valid.ToString());
+    if (!valid.ok())
+      continue;
+    Expect(
+        Take(PrintShiftList(solved->list), "a list's text") == text,
+        "Evidence that holds " + what + " shorter than a millisecond is solved as the evidence without it: " +
+            std::to_string(ShiftsOf(solved->list)) + " shifts, and " + std::to_string(ShiftsOf(reference)) +
+            " without it");
+  }
+}
+
 // A look's box in a picture of `width` by `height` as the list's writer works it out, once more by hand, a
 // product and a sum each: the camera's box moved and scaled, the box's centre turned about the camera's
 // centre, the box upright. With the left edge and the top as they are before they become whole pixels.
@@ -3566,6 +3773,7 @@ int main(int argc, char** argv) {
   WhatASolveRefuses();
   BetweenTwoGameTimes();
   TheEvidenceBetweenTwoGameTimes();
+  WhatNoListStates();
   TheLooksAndTheColours();
   NumbersThatAreNone();
   WhatAnEvidenceStates();
