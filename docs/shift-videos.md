@@ -2650,10 +2650,13 @@ where the list's clock does and is held to nothing of the list's record.
 What the game says of an archive besides its bytes is looked for in the game
 directory under the archive's name, with a file as without one: a receipt,
 the database of its run, and its sidecar. A sidecar that stands next to the
-caller's file is not the game's and is passed over. What is refused of the
-file is said by the archive's name and holds no path. Without a file the
-source is what it was: the list's own archive is `GAME/NAME`, and a link of
-that name is no archive. `VideoStates` takes the same files, each by its
+caller's file is not the game's and is passed over. What `OpenVideoSource`
+itself refuses of the file, that it is not there or cannot be looked at,
+that it is no file, that it has another size than the list recorded, is said
+by the archive's name and holds no path; what the index's reader and the cut
+refuse of it names the file as the caller gave it. Without a file the source
+is what it was: the list's own archive is `GAME/NAME`, and a link of that
+name is no archive. `VideoStates` takes the same files, each by its
 archive's name, through its second constructor; an archive it is given no
 file for is looked for in the game directory, and where it is not there its
 videos are `not checked`. `//src/libs/shifts:shift_cut_source_test` holds
