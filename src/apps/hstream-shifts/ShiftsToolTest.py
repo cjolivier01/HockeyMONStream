@@ -128,6 +128,9 @@ DETECT_SUMMARY = ("Scans a finished run and solves it; for a game without a rost
 SHEET = "sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE] [--game-id ID]"
 SHEET_SUMMARY = ("Writes a list of the game with its corrections applied as a sheet for a spreadsheet program, into "
                  "GAME/shifts/: `correct --sheet` takes it back.\n")
+STILLS = "stills GAME --player SIDE:NUMBER [--shifts NAME | --run N] [--out FILE.png] [--game-id ID]"
+STILLS_SUMMARY = ("Writes one picture of a player, a crop for each of his shifts at the surest read of his number, "
+                  "into GAME/shifts/.\n")
 ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
        "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]\n"
        "      " + SUMMARY +
@@ -140,6 +143,7 @@ ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
        "  hstream-shifts " + SOLVE + "\n      " + SOLVE_SUMMARY +
        "  hstream-shifts " + DETECT + "\n      " + DETECT_SUMMARY +
        "  hstream-shifts " + SHEET + "\n      " + SHEET_SUMMARY +
+       "  hstream-shifts " + STILLS + "\n      " + STILLS_SUMMARY +
        "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
        "and at the end of its standard input. A command that changes a game waits while another shift\n"
        "command changes the same game; with --no-wait it ends with status 75 instead.\n"

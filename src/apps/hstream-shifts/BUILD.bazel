@@ -75,17 +75,25 @@ cc_binary(
 
 # `hstream-shifts scan` as a program of its own: the scan, with the decoder and the number reader's runtime.
 # The tool finds it beside its own file, so the two are built and installed together; started by itself it
-# takes the command's words.
+# takes the command's words. `hstream-shifts stills` reads pictures too and is this program's second command:
+# with `--stills` as its first word the program takes that command's words.
 cc_binary(
     name = "hstream-shifts-scan",
     srcs = [
         "Scan.cpp",
         "ScanMain.cpp",
+        "Stills.cpp",
     ],
     visibility = ["//visibility:public"],
     deps = [
         ":commands",
         "//src/libs/common:baseline_config",
+        "//src/libs/common:game_storage",
+        "//src/libs/program:file_output",
+        "//src/libs/shifts:documents",
+        "//src/libs/shifts:effective",
+        "//src/libs/shifts:settings",
+        "//src/libs/shifts:stills",
         "//src/libs/shifts:evidence",
         "//src/libs/shifts:json",
         "//src/libs/shifts:number_reader",
@@ -210,4 +218,43 @@ py_test(
         "//src/libs/recording:schema.sql",
     ],
     main = "ShiftsSheetToolTest.py",
+)
+
+# Preloaded by the stills tool test into the program that reads pictures, to stand in for a libavcodec
+# without a decoder that decodes on the CPU, which is what the Jetson has.
+cc_binary(
+    name = "no_software_decoder_shim.so",
+    testonly = True,
+    srcs = ["NoSoftwareDecoderShim.c"],
+    linkshared = True,
+)
+
+# The built tool where it makes pictures: `stills`, a sheet of one player's shifts, on an archive this host's
+# ffmpeg encodes from pictures drawn in the test and a list written by hand; the sheet read back pixel by
+# pixel, its name and version, `--out`, a shift that was given, the lock, an owner, a stop, each exit status.
+# The command is the scan's program's, started through the tool. The cases that read pictures need this
+# host's ffmpeg to encode and this build to decode; where either cannot, the test says SKIPPED and holds what
+# `stills` refuses. A source of its own that takes its games and its helpers from ShiftsToolTest.py.
+py_test(
+    name = "shifts_stills_tool_test",
+    size = "medium",
+    srcs = [
+        "ShiftsStillsToolTest.py",
+        "ShiftsToolTest.py",
+    ],
+    args = [
+        "$(location :hstream-shifts)",
+        "$(location //src/libs/media:synthetic_mp4_file)",
+        "$(location //configs:baseline.yaml)",
+        "$(location //src/libs/recording:schema.sql)",
+    ],
+    data = [
+        ":hstream-shifts",
+        ":no_software_decoder_shim.so",
+        ":slow_file_shim.so",
+        "//configs:baseline.yaml",
+        "//src/libs/media:synthetic_mp4_file",
+        "//src/libs/recording:schema.sql",
+    ],
+    main = "ShiftsStillsToolTest.py",
 )

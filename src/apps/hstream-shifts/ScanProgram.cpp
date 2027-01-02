@@ -1,6 +1,7 @@
 // hstream-shifts scan, as the tool runs it: in a program of its own, hstream-shifts-scan, which stands beside
 // the tool. A scan decodes pictures and runs the number reader; the two libraries that takes, libavcodec and
-// ONNX Runtime, are that program's, so that every other command starts without them.
+// ONNX Runtime, are that program's, so that every other command starts without them. `stills` reads pictures
+// too, and runs in the same program, started the same way.
 #include <fcntl.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
@@ -21,29 +22,32 @@ namespace hm::shifts_tool {
 namespace {
 constexpr char kScanProgram[] = "hstream-shifts-scan";
 
-void Say(const std::string& text) {
-  std::cerr << "hstream-shifts scan: " + text + "\n";
-}
-} // namespace
-
-int RunScanProgram(const std::vector<std::string>& arguments) {
+// Starts the program for one of its commands and ends with its status. `command` is the command's name in
+// what is said here, `what` says why the command needs the program, and `first` holds the words that stand
+// before every other word the program is given: none for a scan, whose words are the program's own.
+int RunProgram(
+    const std::string& command,
+    const std::string& what,
+    const std::vector<std::string>& first,
+    const std::vector<std::string>& arguments) {
+  const auto Say = [&](const std::string& text) { std::cerr << "hstream-shifts " + command + ": " + text + "\n"; };
   // The program is the file of that name beside this program's own file, wherever the tool was started from
   // and whatever PATH holds: the two are built together and installed together.
   std::error_code unreadable;
   const std::filesystem::path self = std::filesystem::read_symlink("/proc/self/exe", unreadable);
   if (unreadable) {
-    Say(std::string("the scan is a program of its own, ") + kScanProgram +
+    Say(what + ", " + kScanProgram +
         ", beside this one, and where this one stands cannot be read (/proc/self/exe: " + unreadable.message() + ")");
     return kFailed;
   }
   const std::string program = (self.parent_path() / kScanProgram).string();
   if (::access(program.c_str(), F_OK) != 0 && (errno == ENOENT || errno == ENOTDIR)) {
-    Say(program + " is not there: the scan is a program of its own, which is built and installed beside " +
-        "hstream-shifts");
+    Say(program + " is not there: " + what + ", which is built and installed beside hstream-shifts");
     return kMissing;
   }
   // The command's words, with the two every command takes as this command was given them.
   std::vector<std::string> words = {program};
+  words.insert(words.end(), first.begin(), first.end());
   if (FollowsStdin())
     words.emplace_back("--follow-stdin");
   if (NoWait())
@@ -164,5 +168,14 @@ int RunScanProgram(const std::vector<std::string>& arguments) {
   Say(std::string(kScanProgram) + " was ended by signal " + std::to_string(WTERMSIG(status)) + " (" +
       ::strsignal(WTERMSIG(status)) + ")");
   return kFailed;
+}
+} // namespace
+
+int RunScanProgram(const std::vector<std::string>& arguments) {
+  return RunProgram("scan", "the scan is a program of its own", {}, arguments);
+}
+
+int RunStillsProgram(const std::vector<std::string>& arguments) {
+  return RunProgram("stills", "a sheet of stills is made by the scan's program", {kStillsWord}, arguments);
 }
 } // namespace hm::shifts_tool

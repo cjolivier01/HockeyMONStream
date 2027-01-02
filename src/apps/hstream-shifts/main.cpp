@@ -63,6 +63,7 @@ const Command kCommands[] = {
      "Writes a list of the game with its corrections applied as a sheet for a spreadsheet program, into "
      "GAME/shifts/: `correct --sheet` takes it back.",
      Sheet},
+    {"stills", kStillsSynopsis, kStillsSummary, RunStillsProgram},
 };
 
 void PrintUsage(std::ostream& out) {

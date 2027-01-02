@@ -146,6 +146,20 @@ inline constexpr char kScanSummary[] =
     "evidence file.";
 int Scan(const std::vector<std::string>& arguments);
 int RunScanProgram(const std::vector<std::string>& arguments);
+// stills GAME --player SIDE:NUMBER [--shifts NAME | --run N] [--out FILE.png] [--game-id ID]
+// A sheet of stills is cut out of an archive's key pictures, which takes the decoder: the command is the
+// second one of the scan's program (ScanMain.cpp). `Stills` is the command, in that program; `RunStillsProgram`
+// is the tool's `stills`, which starts the program as `RunScanProgram` does, with `kStillsWord` before the
+// command's words: the program's first word then, which no scan takes, so that a game directory of any name
+// is still a scan's.
+inline constexpr char kStillsSynopsis[] =
+    "stills GAME --player SIDE:NUMBER [--shifts NAME | --run N] [--out FILE.png] [--game-id ID]";
+inline constexpr char kStillsSummary[] =
+    "Writes one picture of a player, a crop for each of his shifts at the surest read of his number, into "
+    "GAME/shifts/.";
+inline constexpr char kStillsWord[] = "--stills";
+int Stills(const std::vector<std::string>& arguments);
+int RunStillsProgram(const std::vector<std::string>& arguments);
 // solve GAME [--run N] ... | solve --evidence FILE --roster FILE --out FILE ...
 int Solve(const std::vector<std::string>& arguments);
 // detect GAME [--run N] ...: the scan, through `RunScanProgram`, and then the solve in this process where the
