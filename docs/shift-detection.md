@@ -1985,7 +1985,8 @@ A goalie cannot be told from a skater by his number: a goalie's number is sugges
 
 `roster GAME --suggest` prints the suggestion for a person, and with `--json` as one document for a program:
 each side's numbers with their sightings and minutes, each side as `roster --set` takes it, which side the
-first is where the roster says, and every number the scan read (`docs/shift-programs.md`). Both are made
+first is where the roster says, and the numbers the scan read with the summary's confidence
+(`docs/shift-programs.md`). Both are made
 from one value, `ReadRosterSuggestion` of `src/libs/shifts/ShiftSuggestion.{h,cpp}`, which a window calls
 too: what it shows of a game is what the command prints of it.
 

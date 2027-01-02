@@ -2722,8 +2722,13 @@ author, and for one that starts the tool instead.
   baseline, which has a refusal's code. The header owns the list of words
   and their spellings. `docs/shift-programs.md` has the table of them, and
   `//src/libs/shifts:shift_refusal_test` holds that table and the table of
-  classes to the header, both ways, and makes each word where the library
-  sets it.
+  classes to the header, both ways, and makes ten of the 19 words where the
+  library sets them. The library sets five more, each made in the test of
+  its own target: `game-owned` (`shift_storage_test`), `no-room`
+  (`shift_videos_test`), `no-decoder` and `too-few-looks`
+  (`shift_scan_test`) and `no-model` (`number_reader_test`). The other four
+  are set in the tool (`scan-work-differs`, `scan-at-work`, `no-helper`,
+  `nothing-to-cut`) and have their cases in the tool's tests.
 - `ShiftSuggestion` (target `suggestion`) is what a scan's evidence suggests
   for a roster, as one value (`ReadRosterSuggestion`, and `RosterSuggestionOf`
   for evidence that is read already): `roster --suggest` prints it, as prose

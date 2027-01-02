@@ -169,7 +169,8 @@ hstream-shifts scan --can-scan
 ```
 
 It asks the scan's program whether its build decodes an archive's pictures at all, without a game, a
-baseline or a model: about 20 ms. It ends with 0 and one sentence on the standard output where it can. Where
+baseline or a model: 23 ms on a desktop and 35 ms on the Jetson. It ends with 0 and one sentence on the
+standard output where it can. Where
 it cannot, it ends with 69, the sentence a scan of any archive would say here and
 `HSTREAM_SHIFTS refused=no-decoder`: the Jetson's libavcodec has hardware decoders alone. Where the
 scan's program is not installed beside the tool, the tool ends with 69 and `refused=no-helper`. The
