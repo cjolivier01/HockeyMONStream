@@ -451,7 +451,10 @@ const char kCommandKey[] = R"(    case '@':
       break;
 )";
 
-const char kDispatch[] = R"(  std::vector<std::tuple<std::string, std::string, std::string>> assignments;
+// The handler's last two questions (handle_runtime_command_line): the group form, then the single one. What
+// the handler says of a line that is neither, its list of every command, stands between the two and is not
+// held: a command that joins that list changes nothing here.
+const char kDispatchGroup[] = R"(  std::vector<std::tuple<std::string, std::string, std::string>> assignments;
   if (parse_runtime_set_properties(line, &assignments)) {
     if (web_rotation_ && web_rotation_->pending()) {
       g_printerr("runtime command failed: rotation-pending\n");
@@ -463,15 +466,9 @@ const char kDispatch[] = R"(  std::vector<std::tuple<std::string, std::string, s
   std::string property_name;
   std::string value;
   if (!parse_runtime_set_property(line, &element_name, &property_name, &value)) {
-    g_printerr(
-        "runtime command failed: expected: set-preview-active <program|stitched|sourceN|none> <generation>, "
-        "set-preview-overlays <generation> <players:0|1> <play:0|1> <rink:0|1>, "
-        "set-render-window <xid>, set-render-audio-muted <0|1>, capture-preview-frame <main|stitched|sourceN> "
-        "<jpg-path>, seek <position-ns> <generation>, seek-relative <delta-ns> <generation>, set-properties "
-        "<element property=value;...>, reset-progress-rate <generation>, inspect-pipeline <request-id>, "
-        "inspect-properties <request-id> <app-index> <base64-path>, inspect-set-property <request-id> "
-        "<app-index> <base64-path> <base64-property> <base64-value>, or set-property <element> <property=value>\n");
-    return false;
+)";
+
+const char kDispatchSingle[] = R"(    return false;
   }
   if (web_rotation_ && web_rotation_->pending()) {
     g_printerr("runtime command failed: rotation-pending\n");
@@ -527,9 +524,9 @@ void TestTheApplicationsText(const char* application, const char* allowlist) {
       {"the one place the application takes a byte of its input (read_stdin_char)", kReadChar},
       {"the poll: a byte is asked for at every tick, in a command or outside one (event_thread_func)", kPoll},
       {"a command begins at an `@` (event_thread_func)", kCommandKey},
-      {"the handler's last two questions, the group form before the single one "
-       "(handle_runtime_command_line)",
-       kDispatch},
+      {"the handler's question for the group form, ahead of the single one's (handle_runtime_command_line)",
+       kDispatchGroup},
+      {"the handler's last question, the single form's (handle_runtime_command_line)", kDispatchSingle},
   };
   for (const auto& [what, text] : held)
     Expect(Times(code, WithoutSpace(text)) == 1, std::string("the application has, once, ") + what);
@@ -561,10 +558,12 @@ void TestTheApplicationsText(const char* application, const char* allowlist) {
       "and the rule admits no text property, which the epoch's is");
   // The handler asks for the Pipeline tab's commands before the two text forms.
   const size_t inspector = code.find(WithoutSpace("if (trimmed_line.rfind(\"inspect-\", 0) == 0) {"));
-  const size_t text_forms = code.find(WithoutSpace(kDispatch));
+  const size_t group_form = code.find(WithoutSpace(kDispatchGroup));
+  const size_t single_form = code.find(WithoutSpace(kDispatchSingle));
   Expect(
-      inspector != std::string::npos && text_forms != std::string::npos && inspector < text_forms,
-      "the handler asks for the Pipeline tab's commands before the two text forms");
+      inspector != std::string::npos && group_form != std::string::npos && single_form != std::string::npos &&
+          inspector < group_form && group_form < single_form,
+      "the handler asks for the Pipeline tab's commands before the two text forms, the group form first");
 }
 } // namespace
 
