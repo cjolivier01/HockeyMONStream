@@ -671,8 +671,9 @@ to check (times are positions in game-a-program_4k_output-with-audio-3.mp4)
 
 A player's line says, each part only where it has something to say:
 
-- how many shifts he has. A shift a person dropped is counted: it keeps its
-  number ("The numbers a person sees").
+- how many shifts he has. A shift a person dropped is counted: it stays in
+  the list as dropped ("The numbers a person sees" has what becomes of its
+  number).
 - `on ice`, the length of his shifts that stand, with whatever two of them
   share counted once, and `in play`, how much of that lies in the list's
   stretches of play, in a list that carries them. The two are different
@@ -716,6 +717,15 @@ refused ("A game's corrections"). After the players come the time nobody was
 named for, the periods, which are estimates from the play and never a game
 clock, a side's report, the numbers read often that no roster holds, the
 checks and the list's warnings, each where the list has any.
+
+Two lines of this view are game time for every list: where the archive or
+the run begins, and the periods. The one time the checks print, the longest
+stretch with more skaters named than a side has, is on the clock the line
+over the checks names, which is the clock of `--player` below: positions in
+the list's own archive where the list names that archive and says where it
+begins. So for such a list the periods' line is game time over checks that
+are positions in the archive, and a time read off the periods' line is typed
+to `correct` with `--clock game` ("Times").
 
 The checks are questions for a person, not faults. A goalie, by the list or
 by the roster, is not counted among a side's skaters, is not asked for a
@@ -783,7 +793,7 @@ game's id for it where the directory is named otherwise.
 
 `--format chapters --player home:17` prints the index of his newest video
 that is no review file, from its sidecar, as a video host's description takes
-chapters:
+chapters, in the order they begin in the video:
 
 ```
 $ hstream-shifts list ~/Videos/game-a --format chapters --player home:17
@@ -791,11 +801,14 @@ $ hstream-shifts list ~/Videos/game-a --format chapters --player home:17
 0:56 Shift 2 of 14 · Period 1
 ```
 
-The first line is written `0:00` wherever its clip begins: a host wants the
-first chapter at the video's start, and a video's first seconds lead into its
-first shift anyway. `--archive FILE` asks for the newest video that was cut
-from that archive. Both formats print their lines and nothing else on the
-standard output; what they read is said on the standard error.
+Where two of his stays overlap and the later one's clip begins first, the
+video shows that one first, and so does this view: its lines are then not in
+the order of his shifts. The first line is written `0:00` wherever its clip
+begins: a host wants the first chapter at the video's start, and a video's
+first seconds lead into the shift it shows first anyway. `--archive FILE`
+asks for the newest video that was cut from that archive. Both formats print
+their lines and nothing else on the standard output; what they read is said
+on the standard error.
 
 `--json` prints the default view's players, the unnamed time and the warnings
 as one JSON object, schema `hstream-shifts-summary-v1`: the list's name,
@@ -1671,7 +1684,7 @@ the game is read with them.
 | The person says | Command | Statements |
 | --- | --- | --- |
 | it is him | `--confirm 4` | `on` over the shift |
-| it is not him | `--drop 5` | `off`, scope `shift`, over the shift: it stays in the list, dropped, with its number |
+| it is not him | `--drop 5` | `off`, scope `shift`, over the shift: it stays in the list as dropped ("The numbers a person sees" has what becomes of its number) |
 | it is number 71 | `--give 5 --to home:71` | that for the one, `on` for the other |
 | he was on the ice from here to there | `--on 15:12-16:18` | `on`: a shift nobody found, or a shift that began earlier or ended later |
 | he was not on the ice from here to there | `--off 4:07-4:20` | `off`, scope `span`: he left earlier than that, or came later |
@@ -1699,14 +1712,18 @@ not written, and the command says so.
 
 A shift's number is its place among all of the player's shifts in game order:
 the ones a video holds, the ones left out, and the ones a person dropped,
-which stay in the list as dropped. `list --player`, a video's chapters
-("Shift 5 of 14") and its sidecar all use it. So dropping a shift that no
-other shift of the player overlaps renumbers nothing, and neither does
-confirming one that no other shift of his touches or overlaps: a person who
-watched one video and dropped shift 5 can drop shift 9 next. Giving a shift
-away is a drop for the one player and an `on` for the other.
+which stay in the list as dropped. Game order is the order the shifts begin
+in; of two that begin at the same moment a dropped one stands first, and then
+the one that ends first. `list --player`, a video's chapters ("Shift 5 of
+14") and its sidecar all use the number. So dropping a shift that no other
+shift of the player overlaps renumbers nothing, and neither does confirming
+one that no other shift of his touches or overlaps: a person who watched one
+video and dropped shift 5 can drop shift 9 next. Giving a shift away is a
+drop for the one player and an `on` for the other.
 
-What can renumber a player's shifts:
+A word can renumber a player's shifts where it adds a shift or takes one
+out, where it moves the beginning of one, and where, of two shifts that begin
+together, it changes which is dropped or where one ends. For instance:
 
 - a shift added before others, as a shift given to him can be;
 - a shift cut in two;
@@ -1719,10 +1736,18 @@ What can renumber a player's shifts:
   counts as spoken for, the part nobody looked at too: a video holds it, and
   it is no longer shown for review;
 - a drop of a shift that another shift of his overlaps. Where the dropped
-  time covers half of the other shift or more, that one is dropped with it
-  and keeps its number; otherwise the dropped time is cut out of it as a
-  span-scoped `off` cuts it, which can cut it in two, or leave a piece
-  shorter than `shifts.correct.minimum_piece_seconds`, which goes with it.
+  time covers half of the other shift or more, that one is dropped with it;
+  otherwise the dropped time is cut out of it as a span-scoped `off` cuts
+  it. That can cut the other shift in two, take its beginning, after which
+  it begins where the dropped shift ends, or take it whole, where what is
+  left of it is shorter than `shifts.correct.minimum_piece_seconds` and goes
+  with the cut;
+- a shift that is dropped, by its own number or with another, while another
+  shift of his begins at the same moment: a dropped shift stands before a
+  standing one that begins with it, and of two dropped ones the one that
+  ends first stands first. An `on` that takes a dropped shift back makes it
+  a standing one again, which stands behind a dropped one that begins with
+  it.
 
 That is why a number is taken through what the person looked at:
 
@@ -1758,15 +1783,18 @@ second after the first.
   through the sidecar's ranges. Both have to lie in one range: the video shows
   other time between two, and a span over a join would speak of time nobody
   saw. A position the video does not have is refused.
-- With `--player` they are on the clock `list` prints that list's times on,
-  by one rule for both commands, so a time read off `list --player` is the
-  time the command takes: positions in the list's own archive, which is what
-  a player shows while that archive plays, where the list names its archive
-  and says where it begins. Any other list takes game time only, and has to
-  be told so with `--clock game`: one that names no archive, also where it
-  says where its run begins, and one that names its archive and not where it
-  begins. Without `--clock game` the command is refused there, and nothing
-  is written.
+- With `--player` they are on the clock `list --player` prints that list's
+  shifts and candidates on, by one rule for both commands, so what is read
+  there and what is typed here count from one origin: positions in the
+  list's own archive, which is what a player shows while that archive plays,
+  where the list names its archive and says where it begins. Any other list
+  takes game time only, and has to be told so with `--clock game`: one that
+  names no archive, also where it says where its run begins, and one that
+  names its archive and not where it begins. Without `--clock game` the
+  command is refused there, and nothing is written. Not every time `list`
+  prints is on that clock: the periods' line is game time for every list
+  ("Look at a list"), and `--format times` prints positions in the archive a
+  video would be cut from.
 - With `--clock game` they are game time, whatever else is named.
 
 ### Undo and redo
@@ -1974,9 +2002,11 @@ holds the same rules on every host by where each range begins and ends.
   sidecar's ranges or the list's archive.
 - `ShiftReview` says which shifts are for review and which candidates are
   open, orders both, sums up a player and checks a list. It also says which
-  clock a list's times are on for a person (`ArchiveOriginMs`): `list`
-  prints by it and `PlanCorrection` takes a time typed for a player by it,
-  so the two are one rule. It is pure.
+  clock `list` prints the times of a list's shifts, candidates and checks on
+  (`ArchiveOriginMs`): `list` prints those by it and `PlanCorrection` takes
+  a time typed for a player by it, so the two are one rule. The other times
+  `list` prints do not go by it: where the archive or the run begins, the
+  periods' line, and the two `--format` views. It is pure.
 - `EffectiveShifts` applies the statements to a list, and is a pure function.
   `list`, `video` and `correct` read a list's shifts through it.
 - `ShiftClips` plans a player's clips (`PlanClips`), also pure, and hashes a

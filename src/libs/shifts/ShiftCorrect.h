@@ -46,7 +46,8 @@ struct CorrectionRequest {
   // Whose shifts. With a video the player is the video's, numbers are the ones its sidecar holds, and times
   // are positions in it; without one the player is named, a number is his in the list as it stands, and
   // times are positions in the list's own archive, where the list names one and states where it begins
-  // (`ArchiveOriginMs`, by which `list` prints them). Any other list takes game time only.
+  // (`ArchiveOriginMs`, by which `list --player` prints where his shifts and candidates begin). Any other list
+  // takes game time only.
   const PublishedVideo* video = nullptr;
   PlayerKey player;
   ShiftHandle handle; // confirm, drop, give

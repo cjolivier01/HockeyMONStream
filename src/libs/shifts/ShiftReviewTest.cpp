@@ -1,6 +1,7 @@
 // What a person is shown of a list to look at: which shifts are for review, which candidates are open, the
-// two orders they are shown in, what is said of one player, the checks of a list, which clock a list's times
-// are shown on, and when two lists say the same. Every player, number and time is made up.
+// two orders they are shown in, what is said of one player, the checks of a list, which clock `list` shows the
+// times of a list's shifts, candidates and checks on, and when two lists say the same. Every player, number
+// and time is made up.
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -487,11 +488,11 @@ void Checks() {
       "a skater of the list without a shift");
 }
 
-// Which clock the times a person reads and types are on.
+// Which clock `list` shows the times of a list's shifts, candidates and checks on, and a typed time is taken on.
 void Clocks() {
   ShiftList list = List({Of("home", "17", {{400, 460}})});
   expect(!ArchiveOriginMs(list), "A list that states nothing of a clock: game time");
-  // Where its run begins, and no archive: still game time. A run's first sample is no position a person reads.
+  // Where its run begins, and no archive: still game time. `list --player` counts nothing from a run's origin.
   list.clock.origin_ns = 300'000'000'000;
   list.clock.origin_source = "launch.start-time-ns";
   expect(!ArchiveOriginMs(list), "A run's origin without an archive: game time");

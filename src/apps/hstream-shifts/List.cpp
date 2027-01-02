@@ -86,9 +86,12 @@ std::string Seconds(int64_t ms) {
   return std::to_string(ms / 1000) + "." + std::to_string(1000 + ms % 1000).substr(1) + " s";
 }
 
-// Where the times a person is shown are counted from: the list's own archive, where it names one and states
-// where it begins, since that is what a player shows while the archive plays; else the game's clock. The rule
-// is the library's, by which `correct --player` takes a time a person types: the two cannot part.
+// Where the times this command prints of a list's shifts, candidates and checks are counted from: the list's
+// own archive, where it names one and states where it begins, since that is what a player shows while the
+// archive plays; else the game's clock. The rule is the library's, by which `correct --player` takes a time a
+// person types: the two cannot part. The other times of the default view, where the archive or the run begins
+// and the periods' line, are game time for every list, and `--format times` counts from the archive a video
+// would be cut from.
 struct Times {
   int64_t origin_ms = 0;
   std::string said;
@@ -516,7 +519,8 @@ int List(const std::vector<std::string>& words) {
     text += "unnamed, " + (of_side.side.empty() ? std::string("of a number both sides wear") : of_side.side) + ": " +
         Counted(of_side.stretches, "stretch", "stretches") + " over " + shifts::FormatTime(of_side.length_ms) + "\n";
   if (!list.periods.empty()) {
-    // A period is an estimate from the play, never a game clock; said once, where periods are printed.
+    // A period is an estimate from the play, never a game clock; said once, where periods are printed. Its
+    // times are game time for every list: `TimesOf` is not asked.
     text += "periods estimated from the play (" + list.play_source + "):";
     for (const shifts::Period& period : list.periods)
       text += " " + std::to_string(period.number) + " from " + shifts::FormatTime(period.start_ms) + " to " +

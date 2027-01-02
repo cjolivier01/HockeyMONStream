@@ -13,19 +13,24 @@
 
 // What a person is shown of a list to look at and to correct: which shifts are for review, which of a
 // detector's candidates nobody has answered, what `list` says of one player, the checks that find a wrong
-// list fast, and which clock the times a person reads and types are on. Nothing here reads a file.
-// docs/shift-videos.md has each rule with what it is for.
+// list fast, and which clock `list` shows the times of a list's shifts, candidates and checks on and a typed
+// time is taken on. Nothing here reads a file. docs/shift-videos.md has each rule with what it is for.
 namespace hm::shifts {
 
 // How many skaters a side has on the ice at most: the game's rule, and what a detector assumes.
 inline constexpr int kSkatersOnTheIce = 5;
 
-// Where the times a person is shown of a list, and the times a person types for a player of it, are counted
-// from: the game time of the first picture of the list's own archive, where the list names that archive and
-// states where it begins, since a position in it is what a player shows while the archive plays. No value for
-// any other list, one that states where its run begins and names no archive among them: its times are game
-// time. `list` prints a list's times by this and `correct --player` takes a typed time by it, so that the time
-// a person reads off the one is the time the other takes.
+// Where `list` counts the times of a list's shifts, candidates and checks from, and where a time a person
+// types for a player of the list is counted from: the game time of the first picture of the list's own
+// archive, where the list names that archive and states where it begins, since a position in it is what a
+// player shows while the archive plays. No value for any other list, one that states where its run begins and
+// names no archive among them: those times are game time. `list` prints by this where a shift and a candidate
+// begin (`--player`, `--review`) and, among the checks of its default view, where the longest stretch with
+// more skaters named than a side has begins and ends; `correct --player` takes a typed time by it, so the two
+// count from one origin. The other times `list` prints do not go by it: where the archive or the run begins
+// and the periods' line, both of the default view, are game time for every list, `--format times` prints
+// positions in the archive a video of the player would be cut from, and `--format chapters` positions in a
+// video.
 std::optional<int64_t> ArchiveOriginMs(const ShiftList& list);
 
 // Whether a person is shown a shift to look at: nobody spoke for it or dropped it, and a player's video

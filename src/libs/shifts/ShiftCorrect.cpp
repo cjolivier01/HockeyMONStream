@@ -229,9 +229,10 @@ absl::StatusOr<PlannedCorrection> PlanCorrection(const CorrectionRequest& reques
           return in_game.status();
         span = *in_game;
       } else if (!request.game_clock) {
-        // What a player shows while the list's own archive plays: the times `list` prints of this list, by the
-        // rule `list` prints them by. A list whose times `list` prints as game time takes game time only, and
-        // has to be told so: a run's origin without an archive is no clock a person reads a time off.
+        // What a player shows while the list's own archive plays: the clock `list --player` prints this list's
+        // shifts and candidates on, by the rule it prints them by. A list whose shifts it prints in game time
+        // takes game time only, and has to be told so, also one that states where its run begins and names no
+        // archive: a typed time is not counted from a run's origin.
         const std::optional<int64_t> origin = ArchiveOriginMs(*context.list);
         if (!origin && context.list->source.archive)
           return absl::InvalidArgumentError(

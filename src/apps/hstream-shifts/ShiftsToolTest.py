@@ -4852,10 +4852,10 @@ def corrections(games):
                               "first_chapters": ["a.MP4", "b.MP4"]}, saved
     assert list(saved) == ["schema", "revision", "clock", "redo", "statements"], list(saved)
 
-    # A time typed for a player is on the clock `list` prints the list's times on: the digits a person reads off
-    # `list --player` are the digits `correct --player` takes, or the command is refused. This list says where
-    # its run begins and names no archive. `list` prints game time and says so, and a typed time is not counted
-    # from the run's origin: without `--clock game` it is refused, as for a list that states no clock.
+    # A time typed for a player is on the clock `list --player` prints the list's shifts on: the digits a person
+    # reads off `list --player` are the digits `correct --player` takes, or the command is refused. This list
+    # says where its run begins and names no archive. `list` prints game time and says so, and a typed time is
+    # not counted from the run's origin: without `--clock game` it is refused, as for a list that states no clock.
     before = (other / "corrections.json").read_text()
     result, line, span = typed_back(games, clocked, "home:17", 3, "--run=3")
     assert line == "     3  00:01:40.000  00:01:00.000  0.70            detected, for review", line

@@ -517,7 +517,7 @@ void ThroughTheList() {
       "a candidate that is another in the newest video");
 
   // Times with a player are positions in the list's own archive, which the list names and which begins 300 s
-  // into the game: the times `list` prints of such a list.
+  // into the game: the clock `list --player` prints such a list's shifts on.
   game.Reset();
   expect(ArchiveOriginMs(game.list) == 300000, "The list names its archive and where it begins");
   CorrectionRequest on = Of("home:8", CorrectionVerb::kOn);
@@ -542,8 +542,8 @@ void ThroughTheList() {
       "a position that is past a day of game time");
   on.typed = {86'000'000, 86'100'000};
   expect(Planned(on, game).find("on home:8 86300-86400 |") == 0, "The day's last moment");
-  // A list whose times `list` prints as game time takes game time only, and has to be told so. One that states
-  // where its run begins and names no archive: a typed time is not counted from the run's origin.
+  // A list whose shifts `list --player` prints in game time takes game time only, and has to be told so. One
+  // that states where its run begins and names no archive: a typed time is not counted from the run's origin.
   const std::string no_archive =
       "INVALID_ARGUMENT: the list shifts-3 names no archive whose positions the times could be: give game time with "
       "--clock game";
@@ -558,7 +558,7 @@ void ThroughTheList() {
   on.game_clock = true;
   expect(Planned(on, game).find("on home:8 912-978 |") == 0, "Game time with such a list");
   left.game_clock = true;
-  expect(Planned(left, game).find("off-span home:17 400-413 |") == 0, "The times `list` prints of it, said so");
+  expect(Planned(left, game).find("off-span home:17 400-413 |") == 0, "Game time, as `list --player` prints it");
   // One that states nothing of where anything begins.
   game.list.clock.origin_ns.reset();
   game.list.clock.origin_source.clear();
