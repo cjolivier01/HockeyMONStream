@@ -313,6 +313,12 @@ void TheRoster() {
       Refuses(SolverStopped(), absl::StatusCode::kCancelled, "The solve was stopped"), "What a stopped solve answers");
 }
 
+// The colour number at a place of one of Small()'s looks: the look's hundred, and the place. No two places
+// of the four looks hold one value.
+float SmallColour(size_t look, size_t place) {
+  return static_cast<float>(100 * (look + 1) + place);
+}
+
 // A small evidence: three instants, four looks, reads by two readers in two bands, six rows of tracks.
 Evidence Small() {
   Evidence evidence;
@@ -324,19 +330,20 @@ Evidence Small() {
     instant.pts_ns = times[k];
     evidence.instants.push_back(instant);
   }
-  const auto look = [&](int64_t k, int64_t ordinal, uint64_t track, bool in_source, float colour) {
+  const auto look = [&](int64_t k, int64_t ordinal, uint64_t track, bool in_source) {
     EvidenceLook made;
     made.k = k;
     made.ordinal = ordinal;
     made.track_id = track;
     made.in_source = in_source;
-    made.colour.fill(colour);
+    for (size_t place = 0; place < made.colour.size(); ++place)
+      made.colour[place] = SmallColour(evidence.looks.size(), place);
     evidence.looks.push_back(made);
   };
-  look(0, 0, 7, true, 1.0f);
-  look(0, 3, 0xFFFFFFFFFFFFFFF0ull, false, 2.0f);
-  look(2, 1, 7, true, 3.0f);
-  look(2, 2, 9, true, 4.0f);
+  look(0, 0, 7, true);
+  look(0, 3, 0xFFFFFFFFFFFFFFF0ull, false);
+  look(2, 1, 7, true);
+  look(2, 2, 9, true);
   const auto read = [&](int64_t k,
                         int64_t ordinal,
                         const char* reader,
@@ -392,10 +399,14 @@ void TheEvidence() {
   Expect(view.look_track == std::vector<uint64_t>({7, 0xFFFFFFFFFFFFFFF0ull, 7, 9}), "A tracker id keeps its 64 bits");
   Expect(view.look_in_source == std::vector<bool>({true, false, true, true}), "Inside the picture or not");
   Expect(view.look_colour.size() == 4 * kEvidenceColourValues, "69 colour numbers a look");
+  // Every one of the 276 at its own place: the look's, and the place among the look's 69.
+  size_t misplaced = 0;
+  for (size_t at = 0; at < view.look_colour.size(); ++at)
+    misplaced += view.look_colour[at] == SmallColour(at / kEvidenceColourValues, at % kEvidenceColourValues) ? 0 : 1;
   Expect(
-      view.look_colour[0] == 1.0f && view.look_colour[68] == 1.0f && view.look_colour[69] == 2.0f &&
-          view.look_colour[3 * 69] == 4.0f && view.look_colour[4 * 69 - 1] == 4.0f,
-      "Each look's colour stands at its place");
+      misplaced == 0,
+      "Each of a look's 69 colour numbers stands at its place, look after look: " + std::to_string(misplaced) +
+          " do not");
 
   // The reads, by reader and band; nothing where a look has no row; a read on something the run drew is left out.
   Expect(view.reads.size() == 3, "Three pairs of reader and band have rows");
