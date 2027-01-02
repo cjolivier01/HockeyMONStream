@@ -27791,23 +27791,24 @@ runs the application's synchronous bus handler on the thread that posts it.
 a shared file would have been the other way; none was made, and each is the
 application's behaviour on NVIDIA too, by its lines.
 
-- *A timed run's watchdog is not suspended by a pause.* A run with a time
-  limit or a clip's end is stopped once sixty seconds of wall time pass
-  with no picture out (`PipelineApp.cpp`, `check_for_interrupt`), and
-  neither the key `p` nor the process's pause moves that clock. Read on
-  both Radeons: a run of thirty seconds into the Program archive, paused at
-  pair 20 and stopped for 62 seconds, says `Timed run saw no video-time
-  progress for 60 wall-clock seconds; stopping` when it is continued, and
-  ends with status 0 and an archive of the pairs so far: 25 of 1,799 on the
-  RX 9060 XT, 26 on the 780M. The launcher has no such watchdog: the same
-  run plays its 1,799 pairs after the resume. A change of AMD behaviour at
-  the cutover; the gate's long pause is 32 seconds. Mended since, in the
-  shared application and so for both backends: the watchdog's minute starts
-  over while the process is paused and while a pause an operator made by a
-  key holds a pipeline paused (the key `p` of the input, and on NVIDIA the
-  key P of a window the application made), and once more where either pause
-  ends ([crash diagnostics](crash-diagnostics.md)). Such a run now plays on,
-  and this is no change at the cutover any more.
+- *A timed run's watchdog was not suspended by a pause.* A run with a time
+  limit or a clip's end is stopped once sixty seconds of wall time pass with
+  no picture out (`PipelineApp.cpp`, `check_for_interrupt`), and when this
+  unit was built neither the key `p` nor the process's pause moved that
+  clock. Read on both Radeons then: a run of thirty seconds into the Program
+  archive, paused at pair 20 and stopped for 62 seconds, said `Timed run saw
+  no video-time progress for 60 wall-clock seconds; stopping` when it was
+  continued, and ended with status 0 and an archive of the pairs so far: 25
+  of 1,799 on the RX 9060 XT, 26 on the 780M. The launcher has no such
+  watchdog: the same run plays its 1,799 pairs after the resume. That was a
+  change of AMD behaviour at the cutover; the gate's long pause is 32
+  seconds. Mended since, in the shared application and so for both backends:
+  the watchdog's minute starts over while the process is paused and while a
+  pause an operator made by a key holds a pipeline paused (the key `p` of the
+  input, and on NVIDIA the key P of a window the application made), and once
+  more where a resume ends either pause
+  ([crash diagnostics](crash-diagnostics.md)). Such a run now plays on, and
+  this is no change at the cutover any more.
 - *`prepared` is said whatever the seam did*: the paragraph above.
 - *A stop during a pause does not tell the seam*: the AMD side of the
   graceful stop ends the pause itself.
@@ -43359,12 +43360,15 @@ managed run.
   cameras' channels open at the first pairs, before the calibration. By
   reading; no launch made one. A row for [unit 32](#unit-32-cutover)'s
   gate.
-- The shared application's watch of a run with a time limit does not know a
-  pause of the process: such a run that stands paused for sixty seconds in
-  its playback is stopped. The window's lines name no limit. The cases of
-  this part that name one and pause (`kept_layout_picture`, half a minute of
-  recording; `view_width_kept_preview` by the application, two seconds) stop
-  the process for a second.
+- When this part was built the shared application's watch of a run with a
+  time limit did not know a pause of the process: such a run that stood
+  paused for sixty seconds in its playback was stopped. Mended since: the
+  watchdog no longer counts a pause
+  ([unit 27](#unit-27-pause-and-commands)), and such a run plays on. No case
+  of this part pauses that long: the window's lines name no limit, and the
+  cases of this part that name one and pause (`kept_layout_picture`, half a
+  minute of recording; `view_width_kept_preview` by the application, two
+  seconds) stop the process for a second.
 - What a pause keeps of a game with corners was played on the panorama's
   line alone (`kept_layout_picture`), behind a rink mask alone of the first
   frame. The picture was held by its size, which its description names, and

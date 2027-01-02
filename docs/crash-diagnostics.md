@@ -257,20 +257,43 @@ selection before waiting for shutdown.
 
 That watchdog stops a run with a time limit or a clip's end once sixty seconds of wall time pass with no
 picture out (`Timed run saw no video-time progress for 60 wall-clock seconds; stopping`). The run then ends
-as a stop does: exit 0, and the archive it had written. The minute is time in which the run could have played.
-It begins where the stage's main loop begins, so the pause for the models before that loop, where a missing
-detector engine is built for minutes, is none of it. While the process is paused (`@process-pause`) the minute
-starts over at every look of the loop's timer, and once more where the pause ends. So it does for a pause an
-operator made by a key: the key `p` of the application's input, or the key P of a window the application
-made for a render sink, whose keys a thread of that window's takes. Both keys ask one place, `pause_by_key`,
-which notes the pause where a pipeline answered by pausing. `resume_by_key`, which the keys `r` and R ask,
-forgets the note, whatever the pipelines make of the key, and so does the start of a stage's pipelines. The
-look trusts the note only while a pipeline of the stage does not play: where every pipeline of the stage is
-in PLAYING with no change of state under way, it forgets the note and the minute runs. So nothing that plays
-the pipelines again under the note (a pipeline the application makes again, a resume that does not pass
-`resume_by_key`, the two handlers meeting) keeps the watchdog from a run that then stalls. A pipeline that
-stands paused and that neither a process's pause nor a key paused is still a run that makes no progress. A
-run that never gets a first picture is stopped sixty seconds after its loop began.
+as a stop does: exit 0, and the archive it had written. An ordinary timed run is armed where its stage's loop
+is made. A player scan and the detection benchmark are armed by their first observation instead, and a stage
+has no such watchdog while it calibrates. The minute is time in which the run could have played. It begins
+where the stage's main loop begins, so the pause for the models before that loop, where a missing detector
+engine is built for minutes, is none of it. An ordinary timed run that never gets a first picture is stopped
+sixty seconds after its loop began.
+
+While the process is paused (`@process-pause`) the minute starts over at every look of the loop's timer, and
+once more where a resume ends that pause. A resume that finds no pause to end, as a second `@process-resume`
+of the same generation does, leaves the minute as it is. A resume that fails leaves the pause noted and the
+watchdog off, and where `resume_pipeline` failed behind its own request to play, the pipeline can play in
+that state. Both supervisors end such a run themselves: the desktop five seconds after a resume it does not
+see acknowledged, the web service's with `q`.
+
+A pause an operator made by a key is no time without progress either: the key `p` of the application's
+input, or the key P of a window the application made for a render sink, whose keys a thread of that window's
+takes. Both keys ask one place, `pause_by_key`, which notes a pause where `pause_pipeline` answered that a
+pipeline is paused. It answers so for a pipeline that stood paused already, whoever paused it: the key then
+notes a pause it did not make, and the watchdog stays off for as long as that pipeline stands paused.
+`resume_by_key`, which the keys `r` and R ask, forgets the note, whatever the pipelines make of the key, and
+starts the minute over where there was a note to forget; a key `r` that ended no pause leaves the minute as
+it is. The start of a stage's pipelines forgets the note too. The look trusts the note only while a pipeline
+of the stage does not play: where every pipeline of the stage is in PLAYING with no change of state under
+way, it forgets the note and the minute runs. So nothing that plays the pipelines again under the note keeps
+the watchdog from a run that then stalls: a pipeline the application makes again, a resume that does not
+pass `resume_by_key`, the process's resume of a pipeline the key `p` was pressed on, or the two handlers
+meeting, since the window's thread and the loop's call the pause and the resume with no lock between them.
+A pipeline that stands paused under neither a process's pause nor a key's note is still a run that makes no
+progress.
+
+Two stretches in which a run is kept from playing on purpose are still inside the minute. While the stitcher
+makes the rink mask of an output that a rotation during Play turned, no picture leaves, and nothing of a
+rotation starts the minute over: a timed run whose mask takes longer than the minute is stopped in its turn.
+And after the sample's timed re-creation of the pipeline (`pipeline.tests.pipeline-recreate-sec`) the new
+pipeline counts its position from nought while the place of the last recorded progress is kept, so no
+progress is recorded until it has passed that place: where that takes longer than a minute, the run is
+stopped.
 
 The cropper also posts synchronous `hstream-operator-selection-phase` messages around scoreboard selection.
 The source bin counts nested selections separately from calibration and pause ownership, suspending its audio,
