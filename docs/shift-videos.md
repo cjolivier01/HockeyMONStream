@@ -1315,6 +1315,16 @@ which one to cut.
 What the archive may be is what `cut` takes; a file `cut` refuses is refused
 here by the same words.
 
+`video` cuts from files of the game directory. A program that calls the
+library can hold an archive as a file somewhere else and cut from that: it
+names the archive by the name it was published under and gives the file
+beside the name (`VideoSourceRequest::archive_file`, under "For developers").
+The name still says which archive it is. The video's name, its sidecar and
+the plan's hash take the name, and an archive whose name has the label and
+the number of the list's run begins where the list's clock does, whatever
+kind it is. So a video cut from such a file is byte for byte the video cut
+from the same file in the game directory.
+
 ### Where a video is written and what it is called
 
 ```
@@ -2623,6 +2633,31 @@ holds the same rules on every host by where each range begins and ends.
   pictures a cut can begin on, and stages, cuts and publishes the video with
   its sidecar. It also lists a game's videos by their sidecars and says
   whether a cut made now would write one again as it is (`IsCurrentCut`).
+
+A caller that holds an archive outside the game directory, as a program does
+that is handed a game's documents and the archive as a file it has opened,
+gives `OpenVideoSource` that file beside the archive's name
+(`VideoSourceRequest::archive_file`). `archive` stays the name the archive
+was published under. The file is asked where `GAME/NAME` is asked without
+one, and through a link, because a caller names an open file by its
+descriptor: it has to be a regular file; named as the list's own archive it
+has to have the size the list recorded, which is what `CheckArchiveBinding`
+holds a file of the game to; and the index, the plans and the cut are read
+from it. The name decides what a name decided before: the video's name, the
+sidecar and the plan's hash, and whether the archive is of the list's run,
+so that an archive of another kind with the run's label and number begins
+where the list's clock does and is held to nothing of the list's record.
+What the game says of an archive besides its bytes is looked for in the game
+directory under the archive's name, with a file as without one: a receipt,
+the database of its run, and its sidecar. A sidecar that stands next to the
+caller's file is not the game's and is passed over. What is refused of the
+file is said by the archive's name and holds no path. Without a file the
+source is what it was: the list's own archive is `GAME/NAME`, and a link of
+that name is no archive. `VideoStates` takes the same files, each by its
+archive's name, through its second constructor; an archive it is given no
+file for is looked for in the game directory, and where it is not there its
+videos are `not checked`. `//src/libs/shifts:shift_cut_source_test` holds
+each of these against the same game with the file inside it.
 
 What the commands share with a second program is four more sources, each a
 public target of `src/libs/shifts/BUILD.bazel` that builds for both GPU
