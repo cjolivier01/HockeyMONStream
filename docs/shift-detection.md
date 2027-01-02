@@ -1727,7 +1727,9 @@ outside 5 to 25.
   on is not shown. Team strength is not in the evidence.
 - **A player who is never read is placed by his line.** That is right where lines are steady. Where two
   such players of a team could each fill a place, nothing that is read tells them apart: how long each
-  has been on or off decides, and between two who are level in that too, the order of the sets.
+  has been on or off decides, and between two who are level in that too, the last place of a sum, and
+  only then the order of the sets. A team nobody reads at all is not always shown as the first five of
+  its roster.
 - **A change on the fly is found late.** The set changes when the reads of the player who came on begin to
   outweigh the silence of the one who left, a burst of reads later.
 - **It does not know standing from skating.** A body that stands still all game and reads a skater's number,
@@ -1749,11 +1751,16 @@ outside 5 to 25.
 Decoder L is a port of the measured program's decoder, as the front end and decoder T are, and is held to
 that program.
 
-- **Ties.** A period begins with every set at the same score, and two sets that differ in players nobody
-  reads stay level. The first of equals is then taken in fixed orders: the sets of five and of four in the
-  order of their members, a set of four's supersets in the order the sets of five lose their first member
-  to it, then their second, and so on, and a swap replaces a set's score only where it is larger.
-  `SolverLineupLattice` holds these, each with its test.
+- **Ties.** A period begins with every set at the same score. Two sets that differ in players nobody
+  reads are told apart by nothing that is read, and where those players have been on or off equally long
+  a step adds each set the same values by age: each player's at his place in the roster, so in another
+  order. A sum depends on the order of its values, so such sets stay level or end last places apart, and
+  those decide before the order of the sets does. In one of the test's games a team of nine that
+  nobody reads at all, whose period is two steps of play, is decoded as the first four of its roster and
+  the ninth; the program decodes it so too. Where sets are level to the bit the first of equals is taken,
+  in fixed orders: the sets of five and of four in the order of their members, a set of four's supersets
+  in the order the sets of five lose their first member to it, then their second, and so on, and a swap
+  replaces a set's score only where it is larger. `SolverLineupLattice` holds these, each with its test.
 - **A stoppage's swaps.** A swap can take a set's member out and put him back. The set is then its own
   source and has not moved, but its score is higher wherever, at his age, the chance of leaving and the
   chance of entering add up to more than 1: by the model's tables, for a player who has been on from 69
