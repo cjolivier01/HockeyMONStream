@@ -870,8 +870,8 @@ void TheChain() {
     Expect(changes[0] == 0.0, which + ": no change into the first second");
   }
   {
-    // What a second says is taken inside 40 either way. One second, of a skater so rarely on that e to 40
-    // makes him as probably on as off, and of one so rarely off that e to -40 does.
+    // What a second says is taken inside 40 either way. One second, of a skater so rarely on that e to 40 makes
+    // him as probably on as off, and of one so rarely off that e to -40 still leaves him on one time in twenty-seven.
     SolverPresenceChain chain;
     const double on = 0.5, off = 0.5;
     const auto of = [&](double share, double log_odds) {
@@ -1326,7 +1326,7 @@ void TheCleanUp() {
 
 // ---- Decoder P as a whole, on a game made by hand.
 
-// A minute of two teams of three, looked at twice a second: each skater is read in two bursts.
+// A minute of two teams of three, looked at twice a second: each skater is read in three bursts.
 struct Minute {
   Seen seen;
   std::vector<SolverSkater> skaters;

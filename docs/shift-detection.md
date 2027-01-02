@@ -1506,8 +1506,8 @@ stay together. It starts from the front end and the list of skaters that decoder
    a team-mate is on while a skater is on and while he is off, and then counts the team-mate's being on,
    or off, for or against the skater (`presence.mate_weight`, `presence.mate_clip`,
    `presence.mate_smoothing_s`, `presence.mate_damping`).
-10. **Rounds.** Two rounds, and `presence.mate_rounds` more in which team-mates count, of
-    `presence.price_iterations` passes each: 120 passes with the shipped settings.
+10. **Rounds.** Two rounds, and, where `presence.mate_weight` is above 0, `presence.mate_rounds` more in
+    which team-mates count, of `presence.price_iterations` passes each: 120 passes with the shipped settings.
 11. **Its answer.** A skater is shown in a second where his probability reaches `presence.on_threshold`,
     0.45, inside a period. The vote takes those seconds after its own clean-up (`CleanedMask`: a hole of a
     few seconds between two shown pieces is closed, then a piece of a few seconds is dropped; the two
@@ -1570,9 +1570,9 @@ fused into the sum after it. The decoder's other products were not gone through 
 
 - The sightings are the program's **bit for bit**: which reads are one, their times, their counts and what
   contests them. So are the seconds a sighting covers.
-- A sighting's colour is taken as the program takes it, as the difference of two running sums over all
-  reads, and a skater's share of a sighting, where his own rates are scaled, likewise. The sums' rounding
-  decides something there: a sighting whose looks' colours cancel is his team's or not by it.
+- A sighting's colour is taken as the program takes it, as the difference of two running sums over all reads,
+  and a skater's share of a sighting, where his own rates are scaled, likewise, over the seconds. The sums'
+  rounding decides something there: a sighting whose looks' colours cancel is his team's or not by it.
 - Every other sum is taken in order, where the program's are taken in pairs or by a linear algebra
   library, and the exponentials and logarithms are the platform's. The probabilities therefore differ in
   their last digits: by at most 1.2e-15 on the made-up games and by at most 3.2e-13 on three recorded

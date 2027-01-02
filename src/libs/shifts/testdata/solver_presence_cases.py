@@ -4,10 +4,10 @@
 src/libs/shifts/SolverPresence.cpp is a port of a decoder that was written and measured in Python with numpy.
 That program is not part of the repository. solver_cases.py makes small games by formula and names the runs
 of them; this script names the runs decoder P is held to, which are those and a few more that change the
-decoder's settings, and writes down what that program's decoder P answered for each, so that
-solver_presence_test can hold the port to it: the same sightings out, bit for bit, and the same seconds
-shown; each skater's probabilities and his own multipliers to the digits two programs with their own sums,
-exponentials and logarithms share.
+decoder's settings or where the play begins, and writes down what that program's decoder P answered for each,
+so that solver_presence_test can hold the port to it: the same sightings out, bit for bit, and the same
+seconds shown; each skater's probabilities and his own multipliers to the digits two programs with their own
+sums, exponentials and logarithms share.
 
 usage:
   python3 solver_presence_cases.py runs

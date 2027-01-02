@@ -1055,8 +1055,8 @@ cc_library(
 )
 
 # What the measured solver's decoder P made of the made-up games: testdata/solver_presence_cases.py names
-# the runs, which are testdata/solver_cases.py's and some that change the decoder's settings, and writes the
-# table from that program's answers.
+# the runs, which are testdata/solver_cases.py's and some that change the decoder's settings or where the
+# play begins, and writes the table from that program's answers.
 cc_library(
     name = "solver_presence_cases",
     testonly = True,
