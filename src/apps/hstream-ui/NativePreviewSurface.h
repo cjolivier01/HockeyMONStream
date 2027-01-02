@@ -8,6 +8,9 @@
 
 namespace hm::ui {
 
+// Keep an existing native window in sync even while its widget is hidden.
+void set_native_child_geometry(QWidget* child, const QRect& geometry);
+
 // A separate child, like the focus button. Never paint into a sink's window
 // or sample its pixels to decide whether a new picture has arrived.
 class PreviewWait {

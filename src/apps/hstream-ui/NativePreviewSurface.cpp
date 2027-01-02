@@ -2,6 +2,7 @@
 
 #include <QtGui/QGuiApplication>
 #include <QtGui/QPainter>
+#include <QtGui/QWindow>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QStyle>
 #if QT_CONFIG(xcb)
@@ -10,6 +11,17 @@
 #endif
 
 namespace hm::ui {
+
+void set_native_child_geometry(QWidget* child, const QRect& geometry) {
+  child->setGeometry(geometry);
+  // QWidget defers native geometry updates while hidden. Keep its existing
+  // QWindow in sync too, so a delayed native resize cannot restore the initial
+  // 100x30 size when a preview tab is shown. QWindow uses logical coordinates.
+  if (QWindow* window = child->windowHandle()) {
+    if (QWidget* parent = child->nativeParentWidget())
+      window->setGeometry(QRect(child->mapTo(parent, QPoint()), child->size()));
+  }
+}
 
 namespace {
 class WaitIcon final : public QWidget {
