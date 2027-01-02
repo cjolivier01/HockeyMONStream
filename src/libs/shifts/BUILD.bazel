@@ -1625,6 +1625,7 @@ cc_library(
         ":documents",
         ":effective",
         ":settings",
+        ":shown",
         ":storage",
         ":videos",
         "//src/libs/media:keyframe_reader",

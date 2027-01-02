@@ -21,6 +21,7 @@
 
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/shifts/ShiftReview.h"
+#include "hstream/src/libs/shifts/ShiftShown.h"
 #include "hstream/src/libs/shifts/ShiftVideos.h"
 
 namespace hm::shifts {
@@ -46,10 +47,6 @@ struct Closing {
       ::close(fd);
   }
 };
-
-std::string PlayerName(const PlayerKey& player) {
-  return player.side + ":" + player.number;
-}
 
 std::string Lowered(std::string text) {
   for (char& letter : text)
@@ -786,31 +783,18 @@ absl::StatusOr<std::string> EncodeStillPng(const media::RgbPicture& picture) try
 }
 
 absl::StatusOr<GameStills> OpenGameStills(const GameStillsRequest& request) {
+  // A list as a person is shown it (ShiftShown.h): which list, the game's corrections applied, the two clocks
+  // held to each other, and the note where that they are one clock is taken on trust.
+  auto shown = OpenShownList(request.game, request.list, request.run, request.correct);
+  if (!shown.ok())
+    return shown.status();
   GameStills stills;
   stills.game = request.game;
-  const auto chosen = ChooseList(request.game, request.list, request.run);
-  if (!chosen.ok())
-    return chosen.status();
-  stills.list_name = chosen->name;
-  auto list = ReadShiftList(ListPath(request.game, chosen->name));
-  if (!list.ok())
-    return list.status();
-  stills.list = std::move(*list);
-  auto corrections = LoadCorrections(CorrectionsPath(request.game));
-  if (!corrections.ok())
-    return corrections.status();
-  if (!corrections->sha256.empty()) {
-    bool compared = false;
-    if (const absl::Status clock = CheckSameClock(corrections->corrections.clock, stills.list.clock, &compared);
-        !clock.ok())
-      return clock;
-    if (!compared)
-      stills.notes.push_back(
-          "the game's corrections and the list " + chosen->name +
-          " state nothing of their clocks that can be compared: that they are on one clock is taken on trust");
-  }
-  stills.corrections = std::move(corrections->corrections);
-  stills.effective = EffectiveShifts(stills.list, stills.corrections, request.correct);
+  stills.list_name = shown->chosen.name;
+  stills.list = std::move(shown->list);
+  stills.corrections = std::move(shown->corrections.corrections);
+  stills.effective = std::move(shown->effective);
+  stills.notes = std::move(shown->notes);
   if (stills.list.source.archive && !stills.list.source.archive->name.empty()) {
     stills.archive_name = stills.list.source.archive->name;
     stills.archive_path = request.game / stills.archive_name;

@@ -322,8 +322,8 @@ has to fetch its model says `Downloading pretrained asset: ` with the file on st
 
 The progress lines have one writer of their grammar and one reader, `FormatProgressLine` and
 `ParseProgressLine` of `src/libs/shifts/ShiftProgress.{h,cpp}`: the scan's program says its two stages
-through the first, as `solve`, `cut` and `video` say theirs, and a program that starts a scan asks the second
-of each line the scan prints and takes every other line as it is.
+through the first, as `solve`, `cut`, `video` and `stills` say theirs, and a program that starts a scan asks
+the second of each line the scan prints and takes every other line as it is.
 
 | Exit status | Meaning |
 | --- | --- |

@@ -2882,8 +2882,9 @@ backends and on the Jetson. The tool prints what they return: a program that
 shows a person a game's shifts calls the same functions, and says the same of
 the same game.
 
-- `ShiftShown` (target `shown`) is a list as a person is shown it. The three
-  settings blocks and the patience in one read of the baseline
+- `ShiftShown` (target `shown`) is a list as a person is shown it. The
+  `shifts.video`, `shifts.correct` and `shifts.review` blocks and the
+  patience in one read of the baseline
   (`ReadShiftSettings`); a list with the game's corrections applied and the
   two clocks held to each other, with the hash of the list's bytes
   (`OpenShownList`); whether a video is the one a cut would write now, each
@@ -2915,8 +2916,8 @@ the same game.
   `FormatProgressLine` writes the grammar, `ParseProgressLine` reads one line
   back and takes no other text for one, and `ProgressWriter` is the line a
   second of a long copy, with its second thread, for a stream or for a
-  callback. `cut`, `video`, `scan` and `solve` say their lines through the
-  one function.
+  callback. `cut`, `video`, `scan`, `solve` and `stills` say their lines
+  through the one function.
 - `ShiftGameEvidence` (target `game_evidence`) is a run's evidence as a solve
   finds it: which file of the shift directory (`FindGameEvidence`), and the
   file read whole with the hash of what was read (`ReadEvidenceWhole`).

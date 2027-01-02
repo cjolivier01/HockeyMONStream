@@ -108,6 +108,7 @@ cc_binary(
         "//src/libs/shifts:run",
         "//src/libs/shifts:scan",
         "//src/libs/shifts:scan_settings",
+        "//src/libs/shifts:shown",
         "//src/libs/shifts:storage",
         "//src/libs/shifts:time",
         "//src/libs/shifts:work_directory",

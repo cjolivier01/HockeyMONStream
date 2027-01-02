@@ -26,7 +26,9 @@
 #include "hstream/src/libs/program/ProgramFileOutput.h"
 #include "hstream/src/libs/shifts/EffectiveShifts.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftProgress.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
+#include "hstream/src/libs/shifts/ShiftShown.h"
 #include "hstream/src/libs/shifts/ShiftStills.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "src/apps/hstream-shifts/Commands.h"
@@ -44,29 +46,26 @@ int Fail(const absl::Status& status) {
   return absl::IsUnimplemented(status) ? kMissing : ExitStatusOf(status);
 }
 
-std::string Name(const shifts::PlayerKey& player) {
-  return player.side + ":" + player.number;
-}
-std::string Count(size_t count, const char* one, const char* many) {
-  return std::to_string(count) + " " + (count == 1 ? one : many);
-}
-
-// The progress lines of the reading: the first picture, the last, and one a second between them.
+// The progress lines of the reading: the first picture, the last, and one a second between them, each written
+// by the library's one writer of such a line (ShiftProgress.h).
 class Told {
  public:
-  explicit Told(std::string player) : player_(std::move(player)) {}
+  explicit Told(shifts::PlayerKey player) : player_(std::move(player)) {}
   void operator()(size_t done, size_t total) {
     const auto now = std::chrono::steady_clock::now();
     if (done != 0 && done != total && now - last_ < std::chrono::seconds(1))
       return;
     last_ = now;
-    std::cout << "HSTREAM_SHIFTS stage=stills player=" + player_ + " done=" + std::to_string(done) +
-            " total=" + std::to_string(total) + "\n"
-              << std::flush;
+    shifts::ProgressLine line;
+    line.stage = "stills";
+    line.player = player_;
+    line.done = done;
+    line.total = total;
+    std::cout << shifts::FormatProgressLine(line) + "\n" << std::flush;
   }
 
  private:
-  std::string player_;
+  shifts::PlayerKey player_;
   std::chrono::steady_clock::time_point last_;
 };
 
@@ -184,7 +183,8 @@ int Stills(const std::vector<std::string>& words) {
   for (const std::string& note : stills->notes)
     Say(note);
   if (!shifts::FindPlayer(stills->effective, *player))
-    return Fail(absl::NotFoundError("the list " + stills->list_name + " holds no player " + Name(*player)));
+    return Fail(
+        absl::NotFoundError("the list " + stills->list_name + " holds no player " + shifts::PlayerName(*player)));
   const auto cells = shifts::PlanStills(stills->list, stills->corrections, stills->effective, *player);
   if (!cells.ok())
     return Fail(cells.status());
@@ -198,8 +198,8 @@ int Stills(const std::vector<std::string>& words) {
     places += cell.kind == shifts::StillKind::kPlace;
     ++why[static_cast<size_t>(cell.reason)];
   }
-  const std::string holds = Name(*player) + " in the list " + stills->list_name + ": " +
-      Count(shifts, "shift", "shifts") + " and " + Count(candidates, "candidate", "candidates");
+  const std::string holds = shifts::PlayerName(*player) + " in the list " + stills->list_name + ": " +
+      shifts::Counted(shifts, "shift", "shifts") + " and " + shifts::Counted(candidates, "candidate", "candidates");
   std::string without;
   for (const shifts::StillReason reason :
        {shifts::StillReason::kNoRead,
@@ -211,8 +211,8 @@ int Stills(const std::vector<std::string>& words) {
       without += (without.empty() ? "" : ", ") + std::to_string(count) + " " + shifts::StillReasonWords(reason);
   // A grid without a picture shows nothing: it is not written, and why is said.
   if (reads + places == 0) {
-    Say(cells->empty() ? Name(*player) + " has no shift and no candidate in the list " + stills->list_name +
-                ": a grid of his would hold nothing"
+    Say(cells->empty() ? shifts::PlayerName(*player) + " has no shift and no candidate in the list " +
+                stills->list_name + ": a grid of his would hold nothing"
                        : holds + ", and the list holds a look of none of them (" + without +
                 "): a grid of his would hold no picture");
     return kRefused;
@@ -225,7 +225,7 @@ int Stills(const std::vector<std::string>& words) {
   auto pictures = shifts::OpenStillPictures(stills->archive_path, *index);
   if (!pictures.ok())
     return Fail(pictures.status());
-  Told told(Name(*player));
+  Told told(*player);
   const auto crops = shifts::ReadStillCrops(
       *cells, **pictures, *settings, StopRequested, [&](size_t done, size_t total) { told(done, total); });
   if (!crops.ok())
@@ -233,7 +233,7 @@ int Stills(const std::vector<std::string>& words) {
   pictures->reset();
 
   shifts::StillGrid grid;
-  grid.title = Name(*player) + "  " + stills->list_name;
+  grid.title = shifts::PlayerName(*player) + "  " + stills->list_name;
   grid.archive_start_ms = stills->archive_start_ms;
   const auto drawn = shifts::DrawStillGrid(*crops, grid, *settings);
   if (!drawn.ok())
@@ -288,8 +288,8 @@ int Stills(const std::vector<std::string>& words) {
     }
   }
 
-  std::string said = "wrote " + written.string() + ": " + holds + "; " + Count(reads, "read", "reads") +
-      (places > 0 ? ", " + Count(places, "place", "places") : std::string()) +
+  std::string said = "wrote " + written.string() + ": " + holds + "; " + shifts::Counted(reads, "read", "reads") +
+      (places > 0 ? ", " + shifts::Counted(places, "place", "places") : std::string()) +
       (without.empty() ? std::string() : "; without a look: " + without) + "\n" + "the grid is " +
       std::to_string(drawn->width) + "x" + std::to_string(drawn->height) + " pixels, " + std::to_string(png->size()) +
       " bytes, cut out of " + stills->archive_name + "\n";

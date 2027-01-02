@@ -27,7 +27,7 @@ namespace hm::shifts {
 // `total` is what the stage counts: bytes for a copy, instants or samples for a scan, steps for a solve.
 struct ProgressLine {
   // What is being done: a small letter, then up to 31 small letters, digits, `_` and `-`. The commands say
-  // telemetry, scan, solve, video, cut, publish and discard.
+  // telemetry, scan, solve, video, cut, publish, discard and stills.
   std::string stage;
   // Whose video, where the line is of one player's.
   std::optional<PlayerKey> player;
