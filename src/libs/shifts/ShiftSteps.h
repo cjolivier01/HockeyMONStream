@@ -50,7 +50,7 @@ enum class StepOutcome {
 struct CorrectionStep {
   std::filesystem::path game;
   // Which list: one by its name, or the detection of a run; with neither, the game's choice (`ChooseList`).
-  // Not read where `drawn_from` names the list.
+  // Neither counts where `drawn_from` names the list.
   std::string list;
   std::optional<int64_t> run;
   // What the caller's table was drawn from: the list it shows, by its name, with the game's corrections as

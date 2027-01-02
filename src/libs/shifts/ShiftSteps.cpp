@@ -43,8 +43,9 @@ absl::StatusOr<CorrectionStepResult> RunCorrectionStep(
     const VideoSettings& video,
     const StepHow& how) {
   const fs::path& game = step.game;
+  // The list the caller's table shows, by its name: a name goes before a run (`ChooseList`).
   const std::string named = step.drawn_from ? step.drawn_from->chosen.name : step.list;
-  const std::optional<int64_t> run = step.drawn_from ? std::nullopt : step.run;
+  const std::optional<int64_t>& run = step.run;
   const bool undo = step.action == CorrectionStep::Action::kUndo, redo = step.action == CorrectionStep::Action::kRedo;
   if (const absl::Status free = CheckGameIsFree(game, how.patience, how.waiting.cancelled); !free.ok())
     return free;

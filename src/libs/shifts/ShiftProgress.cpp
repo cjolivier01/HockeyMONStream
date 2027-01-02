@@ -19,10 +19,10 @@ std::string_view Word(std::string_view* text) {
 
 // Takes ` NAME=` off the front. False, and nothing taken, where the text does not begin with it.
 bool Field(std::string_view* text, std::string_view name) {
-  if (text->size() < name.size() + 2 || (*text)[0] != ' ' || text->substr(1, name.size()) != name ||
-      (*text)[1 + name.size()] != '=')
+  const std::string field = " " + std::string(name) + "=";
+  if (text->substr(0, field.size()) != field)
     return false;
-  text->remove_prefix(name.size() + 2);
+  text->remove_prefix(field.size());
   return true;
 }
 

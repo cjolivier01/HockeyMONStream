@@ -252,10 +252,10 @@ int Correct(const std::vector<std::string>& words) {
       : sheet        ? shifts::CorrectionStep::Action::kStatements
                      : shifts::CorrectionStep::Action::kVerb;
   step.request = request;
-  if (sheet)
-    step.statements = [&](const ShownList& shown) {
-      return PlanSheetCorrection(*sheet, game, shown, settings->correct, request.created_utc);
-    };
+  // Asked only of a sheet's action.
+  step.statements = [&](const ShownList& shown) {
+    return PlanSheetCorrection(*sheet, game, shown, settings->correct, request.created_utc);
+  };
   // A sheet's statements are said, and appended only where the command says so.
   step.apply = !sheet || arguments.Flag("--apply");
   const auto stepped = shifts::RunCorrectionStep(step, settings->correct, settings->video, how);
