@@ -7612,12 +7612,14 @@ the run.
   needs the cancellation from the watching thread any more. It stays, for a
   wait nobody has found.
 - A run that fails while the graph stands still ends with the failure's own
-  status. A page that expires, and a Save that cannot be carried out, are
-  errors of the cropper, as on NVIDIA. The run's loop reads the graph's status
-  before it takes the answer of anything the same failure interrupts: its wait
-  for room, its push and the reader's next pair. A Save the selector refuses
-  because the snapshot or the canvas changed under the page is no failure: it
-  ends the selection, on both backends, and the run plays on as behind a Cancel
+  status. A page that expires, a Save whose write fails and a Save refused
+  because the game is no longer the run's are errors of the cropper, as on
+  NVIDIA. The run's loop reads the graph's status before it takes the answer
+  of anything the same failure interrupts: its wait for room, its push and the
+  reader's next pair. A Save that fails ahead of its write, as one the
+  selector refuses because the snapshot or the canvas changed under the page,
+  is no failure: it ends the selection, on both backends, and the run plays on
+  as behind a Cancel
   ([a Save under a changed game](scoreboard-proposals.md#a-save-under-a-changed-game)).
   Until that change it was the cropper's error too, and ended the run.
 - A launch that follows a calibration says `HSTREAM_CALIBRATION

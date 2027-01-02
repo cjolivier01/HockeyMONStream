@@ -691,18 +691,29 @@ int main() {
       has(with_status.reported_cause, "the file ended early") &&
           !has(without_notices.reported_cause, "the file ended early"),
       "The reader notice fixture would not show a notice taken for the cause");
-  // A Save the scoreboard selector refuses because the game changed under its page ends the selection and not the
-  // run, and the selector says so on stderr in one line that names no status code (ScoreboardSelector::Run; its
-  // own test holds the line's words). A calibration that fails later in that run is reported as without the line.
+  // A Save at the scoreboard selector's page that fails ahead of its write ends the selection and not the run,
+  // and the selector says so on stderr in one line that names no status code (ScoreboardSelector::Run; its own
+  // test holds the line's words). A calibration that fails later in that run is reported as without the line:
+  // for a Save that lost to a change of the game, and for the other sentences the selector's test saves under.
   const std::string refused_save =
       "The game scoreboard changed. Reopen the selector to review the current layout and corners.";
-  const auto with_selection = later_failure({"Scoreboard selection not saved: " + refused_save});
-  check(
-      with_selection.evidence == without_notices.evidence &&
-          with_selection.reported_cause == without_notices.reported_cause &&
-          with_selection.category == without_notices.category &&
-          with_selection.rendered_text == without_notices.rendered_text,
-      "A scoreboard selection that was not saved changed the report of a later failure");
+  for (const std::string& sentence :
+       {refused_save,
+        std::string("Run stitching calibration for this game before selecting its scoreboard"),
+        std::string("Stitched snapshot is missing: /games/example/_hockeymon/s.png"),
+        std::string("Unable to open game config lock: Is a directory"),
+        std::string(
+            "Unable to update scoreboard config: yaml-cpp: error at line 2, column 1: end of sequence "
+            "not found"),
+        std::string("Transaction directory remains nonempty after cleanup: .hstream-rink-leftover")}) {
+    const auto with_selection = later_failure({"Scoreboard selection not saved: " + sentence});
+    check(
+        with_selection.evidence == without_notices.evidence &&
+            with_selection.reported_cause == without_notices.reported_cause &&
+            with_selection.category == without_notices.category &&
+            with_selection.rendered_text == without_notices.rendered_text,
+        ("A scoreboard selection that was not saved changed the report of a later failure: " + sentence).c_str());
+  }
   // The same refusal as the cropper's error said it before, with its status code, is taken for the cause.
   const auto with_refusal =
       later_failure({"ERROR from playcropper0: Video preparation failed: ABORTED: " + refused_save});

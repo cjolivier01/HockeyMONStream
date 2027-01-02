@@ -1,6 +1,7 @@
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
 #include "ScoreboardAlignmentPage.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/runtime_worker/Json.h"
@@ -774,14 +775,41 @@ absl::StatusOr<bool> ScoreboardSelector::SameSingleSource(const fs::path& game_d
   }
 }
 
-absl::Status ScoreboardSelector::Save(
+namespace {
+
+// Where a save failed, for a caller that asks.
+enum class SaveFailure {
+  // Ahead of the one write of the game's settings, their publication, which every check of a save stands
+  // ahead of: the save left the settings as they were.
+  kBeforeWrite,
+  // The same, at a lock's take, where the game operation refuses this process the game's admission: the game
+  // is another owner's, or a recovery revoked this process's authorization. The game is no longer the caller's.
+  kAdmissionRefused,
+  // The publication failed. Whether the settings changed is not known: its last step, the inventory's
+  // refresh, comes behind the rename that puts them in place.
+  kWrite,
+};
+
+// ScoreboardSelector::Save, which also tells a caller that asks where it failed.
+absl::Status save_selection(
     const fs::path& game_dir,
-    const Polygon& polygon,
-    const std::optional<CanvasGeneration>& expected_generation,
+    const ScoreboardSelector::Polygon& polygon,
+    const std::optional<ScoreboardSelector::CanvasGeneration>& expected_generation,
     const fs::path& single_source_reference,
     const std::function<bool()>& is_cancelled,
     const std::optional<YAML::Node>& alignment,
-    const std::optional<std::string>& expected_selection_state) {
+    const std::optional<std::string>& expected_selection_state,
+    SaveFailure* failure) {
+  if (failure)
+    *failure = SaveFailure::kBeforeWrite;
+  // A lock of the game that could not be taken. Every such lock first asks the game operation for the game,
+  // and the same question, asked here of the game operation itself, tells a game that is no longer this
+  // process's from a lock that failed otherwise (its recovery, its file): no sentence is read for it.
+  const auto not_taken = [&](const absl::Status& status) {
+    if (failure && !hm::game_operation::Mutation(game_dir).ok())
+      *failure = SaveFailure::kAdmissionRefused;
+    return status;
+  };
   if (!single_source_reference.empty() &&
       (!expected_generation.has_value() || !expected_generation->hugin_generation.empty()))
     return absl::InvalidArgumentError("A private source reference requires an unstitched canvas generation");
@@ -790,7 +818,7 @@ absl::Status ScoreboardSelector::Save(
     auto lock =
         acquire_scoreboard_lock([&](bool wait) { return HuginProject::RecoverAndLock(game_dir, wait); }, is_cancelled);
     if (!lock.ok())
-      return lock.status();
+      return not_taken(lock.status());
     auto current_generation = HuginProject::GenerationId(game_dir, **lock);
     if (!current_generation.ok())
       return current_generation.status();
@@ -802,7 +830,7 @@ absl::Status ScoreboardSelector::Save(
   }
   auto config_lock = acquire_scoreboard_config(game_dir, is_cancelled);
   if (!config_lock.ok())
-    return config_lock.status();
+    return not_taken(config_lock.status());
   std::unique_ptr<GameConfigTransactionLock> reference_lock;
   if (!single_source_reference.empty()) {
     if (fs::equivalent(game_dir, single_source_reference))
@@ -811,7 +839,7 @@ absl::Status ScoreboardSelector::Save(
     if (!lock.ok())
       return lock.status();
     bool same_sources = false;
-    HM_ASSIGN_OR_RETURN(same_sources, SameSingleSource(game_dir, single_source_reference));
+    HM_ASSIGN_OR_RETURN(same_sources, ScoreboardSelector::SameSingleSource(game_dir, single_source_reference));
     if (!same_sources)
       return absl::AbortedError("Saved game sources changed; reopen the scoreboard selector");
     reference_lock = std::move(*lock);
@@ -898,7 +926,31 @@ absl::Status ScoreboardSelector::Save(
   // result can establish whether the selection changed; elapsed time cannot.
   if (is_cancelled && is_cancelled())
     return absl::CancelledError("Scoreboard save expired before changing the selection");
-  return publish_game_config(game_dir, serialized.str());
+  const absl::Status published = publish_game_config(game_dir, serialized.str());
+  if (!published.ok() && failure)
+    *failure = SaveFailure::kWrite;
+  return published;
+}
+
+} // namespace
+
+absl::Status ScoreboardSelector::Save(
+    const fs::path& game_dir,
+    const Polygon& polygon,
+    const std::optional<CanvasGeneration>& expected_generation,
+    const fs::path& single_source_reference,
+    const std::function<bool()>& is_cancelled,
+    const std::optional<YAML::Node>& alignment,
+    const std::optional<std::string>& expected_selection_state) {
+  return save_selection(
+      game_dir,
+      polygon,
+      expected_generation,
+      single_source_reference,
+      is_cancelled,
+      alignment,
+      expected_selection_state,
+      nullptr);
 }
 
 namespace {
@@ -1448,7 +1500,9 @@ absl::Status ScoreboardSelector::Run(
       continue;
     }
     HM_RETURN_IF_ERROR(cancellation());
-    auto saved = Save(game_dir, polygon, canvas_generation, {}, {}, alignment, canvas.selection_state);
+    SaveFailure failure = SaveFailure::kBeforeWrite;
+    auto saved =
+        save_selection(game_dir, polygon, canvas_generation, {}, {}, alignment, canvas.selection_state, &failure);
     if (!saved.ok()) {
       respond_to_client(
           client,
@@ -1457,13 +1511,18 @@ absl::Status ScoreboardSelector::Run(
           "text/plain; charset=utf-8",
           std::string(saved.message()),
           client_deadline);
-      // ABORTED is a Save that lost to a change of the game since this page opened: another alignment, stitched
-      // output, snapshot or scoreboard, or a file of the game replaced while the Save read it. Nothing was
-      // written, and the page cannot save there any more. That is a selection that was not made, as a Cancel
-      // is, and no failure of the run that asked for it: the caller goes on as behind a Cancel, and a later
-      // request opens a page on the game as it is then. The line names no status code, which the calibration
-      // failure analysis would take for the cause of a later failure.
-      if (absl::IsAborted(saved)) {
+      // A Save that failed ahead of its one write left the settings as they were, whatever its status. It
+      // lost to a change of the game since this page opened (another alignment, stitched output, snapshot or
+      // scoreboard; the output's name or the snapshot taken away, as the desktop's Save Preset of a turned
+      // rotation takes them while its run plays; a file of the game replaced while the Save read it), or it
+      // could not take a lock or read the settings. The page has said why and cannot save there any more.
+      // That is a selection that was not made, as a Cancel is, and no failure of the run that asked for it:
+      // the caller goes on as behind a Cancel, and a later request opens a page on the game as it is then, or
+      // fails to open one. The line names no status code, which the calibration failure analysis would take
+      // for the cause of a later failure. Two failures stay the selector's own and are returned: the write's,
+      // behind which the settings may have changed, and a Save refused because the game is no longer this
+      // process's, where a run that has lost its game must not be made to play on.
+      if (failure == SaveFailure::kBeforeWrite) {
         const std::string notice = "Scoreboard selection not saved: " + std::string(saved.message());
         std::cerr << notice + "\n" << std::flush;
         return absl::CancelledError(notice);

@@ -1,6 +1,9 @@
 #include "hstream/src/libs/stitching/ScoreboardSelector.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/ScoreboardProposal.h"
 #include "hstream/src/libs/stitching/ScoreboardSelectorFixture.h"
 
@@ -976,10 +979,11 @@ int main() {
             !YAML::LoadFile(path.string())["rink"]["scoreboard"]["layout_alignment"],
         "Restoring the layout bounds kept an alignment");
   }
-  // A Save at an open page, where the game was changed under the page. ABORTED from the save is a selection
-  // that lost to the change: the page is told the refusal's sentence, nothing is written, and Run returns
-  // CANCELLED behind one line on standard error, so that its caller goes on as behind a Cancel. Every other
-  // failure of a save is still Run's own.
+  // A Save at an open page, where the game was changed under the page. A save that fails ahead of its one
+  // write, the publication of the settings, is a selection that was not made, whatever its status: the page
+  // is told the failure's sentence, nothing is written, and Run returns CANCELLED behind one line on standard
+  // error, so that its caller goes on as behind a Cancel. Two failures are still Run's own: the write's, and
+  // a Save refused because the game is no longer the run's.
   {
     const auto root = directory / "changed-under-page";
     const auto settings = [](const PairedGame& game) { return saved_state(game.directory) / "config.yaml"; };
@@ -1001,6 +1005,7 @@ int main() {
       std::vector<std::pair<std::string, std::string>> environment;
     };
     const std::string not_saved = "Scoreboard selection not saved: ";
+    bool preset_saved = false; // The Save Preset row's fixture left the game as the desktop's save leaves it.
     const auto lines_of = [&](const std::string& said) {
       size_t count = 0;
       for (size_t at = said.find(not_saved); at != std::string::npos; at = said.find(not_saved, at + 1))
@@ -1009,7 +1014,11 @@ int main() {
     };
     // The five sentences of the save's own compares, the two of the helpers it compares the stitched output
     // with, and an ABORTED that is no compare at all: the config lock's recovery of an interrupted rink
-    // transaction, which another writer left under the page and whose directory does not come empty.
+    // transaction, which another writer left under the page and whose directory does not come empty. Then
+    // the saves that fail ahead of the write with another status: what the desktop's Save Preset of a turned
+    // rotation takes away while its run plays (the stitched output's name, the rink masks and the snapshot,
+    // by the two calls it makes), the snapshot alone gone, a lock that cannot be taken, settings that do not
+    // read.
     const std::vector<Changed> refusals = {
         {"the alignment",
          false,
@@ -1099,10 +1108,59 @@ int main() {
          "Transaction directory remains nonempty after cleanup: .hstream-rink-leftover",
          "/save",
          {{"HM_TEST_TRANSACTION_RMDIR_FAILURE", "nonempty"}}},
+        {"a Save Preset of a turned rotation",
+         false,
+         [&](const PairedGame& game) {
+           // HStreamWindow::savePreset, for a Rotation control that differs from the saved one.
+           std::ofstream(saved_state(game.directory) / "rink_mask_0.png") << "mask";
+           auto lock = hm::stitching::GameConfigTransactionLock::Acquire(game.directory);
+           YAML::Node config = YAML::LoadFile(settings(game).string());
+           config["stitching"]["post_stitch_rotate_degrees"] = 2.0;
+           hm::stitching::invalidate_rotation_dependent_artifacts(config);
+           const auto removed = hm::stitching::publish_game_config_without_rink_masks(
+               game.directory, YAML::Dump(config) + "\n", /*remove_stitched_snapshot=*/true);
+           const auto state = saved_state(game.directory);
+           preset_saved = lock.ok() && removed.ok() && !std::filesystem::exists(state / "s.png") &&
+               !std::filesystem::exists(state / "rink_mask_0.png") &&
+               !YAML::LoadFile(settings(game).string())["rink"]["stitched_output_generation"].IsDefined();
+         },
+         "Run stitching calibration for this game before selecting its scoreboard",
+         "/save",
+         {}},
+        {"the output's name gone",
+         false,
+         [&](const PairedGame& game) {
+           edit(game, [](YAML::Node& config) { config["rink"].remove("stitched_output_generation"); });
+         },
+         "Run stitching calibration for this game before selecting its scoreboard",
+         "/save",
+         {}},
+        {"the snapshot gone",
+         false,
+         [&](const PairedGame& game) { std::filesystem::remove(saved_state(game.directory) / "s.png"); },
+         "Stitched snapshot is missing",
+         "/save",
+         {}},
+        {"a lock that cannot be taken",
+         false,
+         [&](const PairedGame& game) {
+           const auto lock = saved_state(game.directory) / ".hstream-config.lock";
+           std::filesystem::remove(lock);
+           std::filesystem::create_directory(lock);
+         },
+         "Unable to open game config lock",
+         "/save",
+         {}},
+        {"settings that do not read",
+         false,
+         [&](const PairedGame& game) { std::ofstream(settings(game)) << "rink: [unclosed\n"; },
+         "Unable to update scoreboard config",
+         "/save",
+         {}},
     };
     size_t number = 0;
     for (const Changed& item : refusals) {
-      const std::string name = std::string("A Save under a changed game (") + item.name + ")";
+      const std::string name = std::string("A Save that fails ahead of its write (") + item.name + ")";
       const auto game = write_paired_game(root / ("refused-" + std::to_string(number++)), item.corners);
       if (!expect(game.has_value(), (name + ": the game was not made").c_str())) {
         ok = false;
@@ -1133,60 +1191,135 @@ int main() {
             "A page asked for behind a refused Save must open on the game as it is and take its Save");
       }
     }
-    // What is no ABORTED ends Run with the save's own status, as before: the game no longer names a stitched
-    // output, its snapshot is gone, a lock cannot be taken, the publication fails.
+    ok &= expect(
+        preset_saved,
+        "The Save Preset row must leave the game without its output's name, its rink mask and its snapshot");
+    // The write's own failure ends Run with the save's status, as before, and Run says no line of a selection
+    // that was not saved: the settings may have changed. Ahead of the rename that puts them in place they
+    // have not; behind it, where the game's inventory is refreshed, they have.
     struct Failed {
       const char* name;
       std::function<void(const PairedGame&)> change;
       const char* words;
       absl::StatusCode code;
+      bool written; // The settings hold the posted corners behind the failure.
       std::vector<std::pair<std::string, std::string>> environment;
     };
     const std::vector<Failed> failures = {
-        {"the output's name gone",
-         [&](const PairedGame& game) {
-           edit(game, [](YAML::Node& config) { config["rink"].remove("stitched_output_generation"); });
-         },
-         "Run stitching calibration for this game before selecting its scoreboard",
-         absl::StatusCode::kFailedPrecondition,
-         {}},
-        {"the snapshot gone",
-         [&](const PairedGame& game) { std::filesystem::remove(saved_state(game.directory) / "s.png"); },
-         "Stitched snapshot is missing",
-         absl::StatusCode::kNotFound,
-         {}},
-        {"a lock that cannot be taken",
-         [&](const PairedGame& game) {
-           const auto lock = saved_state(game.directory) / ".hstream-config.lock";
-           std::filesystem::remove(lock);
-           std::filesystem::create_directory(lock);
-         },
-         "Unable to open game config lock",
-         absl::StatusCode::kInternal,
-         {}},
-        {"a publication that fails",
+        {"ahead of its rename",
          [](const PairedGame&) {},
          "Injected interruption before game config publication",
          absl::StatusCode::kInternal,
+         false,
          {{"HSTREAM_GAME_CONFIG_TEST_INTERRUPT_BEFORE_RENAME", "1"}}},
+        {"behind its rename, at the inventory's refresh",
+         [&](const PairedGame& game) {
+           const auto lock = saved_state(game.directory) / ".manifest.lock";
+           std::filesystem::remove(lock);
+           std::filesystem::create_directory(lock);
+         },
+         "Cannot open game inventory lock",
+         absl::StatusCode::kFailedPrecondition,
+         true,
+         {}},
     };
     for (const Failed& item : failures) {
-      const std::string name = std::string("A Save that fails (") + item.name + ")";
+      const std::string name = std::string("A Save whose write fails (") + item.name + ")";
       const auto game = write_paired_game(root / ("failed-" + std::to_string(number++)), false);
       if (!expect(game.has_value(), (name + ": the game was not made").c_str())) {
         ok = false;
         continue;
       }
       const auto answered = save_under_page(game->directory, [&] { item.change(*game); }, "/save", item.environment);
+      bool posted = false;
+      try {
+        const YAML::Node saved = YAML::LoadFile(settings(*game).string());
+        const YAML::Node corners = saved["rink"]["scoreboard"]["perspective_polygon"];
+        posted = corners.IsSequence() && corners.size() == 4 && corners[0][0].as<int>() == 12;
+      } catch (const YAML::Exception&) {
+      }
       const bool failed = expect(
           answered.asked && answered.http == 500 && answered.body.find(item.words) != std::string::npos &&
-              answered.run == static_cast<int>(item.code) && lines_of(answered.said) == 0 && answered.unsaved,
-          (name + ": Run must return the save's own status, say no line of a selection not saved, and save nothing")
-              .c_str());
+              answered.run == static_cast<int>(item.code) && lines_of(answered.said) == 0 &&
+              answered.unsaved == !item.written && posted == item.written,
+          (name + ": Run must return the save's own status and say no line of a selection not saved").c_str());
       if (!failed) {
         ok = false;
         std::cerr << name << ": http " << answered.http << " \"" << answered.body << "\", Run's code " << answered.run
-                  << ", said \"" << answered.said << "\"\n";
+                  << ", said \"" << answered.said << "\", settings " << (answered.unsaved ? "as they were" : "written")
+                  << "\n";
+      }
+    }
+    // The exception ahead of the write: a Save refused at a lock's take because the game is no longer the
+    // run's to change ends Run with that refusal, as before, so that a run that has lost its game is not made
+    // to play on. The game operation's two refusals: the game is another owner's, and the authorization this
+    // process holds was revoked by a recovery.
+    {
+      const auto another = hm::game_operation::NewToken();
+      const auto held = hm::game_operation::NewToken();
+      ok &= expect(another.ok() && held.ok(), "The ownership rows need two tokens");
+      struct Owned {
+        const char* name;
+        bool revoked;
+        const char* words;
+      };
+      const std::vector<Owned> owned = {
+          {"another owner's", false, "Game is owned by pipeline another-run"},
+          {"its authorization revoked",
+           true,
+           "Game operation ownership was released by recovery; old authorization is revoked"},
+      };
+      for (const Owned& item : owned) {
+        const std::string name = std::string("A Save of a game that is no longer the run's (") + item.name + ")";
+        const auto game = write_paired_game(root / ("owned-" + std::to_string(number++)), false);
+        if (!another.ok() || !held.ok() || !expect(game.has_value(), (name + ": the game was not made").c_str())) {
+          ok = false;
+          continue;
+        }
+        bool staged = false;
+        std::vector<std::pair<std::string, std::string>> environment;
+        if (item.revoked)
+          environment = {
+              {"HSTREAM_GAME_OPERATION_GAME", game->directory.string()}, {"HSTREAM_GAME_OPERATION_TOKEN", *held}};
+        const auto answered = save_under_page(
+            game->directory,
+            [&] {
+              auto admission = hm::game_operation::Lock::Acquire(game->directory);
+              if (!admission.ok())
+                return;
+              auto owner = hm::game_operation::LocalOwner("pipeline", "another-run", item.revoked ? *held : *another);
+              staged = (*admission)->Claim(owner).ok() &&
+                  (!item.revoked ||
+                   (*admission)->Recover(*held, owner.revision, /*force=*/true, "the selector's test").ok());
+            },
+            "/save",
+            environment);
+        const bool ended = expect(
+            staged && answered.asked && answered.http == 500 && answered.body.find(item.words) != std::string::npos &&
+                answered.run == static_cast<int>(absl::StatusCode::kFailedPrecondition) &&
+                lines_of(answered.said) == 0 && answered.unsaved,
+            (name + ": Run must return the game operation's refusal and say no line of a selection not saved").c_str());
+        if (!ended) {
+          ok = false;
+          std::cerr << name << ": staged " << staged << ", http " << answered.http << " \"" << answered.body
+                    << "\", Run's code " << answered.run << ", said \"" << answered.said << "\"\n";
+        }
+      }
+    }
+    // A page that cannot be opened is no Save: Run returns the selector's own status, as before. Here the game
+    // names no stitched output when the selection is asked for, as behind that Save Preset.
+    {
+      const auto game = write_paired_game(root / "unopened", false);
+      ok &= expect(game.has_value(), "A page that cannot be opened: the game was not made");
+      if (game.has_value()) {
+        edit(*game, [](YAML::Node& config) { config["rink"].remove("stitched_output_generation"); });
+        const std::string before = file_bytes(settings(*game));
+        const auto unopened = Selector::Run(game->directory);
+        ok &= expect(
+            absl::IsFailedPrecondition(unopened) && file_bytes(settings(*game)) == before,
+            "A page that cannot be opened must still end Run with the selector's own status");
+        if (!absl::IsFailedPrecondition(unopened))
+          std::cerr << "A page that cannot be opened: " << unopened << '\n';
       }
     }
   }
