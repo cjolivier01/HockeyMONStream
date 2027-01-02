@@ -2545,7 +2545,8 @@ before a byte is written, `SpliceMp4` writes the file in one pass. It links no
 media library. `src/libs/media/Writeback.h` hands the file that is written to
 the file system a stride at a time, from the splice's `written` callback:
 `cut` and the export of a player's video both write through it. What the two
-commands say meanwhile is the tool's, `src/apps/hstream-shifts/Progress.h`.
+commands say meanwhile is `ShiftProgress` (below), which the tool's
+`src/apps/hstream-shifts/Progress.h` binds to its standard output.
 
 `//src/libs/media:mp4_splice_test` holds every cut to its source twice. On an
 MP4 it writes by hand (`SyntheticMp4.h`), whose samples no encoder made, each
@@ -2574,9 +2575,11 @@ holds the same rules on every host by where each range begins and ends.
   only where it is a whole number of milliseconds.
 - `ShiftList` is the list: its structures, its rules (`ValidateShiftList`),
   its reader and its writer.
-- `ShiftStorage` is the directory: the names, which list a command reads, the
-  lock, the save through `work/`, the look for an owner, where a run and an
-  archive begin, and what ties a list to a run and to an archive.
+- `ShiftStorage` is the directory: the names, a game's lists as a set
+  (`Lists`), which of them a command reads (`ChooseList`, and `ChooseAmong`
+  for lists that were listed already), the lock, the save through `work/`,
+  the look for an owner, where a run and an archive begin, and what ties a
+  list to a run and to an archive.
 - `ShiftImport` turns the three formats into a list.
 - `ShiftCsv` reads comma-separated values as a spreadsheet program saves
   them: a byte order mark, either line end, cells in quotes with commas,
@@ -2608,7 +2611,9 @@ holds the same rules on every host by where each range begins and ends.
   number through a video's sidecar or through the list, a time through the
   sidecar's ranges or the list's archive.
 - `ShiftReview` says which shifts are for review and which candidates are
-  open, orders both, sums up a player and checks a list. It is pure.
+  open, orders both, sums up a player and checks a list (`CheckList`), what
+  the list was made from among it: an archive that was paired with the run on
+  a person's word, and a roster whose numbers changed since. It is pure.
 - `EffectiveShifts` applies the statements to a list, and is a pure function.
   `list`, `video`, `correct` and `sheet` read a list's shifts through it.
 - `ShiftClips` plans a player's clips (`PlanClips`), also pure, and hashes a
@@ -2618,6 +2623,66 @@ holds the same rules on every host by where each range begins and ends.
   pictures a cut can begin on, and stages, cuts and publishes the video with
   its sidecar. It also lists a game's videos by their sidecars and says
   whether a cut made now would write one again as it is (`IsCurrentCut`).
+
+What the commands share with a second program is four more sources, each a
+public target of `src/libs/shifts/BUILD.bazel` that builds for both GPU
+backends and on the Jetson. The tool prints what they return: a program that
+shows a person a game's shifts calls the same functions, and says the same of
+the same game.
+
+- `ShiftShown` (target `shown`) is a list as a person is shown it. The three
+  settings blocks and the patience in one read of the baseline
+  (`ReadShiftSettings`); a list with the game's corrections applied and the
+  two clocks held to each other, with the hash of the list's bytes
+  (`OpenShownList`); whether a video is the one a cut would write now, each
+  archive opened once (`VideoStates`, whose four answers are no video,
+  `current`, `out of date` and `not checked`), and which video a player's
+  line speaks of (`NewestVideo`); who a team is (`OwnTeam`: the roster's
+  dressed skaters of the own side; `TeamOf`: every player of a side with a
+  shift, but its goalies); the time nobody was named for, two empty places at
+  one time counted once, and its share of the play (`UnnamedTimes`,
+  `UnnamedPercentOfPlay`); where shown times are counted from (`TimesOf`);
+  the period a shift is shown with, which is the first period its span
+  overlaps (`FirstPeriodOverlapped`) and another rule than a clip's title
+  has, the period its play begins in (`Clip::period`); a player's line and
+  the checks' sentences (`PlayerWords`, `CheckSentences`); and what more than
+  one command asks: the time it is, a game's id, how long a busy admission is
+  asked again (`NowUtc`, `GameIdOf`, `AdmissionPatience`).
+- `ShiftSteps` (target `steps`) is a change of a game's documents as one
+  step: `RunCorrectionStep` for one of a person's words, for an undo, a redo
+  and a sheet's statements, and `RunRosterStep` for an edit of the roster.
+  A step is the look for an owner, the shift lock, the documents read under
+  it, the change, the one save and the inventory's refresh. `correct` and
+  `roster` are each one step on what the game holds when the step has the
+  lock. A caller that drew a table first hands the step what the table was
+  drawn from (a `ShownList`, a `LoadedRoster`), and the step is refused, with
+  nothing written, where the list or the document is no longer that: the
+  document in the words of a competing save. The step edits what it read
+  itself, so what it was handed stays as it was.
+- `ShiftProgress` (target `progress`) is the progress lines:
+  `FormatProgressLine` writes the grammar, `ParseProgressLine` reads one line
+  back and takes no other text for one, and `ProgressWriter` is the line a
+  second of a long copy, with its second thread, for a stream or for a
+  callback. `cut`, `video`, `scan` and `solve` say their lines through the
+  one function.
+- `ShiftGameEvidence` (target `game_evidence`) is a run's evidence as a solve
+  finds it: which file of the shift directory (`FindGameEvidence`), and the
+  file read whole with the hash of what was read (`ReadEvidenceWhole`).
+
+None of the four may link the decoder or ONNX Runtime: a desktop on the
+Jetson has no software decoder, and a program that loads either starts
+slower. `//src/libs/shifts:window_link_test` asks the system's loader what it
+mapped for a program that links the four and fails on a decoder's library or
+on `libonnxruntime`; `window_link_control_test` is the same program with the
+number reader and the key-frame reader linked too, and fails where neither
+library shows, so the names the first looks for are the build's. None reads
+an `HSTREAM_` variable, prints, or has a value of its own: a game's path, the
+settings and a stop come in as parameters, and the one read of the
+environment is the baseline's load. A function that refuses answers a status
+whose message is the sentence the tool prints behind its command's name.
+`FindGameScanSources`, which says which database and archives a scan of a
+game reads, stays in `ShiftScan` with the scan: its one caller is the scan's
+program.
 
 `src/libs/recording/PublishedArchives.{h,cpp}` reads a game's published
 archives without Qt: the grammar of an archive's name, the sidecar, the list
@@ -2635,7 +2700,13 @@ The scan, the evidence file, the play detector and the solver are
 `src/libs/shifts/` too, each with its tests; `docs/shift-detection.md` has
 them. `ShiftSolver` is where the solver's answer becomes a list.
 
-`src/apps/hstream-shifts/` is the tool, one source a command; `Solve.cpp` has
+`src/apps/hstream-shifts/` is the tool, one source a command: a command's
+words and what it refuses of them, its usage, its exit status, what it says
+on the two outputs and through the checked writer, and for `scan` the work
+file, the one scan of a run at a time and the start of the scan's program.
+`Shown.h` keeps the names `list` and `correct` call the library by and says
+what the settings' read refuses; `Progress.h` is the progress writer on the
+standard output. `Solve.cpp` has
 `solve`, `detect` and what `roster --suggest` prints.
 `//src/apps/hstream-shifts:shifts_solve_tool_test` (`ShiftsSolveToolTest.py`,
 which takes its games and helpers from `ShiftsToolTest.py`) runs those three:
@@ -2702,6 +2773,22 @@ applied, and `shift_sheet_cases_test` holds the table to the script.
 `shift_settings_test`, `shift_corrections_test`, `shift_roster_test`,
 `effective_shifts_test`, `shift_review_test`, `shift_clips_test`,
 `shift_videos_test`, `shift_correct_test` and `published_archives_test`.
+What the commands share has a test a source. `shift_shown_test` holds the
+settings' read, a game's lists as a set, a shown list with corrections and
+without and on clocks that differ, the four answers of a video, the two
+meanings of a team, the unnamed time, the two checks of what a list was made
+from, the period rule beside a clip's, and each sentence on a table of cases.
+`shift_steps_test` holds the two steps: done; nothing to do; asked to write
+nothing; refused because the list changed, because the corrections or the
+roster changed, and as a competing save is; the lock held with waiting and
+without; a stop while waiting and before the save; an owner of the game; and
+a save whose directory cannot be flushed, for which the test stands in for the
+system's `fsync`. `shift_progress_test` reads every line the writer can write
+back as what was written, takes no text of a table of others for a line, and holds
+the writer's two threads to their rule. `shift_game_evidence_test` finds a
+run's evidence among the files of a game and changes a file between the two
+looks a whole read takes, one thing the looks compare at a time, by standing
+in for the system's `stat`.
 
 Three tests of other owners hold what a video's name must not be.
 `publication_test` publishes a run into a game that holds videos and shift
