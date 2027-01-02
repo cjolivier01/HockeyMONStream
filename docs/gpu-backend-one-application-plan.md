@@ -137,6 +137,8 @@ each.
 Unit 30j, whose row was added on the same day, has one as well.
 Unit T1, the tests' mend, whose row was added on the same day, has one
 too: it builds nothing of the application.
+Unit 30p, an epoch that waits for the frame that still reads its mask from
+the game, whose row was added on January 1, 2027, has one as well.
 This list says which units are built, and nothing
 else is kept up to date with them: `AGENTS.md`,
 [the parity design](gpu-backend-parity-design.md) and
@@ -902,6 +904,29 @@ hand.
   ask and the view is framed in passes, or in the launch's own graph with
   no four real corners in its settings; over four real corners there the
   launch is refused by name. It is no cut and has no seam.
+
+- **Unit 30p** ([an epoch waits for the frame that still reads its mask from
+  the game](#unit-30p-an-epoch-waits-for-the-frame-that-still-reads-its-mask-from-the-game))
+  is built. On AMD the launch's input (`ApplicationStartup.h`'s
+  `TakeCommandByte`; `amd_sides/Startup.cpp` over `amd_sides/EpochGate.*`)
+  keeps a command's line that gives the stitcher an output epoch, whole and
+  with the lines behind it, while a frame is on its way that still has its
+  rink mask to read from the game: the run's first frame, and the first
+  frame of a changed output. The watch at the stitcher
+  (`amd_sides/TurnedOutput.*`) answers that from a probe where the mask's
+  reader hands its frames on. It is the AMD launcher's rule
+  (`program/OutputEpochs`, `Unread`), and the command's acknowledgment
+  waits with its line, as the launcher's does. Without it a run that writes
+  the stitched archive and is turned as it starts could end by the mask
+  reader's error (`Field mask does not match the current stitched-output
+  generation`) wherever its first pair came ahead of the epoch's command,
+  which the rotation's case `at_start` met on the Radeon RX 9060 XT once
+  unit 24c had brought the first pair forward. At the run's deadline for an
+  operation the line is handed on as it would have been, with one line that
+  says so. A game without corners that is turned as its run starts is asked
+  for its corners at its first picture, on the output the run was launched
+  on. No line of the four shared files and no seam's header changes. It is
+  no cut and has no seam.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -2155,6 +2180,11 @@ sends, word by word against the start-up, found the main window's first Play
 of a new game still refused, by Keep timeline's word, and no launch that held
 that line whole.
 
+Row 30p was added on January 1, 2027: the first play of the rotation's cases
+for [unit 32](#unit-32-cutover) on the Radeon RX 9060 XT met a run that was
+turned as it started, with the stitched archive on, and whose first frame
+found the turned output's rink mask saved where it came to read its own.
+
 Row 30j was added on December 31, 2026, from a reading of what the start-up
 opens before a game is claimed: its question of a calibration's frames read
 every chapter's length, where as many chapters as its place needs decide.
@@ -2271,6 +2301,7 @@ third a rink mask made in passes of its own.
 | 30k. Eight bits | A launch the configurator resolves to an eight-bit stitch (eight-bit cameras under `auto`; a game saved with the ten-bit box off; the line's own word) is played by the one application, or refused by name before the game is claimed | The same | A stitched playback, Program into the sink that discards, into an archive and under a preview at eight bits, by role; a game whose kept frame is of another precision | 32 |
 | 30m. Outputs on a graph the calibration keeps | An archive, a preview or the stitched monitor on a launch whose own graph calibrates and is kept (not paced, from the recording's beginning, its reference there) plays by the one application; under a preview alone such a launch, where it does not turn the saved output and does not replace the output its settings hold four real scoreboard corners of, is paused with the layout's variable, asked its prompts and frames a saved view again | The same | The window's shape of the panorama's line under the monitor; the stitched archive alone; Program's outputs on a kept graph; a seek, a pause of the process and the keys behind the first picture; the kept graph into the sink that discards as before; the window's own line of a new game in its calibration mode, paused twice, and Restart Stage there; the window's Program line with a mask of the first frame; the prompts, a view edit and a kept picture under the monitor | 32 |
 | 30n. The window's lines whole | Keep timeline's word and every control of the scoreboard the operator can move, on a line that calibrates; the window's first Play of a new game in one launch, as the baseline's window writes it from the recording's beginning, and from a minute in without an export and with the Program archive, with Render on and off, and a Stop at its open page; the window's keys on a launch that only turns the saved output; the desktop's own exported job of a game short of its rink mask and behind a moved Rotation control; the window's Play behind a saved view edit with the baseline's board, and the page behind a view framed in the launch's own graph | The same | The window's lines that calibrate as cases, by role; four cases of the view edit's with the board drawn, by role; the exported job's two cases of the desktop's recipe, by role | 32 |
+| 30p. An epoch waits for the frame that still reads its mask from the game | On AMD the launch's input keeps a command's line that gives the stitcher an output epoch while a frame is on its way that still has its rink mask to read from the game: the run's first frame, and the first frame of a changed output; at the operation's deadline the line is handed on | The same | The rotation's cases by role, with a case of their own that holds the rule on either card; the watch's and the gate's rows | 32 |
 | 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
 | 31e. Managed runs and recordings under a preview | Under a preview: a managed run into archives; a managed run for the telemetry alone; a recording the launch makes; a recording's replay, and a camera planned over it; a camera framed by the rink map, a detector that passes frames by, the rink map on an archive, and an archive at the launcher's bitrate key | The same | Their cases by role on both Radeons, the four settings' among them; the managed telemetry test's run under a window's sink by the one application | 31d |
 | 31b. The rink map, rink framing, the detector's interval | The rink map on an archive; a camera framed by the rink map; a detector that passes frames by; the launcher's bitrate key | The same | Their cases by role; the archives against the launcher's | 31d |
@@ -35421,7 +35452,11 @@ either backend. So an epoch is set as the command names
 it: whatever the game backs, during a pause of the process, as any
 assignment of a command of several, and as the run starts. The launcher
 checks each of those (`program/LiveRotationEpoch`), and each is a listed
-difference.
+difference. Since [unit
+30p](#unit-30p-an-epoch-waits-for-the-frame-that-still-reads-its-mask-from-the-game)
+the AMD side keeps the command's line itself at the launch's input, ahead
+of the handler, while a frame has its rink mask still to read from the
+game, which at a run's start is until the first frame has it.
 
 **The watch at the stitcher** (`amd_sides/TurnedOutput.*`,
 `amd_turned_output_test`). The AMD source keeps its cameras open until every
@@ -35550,7 +35585,7 @@ from the code, or held by a test with no launch.
 | An epoch that is not the last assignment of its command | refuses the command by name | applies the command, and the output is turned |
 | An epoch during a pause of the process | refuses it by name | takes it |
 | A pause of the process while a rotation's mask is made | acknowledges it before the mask's end, once every pair the cameras gave has come out, and takes no pair before the resume | acknowledges it at once, as [unit 27](#unit-27-pause-and-commands) lists for every pause: where Program's picture has no output the pairs under way come out during the pause, the ones past the stitcher at once and the ones behind its worker behind the mask; behind a paused output they wait |
-| An epoch as the run starts | holds it until the run's first frame has its mask, and refuses it where that takes longer than an operation may | sets it when its graph plays and the command is read, with no gate: about four seconds behind the program's first line on the Radeon 780M, with one mask and no pair dropped |
+| An epoch as the run starts | holds it until the run's first frame has its mask, and refuses it where that takes longer than an operation may | set it when its graph played and the command was read, with no gate: about four seconds behind the program's first line on the Radeon 780M, with one mask and no pair dropped. Since [unit 30p](#unit-30p-an-epoch-waits-for-the-frame-that-still-reads-its-mask-from-the-game) the command's line waits at the launch's input until the run's first frame has its mask, and is handed on where that takes longer than an operation may, with one line that says so |
 | A seek while a turn is pending | `HSTREAM_SEEK status=failed ... reason=rotation-pending` | `HSTREAM_SEEK status=rejected ... reason=nonlocal-output-active`, and why on the standard error |
 | A Stop while a rotation's mask is made | lets the mask finish, publishes it, counts the pairs behind it as dropped, says `HSTREAM_AMD_ROTATION status=ending` and ends in order | gives the stream's end five seconds, as on NVIDIA, and ends the run with an error where the mask outlasts them (`Pipeline EOS finalization timed out; encoded output may be incomplete`, then `DEADLINE_EXCEEDED: Pipeline did not finalize EOS before stopping; ...`, status 13); the stitcher's worker can still publish the mask before the process ends, as it did on the Radeon 780M, 5.9 s after it began, and the game is then left on the turned output |
 | The recorded camera of a seek once the output is turned | passes a recording of the launch's output over | holds a recording to the launch's own output and takes it |
@@ -36619,12 +36654,22 @@ gate; and each is on the owner's list.
    page on the turned output.
 4. *An epoch at the start of a game without corners* (`unselected_at_start`).
    The launcher asks at the first picture and refuses an epoch until that
-   page is answered. The application takes an epoch sent there: it makes the
-   turned output's mask ahead of its first picture, its cropper says
-   "Scoreboard overlay disabled by configured sentinel", and no page opens at
-   the first picture; the run plays turned, its board off, and nothing is
-   saved. The footer's request then gets its page, on the turned output, and
-   the corners chosen there are kept.
+   page is answered. The application took an epoch sent there, where its
+   command came ahead of the run's first pair: it made the
+   turned output's mask ahead of its first picture, its cropper said
+   "Scoreboard overlay disabled by configured sentinel", and no page opened at
+   the first picture; the run played turned, its board off, and nothing was
+   saved. The footer's request then got its page, on the turned output, and
+   the corners chosen there were kept. Where the pair came first, as on the
+   RX 9060 XT, the application already opened the first picture's page,
+   behind the turned output's mask, and the case, which expected none,
+   answered nobody. Since [unit
+   30p](#unit-30p-an-epoch-waits-for-the-frame-that-still-reads-its-mask-from-the-game)
+   the epoch's command waits for the run's first frame, so that page always
+   opens, with no pair completed before it, and the epoch is taken while its
+   selection begins or under it: the first place, or the third, at the first
+   picture. The case cancels the page, and the footer's request and its Save
+   on the turned output are as they were.
 
 The desktop keeps an operator from none of these by a state of its own: the
 enabling of its Select scoreboard button has no term for a rotation, its
@@ -36709,7 +36754,7 @@ launches ask for the shared graph.
 | A seek while a selection is pending | `HSTREAM_SEEK status=failed generation=N reason=scoreboard-selection` | `status=rejected generation=N reason=nonlocal-output-active`, and the side's line |
 | A seek in the request's window | refused, as above | taken: it meets the page |
 | A setting of the cropper while the page is open (`@set-property`, `@set-properties`, `@set-player-drawing`, the Pipeline tab's edit) | `runtime command failed: playcropper0 NAME: the scoreboard selector is open`; the players' drawing is held | the application sets the property on the element, and the cropper takes its lock for every setting but the position, the request and the cancellation: the main context waits there for the operator, no command and no Stop is read meanwhile, and an interrupt is not acted on |
-| An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opened on the turned output, behind the mask, in each play of that case by the application; the case holds neither output. At the start of a game without corners the mask is made ahead of the first picture and no page opens: the run plays turned with its board off, and the footer's request then gets its page on the turned output, where corners chosen are kept. A row of unit 32's gate |
+| An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opened on the turned output, behind the mask, in each play of that case by the application; the case holds neither output. At the start of a game without corners the command waits for the run's first picture ([unit 30p](#unit-30p-an-epoch-waits-for-the-frame-that-still-reads-its-mask-from-the-game)): that picture reaches the cropper on the output the run was launched on, so its page opens, with no pair completed before it, and the epoch is taken while the page's selection begins or under the open page. The turned output's mask is made behind the page's answer where the page held the stitcher's worker first, as in the unit's plays on both Radeons, and ahead of the page's announcement where the worker came to a pair with the epoch first, as the application without the unit did on the RX 9060 XT. Behind a Cancel the run plays on turned, without corners, and the footer's request then gets its page on the turned output, where corners chosen are kept. No case plays a Save at that page: behind a mask made first it is the Save at a page that began on the output the run has left. A row of unit 32's gate |
 | `playback-restart status=complete` and the page behind a calibration | said when the page opens | said when the pipeline plays: into the sink that discards before the page |
 | The graph the line asks for where it calibrates (a rink mask of the first frame; a completion the desktop asks for), with a board without corners | the launcher calibrates in passes, whatever the mask's time and the start, and then plays: one page | the application retires the graph that calibrated and makes it again ("Destroy pipeline", "Recreate pipeline", behind `calibration=complete` and ahead of the restart's record): the page, the preview's first picture and the archive are the second graph's. From the recording's beginning, not paced, it keeps the graph (`HSTREAM_TIMING scope=calibration step=restart ... detail=kept`): the calibrating graph's own cropper asks, and the run's records count more pairs than a limit names ([unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)). One page in each |
 | A pause of the process sent while a launch's solve runs | no command is read while the launcher calibrates: the pause is prepared behind `calibration=complete`, ahead of the restart's record and of the first pair. With the layout's variable it keeps a description alone, the cropper's: "Select the scoreboard corners for this recording." where the board has none | the application reads its commands while a pass runs: the pause is prepared at once, ahead of `calibration status=complete`, and the solve goes on at the resume. With the layout's variable the pass's pipeline is paused first, which it is in its time, and a description alone is kept, the pass's: "Waiting for a current scoreboard frame." |
@@ -45195,6 +45240,466 @@ recipe among them), `amd_window_calibration_list_test` (928),
 - *The desktop.* No case starts one. The lines are the list's builder's,
   held to the window's source and to kept records of a desktop's launches;
   the staged requests and one recipe are a desktop's own Save's.
+
+### Unit 30p: an epoch waits for the frame that still reads its mask from the game
+
+Built. It is not one of the plan's 34 units: it was added on January 1, 2027,
+and its row in [the order](#the-order) is of that day. It answers a failure
+the first play of the rotation's cases for [unit 32](#unit-32-cutover) met on
+the Radeon RX 9060 XT: in `at_start`, by the application, the launch that
+writes both archives ended with `ERROR from dsfieldmask0:
+FAILED_PRECONDITION: Field mask does not match the current stitched-output
+generation`, twice of two, where the AMD launcher passed the same case on the
+same card. It is no cut and has no seam, and no seam's header changes. Files,
+all of `src/apps/hstream-cli`: `amd_sides/EpochGate.*`, new, with
+`amd_sides/EpochGateTest.cpp` and its rule, `amd_epoch_gate_test`;
+`amd_sides/TurnedOutput.*` with rows of `amd_sides/TurnedOutputTest.cpp`;
+`amd_sides/Sources.cpp` and `amd_sides/Startup.cpp`, with rows of
+`amd_sides/PlayingSidesTest.cpp`; the rotation's cases, their stand-in and
+the test that holds the cases to it (`AmdRotationCases.py`,
+`AmdRotationStandIn.py`, `AmdRotationCaseTest.py`); and the build file, for
+the new header and the new test.
+
+**For NVIDIA nothing changes.** The unit changes no line of the application's
+four shared files, of a seam's header or of a source only NVIDIA's build
+compiles. The C++ it changes or adds is named by AMD-only rules alone, and
+the build file gains one header in the sides' list and one AMD-only test. One
+portable test names a script the unit changes, `amd_rotation_case_test`,
+whose scripts are the rotation's cases, their stand-in and the test itself, a
+`py_test` of every configuration; and `amd_launch_sessions_test` reads every
+Python file of the package. Both were run by the build tool under CUDA on the
+x86-64 host, each test in a container that reaches no GPU: the twin passed in
+458.8 s and the sessions' test passed. The kinds of the CUDA configuration
+have no problem there (of 1,637 rules a CUDA build has 1,326 and leaves out
+310 as AMD-only and one by a constraint of its own). The Jetson: no build;
+both were run there by `python3` at the unit's files, in the container that
+has no GPU: the twin's 140 invocations with no failed expectation, in 656 s,
+and the sessions' test with none.
+
+**For AMD the launcher keeps its bytes.** Under ROCm on the Radeon 780M's
+host, in one output root, master `9f13b8abe` and then the unit's code on it,
+one behind the other: the AMD launcher's two programs, `hstream-cli` and
+`hstream-cli-streaming`, and the eight objects of their own sources are the
+same bytes at both, ten of ten. The kinds of the ROCm configuration have no
+problem (of 1,637 rules a ROCm build has 1,276 and leaves out 361 as
+NVIDIA-only). What changes is the one application, `hstream-cli-one`, which
+no package ships: the sides' library, and with it the programs that link the
+sides.
+
+**What went wrong, by the lines.** The shared application sets the stitcher's
+`stitched-output-epoch` where its command names it (`PipelineApp.cpp`:
+`set_element_property_runtime` for a command of one assignment,
+`set_element_properties_runtime` for one of several, which also puts the
+property's earlier text back where a later assignment is refused). The
+element's setter takes no lock: it ends in one atomic store in the stitcher.
+The stitcher's worker reads its epoch once a pair, by one atomic load in
+`GenerateOutput`, and for an output it has not attempted it asks whether that
+output's mask is the game's saved one; where it is not, it makes the mask.
+`create_field_mask` (`ConfigureStitching.cpp`) holds the game's artifact lock
+from its first line to its publication, over the model's run, and the
+publication writes the new output's name as
+`rink.stitched_output_generation`. The mask's reader
+(`gst-fieldmask/PlayedMaskReader.cpp`) reads the game for a frame where it
+holds no mask yet or the mask of another output: its load
+(`PlayedMaskLoad.cpp`) waits at the same artifact lock and then compares the
+saved output with the frame's. So a frame of the output the run was launched
+on that reaches the reader while the worker makes another output's mask waits
+out the whole pass, finds the other output's mask saved, and the element
+posts that as its error (`SavedFieldMask.cpp`). It needs a queue between the
+stitcher and the reader: without one the worker itself carries each frame
+through the detector to the reader before it begins the next pair. The AMD
+side's bins hold one element each and no queue, and the stitched archive's
+branch puts a tee behind the stitcher and a queue at the head of Program's
+path (`apps-common/deepstream_dsfieldmask.cpp`). Only a launch with the
+stitched archive had the hazard, which in `at_start` is the third.
+
+**Why now, by the kept logs.** The application reads its input on a timer of
+its main loop, every 40 ms, and the case writes its epoch before the pipeline
+is there. In [unit 30c](#unit-30c-a-turned-output)'s kept play of that launch
+on the Radeon 780M the epoch's line stands before the first batch, which came
+1,883 ms behind the pipeline's start: the run was turned before its first
+pair, and its first frame was the turned output's. [Unit
+24c](#unit-24c-the-reader-made-beside-the-models) made the recording's reader
+beside the models, and by its own measure a launch's first pair comes 1.2 s
+sooner behind the start of the stage that plays on the RX 9060 XT and 1.4 s
+sooner on the 780M. In the launch that failed on the RX the first batch
+stands 20.1 ms in, ahead of the epoch's line: the first frame was stitched as
+the launch's output, left into the stitched archive's queue, and the worker's
+next pair had the epoch. On the 780M the same case passed at a master with
+unit 24c: in its three launches the epoch's line still stands ahead of the
+first batch, which came 235.1, 458.1 and 354.9 ms in. So the hazard was the
+application's from unit 30c on, on either card, and which card met it went by
+the first batch's time against the timer's tick. No older master was built
+for a control.
+
+**Where the rule stands.** The launcher's runner has the rule where it gives
+its stitcher an epoch (`program/StreamingProgram.cpp`, over
+`program/OutputEpochs`, `Unread`): it holds the epoch, in its command's
+handler, until no frame is on its way that still has its mask to read from
+the game. The watch at the stitcher (`amd_sides/TurnedOutput.*`) cannot do
+that for the application. It learns of an epoch in the property's
+notification, which is behind the stitcher's atomic store, and a pair the
+worker begins between that store and a giving back of the old epoch is
+stitched as the asked output: with a frame unread that is the failure, and
+with the run's first pair inside the stitcher that pair makes the asked
+output's mask and the stitcher, given the old epoch back, turns back at its
+next pair. What stands before the application's set on AMD is the launch's
+input: `hm::application::TakeCommandByte` (`ApplicationStartup.h`; the AMD
+side is `amd_sides/Startup.cpp`) hands a command on when its line has ended.
+It now asks a gate (`amd_sides/EpochGate.*`) of each line before it hands the
+line's first byte on, and the gate keeps a line that gives the stitcher an
+epoch while the watch answers that a frame is unread. The stitcher is then
+not given the epoch before that, which is the launcher's rule as the launcher
+has it, and the command's acknowledgment waits with its line, as the
+launcher's answer does.
+
+**The rule** (`TurnedOutput::Unread`). The sources' side hands the watch the
+pad where the mask's reader hands its frames on (the `src` pad of
+`dsfieldmask0`), and the watch keeps the output of the last frame that left
+it and whether the stream's end has. A frame is unread, in a graph that has a
+reader:
+
+- until a frame has left the reader. The run's first frame has its mask to
+  read, whether it is on its way, inside the stitcher or not there yet. The
+  launcher gives an epoch that is there before its first pair at once, and
+  that run's first frame is the turned output's; the watch cannot make its
+  look and the application's set one step, so the application lets no epoch
+  through ahead of its first frame. A run that is turned as it starts plays
+  its first frame on the output it was launched on and turns behind it;
+- while the last frame that left the stitcher is of another output than the
+  last that left the reader: the first frame of a changed output is on its
+  way;
+- while the stitcher holds an epoch that no frame names yet and the game's
+  saved mask is that epoch's output's: the mask is published, or the epoch
+  turned the run back to the saved output, and the first frame of that output
+  is about to leave. The game is read for this under the configuration's
+  lock, and only then. Where the saved mask is another output's, the mask is
+  still being made or its publication was superseded: a newer epoch
+  supersedes it and is not kept for it, as at the launcher.
+
+None is unread in a graph without a reader, which a stitched playback's is;
+in a run that replays a recording, which the watch ends where the epoch is
+set; and once the stream's end has left the reader. A graph that is built and
+has taken no event has no watch yet: the sources' side answers for it that
+its first frame is unread where it has a stitcher and a reader and replays
+nothing. A graph that calibrates and is kept hands on no frame while it
+calibrates, so a line waits there for the first frame behind the calibration,
+or for the deadline.
+
+**Which lines.** The gate reads a line as the application reads its input:
+bytes are keys until an `@`, which begins a command that runs to the next
+line feed or carriage return, so one line can hold several commands, and each
+is asked. A command gives the stitcher an epoch in one of three forms, read
+as the handler parses them (`parse_runtime_set_property`,
+`parse_runtime_set_properties`, `parse_inspector_command`): `set-property
+ELEMENT PROPERTY=VALUE`; `set-properties` with the epoch as any of its
+assignments, where every assignment has to read; and the Pipeline tab's
+`inspect-set-property`, whose property is its seventh word in base64. The
+element is `hmstitcher0` and the property `stitched-output-epoch` in a
+spelling GObject finds it by, with `_` for any `-`. That is more than sets an
+epoch today, on purpose. The two text forms pass the handler's list of live
+properties, which compares names exactly (`RuntimePropertyAllowlist.h`), so
+an underscore spelling is refused there; the Pipeline tab's command refuses
+every text property (`inspector_property_editable`); and the browser's
+`web-rotation-controls` needs the private web preview, which no AMD line has.
+So today an epoch is set by `@set-property` and `@set-properties` under the
+exact names, and by nothing else. A line of another form that the gate keeps
+is refused by the handler a little later and is otherwise as it was; a form
+the gate does not read is handed on as before the unit, which is never a
+command lost or changed. `amd_epoch_gate_test` holds the forms, and the text
+of the handler's parse, of its dispatch and of the list those forms were read
+from, so a change there stops that test until the gate follows.
+
+**What is kept, and for how long.** The line, whole, and the lines behind it
+with it, in the order they came: nothing is reordered or dropped, and no byte
+of a kept line is handed on. The application's poll asks the seam for a byte
+at every tick of its timer, with new input or without (`event_thread_func`),
+so a kept line is asked about again at every tick. A second epoch that comes
+while one waits is the line behind it: the two are handed on in their order,
+a tick apart, and where the second's authorization is the game's by then the
+stitcher refuses the first one's mask before the model runs, as it does for
+any superseded epoch. A seek, a pause and a Stop that are typed behind a kept
+line wait behind it; a stop by signal is no line and is not kept. The
+stream's end leaving the reader ends the wait. The wait has the run's time
+for an operation, `runtime.amd.operation_timeout_ms`, and no key of its own.
+It is measured on the wall's clock, from the first time the line is asked
+about, and not on the clock that stands while nothing can come out ([unit
+27](#unit-27-pause-and-commands)'s reasons): the key or command that would
+end a pause stands behind the kept line, and a clock that stood there would
+keep the line for ever. So a pause of the process does not stop it either.
+Behind the deadline the line is handed on as it would have been without the
+gate, with one line on the standard error: `The AMD application gives its
+stitcher an epoch that waited N ms for a frame to read its rink mask, at the
+operation's deadline (runtime.amd.operation_timeout_ms)`. The launcher
+refuses such an epoch by name. A command's refusal is the shared handler's to
+give and not a side's, so the application's run is then as it was before the
+unit: where the worker itself carries the frame to the reader, the run turns
+behind it, and behind a queue the hazard is there again.
+
+**What the desktop does, and what an operator meets.** The window gives a
+command's acknowledgment three seconds
+(`hstream_ui.runtime_controls.ack_timeout_ms`). For a rotation's command that
+outlasts them it logs that the acknowledgment timed out, stops the run with
+an interrupt, and takes its authorization back once the run has ended
+(`HStreamWindow::timeoutRuntimeControlBatch`, `stopPipeline`). In Play there
+is no wait, since the reader holds its output's mask, but for an epoch that
+comes while the first frame of an output the run has just turned to is on its
+way to the reader: a frame's way through the detector. At a run's start the
+wait is the first frame's way to the reader. A Rotation moved while a first
+Play still calibrates in the graph it keeps is not acknowledged within the
+window's three seconds, and the window stops that run; the calibration is
+made again at the next Play. The launcher calibrates in passes and reads no
+command until its playback starts, so the same three seconds stop that run
+too, and the two programs do not differ there. The window lets its Rotation
+control be moved while a calibration is pending (`sendLiveCameraControl` has
+no test for one).
+
+**An epoch whose authorization was taken back.** The launcher checks an epoch
+against the game before it waits. The application sets what its command
+names, so an epoch that is handed on after its authorization was taken back
+is set. A typed command can be such an epoch; the window's is not, since the
+window stops the run before it takes an authorization back. The stitcher's
+worker then refuses the mask at its first check, before the model runs
+(`Rink-mask inference/publication: ... status=ABORTED: A newer live
+stitched-output authorization owns artifact publication`, then `Field-mask
+publication superseded: ...`), nothing is turned, and the game is as it was.
+From there the stitcher passes every batch over until a newer epoch reaches
+it, so no pair comes out. A Stop in that state does not end in order. [Unit
+30c](#unit-30c-a-turned-output)'s count learns of a batch the stitcher passed
+over from a later output or from the stream's end leaving the stitcher, and
+with every batch passed over neither comes: the source's count of its pairs
+does not close, it sends no end, and the application stops when it has given
+the stream's end its five seconds. Into the sink that discards that run ended
+well, with status 0 and without its last record, in the one launch that
+played it. It is the state of unit 30c's listed epoch of an authorization
+that a newer one superseded, which no launch had played; with an archive on
+the line none has, and the unit mends nothing of it.
+
+**A game without corners that is turned as its run starts**
+(`unselected_at_start`). [Unit 30d](#unit-30d-the-scoreboards-selection)'s
+fourth part listed it as the fourth place where a rotation meets the
+selector: the application took the epoch ahead of its first picture, made the
+turned output's mask there, and asked nobody. That rested on the first
+command coming ahead of the first pair, as on the 780M. Where the pair came
+first the application already opened the first picture's page. In the play of
+the case for [unit 32](#unit-32-cutover) on the RX 9060 XT, by the
+application without this unit, the first batch came 22.7 ms in, the epoch was
+answered, the cropper began its selection ("Finding scoreboard corners for
+operator review"), the turned output's mask was made meanwhile, in 14,138 ms,
+and the selector announced its page behind the mask's publication; the case,
+which expected no page, answered nobody. The rule makes the page the only
+outcome. The first picture reaches the cropper on the output the run was
+launched on, with no pair completed before its page, and the epoch is taken
+while that page's selection begins or under it. When the turned output's one
+mask is made goes by the stitcher's worker, which has a thread of its own:
+behind the page's answer where the page held the worker first, and ahead of
+the page's announcement where the worker came to a pair with the epoch first,
+the selector waiting for the game's artifacts meanwhile. A Cancel plays on
+turned, without corners, either way. The case cancels, as the launcher's
+branch does, and then plays the footer's request, its page on the turned
+output and the Save there, as before; it takes either order and says which it
+found. A Save at the first picture's page is not played: under an open page
+it is the first of the four places, and at a page announced behind the mask
+it is the third, a page that began on the output the run has left.
+
+**What a frame pays.** One probe more, at the reader's pad: the frame's
+output is read from its metadata, as the watch's probe at the stitcher's pad
+reads it, and kept under one short lock. Nothing else is on a frame's path. A
+command pays one question at each tick while an epoch's line is kept, and the
+game's settings are read only for an epoch's line that is asked about while
+the stitcher holds an epoch no frame names yet. No timed reading was made.
+
+**What the unit does not change.** No line of the application's four shared
+files, of a seam's header, of a source only NVIDIA's build compiles, of the
+desktop, or of an owner the AMD launcher links: the mask's reader,
+`program/OutputEpochs` and the stitcher are as they were. NVIDIA's
+application is as it was, and has the hazard in another form, by the code and
+not run. Its mask element is another (`dsfieldmask_lib.cpp`,
+`DsFieldMaskProcessFrame`): a frame of the output the run was on that reaches
+it behind an epoch's publication fails the same comparison, and the element
+then sets out to make that old output's mask again from the frame, with no
+frame provenance. With a mask of a selected time, the baseline's,
+`create_field_mask` refuses that ("The selected rink mask time requires a
+mask preparation pass; restart playback") and the element ends the run. With
+a first-frame mask it makes and publishes the old output's mask, the turned
+output's first frame then finds the old output's mask saved, is refused its
+own as superseded and passes unpruned, as do the frames behind it: no run
+ends, the turned output plays without its mask, and the game keeps the old
+output's. NVIDIA's bins have a queue each, so a frame is on its way in every
+launch, not only with the stitched archive; the frames at risk are the same
+two.
+
+**What holds it, with no device.** `amd_turned_output_test`, with a stand-in
+stitcher and a stand-in for the reader, holds each clause of `Unread`: no
+reader; the first frame, a pair inside the stitcher, the frames behind the
+first; a turn given whose mask is published, and one whose mask is not; the
+first frame of a changed output; the same output under another authorization;
+a turn back to the saved output; a superseded publication; a watch without
+the game's reader; a flush, the stream's end, a replay, a kept graph's
+batches, a watch that ends; and the answers on two threads.
+`amd_epoch_gate_test` holds the forms that give an epoch and the lines that
+give none, the gate (not asked for a line without an epoch; kept tick after
+tick; each line's own wait; the deadline's line word for word; a run that
+names no deadline keeps nothing), and the handler's text.
+`amd_playing_sides_test` holds the wiring with stand-ins for a graph's
+stitcher and reader: the sources' side's answer before the graph's first
+event, the seam keeping an epoch's command and the key behind it however
+often it is asked, and the whole input handed on in order, once, when a frame
+has left the reader. The rotation's twin (`amd_rotation_case_test`) holds the
+cases against a stand-in whose application role has the gate, and against the
+same stand-in doing one thing wrong: a launcher without its gate, which turns
+the new case's run ahead of its first frame; an application that gives its
+stitcher the epoch at once, whose run ends by the reader's error behind the
+stitched archive's queue in `epoch_waits` and opens no page at the first
+picture in `unselected_at_start`; the same application where the frame still
+reads its own mask first, which only the answer's time catches; one that does
+not say the deadline's line; and a stitcher that runs the model for a mask it
+then refuses. One thing the twin does not hold: `at_start` against a stand-in
+without the gate is accepted, because a stand-in's first frame is there
+before the case's command, as the 780M's was. `epoch_waits` is what holds the
+rule. One row of the twin that was there is mended with it: the stand-in that
+makes a mask under an open page (`selector_open`) published it 0.35 s behind
+the epoch, and where the desk, a process of its own, committed the rotation
+later than that, the commit retired no corners and the case refused the
+stand-in by an earlier assertion than the row names, which happened once in
+the package's tests under ROCm on a host that ran 180 tests at once. That
+stand-in publishes its mask under the page only behind the desk's commit now,
+so the row is refused by its own expectation however late the desk is.
+
+**The case that holds the rule on any card** (`epoch_waits`, by both roles).
+`at_start` is as it was, and whether its third launch meets the hazard goes
+by the card. The new case holds the run's first frame back with the stitching
+library's own delay (`HM_TEST_FIELD_MASK_PRE_DECODE_DELAY_MS`), a second and
+a half at each read of the saved mask, inside the stitcher and at the reader,
+writes both archives, and sends the epoch while that frame's pair is inside
+the stitcher: 0.3 s behind the launcher's `ready` record, or behind the
+application's record of its first batch, which it says when that batch leaves
+the sources. The application's authorization is written earlier, behind the
+program's first line: the desk's write needs the game's settings, which the
+stitcher's look at the saved mask holds for the delay. What the case holds is
+the rule itself: the epoch's answer waits for the frame's two reads, no
+sooner than two seconds behind the send; the run plays its first frame on the
+output it was launched on and turns behind it, once, with no pair dropped and
+both archives whole; the launcher's record says that its epoch waited, and
+the application says nothing of a wait that ends in time. A program without
+the rule answers within a tick, on any card. What its run does behind that
+answer is the hazard's own race, and the case does not rest on it: the
+worker's next pair has the epoch and takes the game's artifacts for the mask,
+first for the reload of the kept frame and then for the mask's whole making,
+and the first frame, on its way through the stitched archive's queue and the
+detector, finds the turned output's mask and ends the run if it comes to the
+artifacts behind the second of those; if it comes during the first it is
+woken first, reads its own mask, and the run turns behind it. `at_start` met
+the reader's error on the RX 9060 XT twice of two, by master's application
+and by the first tree of unit 32, and not on the 780M. By the application
+alone the new case has two launches more: the run's deadline for an operation
+at two seconds with the frame's reads at four, into the sink that discards,
+where the command is handed on with its one line ahead of its answer and the
+run turns behind its first frame; and an epoch whose authorization the desk
+takes back while its command waits, as above. The hazard's second form, an
+epoch that comes before the first frame of a changed output has read, is held
+by the rows alone: the window sends its next rotation once the one before is
+acknowledged and committed (`flushScheduledRuntimeControls`), not once the
+turned output's first frame has left the reader, so its command can come
+while that frame is on its way, but that way is a frame's, behind a mask of
+seconds, and the library's one delay sits inside the read, under the
+artifacts' lock, which is behind the moment that matters.
+
+**On the Radeon 780M.** Every launch by the build tool's run of the cases'
+rule, through the host's line of one job at a time, each invocation on a game
+of its own that the program under test calibrates. By the application at the
+unit's code: `at_start` passed, and its three launches answered the epoch
+6.0, 5.9 and 6.7 s behind the send, where the play at a master with unit 24c
+answered 4.7, 4.5 and 4.7 s: the answer waits for the first frame now.
+`unselected_at_start` passed: the epoch taken, the first picture's page with
+no pair before it, the page cancelled, the one mask behind its answer, the
+footer's request 13 pairs in, its page on the turned output and the corners
+chosen there saved. `epoch_waits` passed in 113.8 s: in the launch with both
+archives the first batch came 345.8 ms in, the epoch was answered 3.2 s
+behind its send, three frames were played on the launch's output ahead of the
+one mask (6,243 ms), and both archives hold the run's 22 pairs; with the
+deadline at two seconds its line said that the epoch had waited 2,011 ms, the
+answer came 2.0 s behind the send, and one frame was played ahead of the
+mask; and the epoch whose authorization was taken back was answered, two
+frames were played, the mask was refused 5 ms into its pass with no run of
+the model, and the Stop ended the run with status 0, `Display-only pipeline
+did not post EOS before shutdown; stopping without output finalization` and
+no last record. By the launcher: `epoch_waits` passed in 22.2 s, its record
+saying that the epoch was checked for 1,446 ms and waited 1,831 ms, two
+frames ahead of the turn, 20 pairs in both archives; `at_start` and
+`unselected_at_start` passed. By master's application with the unit's cases
+file, a tree that is master's but for that file, `epoch_waits` failed in its
+first launch: the first batch came 291.7 ms in, the epoch was answered at
+once, the turned output's mask was made in 5,767 ms, and the run ended with
+`ERROR from dsfieldmask0: FAILED_PRECONDITION: Field mask does not match the
+current stitched-output generation`, the error `at_start` met on the RX. A
+first form of the case, which sent the application's epoch behind the
+program's first line, had shown nothing of the rule there: master's
+application set the epoch at its poll's first tick, ahead of a first batch
+that came 235.8 ms in, and turned the run before its first pair, which does
+no harm.
+
+**On the Radeon RX 9060 XT.** The rotation's rule whole by the application at
+the unit's code, once, in eight jobs of one piece each through the card's
+line, none beside another job of this work, each under ten minutes: 39 plays
+of its 38 cases, `at_start` twice, and none failed; no launch left a claim on
+its game or printed a `MIOpen Error` line, and each piece's copy of the saved
+state was the same before and after. `at_start` passed in 121 s and again in
+113 s. In its third launch, the one that failed before, the first batch came
+19.1 ms in, the epoch was answered behind the first frame's read, two frames
+were played on the launch's output, the one mask was made in 7,238 ms, and
+the run ended well with its 20 pairs in both archives. `epoch_waits` passed
+in 126 s: four frames ahead of the turn and the answer 3.0 s behind the send,
+with 22 pairs in both archives; the deadline's line after 2,004 ms with one
+frame ahead of the mask; and the taken-back epoch, two frames and then none.
+`unselected_at_start` passed in 47 s, with no pair before the first page and
+the mask behind that page's answer, as on the 780M: in the unit's plays the
+page held the worker first on both cards, and the other order is the play
+without the unit. The case takes either, and the twin plays both. By the
+launcher on that card: `at_start` passed in 129 s, with waits of 186, 0 and
+98 ms and 1,686 ms in its slow launch, and `epoch_waits` in 24 s, its record
+saying that the epoch was checked for 1,220 ms and waited 1,677 ms, with two
+frames ahead of the turn and 20 pairs in both archives. The kept pass of the
+launcher from the day's first play was of a launcher built at an earlier
+master, two of whose own objects differ from today's, so it is not cited. On
+that host the sixteen objects of the application's own rule are the same
+bytes at the unit's code as at master `9f13b8abe`: what the unit changes of
+the program is the sides' library.
+
+**How it was checked, beside the cards.** The unit's code is seven commits on
+master `9f13b8abe`. Under ROCm, with no GPU in reach, the package's
+device-free tests were run by the build tool on an x86-64 host, 180 rules of
+which a ROCm build leaves 46 out. At the unit's code before its last three
+commits 133 of the 134 passed, and the rotation's twin failed one expectation
+of its 139 invocations, the row told above; at the head all 134 passed, the
+twin with its 140 invocations among them. The unit's three C++ tests on the
+780M's host: `amd_epoch_gate_test` 143 checks, `amd_turned_output_test` 166,
+`amd_playing_sides_test` 9,320, none failed. The twin, by hand in a container
+with no GPU: 140 invocations and no failed expectation. The ROCm build of the
+package with its 79 manual rules that are not NVIDIA's, on the 780M's host:
+2,551 actions, none failed. The twin's row of a mask under an open page,
+which the unit mends, was played twenty times each way beside an x86-64
+host's compiles: with the stand-in before the mend 19 of 20 were refused in
+the row's words and one by the earlier assertion, as in the set; with the
+mend 20 of 20. No timed reading was made: a frame's path gains one probe.
+
+**What changed in other text.** Sentences of other units' text that this unit
+makes false, each by the smallest edit. In [unit
+30c](#unit-30c-a-turned-output)'s section, the paragraph "The rotation during
+Play: what the application does" gains a sentence, and the row "An epoch as
+the run starts" of its table of differences is put in the past and gains the
+rule. In [unit 30d](#unit-30d-the-scoreboards-selection)'s section, the
+fourth of the places where a rotation meets the selector and the listed row
+"An output epoch while the corners are being chosen" say what the application
+does at the start of a game without corners now. In `docs/amd-gpu.md`, under
+"A turned output in the one application": the lead of "During Play"; the
+rule's paragraphs behind the watch's list; the listed difference "An epoch as
+the run starts"; the tests' paragraph; and the count of the rotation's cases,
+which said thirty-one, and thirty by the application, where the file had
+thirty-eight and thirty-seven before the unit and has thirty-nine and
+thirty-eight with it. Under "A scoreboard in the one application" the same
+listed row. `AGENTS.md` gains the rule where it tells the rotation during
+Play on AMD. [Unit 32](#unit-32-cutover)'s gate gains nothing.
 
 ### Unit 31: the rest of what the launcher has
 
