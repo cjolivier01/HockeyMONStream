@@ -39,6 +39,7 @@ from .setup import (
     run_readonly,
     setup_document,
     validate_draft,
+    web_profiles,
 )
 from .setup_progress import failure_detail
 from .setup_progress import summary as test_summary
@@ -460,7 +461,17 @@ def build(root, request, prepared=None, repaired_draft=None):
     with locked(directory / "build.lock"):
         record = directory / "build.json"
         existing, contents = setup_document(record)
-        if not usable_build(existing):
+        inputs = {
+            "schema": 1,
+            "revision": store["revision"],
+            "configuration": configuration,
+            "setup_features": setup_features,
+            "gpu_supported": gpu_supported,
+            "configuration_revision": configuration_revision,
+        }
+        if not usable_build(existing) or any(
+            existing.get(key) != value for key, value in inputs.items()
+        ):
             check_saved_tests(directory)
             if contents is not None:
                 preserve(record, contents)
@@ -482,12 +493,7 @@ def build(root, request, prepared=None, repaired_draft=None):
             write_json(
                 record,
                 {
-                    "schema": 1,
-                    "revision": store["revision"],
-                    "configuration": configuration,
-                    "setup_features": setup_features,
-                    "gpu_supported": gpu_supported,
-                    "configuration_revision": configuration_revision,
+                    **inputs,
                     "tests": {},
                     "host": socket.gethostname(),
                 },
@@ -515,6 +521,12 @@ def usable_build(saved):
         saved is not None
         and saved.get("schema") == 1
         and isinstance(saved.get("revision"), str)
+        and "configuration_revision" in saved
+        and (
+            saved["configuration_revision"] is None
+            or isinstance(saved["configuration_revision"], str)
+        )
+        and isinstance(saved.get("setup_features", []), list)
         and isinstance(saved.get("tests"), dict)
         and isinstance(saved.get("configuration"), dict)
         and isinstance(saved["configuration"].get("profiles"), dict)
@@ -547,6 +559,9 @@ def check_saved_tests(directory):
     require(tests.resolve() == tests, "Test history cannot contain symlinks")
     for test in tests.iterdir():
         ledger = Registry(test).read()
+        if not ledger["workflows"] and not ledger["reservations"] and (test / "rejected.json").exists():
+            rejection_reason(test, test.name, read_json(test / "plan.json"))
+            continue
         require(
             set(ledger["workflows"]) == {test.name} and not idle(test),
             "Check the saved test history before rebuilding: " + str(test),
@@ -786,6 +801,17 @@ def start_test(root, request):
     return qualification_status(root, tick=False, program=program)
 
 
+def rejection_reason(root, workflow, plan):
+    record = read_json(root / "rejected.json")
+    require(
+        record.get("workflow") == workflow == plan.get("workflow_id")
+        and record.get("plan_digest") == digest(plan)
+        and isinstance(record.get("reason"), str),
+        "The saved test rejection belongs to another plan",
+    )
+    return record["reason"]
+
+
 def restore_test(test):
     from .controller import Controller, SubmissionRejected
 
@@ -793,13 +819,7 @@ def restore_test(test):
     plan = read_json(root / "plan.json")
     rejected = root / "rejected.json"
     if rejected.exists():
-        record = read_json(rejected)
-        require(
-            record["workflow"] == test["workflow"]
-            and record["plan_digest"] == digest(plan),
-            "The saved test rejection belongs to another plan",
-        )
-        return None, None, record["reason"]
+        return None, None, rejection_reason(root, test["workflow"], plan)
     controller = Controller(root)
     try:
         status = controller.register(
@@ -1160,17 +1180,7 @@ def activate_stopped(root):
         # even if we rebuilt exactly the same settings.
         (root / "heartbeat.json").unlink(missing_ok=True)
         write_json(root / "config.json", configuration)
-        write_json(
-            root / "web-profiles.json",
-            {
-                "schema": 1,
-                "profiles": {
-                    key: value
-                    for key, value in configuration["profiles"].items()
-                    if value["executor"] == "slurm"
-                },
-            },
-        )
+        write_json(root / "web-profiles.json", web_profiles(configuration))
         write_json(
             root / "setup-active.json",
             {
@@ -1248,7 +1258,7 @@ def start_service(root, timeout):
     )
     host = socket.gethostname()
     require(
-        active.get("controller_host", host) == host
+        active.get("controller_host") == host
         and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", host),
         "Apply the tested settings on this main server before starting the controller.",
     )

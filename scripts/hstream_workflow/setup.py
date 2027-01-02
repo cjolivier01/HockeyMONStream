@@ -159,7 +159,24 @@ def preserve(path, contents):
 
 
 def activation(root):
-    return setup_document(root / "setup-active.json")[0] or {}
+    active = setup_document(root / "setup-active.json")[0] or {}
+    host = active.get("controller_host")
+    if host is not None and not (
+        isinstance(host, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", host)
+    ):
+        return {}
+    return active
+
+
+def web_profiles(configuration):
+    return {
+        "schema": 1,
+        "profiles": {
+            key: value
+            for key, value in configuration["profiles"].items()
+            if value["executor"] == "slurm"
+        },
+    }
 
 
 def legacy_controller(root):
@@ -428,6 +445,23 @@ print(json.dumps({
 """
 
 
+def automatic_registry(paths, server):
+    """Discovery must still reach computer selection if automatic restore would fail."""
+    from .setup_storage import recovered
+
+    if len(paths) != 1:
+        return None
+    try:
+        root = absolute(paths[0], "Settings folder")
+        if root.exists() and not recovered(root)["draft"] and (root / "config.json").exists():
+            import_configuration(root, server)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        # Keep the path in service_registries. Explicit recovery will explain
+        # the error, while Find my computers can still start a new draft.
+        return None
+    return paths[0]
+
+
 def discover(server, timeout):
     require(
         isinstance(server, str)
@@ -542,7 +576,7 @@ def discover(server, timeout):
         "home": raw["home"],
         "uid": raw["uid"],
         "machines": machines,
-        "service_registry": paths[0] if len(paths) == 1 else None,
+        "service_registry": automatic_registry(paths, server),
         "service_registries": paths,
         "controller_active": any(
             "ActiveState=active" in service["text"] for service in services
@@ -675,24 +709,27 @@ def progress(root):
     try:
         saved = SetupStore(root).read()
         state["revision"] = saved["revision"]
+        # An imported draft needs a save before either UI can request test
+        # status. Prepare checks the previous tests again after that save.
+        if not saved["draft"] or not saved["draft"]["server"]:
+            return state
         built_revision = None
         built = previous_build(root)
         if built is not None:
             state["has_build"] = True
             state["program_available"] = has_program_pool(built["configuration"])
             state["build_current"] = (
-                bool(saved["draft"])
-                and built["revision"] == saved["revision"]
+                built["revision"] == saved["revision"]
                 and has_current_preparation(built)
             )
-            if bool(saved["draft"]) and built["revision"] == saved["revision"]:
+            if built["revision"] == saved["revision"]:
                 built_revision = digest(built["configuration"])
         active = activation(root)
         installed = current_revision(root)
         if active:
             state["applied"] = (
-                bool(saved["draft"])
-                and state["build_current"]
+                state["build_current"]
+                and bool(active.get("controller_host"))
                 and active.get("revision") == saved["revision"]
                 and installed is not None
                 and active.get("configuration_revision") == installed
@@ -701,6 +738,8 @@ def progress(root):
                     or active.get("built_revision", active["configuration_revision"])
                     == built_revision
                 )
+                and setup_document(root / "web-profiles.json")[0]
+                == web_profiles(read_json(root / "config.json"))
             )
         if (
             built

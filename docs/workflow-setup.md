@@ -117,7 +117,8 @@ folder and saves a draft. Follow **Prepare computers**, **Test my computers**,
 where a process ran. It never selects the main server.
 
 If only the draft is missing, enter the server name and choose **Continue saved
-setup** to import the installed profiles. If the draft cannot be read, **Find
+setup** to import the installed profiles. **Prepare computers** saves those
+choices before checking earlier tests. If the draft cannot be read, **Find
 my computers** lets you choose again. Saving preserves the damaged draft under
 `setup-before-*.json`. Applying tested settings preserves a damaged configuration
 under `config-before-*.json`. A missing preparation can be repeated when there
@@ -132,7 +133,10 @@ hostname. This matters when several computers mount the same home directory
 and read the same enabled service at login. Setup can upgrade an earlier
 generated unit left behind after deleting the registry. The controller also
 checks the host recorded by activation in `setup-active.json` in case a user
-service manager still has the old unit loaded.
+service manager still has the old unit loaded. If an earlier activation
+did not record the server or the published website profiles are missing,
+the wizard asks you to enable the tested computers again. This records the
+server and recreates `web-profiles.json`.
 
 ## Shared storage
 

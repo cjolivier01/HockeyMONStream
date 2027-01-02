@@ -1887,14 +1887,18 @@ int main(int argc, char** argv) {
         write_json(self.registry / "config.json", config)
         write_json(self.registry / "setup-build.json", {})
         write_json(self.registry / "setup-active.json", {
+            "controller_host": os.uname().nodename,
             "revision": saved["revision"], "configuration_revision": digest(config)})
+        write_json(self.registry / "web-profiles.json", setup.web_profiles(config))
         with patch.object(execution, "generation", return_value=(self.registry, built)):
             self.assertTrue(setup.progress(self.registry)["applied"])
             for profile in config["profiles"].values():
                 profile["runtime"]["root"] = str(self.registry / "setup-runtimes" / "old")
             write_json(self.registry / "config.json", config)
             write_json(self.registry / "setup-active.json", {
+                "controller_host": os.uname().nodename,
                 "revision": saved["revision"], "configuration_revision": digest(config)})
+            write_json(self.registry / "web-profiles.json", setup.web_profiles(config))
             progress = setup.progress(self.registry)
             self.assertTrue(progress["installed"])
             self.assertFalse(progress["build_current"])
@@ -2159,6 +2163,50 @@ int main(int argc, char** argv) {
         self.assertEqual(other.read_bytes(), b"other")
         self.assertTrue((self.registry / "setup.json").is_symlink())
 
+    def test_import_without_a_saved_draft_can_prepare_before_checking_progress(self):
+        self.prepare_recovery(self.save())
+        self.apply_recovery()
+        (self.registry / "setup.json").unlink()
+        request = {"registry": str(self.registry), "server": "ripper"}
+        self.assertTrue(setup.handle_request({**request, "action": "load"})["progress"]["installed"])
+        imported = setup.handle_request({**request, "action": "import"})
+        self.assertFalse(imported["progress"]["has_build"])
+        self.assertIsNone(imported["progress"]["revision"])
+        self.assertTrue(imported["draft"]["profiles"])
+        self.assertTrue(setup.handle_request({
+            **request, "action": "save", "revision": None, "draft": imported["draft"]
+        })["progress"]["has_build"])
+
+    def test_enable_repairs_an_older_activation_and_lost_website_profiles(self):
+        from hstream_workflow.controller import serve
+
+        self.prepare_recovery(self.save())
+        self.apply_recovery()
+        marker = self.registry / "setup-active.json"
+        active = read_json(marker)
+        host = active.pop("controller_host")
+        write_json(marker, active)
+        self.assertFalse(setup.progress(self.registry)["applied"])
+        with self.assertRaisesRegex(WorkflowError, "Apply the tested settings"):
+            execution.start_service(self.registry, 30)
+        self.apply_recovery()
+        self.assertEqual(read_json(marker)["controller_host"], host)
+        profiles = self.registry / "web-profiles.json"
+        for damage in (None, b'{"profiles":{}}', b"{"):
+            if damage is None:
+                profiles.unlink()
+            else:
+                profiles.write_bytes(damage)
+            self.assertFalse(setup.progress(self.registry)["applied"])
+            self.apply_recovery()
+            self.assertTrue(setup.progress(self.registry)["applied"])
+        # A damaged activation receipt cannot strand a controller that needs
+        # to drain outstanding work before the next activation.
+        marker.write_bytes(b"{")
+        self.assertFalse(setup.progress(self.registry)["applied"])
+        serve(self.registry, once=True)
+        self.assertTrue((self.registry / "heartbeat.json").is_file())
+
     def test_missing_generation_can_be_prepared_again_without_losing_pending_checks(
         self,
     ):
@@ -2172,6 +2220,15 @@ int main(int argc, char** argv) {
         self.assertFalse(setup.progress(self.registry)["has_build"])
         self.prepare_recovery(saved)
         self.assertTrue(setup.progress(self.registry)["build_current"])
+        partial = read_json(directory / "build.json")
+        del partial["configuration_revision"]
+        write_json(directory / "build.json", partial)
+        self.assertFalse(setup.progress(self.registry)["has_build"])
+        self.prepare_recovery(saved)
+        self.assertIsNone(execution.generation(self.registry)[1]["configuration_revision"])
+        write_json(directory / "build.json", {**partial, "configuration_revision": "a" * 64})
+        self.prepare_recovery(saved)
+        self.assertIsNone(execution.generation(self.registry)[1]["configuration_revision"])
         test = directory / "tests" / str(uuid4())
         test.mkdir(mode=0o700, parents=True)
         (directory / "build.json").unlink()
@@ -2229,7 +2286,7 @@ int main(int argc, char** argv) {
         write_json(self.registry / "config.json", config)
         write_json(
             self.registry / "setup-active.json",
-            {"configuration_revision": digest(config)},
+            {"configuration_revision": digest(config), "controller_host": os.uname().nodename},
         )
         home = self.root / "service-home"
         with patch.object(Path, "home", return_value=home), patch.object(
@@ -2298,6 +2355,14 @@ int main(int argc, char** argv) {
         self.draft["profiles"]["gpu"]["time_seconds"] = 1800
         saved = setup.SetupStore(self.registry).save(self.draft, saved["revision"])
         request["revision"] = saved["revision"]
+        (self.registry / "setup-build.json").unlink()
+        (rejection,) = self.registry.rglob("rejected.json")
+        record = read_json(rejection)
+        write_json(rejection, {**record, "plan_digest": "a" * 64})
+        with self.assertRaisesRegex(WorkflowError, "another plan"):
+            execution.previous_build(self.registry)
+        write_json(rejection, record)
+        self.assertIsNone(execution.previous_build(self.registry))
         with patch.object(
             execution, "compile_configuration", return_value=self.compile()
         ):
@@ -2611,6 +2676,18 @@ int main(int argc, char** argv) {
             result = setup.discover("ripper", 30)
         self.assertEqual(result["service_registry"], registry)
         self.assertFalse(result["ready"])
+        # The browser auto-loads a single discovered setup. Returning an
+        # unreadable draft or config there would trap Find my computers.
+        Path(registry).mkdir(mode=0o700)
+        for name in ("setup.json", "config.json"):
+            path = Path(registry) / name
+            path.write_bytes(b"{")
+            with patch.object(setup, "run_readonly", return_value=output):
+                result = setup.discover("ripper", 30)
+            self.assertIsNone(result["service_registry"])
+            self.assertEqual(result["service_registries"], [registry])
+            self.assertEqual(path.read_bytes(), b"{")
+            path.unlink()
 
     def test_remote_rejects_unsaved_edits_before_ssh_or_code_deployment(self):
         self.save()

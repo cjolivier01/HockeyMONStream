@@ -1454,16 +1454,16 @@ def serve(registry, once=False):
 
 
 def _serve_locked(registry, once, check_registry):
+    from .setup import activation
+
     controller = Controller(registry)
     # A user manager on another computer can still have the old, unrestricted
     # unit cached after setup replaced its file in a shared home.
-    active = registry / "setup-active.json"
-    if active.exists():
-        host = read_json(active).get("controller_host")
-        require(
-            not host or host == host_identity()["host"],
-            f"Start this controller on {host}.",
-        )
+    host = activation(registry).get("controller_host")
+    require(
+        not host or host == host_identity()["host"],
+        f"Start this controller on {host}.",
+    )
     stopped = threading.Event()
     errors = []
 
