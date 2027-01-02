@@ -578,7 +578,9 @@ void OtherArchives() {
 // ---- Whether a video is current, asked of a caller's files by the archives' names: the word is the desk's.
 
 void States() {
-  const std::string bytes = Archive();
+  // The mobile copy is another file than the 4K copy, ten pictures shorter, so that a file under the other's
+  // name shows.
+  const std::string bytes = Archive(), mobile_bytes = Archive(1790);
   ShiftList list = Imported();
   list.source.archive->size = static_cast<int64_t>(bytes.size());
   const ShiftSettings settings = Settings();
@@ -586,7 +588,7 @@ void States() {
   // A desk's game with its 4K copy and its mobile copy, and a video of home:17 cut from each.
   const fs::path desk = NewGame();
   Spit(desk / kArchive, bytes);
-  Spit(desk / kMobile, bytes);
+  Spit(desk / kMobile, mobile_bytes);
   SaveList(desk, list);
   same(Export(Request(desk)).said, "OK", "the desk's video from the 4K copy");
   same(Export(Request(desk, kMobile)).said, "OK", "the desk's video from the mobile copy");
@@ -612,7 +614,7 @@ void States() {
       "the staged game lists the two videos as there");
   if (of_staged.videos.size() != 2)
     return;
-  const fs::path held = Held(bytes), held_mobile = Held(bytes);
+  const fs::path held = Held(bytes), held_mobile = Held(mobile_bytes);
 
   // The list as it stands, and as a statement that drops the second shift leaves it.
   const auto shown = OpenShownList(staged, kList, std::nullopt, kCorrect);
@@ -695,17 +697,19 @@ void States() {
   // A file under another archive's name serves that name alone.
   VideoStates misnamed(staged, kList, settings, {{kMaster, held}});
   same(words(misnamed, of_staged), words(with_none, of_staged), "a file for an archive no video names");
-  // A file that is not the archive the list knew: not checked, in the refusal's words.
-  const fs::path other = Held(Archive(1790));
-  VideoStates with_other(staged, kList, settings, {{kArchive, other}, {kMobile, held_mobile}});
+  // Each archive is asked of the file under its own name. With the two files under each other's names, the
+  // list's own archive is another file than the list knew, which is not checked and said in the refusal's
+  // words; and a cut from the other file under the mobile copy's name would write another video than the one
+  // that was cut from the mobile copy.
+  VideoStates swapped(staged, kList, settings, {{kArchive, held_mobile}, {kMobile, held}});
   same(
-      words(with_other, of_staged),
-      std::string(kArchive) + ": not checked, not checked\n" + kMobile + ": current, out of date\n",
-      "a file of another size for the list's own archive");
+      words(swapped, of_staged),
+      std::string(kArchive) + ": not checked, not checked\n" + kMobile + ": out of date, out of date\n",
+      "the two files under each other's names");
   same(
-      with_other.unchecked().size() == 1 ? with_other.unchecked()[0] : std::to_string(with_other.unchecked().size()),
+      swapped.unchecked().size() == 1 ? swapped.unchecked()[0] : std::to_string(swapped.unchecked().size()),
       std::string("whether the videos cut from ") + kArchive + " are current is not checked: " + kArchive + " has " +
-          std::to_string(Archive(1790).size()) + " bytes and had " + std::to_string(bytes.size()) +
+          std::to_string(mobile_bytes.size()) + " bytes and had " + std::to_string(bytes.size()) +
           " when the list was made: it is another file",
       "the line of the archive whose file is another");
 }
