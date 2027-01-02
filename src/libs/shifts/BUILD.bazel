@@ -1437,8 +1437,10 @@ cc_test(
 # The crops of a player's shifts, the key pictures around one shift, and the sheet of a player's crops as
 # one PNG. It reads key pictures, so it links the key-frame reader and with it libavcodec, and it draws with
 # OpenCV: it is linked by who asks for pictures, the program `hstream-shifts stills` runs in, and by nothing
-# a command or a window links without asking. No Qt and no GPU: it builds for both GPU backends and in the
-# plain Jetson build, whose libavcodec decodes no picture in software, which the library says by name.
+# a command or a window links without asking. Of OpenCV it names the three libraries it uses
+# (`@opencv_linux//:images`), not the ones that read video, which the program that scans would load with
+# them at every start. No Qt and no GPU: it builds for both GPU backends and in the plain Jetson build, whose
+# libavcodec decodes no picture in software, which the library says by name.
 cc_library(
     name = "stills",
     srcs = ["ShiftStills.cpp"],
@@ -1456,7 +1458,7 @@ cc_library(
         "//src/libs/recording:published_archives",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
-        "@opencv_linux//:opencv",
+        "@opencv_linux//:images",
     ],
 )
 
@@ -1479,7 +1481,7 @@ cc_test(
         "//src/libs/media:keyframe_reader",
         "//src/libs/media:mp4_splice",
         "//src/libs/media:synthetic_mp4",
-        "@opencv_linux//:opencv",
+        "@opencv_linux//:images",
     ],
 )
 
