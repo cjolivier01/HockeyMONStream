@@ -2701,8 +2701,10 @@ stopped `stills` says `stopped; no grid was written` and leaves none.
   made on a desktop: `stills` ends there with status 69 before it opens
   anything, as `scan` does. A game's home is shared, so the grid of a game a
   Jetson recorded is made on a desktop that sees it.
-- **A run whose 4K copy is H.264.** A scan does not take such a copy today
-  (`docs/shift-detection.md`), so no list has reads in one.
+- **A run whose 4K copy is H.264.** Such a copy's table lists too few of its
+  key pictures for a scan, which refuses an archive that gives it fewer looks
+  a second than it needs (`docs/shift-detection.md`, "What it refuses, and
+  what it warns of"), so no list has reads in one today.
 - **An imported list**, which has no reads.
 - **Another archive.** The grid is of the archive that was scanned; the
   master's sharper picture is not used.
