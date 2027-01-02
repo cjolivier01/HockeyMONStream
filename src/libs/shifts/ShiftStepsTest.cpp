@@ -1545,6 +1545,21 @@ void TheRosterCopiedFrom(const fs::path& scratch) {
   expect(
       !fs::exists(hm::game_storage::StateDirectory(from_nested.game)),
       "and the game without state gains none: the step was refused before the lock");
+
+  // A roster that was loaded where the other game has no roster file has no tree to copy. It says no own
+  // side, and the step is refused for that, as it is for a roster whose tree says none.
+  const auto absent = LoadRoster(RosterPath(NewGame(scratch)));
+  expect(absent.ok() && !absent->document, "a game without a roster is loaded without a tree");
+  if (absent.ok()) {
+    RosterStep from_absent = copying(NewGame(scratch));
+    from_absent.own = "home";
+    from_absent.copy_from = &*absent;
+    same(
+        Said(RunRosterStep(from_absent, How()).status()),
+        "FAILED_PRECONDITION: the-other-game: the roster to copy from says no own side, so it does not say which of "
+        "its players are the owner's",
+        "a roster to copy from that has no tree");
+  }
 }
 } // namespace
 
