@@ -2600,8 +2600,9 @@ holds the same rules on every host by where each range begins and ends.
 - `ShiftSheet` is the sheet: `PrintSheet` writes one from what
   `EffectiveShifts` gives, `ParseSheet` reads one as a spreadsheet saved it,
   and `PlanSheet` turns what differs, by value, into statements, which it
-  then applies through `EffectiveShifts` itself and puts right until each
-  player has the time his rows give him. It reads no file and no clock.
+  then applies through `EffectiveShifts` itself and puts right, eight times
+  at most, until each player has the time his rows give him. It reads no file
+  and no clock.
 - `ShiftSettings` resolves the baseline's `shifts.video`, `shifts.correct`
   and `shifts.review` blocks, each key refused by its name where it is missing
   or malformed.

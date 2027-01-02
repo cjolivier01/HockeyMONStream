@@ -296,7 +296,8 @@ def sheets(games, maker):
         "digit; --out names a file\n"), result
     assert games.run("sheet", unnamed, "--game-id", "game-a", "--out", games.root / "of-no-name.csv").returncode == DONE
 
-    # An operation that owns the game keeps a sheet out of it, and not out of another place.
+    # An operation that owns the game keeps `sheet GAME` from writing, and not a sheet that `--out` places, which
+    # the case holds for a place outside the game.
     (game / "_hockeymon" / "game-operation.yaml").write_text(base.OWNER)
     result = games.run("sheet", game)
     assert (result.returncode, result.stdout, result.stderr) == (
