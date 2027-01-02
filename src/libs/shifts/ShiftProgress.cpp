@@ -44,7 +44,8 @@ std::optional<uint64_t> Number(std::string_view word, uint64_t most) {
 } // namespace
 
 bool IsProgressStage(std::string_view word) {
-  if (word.empty() || word.size() > kMaximumStageCharacters || word[0] < 'a' || word[0] > 'z')
+  // The first is a small letter: of the characters below, the ones that are not below `a`.
+  if (word.empty() || word.size() > kMaximumStageCharacters || word[0] < 'a')
     return false;
   for (const char character : word)
     if (!(character >= 'a' && character <= 'z') && !(character >= '0' && character <= '9') && character != '_' &&
@@ -78,13 +79,12 @@ std::optional<ProgressLine> ParseProgressLine(std::string_view text) {
     if (!line.player)
       return std::nullopt;
   }
-  if (!Field(&text, "done"))
-    return std::nullopt;
+  // A field that is not there leaves an empty word to read, which is no number.
+  Field(&text, "done");
   const auto done = Number(Word(&text), std::numeric_limits<uint64_t>::max());
-  if (!done || !Field(&text, "total"))
-    return std::nullopt;
+  Field(&text, "total");
   const auto total = Number(Word(&text), std::numeric_limits<uint64_t>::max());
-  if (!total)
+  if (!done || !total)
     return std::nullopt;
   line.done = *done;
   line.total = *total;
