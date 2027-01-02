@@ -137,6 +137,8 @@ KEPT_TO_THE_DEADLINE = re.compile(
     r"at the operation's deadline \(runtime\.amd\.operation_timeout_ms\)$", re.M)
 PUBLICATION_SUPERSEDED = "Field-mask publication superseded"
 MODEL_RAN = "HSTREAM_TIMING scope=calibration step=rink-infer "
+# The application's record of a run's first batch, said when that batch leaves the sources for the stitcher.
+FIRST_BATCH = "HSTREAM_TIMING scope=startup step=first-batch "
 # What both programs say of a rotation in a run that replays a recording: the launcher with its refusal of the
 # epoch, the application as the error its run ends with.
 TURNED_UNDER_A_REPLAY = ("The stitched output is not turned while a recording is replayed: its detections are of "
@@ -177,8 +179,11 @@ NOT_YET = "The AMD application does not yet support "
 #                  an epoch whose authorization the desk took back while its command waited for the run's
 #                  first frame: the launcher checks an epoch against the game before it waits (`refused`
 #                  holds what it refuses; None here); the application sets the epoch its command names, its
-#                  stitcher refuses the mask before the model runs, nothing is turned, and the run drops its
-#                  pairs until it is stopped (`dropped`)
+#                  stitcher refuses the mask before the model runs and nothing is turned. From there the
+#                  stitcher passes every batch over, so no pair comes out, and a Stop ends the run without
+#                  its last record: no output says that those batches will not come, the source's count of
+#                  its pairs does not close, and the application stops when it has given the stream's end
+#                  its time (`set`)
 #   seek_pending   a seek while a turn is pending: the launcher's own refusal; the application's sinks' side
 #                  admits none, in the application's words, and says why on the standard error
 #   paused_epoch   an epoch during a pause of the process: the launcher refuses it by name; the application
@@ -279,7 +284,7 @@ ANSWERS = {
     "one": dict(
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
         shared_graph=None, admitted=False, ready=None, start_gate=False, epoch_deadline="handed",
-        epoch_taken_back="dropped",
+        epoch_taken_back="set",
         seek_pending=(SEEK % ("rejected", "nonlocal-output-active"),
                       "A seek is not taken while the stitched output is being turned"),
         paused_epoch=("taken", None), pause_settles=False, stale_epoch=None, epoch_in_batch=("taken", None),
@@ -1605,39 +1610,67 @@ def epoch_waits(run):
     way. The launcher holds the epoch in its command's handler and says how long it waited; the application
     keeps the command's line at its input and says nothing of a wait that ends in time. It is made certain
     here: the stitching library's own delay holds the run's first frame a second and a half inside the
-    stitcher's look at the saved mask and as long at the mask's reader, the epoch is sent 0.3 s behind
-    `ready`, and both archives are on, so that the stitched archive's queue stands between the stitcher and
-    the reader. The run plays its first frame on the output it was launched on and turns behind it, once.
+    stitcher's look at the saved mask and as long at the mask's reader, the epoch is sent 0.3 s behind the
+    moment the run's first pair is under way (the launcher's `ready`; the application's record of its first
+    batch, its authorization written before), and both archives are on, so that the stitched archive's
+    queue stands between the stitcher and the reader. The epoch's answer waits for that frame's two reads,
+    which is the rule itself: a program without it answers within a tick. The run plays its first frame on
+    the output it was launched on and turns behind it, once. What a program without the rule does behind
+    its answer is a race this case does not rest on: its worker's next pair has the epoch and takes the
+    game's artifacts for the mask, and the first frame finds the turned output's mask there, which ends the
+    run, unless it came to the artifacts first.
 
     The application's own (ANSWERS, epoch_deadline and epoch_taken_back). Where the frame does not read
     within the run's deadline for an operation, the command is handed on with one line that says so, and the
     run is turned behind its first frame all the same where the stitcher's worker carries that frame to the
     reader itself, as it does into the sink that discards. And an epoch whose authorization the desk took
     back while its command waited is set as its command names it: the stitcher refuses the mask before the
-    model runs, nothing is turned, the game is as it was, and the run drops its pairs until it is stopped."""
+    model runs, nothing is turned and the game is as it was. No pair comes out from there, and a Stop ends
+    the run well, into the sink that discards, without its last record."""
     game, answers = run.game, run.answers
-    ready = answers["ready"] or (lambda line: True)
     found = {}
+
+    def under_way(state, desk, degrees, name, sent=None):
+        """The steps that send a launch's epoch 0.3 s behind the moment its first pair is under way. The
+        launcher's `ready` is that moment, and the desk writes its authorization there. The application says
+        no such record: its authorization is written behind its first line, before the pipeline is there,
+        and the epoch is sent behind the record of its first batch, when that pair is inside the stitcher. (An
+        authorization written then would wait for the stitcher's look at the saved mask, which holds the
+        game's settings, and the epoch would come behind it.) `sent` is called as the epoch is written."""
+        def authorize(_):
+            state["epoch"], authorized = desk.authorize(degrees, name)
+            assert authorized, state
+            return None
+
+        def send(_):
+            time.sleep(0.3)
+            state["sent"] = time.monotonic()
+            if sent:
+                sent()
+            return "@set-properties " + EPOCH + state["epoch"]
+
+        def both(line):
+            authorize(line)
+            return send(line)
+
+        if answers["ready"]:
+            return [(answers["ready"], both)]
+        return [(lambda line: True, authorize), (FIRST_BATCH, send)]
 
     def started(degrees, name, what, slow_ms, *extra, sinks="FAKE"):
         """One launch whose first frame's read of the saved mask takes `slow_ms`, inside the stitcher and at
-        the reader, and whose epoch is sent 0.3 s behind `ready`: the run turns to `degrees`, once, behind its
-        first frame."""
+        the reader, and whose epoch is sent 0.3 s behind the moment its first pair is under way: the run
+        turns to `degrees`, once, behind its first frame. Returns its log, the frames ahead of the turn and
+        how long the epoch's answer took, in seconds."""
         run.settle()
         desk, state = run.desk(), {}
 
-        def turn(_):
-            state["epoch"], authorized = desk.authorize(degrees, name)
-            assert authorized, state
-            time.sleep(0.3)
-            return "@set-properties " + EPOCH + state["epoch"]
-
         def committed(_):
+            state["answered"] = time.monotonic() - state["sent"]
             desk.ask("commit " + name)
             return None
 
-        steps = [
-            (ready, turn),
+        steps = under_way(state, desk, degrees, name) + [
             (run.acknowledged(state, "epoch"), committed),
             (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == degrees, None),
             (after_frames(10), "q"),
@@ -1655,7 +1688,7 @@ def epoch_waits(run):
         masked = next(index for index, line in enumerate(log) if line.startswith(MASK_MADE))
         ahead = frames(log[:masked])
         assert ahead >= 1, ("The run was turned ahead of its first frame", name, ahead)
-        return log, ahead
+        return log, ahead, round(state["answered"], 3)
 
     # Both archives: the frame leaves the stitcher into a queue, and the worker goes on.
     slow_ms = 1500
@@ -1664,17 +1697,23 @@ def epoch_waits(run):
                 "--options=pipeline.sink5.output-file=" + str(panorama),
                 "--options=pipeline.sink5.interpolation-method=default")
     to = another_angle(game)
-    log, ahead = started(to, "w1", "an epoch that waits for the run's first frame", slow_ms, *archives,
-                         sinks="ENCODE_FILE,ENCODE_STITCHED_FILE")
+    log, ahead, answered = started(to, "w1", "an epoch that waits for the run's first frame", slow_ms, *archives,
+                                   sinks="ENCODE_FILE,ENCODE_STITCHED_FILE")
     checked, waited = run.admission(log, to, "w1")
     if answers["admitted"]:
         assert waited >= slow_ms, ("The epoch did not wait for the run's first frame to read its mask", waited)
+    # The frame's two reads end three seconds behind the moment its pair is under way, and the epoch was
+    # written 0.3 s behind that moment: its answer comes no sooner than two seconds behind it. A program
+    # that gives its stitcher the epoch where its command names it answers within a tick.
+    assert answered >= 2 * slow_ms / 1000 - 1, (
+        "The epoch's answer did not wait for the run's first frame to read its mask", answered)
     assert not KEPT_TO_THE_DEADLINE.search("".join(log)), "A wait that ended in time was said to have met its deadline"
     pictures = counted(log, "an epoch that waits for the run's first frame")
     for archive in (program, panorama):
         read = run.reads.archive(archive)
         assert read["frames"] == pictures, ("the archive's pictures", archive.name, read["frames"], pictures)
-    found["kept"] = dict(frames_ahead=ahead, checked_ms=checked, waited_ms=waited, pictures=pictures)
+    found["kept"] = dict(frames_ahead=ahead, answer_s=answered, checked_ms=checked, waited_ms=waited,
+                         pictures=pictures)
 
     if answers["epoch_deadline"]:
         # The frame's two reads take four seconds and the run's deadline for an operation is two: the
@@ -1683,8 +1722,8 @@ def epoch_waits(run):
         # worker comes to its next pair, and the run turns behind it.
         limit_ms = 2000
         to = another_angle(game, to)
-        log, ahead = started(to, "w2", "an epoch handed on at the run's deadline", 2000,
-                             "--options=runtime.amd.operation_timeout_ms=%d" % limit_ms)
+        log, ahead, answered = started(to, "w2", "an epoch handed on at the run's deadline", 2000,
+                                       "--options=runtime.amd.operation_timeout_ms=%d" % limit_ms)
         text = "".join(log)
         said_once = KEPT_TO_THE_DEADLINE.findall(text)
         assert len(said_once) == 1, ("the deadline's line", said_once, text[-3000:])
@@ -1692,24 +1731,22 @@ def epoch_waits(run):
         acknowledged = next(index for index, line in enumerate(log) if line.startswith("runtime property " + EPOCH))
         at_deadline = next(index for index, line in enumerate(log) if KEPT_TO_THE_DEADLINE.match(line.rstrip("\n")))
         assert at_deadline < acknowledged, ("The deadline's line came behind the epoch's answer", at_deadline, acknowledged)
-        found["deadline"] = dict(frames_ahead=ahead, waited_ms=int(said_once[0]))
+        found["deadline"] = dict(frames_ahead=ahead, answer_s=answered, waited_ms=int(said_once[0]))
 
     if answers["epoch_taken_back"]:
         # The desk takes its authorization back half a second after the command is written, while the command
-        # waits for the run's first frame, whose reads take three seconds. Handed on then, the epoch is set as
-        # its command names it and its stitcher refuses the mask.
+        # waits for the run's first frame, whose reads take three seconds. (The rollback itself waits for the
+        # stitcher's look at the saved mask, which holds the game's settings, and is done behind it, ahead of
+        # the frame's read at the reader.) Handed on then, the epoch is set as its command names it and its
+        # stitcher refuses the mask.
         run.settle()
         before, rotation = game.picture(), game.rotation()
         to = another_angle(game, to)
         desk, state = run.desk(), {}
 
-        def turn(_):
-            state["epoch"], authorized = desk.authorize(to, "w3")
-            assert authorized, state
-            time.sleep(0.3)
+        def take_back():
             state["back"] = threading.Timer(0.5, lambda: state.update(rolled=desk.ask("rollback w3")))
             state["back"].start()
-            return "@set-properties " + EPOCH + state["epoch"]
 
         def taken(_):
             # The command was kept past the desk's rollback.
@@ -1717,8 +1754,7 @@ def epoch_waits(run):
             state["rolled_first"] = "rolled" in state
             return None
 
-        steps = [
-            (ready, turn),
+        steps = under_way(state, desk, to, "w3", sent=take_back) + [
             (run.acknowledged(state, "epoch"), taken),
             (line_starting(PUBLICATION_SUPERSEDED), "q"),
         ]
@@ -1742,10 +1778,15 @@ def epoch_waits(run):
         assert len(said(log, PUBLICATION_SUPERSEDED)) == 1, (what, said(log, PUBLICATION_SUPERSEDED))
         assert game.rotation() == rotation and game.picture() == before and not game.pending(), (
             what, game.saved()["rink"])
-        # The stitcher drops every pair it is given from there, and the run counts them with its last record.
-        dropped = DROPPED.search(text)
-        assert dropped and int(dropped[1]) >= 1, (what, "the pairs the run dropped", said(log, "HSTREAM_AMD_ROTATION "))
-        found["taken_back"] = dict(frames=counted(log, what), dropped=int(dropped[1]))
+        # The run's first frame was played on the output the run was launched on, ahead of the refusal. The
+        # stitcher passes every batch over from there: no pair comes out behind the refusal, and nothing says
+        # that those batches will not come, so the run that is stopped has no last record.
+        refused = next(index for index, line in enumerate(log) if line.startswith(PUBLICATION_SUPERSEDED))
+        assert frames(log[:refused]) >= 1 and not frames(log[refused:]), (
+            what, "the pairs around the refusal", frames(log[:refused]), frames(log[refused:]))
+        assert not COMPLETE.search(text) and not DROPPED.search(text), (
+            what, "the run's end", said(log, "HSTREAM_AMD_COMPLETE "), said(log, "HSTREAM_AMD_ROTATION "))
+        found["taken_back"] = dict(frames=frames(log))
     return found
 
 

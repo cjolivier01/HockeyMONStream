@@ -68,8 +68,10 @@ KEPT_TO_THE_DEADLINE = ("The AMD application gives its stitcher an epoch that wa
                         "rink mask, at the operation's deadline (runtime.amd.operation_timeout_ms)")
 MASK_OF_ANOTHER_OUTPUT = ("ERROR from dsfieldmask0: FAILED_PRECONDITION: Field mask does not match the current "
                           "stitched-output generation")
-# The stitcher's line for a mask whose publication another authorization owns, as its worker says it.
+# The stitcher's line for a mask whose publication another authorization owns, as its worker says it; and the
+# application's where a run that writes no archive is stopped and its stream's end does not come.
 SUPERSEDED = "Field-mask publication superseded"
+NO_END_OF_STREAM = "Display-only pipeline did not post EOS before shutdown; stopping without output finalization"
 # The scoreboard's selector in a run that is turned: the launcher's words for an epoch while the corners are
 # being chosen and for a request while the output is being turned; the selector's for a Save at a page
 # that opened on another stitched output than the run is on, and for one at a page the game's scoreboard
@@ -907,9 +909,6 @@ class Playback:
             if self.given != self.refused:
                 self.drop_pairs()
                 self.start_job()
-            elif self.application:
-                # No newer epoch: the pair that met the refusal is the first the run drops.
-                self.drop_pairs(1)
             return
         self.launch.publish(game, angle)
         # A turned output's epoch carries corners of its own, none: the stitcher tones that output whole, and
@@ -964,7 +963,14 @@ class Playback:
             # mask saved. Without that queue the worker carries the frame itself, and the run is turned
             # ahead of its first pair, as every such run was before the gate.
             self.reader_fails = True
-        if self.application and line is not None and self.gives_an_epoch(line) and self.fault != "epoch_at_once":
+        if (self.application and line is not None and self.gives_an_epoch(line) and self.fault == "answer_at_once"
+                and self.unread()):
+            # A faulty application has no gate either, in a run whose first frame comes to the game's
+            # artifacts ahead of the stitcher's worker: the frame reads its own mask, the run turns behind
+            # it, and nothing but the answer's time says that the epoch did not wait.
+            self.first_owed = self.frames == 0
+        if (self.application and line is not None and self.gives_an_epoch(line) and
+                self.fault not in ("epoch_at_once", "answer_at_once")):
             if self.unread():
                 now = time.monotonic()
                 if self.kept_since is None:
@@ -1242,6 +1248,9 @@ class Playback:
         if not self.application:
             say(SHARED_GRAPH)
             say("HSTREAM_AMD_PREPARATION state=ready")
+        else:
+            # The application's record of its first batch, said when that batch leaves the sources.
+            say("HSTREAM_TIMING scope=startup step=first-batch ms=1")
         if "RENDER" in launch.sinks:
             # The launcher shows Program's channel under its first selection; the application's route owner
             # selects the channel the launch names, and the first picture comes under its second.
@@ -1342,10 +1351,6 @@ class Playback:
                 if self.given is not None and self.given != self.refused:
                     self.drop_pairs()
                     self.start_job()
-                elif self.application and not self.paused:
-                    # No newer epoch: the stitcher drops every pair it is given, and the run counts them.
-                    self.drop_pairs(1)
-                    time.sleep(launch.pace)
                 time.sleep(0.005)
                 continue
             if self.paused and self.under_way:
@@ -1369,6 +1374,16 @@ class Playback:
             status = self.stopped_in_a_mask()
             if status == 13:
                 return status
+        if stopping and self.application and self.dropping and self.given == self.refused:
+            # A Stop while the stitcher passes every batch over and no newer epoch has reached it: no output
+            # says that those batches will not come, so the source's count of its pairs does not close and
+            # the stream's end does not come. The application gives it five seconds and stops; into the sink
+            # that discards that is a run that ends well, with no last record. (With an archive on the line
+            # no launch has played it, and this stand-in does not say what the application would.)
+            assert launch.sinks == ["FAKE"], ("a Stop behind a superseded publication is played into the "
+                                               "sink that discards alone", launch.sinks)
+            say(NO_END_OF_STREAM)
+            return 0
         self.write_outputs()
         if self.dropped:
             say("HSTREAM_AMD_ROTATION status=dropped pairs=%d" % self.dropped)

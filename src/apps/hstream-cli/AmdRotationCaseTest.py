@@ -94,6 +94,9 @@ FAULTS = (
     # takes either stand-in, as it takes either card.)
     ("no_gate", "epoch_waits", "launcher", ("The run was turned ahead of its first frame",), None),
     ("epoch_at_once", "epoch_waits", "one", ("an epoch that waits for the run's first frame", "stopped at step"), None),
+    # The same application where the first frame came to the game's artifacts ahead of the stitcher's worker
+    # and read its own mask: the run turns behind it, and only the answer's time says that nothing waited.
+    ("answer_at_once", "epoch_waits", "one", ("The epoch's answer did not wait",), None),
     # The application's deadline for a command it keeps: handed on with its one line.
     ("deadline_unsaid", "epoch_waits", "one", ("the deadline's line",), None),
     # An epoch whose authorization was taken back while its command waited: the stitcher refuses the mask

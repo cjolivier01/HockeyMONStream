@@ -21,12 +21,12 @@
 // (program/StreamingProgram.cpp, admit_rotation), and the command's acknowledgment waits with it, as the
 // launcher's does.
 //
-// What a kept line means for the input. The lines behind it wait with it: the input is handed on in its
-// order, and nothing is reordered or dropped. The application's poll asks for a byte at every tick of its
-// timer whether there is new input or not (PipelineApp.cpp, event_thread_func), so a kept line is asked
-// about again at every tick. A stop by signal is no command and is not kept. The wait has the run's
-// deadline for an operation (`runtime.amd.operation_timeout_ms`): behind it the line is handed on as it
-// would have been without the gate, with one line that says so.
+// What a kept line means for the input. The lines behind it wait with it, in their order: nothing is
+// reordered or dropped. The application's poll asks for a byte at every tick of its timer, with new input
+// or without (PipelineApp.cpp, event_thread_func), so a kept line is asked about again at every tick. A
+// stop by signal is no command and is not kept. The wait has the run's deadline for an operation
+// (`runtime.amd.operation_timeout_ms`), on the wall's clock, since what would end a pause stands behind
+// the kept line: behind it the line is handed on as without the gate, with one line that says so.
 // docs/gpu-backend-one-application-plan.md, unit 30p.
 namespace hm::application::amd::epoch {
 
