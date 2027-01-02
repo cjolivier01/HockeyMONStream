@@ -1573,8 +1573,12 @@ cc_test(
 
 # What a window links of this package. The test asks the system's loader what it mapped for a program that
 # links them and fails where a decoder's library or ONNX Runtime is among it; the second test is the same
-# program with the number reader and the key-frame reader linked as well, and fails where neither shows: the
-# names the first looks for are the ones this build's libraries have.
+# program with the number reader and the key-frame reader linked as well and a function of each named, and
+# fails where neither shows: the names the first looks for are the ones this build's libraries have.
+# It holds what a program loads. Bazel links a test so that every shared library a target names is among what
+# the program needs, so a dependency gained here fails the first test before any code uses it. With the link
+# flags of the desktop package builds (.bazelrc, build:deb_ubuntu24), which let the linker leave out a
+# library nothing uses, only a use fails it.
 WINDOW_TARGETS = [
     ":game_evidence",
     ":progress",

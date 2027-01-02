@@ -2674,12 +2674,21 @@ Jetson has no software decoder, and a program that loads either starts
 slower. `//src/libs/shifts:window_link_test` asks the system's loader what it
 mapped for a program that links the four and fails on a decoder's library or
 on `libonnxruntime`; `window_link_control_test` is the same program with the
-number reader and the key-frame reader linked too, and fails where neither
-library shows, so the names the first looks for are the build's. None reads
+number reader and the key-frame reader linked too and a function of each
+named, and fails where neither library shows, so the names the first looks
+for are the build's. It is a check of what a program loads. Bazel links a
+test so that every shared library a target names is among what the program
+needs, and a dependency one of the four gains in the build file fails the
+test before any code uses it. The desktop package builds let the linker
+leave out a library that nothing uses (`build:deb_ubuntu24` in `.bazelrc`);
+linked with their flags, such a dependency loads nothing, in the test and in
+a window alike, and the test fails only where code uses one. None reads
 an `HSTREAM_` variable, prints, or has a value of its own: a game's path, the
 settings and a stop come in as parameters, and the one read of the
 environment is the baseline's load. A function that refuses answers a status
-whose message is the sentence the tool prints behind its command's name.
+whose message is the sentence the tool prints behind its command's name; a
+stop is Cancelled, with where it landed as its message, and a command says
+its own sentence for one.
 `FindGameScanSources`, which says which database and archives a scan of a
 game reads, stays in `ShiftScan` with the scan: its one caller is the scan's
 program.
@@ -2742,7 +2751,12 @@ status; `correct --sheet` on a sheet as it was written and as a spreadsheet
 saves it, on a changed one with `--apply` and without, the one `--undo` after
 it, and what it refuses; `import --format rows` on the writer's file, with a
 roster and without, and that no name and no key of the file is in anything
-the game then holds or the command says; and `roster --known-as`. Two tests of
+the game then holds or the command says; and `roster --known-as`.
+`//src/apps/hstream-shifts:shifts_shared_tool_test`
+(`ShiftsSharedToolTest.py`) runs the built tool where a command asks the
+library for what it shares and no other test starts it: `video --own` past
+its words, with the three things it refuses of a roster and the team it cuts,
+and `roster` on a game whose admission is busy. Two tests of
 one source (`ShiftsToolTest.py`) run the rest of the built tool:
 `//src/apps/hstream-shifts:shifts_tool_test` has the cases of `cut` on
 hand-written MP4s and of `import`, `list` and `video` on games it makes in a
@@ -2782,10 +2796,12 @@ from, the period rule beside a clip's, and each sentence on a table of cases.
 nothing; refused because the list changed, because the corrections or the
 roster changed, and as a competing save is; the lock held with waiting and
 without; a stop while waiting and before the save; an owner of the game; and
-a save whose directory cannot be flushed, for which the test stands in for the
-system's `fsync`. `shift_progress_test` reads every line the writer can write
-back as what was written, takes no text of a table of others for a line, and holds
-the writer's two threads to their rule. `shift_game_evidence_test` finds a
+a document another command saves between a step's look and its lock; and a
+save whose file or directory cannot be flushed, for which the test stands in
+for the system's `fsync`. `shift_progress_test` reads 29,568 lines of the
+writer back as what was written (twelve stage words, with a player and
+without, counts and seconds at their bounds), takes no text of a table of
+others for a line, and holds the writer's two threads to their rule. `shift_game_evidence_test` finds a
 run's evidence among the files of a game and changes a file between the two
 looks a whole read takes, one thing the looks compare at a time, by standing
 in for the system's `stat`.
