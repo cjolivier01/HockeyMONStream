@@ -78,10 +78,10 @@ class Reading {
 //
 // That is more than sets an epoch today, on purpose. The two text forms pass the application's list of
 // live properties, which compares names exactly (RuntimePropertyAllowlist.h): an underscore spelling is
-// refused there. The third form refuses every text property (inspector_property_editable). A line that is
-// kept and then refused is refused a little later and is otherwise as it was; a form this does not read is
-// handed on as without the gate, which is the behaviour before it and never a command lost or changed.
-bool GivesTheStitcherAnEpoch(std::string_view line);
+// refused there. The third form refuses every text property (inspector_property_editable). A command whose
+// end is kept and that is then refused is refused a little later and is otherwise as it was; a form this does
+// not read is handed on as without the gate, which is the behaviour before it and never a command lost or changed.
+bool GivesTheStitcherAnEpoch(std::string_view text);
 
 // What the run says of an epoch's command that stands first in its input.
 struct Answer {
