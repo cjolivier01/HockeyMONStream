@@ -25,6 +25,16 @@ the game's `shifts/`, which the inventory does not list; the game's root gains t
 second run writes nothing, and neither does `--dry-run`, whose plan is its result as the text of `list` is and
 which refuses five things the cut refuses before it stages a video; which shifts a video holds, which archive it
 is cut from, what a person's statements take out of it, and each exit status the command can give.
+
+What `import`, `roster` and `correct` say and leave where the flush of the shift directory fails, which comes
+after a document has its name and which the shim fails; and that a `roster` or a `correct` that is refused
+leaves a game without private state as it was.
+
+`roster`, `correct` and the views of `list` on the same made-up games: a roster typed, shown and copied, the
+roster that is shown being a result as the text of `list` is; one
+correction of each verb through the list and through a video's sidecar, what `list` then shows, and every word
+undone until `list` prints its first bytes again; the shifts and candidates to review, a review file with its
+candidates, and the videos of the roster's own side; each exit status the commands can give.
 """
 
 import errno
@@ -59,18 +69,29 @@ IMPORT = ("import GAME --name NAME FILE --format table|times|list [--player SIDE
           "      [--teams TEAM=SIDE,TEAM=SIDE] [--game-id ID]")
 IMPORT_SUMMARY = ("Makes the game's list imported-NAME from a table of shifts, a player's list of times or a detector's "
                   "document.\n")
-LIST = "list GAME [--shifts NAME | --run N] [--json]"
-LIST_SUMMARY = ("Prints who has how many shifts in a list of the game, on the ice and in play, and what was left "
-                "unnamed.\n")
-VIDEO = ("video GAME (--player SIDE:NUMBER ... | --team SIDE) [--shifts NAME | --run N] [--route KIND | --archive FILE]\n"
-         "      [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run] [--game-id ID]")
+LIST = ("list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
+        "      [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]")
+LIST_SUMMARY = ("Prints a list of the game with its corrections applied: each player's shifts, what to check, what to "
+                "review.\n")
+VIDEO = ("video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) [--shifts NAME | --run N]\n"
+         "      [--route KIND | --archive FILE] [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run]\n"
+         "      [--game-id ID]")
 VIDEO_SUMMARY = "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.\n"
+ROSTER = "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]"
+ROSTER_SUMMARY = "Types, copies or shows the game's roster: the numbers each side wore, and which side is the owner's.\n"
+CORRECT = ("correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
+           "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N]\n"
+           "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]")
+CORRECT_SUMMARY = ("Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or "
+                   "takes that back.\n")
 ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
        "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]\n"
        "      " + SUMMARY +
        "  hstream-shifts " + IMPORT + "\n      " + IMPORT_SUMMARY +
        "  hstream-shifts " + LIST + "\n      " + LIST_SUMMARY +
        "  hstream-shifts " + VIDEO + "\n      " + VIDEO_SUMMARY +
+       "  hstream-shifts " + ROSTER + "\n      " + ROSTER_SUMMARY +
+       "  hstream-shifts " + CORRECT + "\n      " + CORRECT_SUMMARY +
        "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
        "and at the end of its standard input. A command that changes a game waits while another shift\n"
        "command changes the same game; with --no-wait it ends with status 75 instead.\n"
@@ -292,12 +313,34 @@ class Case:
         return sorted(os.listdir(self.directory))
 
 
-def main(tool, maker, baseline, schema):
+# The cases are two tests of one source, so that each ends sooner and a change to `roster`, `correct` or what
+# `list` shows for review is told without the waits of the cuts: `cut-import-video` and
+# `roster-correct-review`.
+PARTS = ("cut-import-video", "roster-correct-review")
+
+
+def main(tool, maker, baseline, schema, part):
+    assert part in PARTS, part
     # A tool that went wrong could write without end: no file here is larger than a few megabytes.
     resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 26, 1 << 26))
     # Under Bazel the scratch is the test's own directory.
     with tempfile.TemporaryDirectory(dir=os.environ.get("TEST_TMPDIR")) as directory:
         root = Path(directory)
+        if part == "roster-correct-review":
+            games = Games(tool, root, baseline, schema)
+            rosters(games)
+            corrections(games)
+            through_videos(games, maker)
+            review_files(games, maker)
+            own_team(games, maker)
+            video_states(games, maker)
+            correction_corners(games, maker)
+            roster_corners(games)
+            roster_output(games)
+            list_corners(games, maker)
+            list_views(games, maker)
+            list_checks(games)
+            return
         source = written(maker, "h264", root / "source.mp4")
         ranges = root / "ranges.txt"
         # The format the owner's tool writes, with what else a list may hold: a comment, blank lines, a
@@ -327,6 +370,7 @@ def main(tool, maker, baseline, schema):
         import_usage(games)
         import_refusals(games)
         import_edges(games)
+        import_after_the_name(games)
         waits_and_owners(games)
         changed_source(tool, root, source)
         configuration(games)
@@ -1392,6 +1436,29 @@ def shifts_of(document):
             for player in document["players"]]
 
 
+def unflushed(games, game, *arguments):
+    """Runs the tool where a game's shift directory cannot be synchronized: the shim fails the flush of
+    `_hockeymon/shifts` itself, which is the step of a save that comes after a document has its name. Every
+    file is written as without it."""
+    environment = slow(types.SimpleNamespace(directory=game / "_hockeymon" / "shifts"), directory_error=errno.EIO)
+    environment["HM_CONFIG_ROOT"] = games.environment(None)["HM_CONFIG_ROOT"]
+    return subprocess.run([str(games.tool), *map(str, arguments)], env=environment, text=True, capture_output=True,
+                          timeout=60, stdin=subprocess.DEVNULL)
+
+
+def left_unflushed(document):
+    """What a command says of a document that has its name where the flush of its directory failed."""
+    return (f"{document} holds the whole document and has its name, but a step after that failed: cannot "
+            f"synchronize {document.parent}: Input/output error. The file is left as it is")
+
+
+def usage_of(synopsis):
+    """A command's usage: its synopsis with the two switches every command takes, after each of its forms."""
+    switches = " [--no-wait] [--follow-stdin]"
+    return ("Usage: hstream-shifts " + synopsis.replace("\n  hstream-shifts ", switches + "\n  hstream-shifts ") +
+            switches + "\n")
+
+
 def import_a_table(games):
     game = games.new()
     result = games.run("import", game, "--name", "first", games.table, "--format", "table", "--clock", "game")
@@ -1435,7 +1502,7 @@ def import_a_table(games):
     assert listed.stdout == (f"imported-first: game game-a, imported from a table, made {document['created_utc']}\n"
                              "an interval is a stay on the ice\n"
                              "home\n"
-                             "  17  2 shifts, on ice 00:01:57.000\n"
+                             "  17  2 shifts, on ice 00:01:57.000, video holds 1: 1 uncertain, 1 to review\n"
                              "away\n"
                              "  07  1 shift, on ice 00:01:00.000\n"), listed.stdout
     summary = games.run("list", game, "--json")
@@ -1443,8 +1510,10 @@ def import_a_table(games):
     assert json.loads(summary.stdout) == {
         "schema": "hstream-shifts-summary-v1", "list": "imported-first", "game_id": "game-a",
         "created_utc": document["created_utc"], "source": "imported", "bounds": "stay",
-        "players": [{"side": "home", "number": "17", "shifts": 2, "on_ice_ms": 117000, "inferred": 0, "candidates": 0},
-                    {"side": "away", "number": "07", "shifts": 1, "on_ice_ms": 60000, "inferred": 0, "candidates": 0}],
+        "players": [{"side": "home", "number": "17", "shifts": 2, "on_ice_ms": 117000, "read_ms": 117000, "inferred": 0,
+                     "in_video": 1, "uncertain": 1, "dropped": 0, "to_review": 1, "candidates": 0},
+                    {"side": "away", "number": "07", "shifts": 1, "on_ice_ms": 60000, "read_ms": 60000, "inferred": 0,
+                     "in_video": 1, "uncertain": 0, "dropped": 0, "to_review": 0, "candidates": 0}],
         "unnamed": [], "warnings": []}, summary.stdout
     # A reader changes nothing: the look for a list takes no lock and writes no file.
     assert tree(game / "_hockeymon") == [".manifest.lock", "manifest.json", "shifts", "shifts/.lock",
@@ -1531,7 +1600,11 @@ def import_times(games):
         "an interval is a clip, cut as it stands\n"
         f"the archive {ARCHIVE} begins at 00:05:02.000 of the game (person)\n"
         "home\n"
-        "  17  3 shifts, clips 00:00:01.750\n"), listed.stdout
+        "  17  3 shifts, clips 00:00:01.750\n"
+        # Three clips a second apart: the list asks whether they are one stay.
+        f"to check (times are positions in {ARCHIVE})\n"
+        "  home:17: shifts 1 and 2 are 0.500 s apart\n"
+        "  home:17: shifts 2 and 3 are 0.250 s apart\n"), listed.stdout
     # The archive's sidecar states its start; and a word that agrees with it changes nothing.
     (game / (ARCHIVE + ".hstream-archive.json")).write_text('{"schema": 1, "start_time_ms": 300000}\n')
     assert imported() == (DONE, wrote + "00:05:00.000 of the game (sidecar)\n", ""), imported()
@@ -1647,7 +1720,8 @@ def import_a_document(games):
         f"the archive {ARCHIVE} begins at 00:05:00.000 of the game (sidecar)\n"
         "home\n"
         "  5   1 shift, on ice 00:00:58.000, in play 00:00:50.990\n"
-        "  17  2 shifts, on ice 00:02:14.000, in play 00:00:00.000, 1 without a read, 2 candidates\n"
+        "  17  2 shifts, on ice 00:02:14.000, in play 00:00:00.000, read 44%, 1 without a read, video holds 1: 1 "
+        "uncertain, 1 to review, 2 candidates\n"
         "  31  goalie, no shifts\n"
         "away\n"
         "  8   no shifts\n"
@@ -1661,13 +1735,14 @@ def import_a_document(games):
         "home, on the roster and never read: 99\n"), listed.stdout
     summary = json.loads(games.run("list", game, "--json").stdout)
     assert summary["players"] == [
-        {"side": "home", "number": "5", "shifts": 1, "on_ice_ms": 58000, "in_play_ms": 50990, "inferred": 0,
-         "candidates": 0},
-        {"side": "home", "number": "17", "shifts": 2, "on_ice_ms": 134000, "in_play_ms": 0, "inferred": 1,
-         "candidates": 2},
-        {"side": "home", "number": "31", "role": "goalie", "shifts": 0, "on_ice_ms": 0, "in_play_ms": 0, "inferred": 0,
-         "candidates": 0},
-        {"side": "away", "number": "8", "shifts": 0, "on_ice_ms": 0, "in_play_ms": 0, "inferred": 0, "candidates": 0}
+        {"side": "home", "number": "5", "shifts": 1, "on_ice_ms": 58000, "in_play_ms": 50990, "read_ms": 58000,
+         "inferred": 0, "in_video": 1, "uncertain": 0, "dropped": 0, "to_review": 0, "candidates": 0},
+        {"side": "home", "number": "17", "shifts": 2, "on_ice_ms": 134000, "in_play_ms": 0, "read_ms": 59000,
+         "inferred": 1, "in_video": 1, "uncertain": 1, "dropped": 0, "to_review": 1, "candidates": 2},
+        {"side": "home", "number": "31", "role": "goalie", "shifts": 0, "on_ice_ms": 0, "in_play_ms": 0, "read_ms": 0,
+         "inferred": 0, "in_video": 0, "uncertain": 0, "dropped": 0, "to_review": 0, "candidates": 0},
+        {"side": "away", "number": "8", "shifts": 0, "on_ice_ms": 0, "in_play_ms": 0, "read_ms": 0, "inferred": 0,
+         "in_video": 0, "uncertain": 0, "dropped": 0, "to_review": 0, "candidates": 0}
     ], summary["players"]
     assert summary["unnamed"] == [{"side": "home", "stretches": 1, "length_ms": 19000},
                                   {"side": "away", "stretches": 1, "length_ms": 30000},
@@ -1699,7 +1774,8 @@ def import_a_document(games):
                        "list", "--clock", "archive", "--archive", ARCHIVE, "--teams", "A=home,B=away")
     assert result.returncode == DONE, result
     listed = games.run("list", game, "--shifts", "imported-other").stdout.splitlines()
-    assert listed[5] == "  17  2 shifts, on ice 00:02:14.000, in play 00:00:00.000, 1 without a read, 1 candidate", listed[5]
+    assert listed[5] == ("  17  2 shifts, on ice 00:02:14.000, in play 00:00:00.000, read 44%, 1 without a read, video "
+                         "holds 1: 1 uncertain, 1 to review, 1 candidate"), listed[5]
     assert listed[9] == "unnamed, home: 2 stretches over 00:00:23.000", listed[9]
     assert listed[-1] == "home, on the roster and never read: 99, 98", listed[-1]
     summary = json.loads(games.run("list", game, "--shifts", "imported-other", "--json").stdout)
@@ -1726,7 +1802,8 @@ def import_a_document(games):
     assert listed.stdout.splitlines()[1:] == ["an interval is a clip, cut as it stands", "away",
                                               "  u1  1 shift, clips 00:00:10.000"], listed.stdout
     assert json.loads(games.run("list", game, "--shifts=imported-clips", "--json").stdout)["players"] == [
-        {"side": "away", "number": "u1", "shifts": 1, "clips_ms": 10000, "inferred": 0, "candidates": 0}]
+        {"side": "away", "number": "u1", "shifts": 1, "clips_ms": 10000, "read_ms": 10000, "inferred": 0, "in_video": 1,
+         "uncertain": 0, "dropped": 0, "to_review": 0, "candidates": 0}]
 
 
 def lists(games):
@@ -1773,7 +1850,7 @@ def lists(games):
         "an interval is a stay on the ice\n"
         "the run begins at 00:05:00.000 of the game (launch.start-time-ns)\n"
         "home\n"
-        "  17  2 shifts, on ice 00:01:57.000\n"
+        "  17  2 shifts, on ice 00:01:57.000, video holds 1: 1 uncertain, 1 to review\n"
         "away\n"
         "  07  1 shift, on ice 00:01:00.000\n"
         "read often and on no roster: 23 (away), 4\n"
@@ -1816,7 +1893,8 @@ def lists(games):
                             ((game, "--json=yes"), "--json takes no value"),
                             ((game, "--json", "--json"), "--json is given twice"),
                             ((game, "--run", "3", "--run=4"), "--run is given twice"),
-                            ((game, "--review"), "unknown option --review"),
+                            ((game, "--review"), "--review needs a value"),
+                            ((game, "--sheet"), "unknown option --sheet"),
                             ((game, "-j"), "unknown option -j")):
         result = games.run("list", *arguments)
         assert result.returncode == USAGE and result.stdout == "", (arguments, result)
@@ -1944,9 +2022,9 @@ def list_output(games):
     named = ("--shifts", "imported-long")
     expected = (f"imported-long: game game-a, imported from a table, made {long['created_utc']}\n"
                 "an interval is a stay on the ice\n")
+    words = "1 shift, on ice 00:00:00.500, read 0%, 1 without a read, video holds 0: 1 uncertain, 1 to review"
     for side in ("home", "away"):
-        expected += side + "\n" + "".join(f"  {number:<4}1 shift, on ice 00:00:00.500, 1 without a read\n"
-                                          for number in range(64))
+        expected += side + "\n" + "".join(f"  {number:<4}{words}\n" for number in range(64))
     expected += "".join(f"warning: {warning}\n" for warning in long["warnings"])
     assert len(expected) > 3 * 4096, len(expected)
     # Every byte of it is printed, through a pipe and into a file, and as JSON it is one whole document.
@@ -2319,6 +2397,43 @@ def import_edges(games):
     assert (game / "_hockeymon" / "shifts" / "imported-a.json").read_text() == before
 
 
+def import_after_the_name(games):
+    """What `import` says and leaves where a step fails after its list has its name: the flush of the shift
+    directory, which is what makes the name last through a power cut."""
+    words = ("--name", "a", games.table, "--format", "table", "--clock", "game")
+    plain = games.new()
+    assert games.run("import", plain, *words).returncode == DONE
+    written = json.loads((plain / "_hockeymon" / "shifts" / "imported-a.json").read_text())
+
+    # The list is there, whole, and the game's inventory lists it: the command says so, and fails. What it
+    # leaves is what an import that does not fail leaves.
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "imported-a.json"
+    result = unflushed(games, game, "import", game, *words)
+    assert result.returncode == FAILED and result.stdout == "", result
+    assert result.stderr == f"hstream-shifts import: {left_unflushed(path)}\n", result.stderr
+    document = json.loads(path.read_text())
+    assert {**document, "created_utc": ""} == {**written, "created_utc": ""}, document
+    assert tree(game) == tree(plain) and inventory(game) == inventory(plain), (tree(game), inventory(game))
+    assert ("_hockeymon/shifts/imported-a.json", "file", "saved-state", "shifts") in inventory(game), inventory(game)
+    # `list` reads it, and the same import again replaces it and ends well.
+    listed = games.run("list", game)
+    assert listed.returncode == DONE and listed.stdout.startswith("imported-a: game game-a, imported from a table, "), (
+        listed)
+    result = games.run("import", game, *words)
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+
+    # Where the inventory cannot be refreshed either, both are said, in one line: the list is there all the same.
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "imported-a.json"
+    (game / "_hockeymon" / ".manifest.lock").mkdir(parents=True)
+    result = unflushed(games, game, "import", game, *words)
+    assert result.returncode == FAILED and result.stdout == "", result
+    assert result.stderr.startswith(f"hstream-shifts import: {left_unflushed(path)}. And the game's inventory could "
+                                    "not be refreshed: "), result.stderr
+    assert result.stderr.count("\n") == 1 and shifts_of(json.loads(path.read_text())) == shifts_of(written), result
+
+
 def waits_and_owners(games):
     """What makes `import` wait and what makes it give up: another shift command, a busy admission, an owner."""
     game = games.new()
@@ -2456,8 +2571,13 @@ def configuration(games):
     for text in ("workflow: {poll_interval_ms: 1}\n", "workflow: {poll_interval_ms: 60000}\n"):
         assert games.run(*base, config=games.config(text)).returncode == DONE, text
     assert games.run(*base).returncode == DONE
-    # A reader reads no baseline: `list` works where `import` would not.
-    assert games.run("list", game, config=empty).returncode == DONE
+    # `list` reads the baseline too, for what a video holds and what is for review, but not the one key a
+    # command that writes into a game reads.
+    result = games.run("list", game, config=empty)
+    assert result.returncode == CONFIGURATION and result.stdout == "" and result.stderr.startswith(
+        "hstream-shifts list: HM_CONFIG_ROOT does not contain a readable baseline.yaml: "), result
+    assert games.run("list", game, config=games.config(shift_baseline().replace(
+        "workflow: {poll_interval_ms: 1000}\n", ""))).returncode == DONE
     # The usage is said before the baseline is read.
     assert games.run("import", game, config=empty).returncode == USAGE
 
@@ -2477,7 +2597,8 @@ INTRODUCED = f"list imported-first, archive {ARCHIVE}, which begins at 00:05:00.
 SHIFT_KEYS = {"video": (("trim_to_play", "true"), ("lead_in_seconds", "3"), ("tail_seconds", "5"),
                         ("maximum_stoppage_seconds", "60"), ("merge_gap_seconds", "30"), ("include_inferred", "false"),
                         ("routes", "[program_4k, program, program_mobile, stitched]"), ("minimum_confidence", "0.5")),
-              "correct": (("drop_share", "0.5"), ("minimum_piece_seconds", "6"))}
+              "correct": (("drop_share", "0.5"), ("minimum_piece_seconds", "6")),
+              "review": (("below", "0.8"), ("long_shift_seconds", "300"))}
 
 
 def shift_baseline(without=None, changed=None):
@@ -2712,7 +2833,7 @@ def video_choices(games, maker):
     result = games.run("video", game, "--player", "home:17", "--only-uncertain")
     assert result.returncode == DONE and result.stderr == "", result
     assert said_and_progress(result.stdout)[0] == (
-        INTRODUCED + "home:17: 1 of 3 shifts: 2 in the player's video\n"
+        INTRODUCED + "home:17: 1 of 3 shifts: 2 not for review\n"
         f"home:17: wrote {review}: 00:00:13.000 of video in 1 range, {review.stat().st_size} bytes"
         f"{EARLY}\n"), result.stdout
     assert first_chapter(review) == (0, "Shift 2 of 3 \u00b7 00:00:37 \u00b7 0.40"), first_chapter(review)
@@ -3014,7 +3135,7 @@ def video_reports(games, maker):
 def video_usage(games, maker):
     game = video_game(games, maker)
     usage = f"Usage: hstream-shifts {VIDEO} [--no-wait] [--follow-stdin]\n"
-    whose = "video takes whose videos to cut: --player SIDE:NUMBER, once a player, or --team SIDE"
+    whose = "video takes whose videos to cut: --player SIDE:NUMBER, once a player, --own or --team SIDE"
     player = "--player is SIDE:NUMBER, such as home:17"
     before = tree(game)
     for arguments, said in (
@@ -3046,7 +3167,11 @@ def video_usage(games, maker):
             ((game, "--player", "home:17", "--include-uncertain", "--only-uncertain"),
              "--include-uncertain and --only-uncertain: one of the two"),
             ((game, "--player", "home:17", "--fast"), "unknown option --fast"),
-            ((game, "--player", "home:17", "--own"), "unknown option --own"),
+            ((game, "--player", "home:17", "--own"), whose),
+            ((game, "--team", "home", "--own"), whose),
+            ((game, "--own", "--own"), "--own is given twice"),
+            ((game, "--own=home"), "--own takes no value"),
+            ((game, "--player", "home:17", "--sheet"), "unknown option --sheet"),
             ((game, "--player", "home:17", "--archive-start", "0"), "unknown option --archive-start"),
             ((game, "--player", "home:17", "--dry-run=1"), "--dry-run takes no value"),
             ((game, "--player", "home:17", "--no-trim", "--no-trim"), "--no-trim is given twice"),
@@ -4109,7 +4234,9 @@ def video_configuration(games, maker):
              "must be a list of the kinds of archive a video is cut from, the first that is there: one or more of "
              "program_4k, program, program_mobile and stitched, each once"),
             (("correct", "drop_share"), "0", "must be a number above 0 and at most 1"),
-            (("correct", "minimum_piece_seconds"), "[6]", "must be a number of seconds from 0 to 3600")):
+            (("correct", "minimum_piece_seconds"), "[6]", "must be a number of seconds from 0 to 3600"),
+            (("review", "below"), "80%", "must be a number from 0 to 1"),
+            (("review", "long_shift_seconds"), "0", "must be a number of seconds above 0 and at most 86400")):
         config = games.config(shift_baseline(changed=((block, key), value)))
         result = games.run(*base, config=config)
         assert result.returncode == CONFIGURATION and result.stdout == "", (key, value, result)
@@ -4139,10 +4266,2190 @@ def video_configuration(games, maker):
     assert games.run("video", game, config=empty).returncode == USAGE
 
 
+OWNER = ("schema: 2\ngame_admission: exclusive\nkind: pipeline\nid: made-up-run\ntoken: a-token-nobody-reads\n"
+         "host: host-a\nboot_id: 00000000-0000-4000-8000-000000000000\nworkflow_directory: \"\"\nprocess_id: 4242\n"
+         "revision: 1\ncancel_requested: false\nstarted_unix_ms: 1798502400000\nprocess_start_ticks: 0\n")
+OWNED = (" an operation owns this game: pipeline made-up-run on host-a, process 4242, since 2026-12-29T00:00:00Z. Try "
+         "again when it has ended; if it has died, the desktop's Review ownership releases the game\n")
+HOW_A_SIDE_IS_WRITTEN = ("a side is written as numbers with commas between them, 64 at most, each one or two digits or "
+                         "u1 to u9 and each once, g before a goalie's and x before the number of a player who is not "
+                         "dressed: 4,8,17,22,g31,u1,x9")
+
+
+def rosters(games):
+    """`roster`: a game's roster typed a side at a time, shown, and taken from another game."""
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "roster.json"
+    result = games.run("roster", game)
+    assert result.returncode == MISSING and result.stdout == "", result
+    assert result.stderr == ("hstream-shifts roster: the game has no roster: `hstream-shifts roster GAME --set "
+                             "SIDE=LIST` types a side of one\n"), result.stderr
+    assert games.run("roster", game, "--show").returncode == MISSING
+    # A look for a roster makes nothing: the game still has no state.
+    assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+
+    # The first side makes the roster, and with it the game's state.
+    result = games.run("roster", game, "--set", "home=4,8,17,22,g31,u1,x9", "--own", "home")
+    assert result.returncode == DONE and result.stderr == "", result
+    assert result.stdout == f"saved the roster as revision 1: {path}\n", result.stdout
+    assert json.loads(path.read_text()) == {
+        "schema": "hstream-shift-roster-v1", "revision": 1, "own": "home",
+        "teams": {"home": {"players": [{"number": "4"}, {"number": "8"}, {"number": "17"}, {"number": "22"},
+                                       {"number": "31", "role": "goalie"}, {"number": "u1"},
+                                       {"number": "9", "dressed": False}]}}}, path.read_text()
+    assert list(json.loads(path.read_text())) == ["schema", "revision", "own", "teams"], path.read_text()
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600, oct(path.stat().st_mode)
+    assert sorted(os.listdir(game)) == ["_hockeymon", "notes.txt"], os.listdir(game)
+    assert tree(game / "_hockeymon") == [".manifest.lock", "manifest.json", "shifts", "shifts/.lock",
+                                         "shifts/roster.json", "shifts/work"], tree(game / "_hockeymon")
+    assert ("_hockeymon/shifts/roster.json", "file", "saved-state", "shifts") in inventory(game), inventory(game)
+    shown = ("roster revision 1, own side home\n"
+             "home: 4,8,17,22,g31,u1,x9\n"
+             "away:\n")
+    for arguments in ((), ("--show",)):
+        result = games.run("roster", game, *arguments)
+        assert (result.returncode, result.stdout, result.stderr) == (DONE, shown, ""), result
+    # The other side, shown as it is saved; both sides in one command; a side typed empty.
+    result = games.run("roster", game, "--set", "away=12,27,g35", "--show")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == (f"saved the roster as revision 2: {path}\n"
+                             "roster revision 2, own side home\n"
+                             "home: 4,8,17,22,g31,u1,x9\n"
+                             "away: 12,27,g35\n"), result.stdout
+    second = path.read_text()
+    # What the roster says already is not written again: the revision stays.
+    for arguments in (("--set", "away=12,27,g35"), ("--own", "home"),
+                      ("--set=home=4,8,17,22,g31,u1,x9", "--own=home", "--set", "away=12,27,g35")):
+        result = games.run("roster", game, *arguments)
+        assert (result.returncode, result.stderr) == (DONE, ""), result
+        assert result.stdout == "the roster says that already: nothing is written\n", result.stdout
+        assert path.read_text() == second, arguments
+    result = games.run("roster", game, "--own", "home", "--show")
+    assert result.stdout == ("the roster says that already: nothing is written\n"
+                             "roster revision 2, own side home\n"
+                             "home: 4,8,17,22,g31,u1,x9\n"
+                             "away: 12,27,g35\n"), result.stdout
+    # A side in another order is another roster: the order is the person's.
+    result = games.run("roster", game, "--set", "away=27,12,xg35", "--set", "home=", "--own", "away", "--show")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == (f"saved the roster as revision 3: {path}\n"
+                             "roster revision 3, own side away\n"
+                             "home:\n"
+                             "away: 27,12,xg35\n"), result.stdout
+    assert json.loads(path.read_text())["teams"] == {
+        "home": {"players": []},
+        "away": {"players": [{"number": "27"}, {"number": "12"},
+                             {"number": "35", "role": "goalie", "dressed": False}]}}, path.read_text()
+
+    # What another source calls a player, and a member a later build wrote, stay where a side is typed again;
+    # the first is shown.
+    path.write_text(json.dumps({
+        "schema": "hstream-shift-roster-v1", "revision": 7, "own": "home", "later": {"kept": True},
+        "teams": {"home": {"players": [{"number": "22", "known_as": {"scoresheet": "52"}, "later": 1},
+                                       {"number": "31", "role": "goalie", "known_as": {"analyst": "1"}},
+                                       {"number": "8", "known_as": {"scoresheet": "9", "analyst": "08"}}]},
+                  "away": {"players": []}}}))
+    result = games.run("roster", game)
+    assert result.stdout == ("roster revision 7, own side home\n"
+                             "home: 22,g31,8\n"
+                             "away:\n"
+                             "home, known as: 22 is 52 on the scoresheet, 31 is 1 in the analyst's table, 8 is 9 on "
+                             "the scoresheet, 8 is 08 in the analyst's table\n"), result.stdout
+    result = games.run("roster", game, "--set", "home=31,5,22")
+    assert result.returncode == DONE and result.stdout == f"saved the roster as revision 8: {path}\n", result
+    assert json.loads(path.read_text()) == {
+        "schema": "hstream-shift-roster-v1", "revision": 8, "own": "home", "later": {"kept": True},
+        "teams": {"home": {"players": [{"number": "31", "known_as": {"analyst": "1"}}, {"number": "5"},
+                                       {"number": "22", "known_as": {"scoresheet": "52"}, "later": 1}]},
+                  "away": {"players": []}}}, path.read_text()
+
+    # The own players of another game's roster, whichever side they are on there, to this game's own side.
+    other = games.new("game-b")
+    assert games.run("roster", other, "--set", "away=7,g30,x44", "--set", "home=90", "--own", "away").returncode == DONE
+    result = games.run("roster", game, "--copy-from", other, "--show")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == (f"saved the roster as revision 9: {path}\n"
+                             "roster revision 9, own side home\n"
+                             "home: 7,g30,x44\n"
+                             "away:\n"), result.stdout
+    # Into a game without a roster, with the side said in the same command; a side typed with it is typed last.
+    third = games.new("game-c")
+    result = games.run("roster", third, f"--copy-from={other}", "--own", "home", "--set", "away=1,2", "--show")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout.splitlines()[1:] == ["roster revision 1, own side home", "home: 7,g30,x44", "away: 1,2"], result
+    result = games.run("roster", third, "--copy-from", other, "--set", "home=5")
+    assert result.returncode == DONE and games.run("roster", third).stdout.splitlines()[1] == "home: 5", result
+    # What a copy needs: the other game, its roster, its own side, and this game's own side.
+    absent = games.root / "no-such-game"
+    for arguments, status, said in (
+            (("--copy-from", absent), MISSING, f"{absent} is not a game directory"),
+            (("--copy-from", games.new("game-d")), MISSING, None),
+            (("--copy-from", third, "--own", "away"), DONE, None)):
+        result = games.run("roster", game, *arguments)
+        assert result.returncode == status, (arguments, result)
+        if said:
+            assert result.stderr == f"hstream-shifts roster: {said}\n", result.stderr
+    assert games.run("roster", game).stdout.splitlines()[:3] == [
+        "roster revision 10, own side away", "home: 7,g30,x44", "away: 5"], games.run("roster", game).stdout
+    empty = games.new("game-e")
+    result = games.run("roster", game, "--copy-from", empty)
+    assert result.returncode == MISSING and result.stderr == (
+        f"hstream-shifts roster: {empty} has no roster to copy from\n"), result
+    assert games.run("roster", empty, "--set", "home=5").returncode == DONE
+    result = games.run("roster", game, "--copy-from", empty)
+    assert result.returncode == REFUSED and result.stderr == (
+        f"hstream-shifts roster: {empty}: the roster to copy from says no own side, so it does not say which of its "
+        "players are the owner's\n"), result
+    fresh = games.new("game-f")
+    result = games.run("roster", fresh, "--copy-from", other)
+    assert result.returncode == REFUSED and result.stderr == (
+        "hstream-shifts roster: this game's roster says no own side to copy the other game's own players to: say it "
+        "with --own SIDE\n"), result
+    # A copy that is refused leaves a game without private state as it was: the edit is tried before the shift
+    # lock is taken, which makes that state. So where the other roster is the one that says no own side.
+    assert tree(fresh) == ["notes.txt"], tree(fresh)
+    result = games.run("roster", fresh, "--copy-from", empty, "--own", "home")
+    assert result.returncode == REFUSED and result.stdout == "" and result.stderr == (
+        f"hstream-shifts roster: {empty}: the roster to copy from says no own side, so it does not say which of its "
+        "players are the owner's\n"), result
+    assert tree(fresh) == ["notes.txt"], tree(fresh)
+
+    # What `roster` does not take.
+    usage = usage_of(ROSTER)
+    set_is = "--set is SIDE=LIST, such as home=4,8,17,22,g31,u1,x9"
+    before = path.read_text()
+    for arguments, said in (((), "roster takes a game directory"),
+                            ((game, game), "roster takes a game directory"),
+                            ((game, "--set"), "--set needs a value"),
+                            ((game, "--set", "home"), set_is),
+                            ((game, "--set", "guests=4"), set_is),
+                            ((game, "--set", "=4"), set_is),
+                            ((game, "--set", "Home=4"), set_is),
+                            ((game, "--set", "home=4,4"), "--set: " + HOW_A_SIDE_IS_WRITTEN),
+                            ((game, "--set", "home=4, 8"), "--set: " + HOW_A_SIDE_IS_WRITTEN),
+                            ((game, "--set", "home=SOMEBODY"), "--set: " + HOW_A_SIDE_IS_WRITTEN),
+                            ((game, "--set", "home=117"), "--set: " + HOW_A_SIDE_IS_WRITTEN),
+                            ((game, "--set=home=4,"), "--set: " + HOW_A_SIDE_IS_WRITTEN),
+                            ((game, "--set", "home=1", "--set", "home=2"), "--set names home twice"),
+                            ((game, "--set", "away=1", "--set=away=1"), "--set names away twice"),
+                            ((game, "--own", "guests"), "--own is home or away"),
+                            ((game, "--own", ""), "--own is home or away"),
+                            ((game, "--own"), "--own needs a value"),
+                            ((game, "--own", "home", "--own", "away"), "--own is given twice"),
+                            ((game, "--copy-from", ""), "--copy-from names another game's directory"),
+                            ((game, "--copy-from"), "--copy-from needs a value"),
+                            ((game, "--show=yes"), "--show takes no value"),
+                            ((game, "--show", "--show"), "--show is given twice"),
+                            ((game, "--suggest"), "unknown option --suggest"),
+                            ((game, "--known-as", "scoresheet"), "unknown option --known-as")):
+        result = games.run("roster", *arguments)
+        assert result.returncode == USAGE and result.stdout == "", (arguments, result)
+        assert result.stderr == f"hstream-shifts roster: {said}\n" + usage, (arguments, result.stderr)
+    assert path.read_text() == before
+    result = games.run("roster", "--help")
+    assert result.returncode == DONE and result.stdout == usage + ROSTER_SUMMARY and result.stderr == "", result
+    # After `--` a word is the game, and what is not there is said.
+    result = games.run("roster", "--", "--show")
+    assert result.returncode == MISSING and result.stderr == "hstream-shifts roster: --show is not a game directory\n"
+    result = games.run("roster", absent, "--set", "home=4")
+    assert result.returncode == MISSING and result.stderr == (
+        f"hstream-shifts roster: {absent} is not a game directory\n"), result
+
+    # A roster this build does not read is refused by its schema's name, and one that is no JSON is damage;
+    # neither is written over.
+    for text, status, said in (
+            (json.dumps({"schema": "hstream-shift-roster-v2", "revision": 1, "teams": {}}), REFUSED,
+             f"{path}: is not a game's roster this build reads: its schema is hstream-shift-roster-v2, and this build "
+             "reads hstream-shift-roster-v1"),
+            (json.dumps({"schema": "hstream-shift-roster-v1", "revision": 1,
+                         "teams": {"home": {"players": [{"number": "17 SOMEBODY"}]}}}), REFUSED,
+             f"{path}: teams.home.players[0].number must be a player's number: one or two digits, or u1 to u9"),
+            ("{", FAILED, None)):
+        path.write_text(text)
+        for arguments in ((), ("--set", "home=4")):
+            result = games.run("roster", game, *arguments)
+            assert result.returncode == status and result.stdout == "", (arguments, result)
+            if said:
+                assert result.stderr == f"hstream-shifts roster: {said}\n", result.stderr
+            else:
+                assert result.stderr.startswith(f"hstream-shifts roster: {path}: is not JSON: byte "), result.stderr
+            assert path.read_text() == text
+    path.write_text(before)
+
+    # Another shift command holds the game's lock: with --no-wait the roster is not waited for.
+    lock = os.open(game / "_hockeymon" / "shifts" / ".lock", os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    result = games.run("roster", game, "--set", "home=4", "--no-wait")
+    assert result.returncode == TRY_LATER and result.stdout == "", result
+    assert result.stderr == ("hstream-shifts roster: another shift command holds this game's shift lock, "
+                             f"{game}/_hockeymon/shifts/.lock\n"), result.stderr
+    # A reader takes no lock.
+    assert games.run("roster", game).returncode == DONE
+    waiting = games.start("roster", game, "--set", "home=4")
+    time.sleep(1.5)
+    assert waiting.poll() is None, "a roster must wait for the shift lock"
+    os.close(lock)
+    out, errors = waiting.communicate(timeout=60)
+    assert waiting.returncode == DONE and out == f"saved the roster as revision 11: {path}\n", (out, errors)
+    assert set(errors.splitlines()) == {
+        "hstream-shifts roster: waiting for another shift command that changes this game"}, errors
+    # An operation owns the game: nothing is written, and a reader still reads.
+    before = path.read_text()
+    (game / "_hockeymon" / "game-operation.yaml").write_text(OWNER)
+    result = games.run("roster", game, "--set", "home=5")
+    assert result.returncode == TRY_LATER and result.stdout == "", result
+    assert result.stderr == "hstream-shifts roster:" + OWNED, result.stderr
+    assert path.read_text() == before and games.run("roster", game).returncode == DONE
+    (game / "_hockeymon" / "game-operation.yaml").unlink()
+    # A stop before the save: under --follow-stdin the end of the input is one.
+    result = games.run("roster", game, "--set", "home=5", "--follow-stdin")
+    assert result.returncode == STOPPED and result.stdout == "", result
+    assert result.stderr == "hstream-shifts roster: stopped; the roster was not changed\n", result.stderr
+    assert path.read_text() == before and sorted(os.listdir(game / "_hockeymon" / "shifts" / "work")) == []
+    # The one key a command that writes into a game reads has no fallback; a reader does not read it.
+    config = games.config("shifts: {}\n")
+    result = games.run("roster", game, "--set", "home=5", config=config)
+    assert result.returncode == CONFIGURATION and result.stdout == "", result
+    assert result.stderr == (f"hstream-shifts roster: workflow.poll_interval_ms of the baseline ({config}/baseline.yaml) "
+                             "must be a whole number of milliseconds from 1 to 60000\n"), result.stderr
+    assert games.run("roster", game, config=config).returncode == DONE
+    missing = games.root / "no-baseline-for-roster"
+    missing.mkdir()
+    result = games.run("roster", game, "--own", "away", config=missing)
+    assert result.returncode == CONFIGURATION and result.stderr.startswith(
+        "hstream-shifts roster: HM_CONFIG_ROOT does not contain a readable baseline.yaml: "), result
+    assert path.read_text() == before
+    # The usage is said before a baseline is read.
+    assert games.run("roster", game, "--own", "guests", config=missing).returncode == USAGE
+
+
+# A table of positions on the game's clock, with what a detector says of each shift.
+CORRECT_TABLE = ("side,number,start,end,confidence,inferred\n"
+                 "home,17,10,25,0.9,false\n"
+                 "home,17,40,45,0.4,false\n"
+                 "home,17,100,160,0.7,false\n"
+                 "home,17,170,200,0.95,true\n"
+                 "home,4,12,30,,\n"
+                 "home,22,20,28,0.2,\n"
+                 "away,9,5,50,,\n")
+TRUST = (" the game's corrections and the list imported-first state nothing of their clocks that can be compared: that "
+         "they are on one clock is taken on trust\n")
+
+
+def shown_times(games, game, player, *which):
+    """The line of `list --player` that says which clock its times are on."""
+    lines = games.run("list", game, "--player", player, *which).stdout.splitlines()
+    return next(line for line in lines if line.startswith("times are "))
+
+
+def typed_back(games, game, player, number, *which, clock=None):
+    """Types the span `list --player` prints for one shift back to `correct --player` as an `--off`.
+
+    The digits a person reads are the digits a person types: the shift's start as printed, and that start plus
+    the length as printed. Returns what `correct` answers, the line that was read, and the span that was typed.
+    """
+    def milliseconds(text):
+        hours, minutes, seconds = text.split(":")
+        return (int(hours) * 60 + int(minutes)) * 60000 + round(float(seconds) * 1000)
+
+    def as_printed(ms):
+        return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}.{ms % 1000:03}"
+
+    shown = games.run("list", game, "--player", player, *which)
+    assert shown.returncode == DONE, shown
+    line = next(line for line in shown.stdout.splitlines() if line.split()[:1] == [str(number)])
+    start, length = line.split()[1:3]
+    span = start + "-" + as_printed(milliseconds(start) + milliseconds(length))
+    more = ("--clock", clock) if clock else ()
+    return games.run("correct", game, "--player", player, "--off", span, *which, *more), line, span
+
+
+def corrections(games):
+    """`correct` through the list: each verb appends statements, `list` shows what they leave, and they are undone."""
+    game = games.new()
+    shifts = game / "_hockeymon" / "shifts"
+    path = shifts / "corrections.json"
+    assert games.run("import", game, "--name", "first", games.file("shifts.csv", CORRECT_TABLE), "--format", "table",
+                     "--clock", "game").returncode == DONE
+    first = games.run("list", game)
+    assert (first.returncode, first.stderr) == (DONE, ""), first
+    made = json.loads((shifts / "imported-first.json").read_text())["created_utc"]
+    head = (f"imported-first: game game-a, imported from a table, made {made}\n"
+            "an interval is a stay on the ice\n")
+    assert first.stdout == (
+        head +
+        "home\n"
+        "  4   1 shift, on ice 00:00:18.000\n"
+        "  17  4 shifts, on ice 00:01:50.000, read 72%, 1 without a read, video holds 2: 2 uncertain, 3 to review\n"
+        "  22  1 shift, on ice 00:00:08.000, video holds 0: 1 uncertain, 1 to review\n"
+        "away\n"
+        "  9   1 shift, on ice 00:00:45.000\n"
+        "to check (times are game time)\n"
+        "  home:17: shifts 1 and 2 are 15.000 s apart\n"
+        "  home:17: shifts 3 and 4 are 10.000 s apart\n"), first.stdout
+    first_player = games.run("list", game, "--player", "home:17")
+    assert first_player.stdout == (
+        "home:17 in imported-first: 4 shifts, on ice 00:01:50.000, read 72%, 1 without a read, video holds 2: 2 "
+        "uncertain, 3 to review\n"
+        "     1  00:00:10.000  00:00:15.000  0.90            imported\n"
+        "     2  00:00:40.000  00:00:05.000  0.40            imported, not in the video, for review\n"
+        "     3  00:01:40.000  00:01:00.000  0.70            imported, for review\n"
+        "     4  00:02:50.000  00:00:30.000  0.95  no read   imported, not in the video, for review\n"
+        "times are game time\n"), first_player.stdout
+
+    def correct(*arguments):
+        result = games.run("correct", game, *arguments)
+        return result.returncode, result.stdout, result.stderr
+
+    # It is him: an on over shift 2 of the list as it stands. The first word makes the game's corrections.
+    assert correct("--player", "home:17", "--confirm", "2") == (
+        DONE,
+        "shift 2 of home:17 in the list imported-first: from 00:00:40.000 to 00:00:45.000 of the game, 5.000 s, "
+        "confidence 0.40: confirmed\n"
+        "home:17: 4 shifts, on ice 00:01:50.000, read 72%, 1 without a read, video holds 3: 1 uncertain, 2 to review\n",
+        ""), correct("--player", "home:17", "--confirm", "2")
+    document = json.loads(path.read_text())
+    stamp = document["statements"][0]["created_utc"]
+    assert document == {"schema": "hstream-shift-corrections-v1", "revision": 1, "redo": [], "statements": [
+        {"action": 1, "kind": "on", "side": "home", "number": "17", "start_ms": 40000, "end_ms": 45000,
+         "created_utc": stamp}]}, document
+    assert list(document) == ["schema", "revision", "redo", "statements"], list(document)
+    assert abs(time.mktime(time.gmtime()) - time.mktime(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))) < 600, stamp
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600, oct(path.stat().st_mode)
+    assert ("_hockeymon/shifts/corrections.json", "file", "saved-state", "shifts") in inventory(game), inventory(game)
+    assert sorted(os.listdir(shifts)) == [".lock", "corrections.json", "imported-first.json", "work"], os.listdir(shifts)
+    assert sorted(os.listdir(shifts / "work")) == [] and sorted(os.listdir(game)) == ["_hockeymon", "notes.txt"]
+    # The same word again changes nothing in the list, and is not written.
+    before = path.read_text()
+    assert correct("--player=home:17", "--confirm=2") == (
+        DONE,
+        "shift 2 of home:17 in the list imported-first: from 00:00:40.000 to 00:00:45.000 of the game, 5.000 s, "
+        "confidence 0.40: confirmed\n"
+        "the list imported-first says that already: nothing is written\n",
+        "hstream-shifts correct:" + TRUST), correct("--player=home:17", "--confirm=2")
+    assert path.read_text() == before
+    # It is not him: an off of scope shift. The shift stays in the list as dropped, here with its number: no
+    # other shift of his overlaps it.
+    assert correct("--player", "home:17", "--drop", "4")[:2] == (
+        DONE,
+        "shift 4 of home:17 in the list imported-first: from 00:02:50.000 to 00:03:20.000 of the game, 30.000 s, "
+        "confidence 0.95: dropped\n"
+        "home:17: 4 shifts, on ice 00:01:20.000, video holds 3: 1 dropped, 1 to review\n")
+    # It is another player: off for the one, on for the other, in one action.
+    assert correct("--player", "home:22", "--give", "1", "--to", "home:4")[:2] == (
+        DONE,
+        "shift 1 of home:22 in the list imported-first: from 00:00:20.000 to 00:00:28.000 of the game, 8.000 s, "
+        "confidence 0.20: given to home:4\n"
+        "home:22: 1 shift, on ice 00:00:00.000, video holds 0: 1 dropped\n"
+        "home:4: 1 shift, on ice 00:00:18.000\n")
+    # A shift nobody found, for a player the list does not hold. This list names no archive, so its times are
+    # game time and have to be said to be.
+    assert correct("--player", "home:9", "--on", "00:01:00-00:01:30") == (
+        REFUSED, "",
+        "hstream-shifts correct:" + TRUST +
+        "hstream-shifts correct: the list imported-first names no archive whose positions the times could be: give "
+        "game time with --clock game\n")
+    assert correct("--player", "home:9", "--on", "00:01:00-00:01:30", "--clock", "game")[:2] == (
+        DONE,
+        "home:9 on the ice from 00:01:00.000 to 00:01:30.000 of the game, 30.000 s\n"
+        "home:9: 1 shift, on ice 00:00:30.000\n")
+    # He was not on the ice in the middle of a shift: two shifts are left of it.
+    assert correct("--player", "home:17", "--off", "110-130", "--clock=game")[:2] == (
+        DONE,
+        "home:17 not on the ice from 00:01:50.000 to 00:02:10.000 of the game, 20.000 s\n"
+        "home:17: 5 shifts, on ice 00:01:00.000, video holds 4: 1 dropped, 2 to review\n")
+    # The same shifts as a line-mate: an on for each shift a video of his holds.
+    assert correct("--player", "away:12", "--same-as", "away:9")[:2] == (
+        DONE,
+        "away:12 on the ice for the 1 shift a video of away:9 holds\n"
+        "away:12: 1 shift, on ice 00:00:45.000\n")
+    document = json.loads(path.read_text())
+    assert document["revision"] == 6 and document["redo"] == [], document
+    assert [(row["action"], row["kind"], row.get("scope"), row["side"], row["number"], row["start_ms"], row["end_ms"])
+            for row in document["statements"]] == [
+        (1, "on", None, "home", "17", 40000, 45000), (2, "off", "shift", "home", "17", 170000, 200000),
+        (3, "off", "shift", "home", "22", 20000, 28000), (3, "on", None, "home", "4", 20000, 28000),
+        (4, "on", None, "home", "9", 60000, 90000), (5, "off", "span", "home", "17", 110000, 130000),
+        (6, "on", None, "away", "12", 5000, 50000)], document["statements"]
+    assert all("void" not in row for row in document["statements"]) and "clock" not in document, document
+
+    # `list` never shows a list without them: who has what now, how many statements apply, what to check.
+    corrected = games.run("list", game)
+    assert corrected.returncode == DONE and corrected.stderr == "hstream-shifts list:" + TRUST, corrected
+    assert corrected.stdout == (
+        head +
+        "corrections: 7 statements apply, 2 of them to what this list says already\n"
+        "home\n"
+        "  4   1 shift, on ice 00:00:18.000\n"
+        "  17  5 shifts, on ice 00:01:00.000, video holds 4: 1 dropped, 2 to review\n"
+        "  22  1 shift, on ice 00:00:00.000, video holds 0: 1 dropped\n"
+        "  9   1 shift, on ice 00:00:30.000\n"
+        "away\n"
+        "  9   1 shift, on ice 00:00:45.000\n"
+        "  12  1 shift, on ice 00:00:45.000\n"
+        "to check (times are game time)\n"
+        "  home:17: shifts 1 and 2 are 15.000 s apart\n"
+        "  home:17: shifts 3 and 4 are 20.000 s apart\n"), corrected.stdout
+    corrected_player = games.run("list", game, "--player", "home:17")
+    assert corrected_player.stdout == (
+        "home:17 in imported-first: 5 shifts, on ice 00:01:00.000, video holds 4: 1 dropped, 2 to review\n"
+        "     1  00:00:10.000  00:00:15.000  0.90            imported\n"
+        "     2  00:00:40.000  00:00:05.000  0.40            confirmed\n"
+        "     3  00:01:40.000  00:00:10.000  0.70            edited, for review\n"
+        "     4  00:02:10.000  00:00:30.000  0.70            edited, for review\n"
+        "     5  00:02:50.000  00:00:30.000  0.95  no read   dropped\n"
+        "times are game time\n"), corrected_player.stdout
+    summary = json.loads(games.run("list", game, "--json").stdout)["players"]
+    assert summary[1] == {"side": "home", "number": "17", "shifts": 5, "on_ice_ms": 60000, "read_ms": 60000,
+                          "inferred": 0, "in_video": 4, "uncertain": 0, "dropped": 1, "to_review": 2,
+                          "candidates": 0}, summary[1]
+    assert [(row["side"], row["number"]) for row in summary] == [
+        ("home", "4"), ("home", "17"), ("home", "22"), ("away", "9"), ("home", "9"), ("away", "12")], summary
+    # A player only statements name is one of the list.
+    assert games.run("list", game, "--player", "home:9").stdout == (
+        "home:9 in imported-first: 1 shift, on ice 00:00:30.000\n"
+        "     1  00:01:00.000  00:00:30.000  1.00            added\n"
+        "times are game time\n")
+
+    # Undo takes back the newest action whose statements apply, and says what it took back.
+    assert correct("--undo")[:2] == (
+        DONE,
+        "took back action 6, 1 statement:\n"
+        "  away:12 on the ice from 00:00:05.000 to 00:00:50.000\n"
+        "away:12: no shifts\n")
+    assert correct("--undo")[:2] == (
+        DONE,
+        "took back action 5, 1 statement:\n"
+        "  home:17 not on the ice from 00:01:50.000 to 00:02:10.000\n"
+        "home:17: 4 shifts, on ice 00:01:20.000, video holds 3: 1 dropped, 1 to review\n")
+    assert correct("--undo")[1].startswith("took back action 4, 1 statement:\n  home:9 on the ice from ")
+    assert correct("--undo")[:2] == (
+        DONE,
+        "took back action 3, 2 statements:\n"
+        "  home:22: the shift found from 00:00:20.000 to 00:00:28.000 is not his\n"
+        "  home:4 on the ice from 00:00:20.000 to 00:00:28.000\n"
+        "home:22: 1 shift, on ice 00:00:08.000, video holds 0: 1 uncertain, 1 to review\n"
+        "home:4: 1 shift, on ice 00:00:18.000\n")
+    assert correct("--undo")[1].startswith("took back action 2, 1 statement:\n")
+    assert correct("--undo")[1].startswith("took back action 1, 1 statement:\n")
+    document = json.loads(path.read_text())
+    assert document["revision"] == 12 and document["redo"] == [6, 5, 4, 3, 2, 1], document
+    assert len(document["statements"]) == 7 and all(row["void"] is True for row in document["statements"]), document
+    # Every word undone: the list prints its first bytes, whichever view is asked.
+    again = games.run("list", game)
+    assert again.stdout == first.stdout and again.stderr == "hstream-shifts list:" + TRUST, again
+    assert games.run("list", game, "--player", "home:17").stdout == first_player.stdout
+    assert correct("--undo") == (
+        MISSING, "",
+        "hstream-shifts correct:" + TRUST +
+        "hstream-shifts correct: the game's corrections hold no statement that is applied: there is nothing to undo\n")
+    assert json.loads(path.read_text())["revision"] == 12
+    # Redo brings back what was undone last, in the order it was undone.
+    assert correct("--redo")[:2] == (
+        DONE,
+        "brought back action 1, 1 statement:\n"
+        "  home:17 on the ice from 00:00:40.000 to 00:00:45.000\n"
+        "home:17: 4 shifts, on ice 00:01:50.000, read 72%, 1 without a read, video holds 3: 1 uncertain, 2 to review\n")
+    for action in (2, 3, 4, 5, 6):
+        assert correct("--redo")[1].startswith(f"brought back action {action}, "), action
+    assert games.run("list", game).stdout == corrected.stdout
+    assert games.run("list", game, "--player", "home:17").stdout == corrected_player.stdout
+    document = json.loads(path.read_text())
+    assert document["revision"] == 18 and document["redo"] == [], document
+    assert all("void" not in row for row in document["statements"]), document
+    assert correct("--redo") == (
+        MISSING, "",
+        "hstream-shifts correct:" + TRUST +
+        "hstream-shifts correct: the game's corrections hold no action that was undone and can be brought back: there "
+        "is nothing to redo\n")
+    # A new word after an undo: what was undone can no longer be brought back, and the new word is the next
+    # action.
+    assert correct("--undo")[1].startswith("took back action 6, ")
+    assert correct("--player", "away:9", "--drop", "1")[0] == DONE
+    document = json.loads(path.read_text())
+    assert document["redo"] == [] and document["statements"][-1]["action"] == 7, document
+    assert document["statements"][-2]["void"] is True and document["statements"][-2]["action"] == 6, document
+    assert correct("--redo")[0] == MISSING
+
+    # What the list does not hold, by what it holds.
+    for arguments, status, said in (
+            (("--player", "home:17", "--drop", "9"), REFUSED,
+             "home:17 has no shift 9 in the list imported-first: he has 5 shifts"),
+            (("--player", "home:17", "--confirm", "c1"), REFUSED,
+             "home:17 has no candidate c1 in the list imported-first: he has 0 candidates"),
+            (("--player", "home:44", "--drop", "1"), MISSING, "the list imported-first holds no player home:44"),
+            (("--player", "home:4", "--give", "1", "--to", "home:4"), REFUSED,
+             "home:4 is the player the shift 1 is of already"),
+            (("--player", "home:9", "--same-as", "home:9"), REFUSED, "home:9 has his own shifts already"),
+            (("--player", "home:9", "--same-as", "home:44"), MISSING, "the list imported-first holds no player home:44"),
+            (("--player", "home:9", "--same-as", "home:22"), REFUSED,
+             "home:22 has no shift a video of his holds: there is nothing to take over"),
+            (("--player", "home:9", "--on", "86400-86401", "--clock", "game"), REFUSED,
+             "24:00:01.000 of the game lies past the day a game's time is held to"),
+            (("--player", "home:9", "--drop", "1", "--shifts", "imported-second"), MISSING,
+             "the game has no list imported-second"),
+            (("--video", "no-such-video.mp4", "--drop", "1"), MISSING,
+             f"{game}/shifts/no-such-video.mp4.hstream-shift-video.json is not there: a video is corrected through the "
+             "sidecar that was written beside it")):
+        before = path.read_text()
+        code, out, errors = correct(*arguments)
+        assert (code, out) == (status, ""), (arguments, code, out, errors)
+        assert errors == "hstream-shifts correct:" + TRUST + f"hstream-shifts correct: {said}\n" or errors == (
+            f"hstream-shifts correct: {said}\n"), (arguments, errors)
+        assert path.read_text() == before, arguments
+
+    # What `correct` does not take.
+    # Each of the command's two forms is shown with the two switches every command takes.
+    usage = usage_of(CORRECT)
+    assert usage == (
+        "Usage: hstream-shifts correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K "
+        "--to SIDE:NUMBER |\n"
+        "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N] [--no-wait] "
+        "[--follow-stdin]\n"
+        "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N] [--no-wait] [--follow-stdin]\n"), usage
+    one = "correct takes one of --confirm, --drop, --give, --on, --off and --same-as, or --undo, or --redo"
+    whose = "correct takes whose shifts: --video FILE, a video of his, or --player SIDE:NUMBER"
+    whole = " takes back or brings back a whole command: it names no video, no player and no time"
+    numbered = " takes a shift's number, such as 5, or a candidate's, such as c3"
+    timed = " takes A-B: two times written [[H:]MM:]SS[.mmm], the second after the first"
+    who = ("--player", "home:17")
+    before = path.read_text()
+    for arguments, said in (
+            ((), "correct takes a game directory"),
+            ((game, game, "--undo"), "correct takes a game directory"),
+            ((game,), one),
+            ((game, *who), one),
+            ((game, *who, "--confirm", "1", "--drop", "1"), one),
+            ((game, "--undo", "--redo"), one),
+            ((game, *who, "--confirm", "1", "--undo"), one),
+            ((game, "--confirm", "1"), whose),
+            ((game, "--video", "a.mp4", *who, "--confirm", "1"), whose),
+            ((game, "--video", "", "--confirm", "1"), "--video names a video of the game's shifts directory"),
+            ((game, "--player", "17", "--confirm", "1"), "--player is SIDE:NUMBER, such as home:17"),
+            ((game, "--player", "guests:17", "--confirm", "1"), "--player is SIDE:NUMBER, such as home:17"),
+            ((game, *who, "--confirm", "0"), "--confirm" + numbered),
+            ((game, *who, "--confirm", "two"), "--confirm" + numbered),
+            ((game, *who, "--drop", "-1"), "--drop" + numbered),
+            ((game, *who, "--drop", "c"), "--drop" + numbered),
+            ((game, *who, "--give", "1.5", "--to", "home:4"), "--give" + numbered),
+            ((game, *who, "--on", "10"), "--on" + timed),
+            ((game, *who, "--on", "20-10"), "--on" + timed),
+            ((game, *who, "--off", "10-10"), "--off" + timed),
+            ((game, *who, "--off", "a-b"), "--off" + timed),
+            ((game, *who, "--give", "1"), "--give K --to SIDE:NUMBER gives a shift to another player: the two go together"),
+            ((game, *who, "--drop", "1", "--to", "home:4"),
+             "--give K --to SIDE:NUMBER gives a shift to another player: the two go together"),
+            ((game, *who, "--give", "1", "--to", "4"), "--to is SIDE:NUMBER, such as home:71"),
+            ((game, *who, "--same-as", "17"), "--same-as is SIDE:NUMBER, such as home:71"),
+            ((game, *who, "--on", "10-20", "--clock", "archive"), "--clock is game: the two times are game time"),
+            ((game, *who, "--confirm", "1", "--clock", "game"), "--clock goes with --on and --off"),
+            ((game, "--undo", *who), "--undo" + whole),
+            ((game, "--redo", "--video", "a.mp4"), "--redo" + whole),
+            ((game, "--undo", "--clock", "game"), "--undo" + whole),
+            ((game, "--redo", "--to", "home:4"), "--redo" + whole),
+            ((game, "--undo", "--shifts", "imported-first", "--run", "3"),
+             "--shifts names a list and --run a run's: one of the two"),
+            ((game, "--undo", "--run", "three"), "--run is a run's number"),
+            ((game, "--undo=yes"), "--undo takes no value"),
+            ((game, "--undo", "--undo"), "--undo is given twice"),
+            ((game, *who, "--confirm"), "--confirm needs a value"),
+            ((game, *who, "--confirm", "1", "--confirm", "2"), "--confirm is given twice"),
+            ((game, *who, "--sheet", "a.csv"), "unknown option --sheet")):
+        result = games.run("correct", *arguments)
+        assert result.returncode == USAGE and result.stdout == "", (arguments, result)
+        assert result.stderr == f"hstream-shifts correct: {said}\n" + usage, (arguments, result.stderr)
+    assert path.read_text() == before
+    result = games.run("correct", "--help")
+    assert result.returncode == DONE and result.stdout == usage + CORRECT_SUMMARY and result.stderr == "", result
+    absent = games.root / "no-such-game"
+    result = games.run("correct", absent, "--undo")
+    assert result.returncode == MISSING and result.stderr == (
+        f"hstream-shifts correct: {absent} is not a game directory\n"), result
+    # A game without a list has nothing to correct. It gains no corrections, and where it had no private state
+    # it stays without: the list is asked for before the shift lock is taken, which makes that state.
+    bare = games.new()
+    for words in ((*who, "--confirm", "1"), ("--undo",), ("--redo",), (*who, "--drop", "1", "--shifts", "imported-a"),
+                  ("--undo", "--run", "3")):
+        result = games.run("correct", bare, *words)
+        assert result.returncode == MISSING and result.stdout == "", (words, result)
+        assert result.stderr.startswith("hstream-shifts correct: the game has no "), (words, result.stderr)
+        assert tree(bare) == ["notes.txt"], (words, tree(bare))
+    result = games.run("correct", bare, *who, "--confirm", "1")
+    assert result.returncode == MISSING and result.stderr == "hstream-shifts correct: the game has no shift list\n"
+    assert not (bare / "_hockeymon" / "shifts" / "corrections.json").exists()
+
+    # Another shift command holds the game's lock; an operation owns the game; the command is stopped.
+    lock = os.open(shifts / ".lock", os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    result = games.run("correct", game, "--undo", "--no-wait")
+    assert result.returncode == TRY_LATER and result.stdout == "", result
+    assert result.stderr == ("hstream-shifts correct: another shift command holds this game's shift lock, "
+                             f"{shifts}/.lock\n"), result.stderr
+    waiting = games.start("correct", game, "--undo")
+    time.sleep(1.5)
+    assert waiting.poll() is None, "a correction must wait for the shift lock"
+    # A reader waits for nobody.
+    assert games.run("list", game).returncode == DONE
+    os.close(lock)
+    out, errors = waiting.communicate(timeout=60)
+    assert waiting.returncode == DONE and out.startswith("took back action 7, 1 statement:\n"), (out, errors)
+    assert "hstream-shifts correct: waiting for another shift command that changes this game" in errors.splitlines()
+    before = path.read_text()
+    (game / "_hockeymon" / "game-operation.yaml").write_text(OWNER)
+    result = games.run("correct", game, "--redo")
+    assert result.returncode == TRY_LATER and result.stdout == "" and result.stderr == (
+        "hstream-shifts correct:" + OWNED), result
+    (game / "_hockeymon" / "game-operation.yaml").unlink()
+    result = games.run("correct", game, "--redo", "--follow-stdin")
+    assert result.returncode == STOPPED and result.stdout == "", result
+    assert result.stderr.endswith("hstream-shifts correct: stopped; nothing was written\n"), result.stderr
+    assert path.read_text() == before and sorted(os.listdir(shifts / "work")) == []
+
+    # Every value is the baseline's: a missing key is refused by its name, for `correct` and for `list`.
+    for command in (("correct", game, "--redo"), ("list", game), ("list", game, "--player", "home:17"),
+                    ("list", game, "--review", "5"), ("list", game, "--json")):
+        for block, keys in SHIFT_KEYS.items():
+            for key, _ in keys:
+                config = games.config(shift_baseline(without=(block, key)))
+                result = games.run(*command, config=config)
+                assert result.returncode == CONFIGURATION and result.stdout == "", (command, key, result)
+                assert result.stderr == (f"hstream-shifts {command[0]}: shifts.{block}.{key} is missing (the baseline "
+                                         f"is {config}/baseline.yaml)\n"), (command, key, result.stderr)
+        assert path.read_text() == before
+    config = games.config(shift_baseline().replace("workflow: {poll_interval_ms: 1000}\n", ""))
+    result = games.run("correct", game, "--redo", config=config)
+    assert result.returncode == CONFIGURATION and result.stderr == (
+        f"hstream-shifts correct: workflow.poll_interval_ms of the baseline ({config}/baseline.yaml) must be a whole "
+        "number of milliseconds from 1 to 60000\n"), result
+    config = games.config(shift_baseline(changed=(("review", "below"), "soon")))
+    result = games.run("list", game, config=config)
+    assert result.returncode == CONFIGURATION and result.stderr == (
+        f"hstream-shifts list: shifts.review.below must be a number from 0 to 1 (the baseline is {config}/"
+        "baseline.yaml)\n"), result
+    # The values are what is shown: under a bar of 0.95 another shift is for review, and with a least
+    # confidence of 0.3 a video holds one more.
+    config = games.config(shift_baseline(changed=(("review", "below"), "0.95")))
+    assert "  17  5 shifts, on ice 00:01:00.000, video holds 4: 1 dropped, 3 to review\n" in games.run(
+        "list", game, config=config).stdout
+    assert path.read_text() == before
+
+    # Corrections that were made on another clock are not applied to a list, and nothing is shown or written.
+    clocked = games.new()
+    other = clocked / "_hockeymon" / "shifts"
+    assert games.run("import", clocked, "--name", "first", games.file("shifts.csv", CORRECT_TABLE), "--format",
+                     "table", "--clock", "game").returncode == DONE
+    detected = json.loads((other / "imported-first.json").read_text())
+    detected["source"] = {"kind": "detected", "database": "game-a_telemetry-3.db", "run_id": "run-a",
+                          "sample_count": 300000}
+    detected["clock"] = {"origin_ns": 300000000000, "origin_source": "launch.start-time-ns", "frame_rate": [60000, 1001],
+                         "left_offset_ns": 0, "right_offset_ns": 12345678, "first_chapters": ["a.MP4", "b.MP4"]}
+    (other / "shifts-3.json").write_text(json.dumps(detected))
+    first_of_run = [games.run("list", clocked, "--run", "3", *view).stdout for view in ((), ("--player", "home:17"))]
+    assert all(first_of_run), first_of_run
+    # The first word takes the clock from the list in use, without the origin, which is a run's.
+    result = games.run("correct", clocked, "--player", "home:17", "--drop", "1", "--run", "3")
+    assert result.returncode == DONE and result.stderr == "", result
+    saved = json.loads((other / "corrections.json").read_text())
+    assert saved["clock"] == {"frame_rate": [60000, 1001], "left_offset_ns": 0, "right_offset_ns": 12345678,
+                              "first_chapters": ["a.MP4", "b.MP4"]}, saved
+    assert list(saved) == ["schema", "revision", "clock", "redo", "statements"], list(saved)
+
+    # A time typed for a player is on the clock `list --player` prints the list's shifts on: the digits a person
+    # reads off `list --player` are the digits `correct --player` takes, or the command is refused. This list
+    # says where its run begins and names no archive. `list --player` prints game time and says so, and a typed
+    # time is not counted from the run's origin: without `--clock game` it is refused, as for a list that states
+    # no clock.
+    before = (other / "corrections.json").read_text()
+    result, line, span = typed_back(games, clocked, "home:17", 3, "--run=3")
+    assert line == "     3  00:01:40.000  00:01:00.000  0.70            detected, for review", line
+    assert span == "00:01:40.000-00:02:40.000" and shown_times(games, clocked, "home:17", "--run=3") == (
+        "times are game time"), span
+    assert (result.returncode, result.stdout) == (REFUSED, "") and result.stderr == (
+        "hstream-shifts correct: the list shifts-3 names no archive whose positions the times could be: give game "
+        "time with --clock game\n"), result
+    assert (other / "corrections.json").read_text() == before
+    # Said to be game time, they speak of the shift `list` printed them for: he was not on the ice then, and
+    # the shift that began at 00:01:40 is gone.
+    result, line, span = typed_back(games, clocked, "home:17", 3, "--run=3", clock="game")
+    assert result.returncode == DONE and result.stdout.splitlines()[0] == (
+        "home:17 not on the ice from 00:01:40.000 to 00:02:40.000 of the game, 60.000 s"), result
+    assert json.loads((other / "corrections.json").read_text())["statements"][-1]["start_ms"] == 100000
+    assert "  00:01:40.000  " not in games.run("list", clocked, "--run", "3", "--player", "home:17").stdout
+    assert games.run("correct", clocked, "--undo", "--run", "3").returncode == DONE
+
+    # A list that names its archive and says where it begins, five minutes into the game: `list --player` prints
+    # positions in that archive, and the digits it prints are taken for such positions.
+    positioned = games.new()
+    statements = positioned / "_hockeymon" / "shifts" / "corrections.json"
+    assert games.run("import", positioned, "--name", "first", games.file("shifts.csv", CORRECT_TABLE), "--format",
+                     "table", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "5:00").returncode == DONE
+    assert shown_times(games, positioned, "home:17") == f"times are positions in {ARCHIVE}"
+    result, line, span = typed_back(games, positioned, "home:17", 3)
+    assert line == "     3  00:01:40.000  00:01:00.000  0.70            imported, for review", line
+    assert result.returncode == DONE and result.stdout.splitlines()[0] == (
+        "home:17 not on the ice from 00:06:40.000 to 00:07:40.000 of the game, 60.000 s"), result
+    assert json.loads(statements.read_text())["statements"][-1]["start_ms"] == 400000
+    assert "  00:01:40.000  " not in games.run("list", positioned, "--player", "home:17").stdout
+    # A shift nobody found, said as positions, is printed at the positions that were typed.
+    result = games.run("correct", positioned, "--player", "home:8", "--on", "5:12-5:42")
+    assert result.returncode == DONE and result.stdout == (
+        "home:8 on the ice from 00:10:12.000 to 00:10:42.000 of the game, 30.000 s\n"
+        "home:8: 1 shift, on ice 00:00:30.000\n"), result
+    assert games.run("list", positioned, "--player", "home:8").stdout.splitlines()[1:] == [
+        "     1  00:05:12.000  00:00:30.000  1.00            added", f"times are positions in {ARCHIVE}"]
+    # The same list without a statement of where its archive begins, as another hand may write one: `list
+    # --player` prints game time, and a typed time is refused by the archive's name until it is said to be game
+    # time.
+    path_of_list = positioned / "_hockeymon" / "shifts" / "imported-first.json"
+    without_start = json.loads(path_of_list.read_text())
+    del without_start["clock"]["origin_ns"], without_start["clock"]["origin_source"]
+    path_of_list.write_text(json.dumps(without_start))
+    before = statements.read_text()
+    trust = "hstream-shifts correct:" + TRUST
+    result, line, span = typed_back(games, positioned, "home:17", 1)
+    assert line == "     1  00:05:10.000  00:00:15.000  0.90            imported", line
+    assert shown_times(games, positioned, "home:17") == "times are game time"
+    assert (result.returncode, result.stdout) == (REFUSED, "") and result.stderr == (
+        trust + f"hstream-shifts correct: the list imported-first does not say where its archive {ARCHIVE} begins, so "
+        "the times can be no positions in it: give game time with --clock game\n"), result
+    assert statements.read_text() == before
+    result, line, span = typed_back(games, positioned, "home:17", 1, clock="game")
+    assert result.returncode == DONE and result.stdout.splitlines()[0] == (
+        "home:17 not on the ice from 00:05:10.000 to 00:05:25.000 of the game, 15.000 s"), result
+    assert "  00:05:10.000  " not in games.run("list", positioned, "--player", "home:17").stdout
+
+    # The same list after another synchronization, half a second off: the corrections are not its.
+    detected["clock"]["right_offset_ns"] = 512345678
+    (other / "shifts-4.json").write_text(json.dumps(detected))
+    apart = ("the list is on another clock than the game's corrections were made on: right_offset_ns is 512345678 in "
+             "the list and 12345678 in the corrections, 500.000 ms apart, more than one frame of 16.683 ms. The "
+             "corrections are not applied to it\n")
+    before = (other / "corrections.json").read_text()
+    for command in (("correct", clocked, "--undo"), ("correct", clocked, "--player", "home:17", "--drop", "2"),
+                    ("list", clocked), ("list", clocked, "--review", "3")):
+        result = games.run(*command)
+        assert result.returncode == REFUSED and result.stdout == "", (command, result)
+        assert result.stderr == f"hstream-shifts {command[0]}: " + apart, (command, result.stderr)
+    assert (other / "corrections.json").read_text() == before
+    # The list they were made on is still corrected, and still shown.
+    assert games.run("list", clocked, "--run", "3").returncode == DONE
+    assert games.run("correct", clocked, "--undo", "--shifts", "shifts-3").returncode == DONE
+    # With that every statement is taken back, and the list they were made on prints its first bytes. The
+    # corrections keep their clock through every undo: the list on another clock stays refused, whichever view.
+    assert all(row["void"] is True for row in json.loads((other / "corrections.json").read_text())["statements"])
+    assert [games.run("list", clocked, "--run", "3", *view).stdout
+            for view in ((), ("--player", "home:17"))] == first_of_run
+    for view in ((), ("--player", "home:17"), ("--review", "3"), ("--json",)):
+        result = games.run("list", clocked, *view)
+        assert (result.returncode, result.stdout, result.stderr) == (REFUSED, "", "hstream-shifts list: " + apart), (
+            view, result)
+
+
+def sidecar_of(video):
+    return json.loads(Path(str(video) + ".hstream-shift-video.json").read_text())
+
+
+def through_videos(games, maker):
+    """A number is taken through the video a person watched; `list` says which videos are current; undone, all
+    is as it was."""
+    game = video_game(games, maker)
+    shifts = game / "shifts"
+    path = game / "_hockeymon" / "shifts" / "corrections.json"
+    made = json.loads((game / "_hockeymon" / "shifts" / "imported-first.json").read_text())["created_utc"]
+
+    def listing(seventeen, checks=True):
+        return (f"imported-first: game game-a, imported from a table, made {made}\n"
+                "an interval is a stay on the ice\n"
+                f"the archive {ARCHIVE} begins at 00:05:00.000 of the game (sidecar)\n"
+                "{corrections}"
+                "home\n"
+                "  4   1 shift, on ice 00:00:18.000\n"
+                f"  17  {seventeen}\n"
+                "  22  1 shift, on ice 00:00:08.000, video holds 0: 1 uncertain, 1 to review\n"
+                "away\n"
+                "  9   1 shift, on ice 00:00:45.000\n" +
+                (f"to check (times are positions in {ARCHIVE})\n"
+                 "  home:17: shifts 1 and 2 are 15.000 s apart\n"
+                 "  home:17: shifts 2 and 3 are 11.000 s apart\n" if checks else ""))
+
+    def listed():
+        result = games.run("list", game)
+        assert result.returncode == DONE, result
+        return result.stdout
+
+    def correct(*arguments):
+        result = games.run("correct", game, *arguments)
+        return result.returncode, result.stdout, result.stderr
+
+    uncertain = "3 shifts, on ice 00:00:22.000, video holds 2: 1 uncertain, 1 to review"
+    assert listed() == listing(uncertain).format(corrections=""), listed()
+    # A player's video and a review file of him: `list` says that his video is current, and names both.
+    first, review = shifts / video_name(17), shifts / video_name(17, form="-review")
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    assert games.run("video", game, "--player", "home:17", "--only-uncertain").returncode == DONE
+    with_video = listed()
+    assert with_video == listing(uncertain + ", video current").format(corrections=""), with_video
+    result = games.run("list", game, "--player", "home:17")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    lines = result.stdout.splitlines()
+    assert lines[:5] == [
+        "home:17 in imported-first: " + uncertain,
+        "     1  00:00:10.000  00:00:15.000  0.90            imported",
+        "     2  00:00:40.000  00:00:05.000  0.40            imported, not in the video, for review",
+        "     3  00:00:56.000  00:00:02.000  1.00            imported",
+        f"times are positions in {ARCHIVE}"], lines
+    assert sorted(lines[5:]) == [f"{review.name}: current", f"{first.name}: current"], lines
+    # A video's index as a host's description takes it: the first chapter at the video's start.
+    result = games.run("list", game, "--format", "chapters", "--player", "home:17")
+    assert (result.returncode, result.stdout) == (DONE, "0:00 Shift 1 of 3\n0:23 Shift 3 of 3\n"), result
+    assert result.stderr == f"hstream-shifts list: the chapters of {first.name}\n", result.stderr
+    # A player's clips as the times a clipper takes: positions in the archive, in whole seconds.
+    result = games.run("list", game, "--format=times", "--player=home:17")
+    assert (result.returncode, result.stdout) == (DONE, "00:00:07 00:00:30\n00:00:53 00:01:00\n"), result
+    assert result.stderr == (f"hstream-shifts list: the clips of home:17 in the list imported-first as positions in "
+                             f"{ARCHIVE}, which begins at 00:05:00.000 of the game (sidecar)\n"), result.stderr
+    assert games.run("list", game, "--format", "times", "--player", "home:17", "--archive", ARCHIVE,
+                     "--game-id", "game-a").stdout == "00:00:07 00:00:30\n00:00:53 00:01:00\n"
+
+    # It is him: shift 2 of the review file, taken from the file's sidecar. The file is named by its name under
+    # the game's shifts directory. Both of his videos are out of date now.
+    code, out, errors = correct("--video", review.name, "--confirm", "2")
+    assert (code, errors) == (DONE, ""), (code, out, errors)
+    lines = out.splitlines()
+    assert lines[:2] == [
+        f"shift 2 of {review.name}: home:17 from 00:05:40.000 to 00:05:45.000 of the game, 5.000 s, confidence 0.40: "
+        "confirmed", "home:17: 3 shifts, on ice 00:00:22.000"], out
+    assert sorted(lines[2:]) == [f"out of date: {review.name}", f"out of date: {first.name}"], out
+    assert json.loads(path.read_text())["statements"][0]["start_ms"] == 340000 and "clock" not in json.loads(
+        path.read_text()), path.read_text()
+    confirmed = "{corrections}".join(listing("3 shifts, on ice 00:00:22.000, video out of date").split("{corrections}"))
+    assert listed() == confirmed.format(
+        corrections="corrections: 1 statement applies, 1 of them to what this list says already\n"), listed()
+    result = games.run("list", game, "--player", "home:17")
+    assert sorted(result.stdout.splitlines()[5:]) == [f"{review.name}: out of date", f"{first.name}: out of date"], result
+    # Cut again, his video holds the confirmed shift and is current; the review file has nothing left to show.
+    second = shifts / video_name(17, 2)
+    result = games.run("video", game, "--player", "home:17")
+    assert result.returncode == DONE and f"home:17: 3 of 3 shifts\nhome:17: wrote {second}: 00:00:53.000 of video in 1 range, " in (
+        said_and_progress(result.stdout)[0]), result
+    assert sidecar_of(second)["corrections_revision"] == 1, sidecar_of(second)
+    assert "  17  3 shifts, on ice 00:00:22.000, video current\n" in listed(), listed()
+    result = games.run("video", game, "--player", "home:17", "--only-uncertain")
+    assert result.returncode == REFUSED and result.stdout.endswith(
+        "home:17 has no shift to cut: of 3 shifts, 3 not for review, which a review file leaves out\n"), result
+
+    # It is not him: shift 3 of the new video, which is named by its path this time.
+    assert correct("--video", second, "--drop", "3")[:2] == (
+        DONE,
+        f"shift 3 of {second.name}: home:17 from 00:05:56.000 to 00:05:58.000 of the game, 2.000 s, confidence 1.00: "
+        "dropped\n"
+        "home:17: 3 shifts, on ice 00:00:20.000, video holds 2: 1 dropped\n"
+        f"out of date: {second.name}\n")
+    # He left earlier: a time typed with a video is a position in it. Ten seconds into this video is game time
+    # 00:05:17. What is left of the shift after the cut is under six seconds, and goes with it. The video's
+    # sidecar is named as well as the video.
+    assert correct("--video", str(second) + ".hstream-shift-video.json", "--off", "0:10-0:15")[:2] == (
+        DONE,
+        "home:17 not on the ice from 00:05:17.000 to 00:05:22.000 of the game, 5.000 s\n"
+        "home:17: 3 shifts, on ice 00:00:12.000, video holds 2: 1 dropped\n")
+    assert [(row["kind"], row.get("scope"), row["start_ms"], row["end_ms"]) for row in json.loads(
+        path.read_text())["statements"]] == [("on", None, 340000, 345000), ("off", "shift", 356000, 358000),
+                                             ("off", "span", 317000, 322000)], path.read_text()
+    # What the video does not have: a position past its end, a span over nothing, a shift it does not hold.
+    before = path.read_text()
+    for arguments, said in (
+            (("--video", second.name, "--on", "60-70"),
+             f"00:01:00.000 is no position in {second.name}, which is 00:00:53.000 long"),
+            (("--video", second.name, "--on", "50-60"),
+             f"00:00:50.000 and 00:01:00.000 lie in two ranges of {second.name}, which shows other time between them: "
+             "say a span inside one range, 00:00:00.000 to 00:00:53.000, or give game time with --clock game"),
+            (("--video", review.name, "--drop", "1"), f"{review.name} holds no shift 1: it holds shift 2"),
+            (("--video", review.name, "--confirm", "c1"), f"{review.name} holds no candidate c1: it holds no candidate"),
+            # Through the list the number is the list's as it stands, and the newest video of his that holds a
+            # shift 1 shows another: the list changed under the number a person read.
+            (("--player", "home:17", "--drop", "1"),
+             "shift 1 of home:17 is from 00:05:10.000 to 00:05:17.000 of the game in the list imported-first and from "
+             f"00:05:10.000 to 00:05:25.000 in {second.name}, the newest video of his that holds a shift 1: the list "
+             "changed since that video was cut. Name the video you watched with --video, or cut it again")):
+        code, out, errors = correct(*arguments)
+        assert (code, out) == (REFUSED, ""), (arguments, code, out, errors)
+        assert errors == "hstream-shifts correct:" + TRUST + f"hstream-shifts correct: {said}\n", (arguments, errors)
+    assert path.read_text() == before
+    # A sidecar that does not read is said, and one of a video that was moved away with its sidecar is read
+    # where it is.
+    broken = shifts / "broken-v1.mp4.hstream-shift-video.json"
+    broken.write_text("{")
+    code, out, errors = correct("--video", "broken-v1.mp4", "--drop", "1")
+    assert code == FAILED and out == "" and errors.startswith(f"hstream-shifts correct: {broken}: is not JSON: byte "), errors
+    result = games.run("list", game)
+    assert result.returncode == DONE and result.stderr == (
+        "hstream-shifts list:" + TRUST +
+        "hstream-shifts list: broken-v1.mp4.hstream-shift-video.json does not read as a video's sidecar and is passed "
+        "over\n"), result.stderr
+    broken.unlink()
+    elsewhere = games.root / "moved-away"
+    elsewhere.mkdir()
+    moved = elsewhere / second.name
+    moved.write_bytes(second.read_bytes())
+    Path(str(moved) + ".hstream-shift-video.json").write_text(Path(str(second) + ".hstream-shift-video.json").read_text())
+    # Cut again, the number through the list is the newest video's, and the word is taken; so is one through
+    # the copy that was moved away, whose shift 2 the list still has.
+    third = shifts / video_name(17, 3)
+    assert games.run("video", game, "--player", "home:17").returncode == DONE and third.is_file()
+    assert correct("--player", "home:17", "--drop", "1")[:2] == (
+        DONE,
+        "shift 1 of home:17 in the list imported-first: from 00:05:10.000 to 00:05:17.000 of the game, 7.000 s, "
+        "confidence 0.90: dropped\n"
+        "home:17: 3 shifts, on ice 00:00:05.000, video holds 1: 2 dropped\n"
+        f"out of date: {third.name}\n")
+    assert correct("--video", moved, "--drop", "2")[:2] == (
+        DONE,
+        f"shift 2 of {moved.name}: home:17 from 00:05:40.000 to 00:05:45.000 of the game, 5.000 s, confidence 0.40: "
+        "dropped\n"
+        "home:17: 3 shifts, on ice 00:00:00.000, video holds 0: 3 dropped\n")
+
+    # Every word undone: the list is what it was before the first, the video that is cut then is the first
+    # video's bytes under the next version, and `list` prints the bytes it printed when that one was current.
+    for action in (5, 4, 3, 2, 1):
+        assert correct("--undo")[1].startswith(f"took back action {action}, "), action
+    assert listed() == listing(uncertain + ", video out of date").format(corrections=""), listed()
+    fourth = shifts / video_name(17, 4)
+    result = games.run("video", game, "--player", "home:17")
+    assert result.returncode == DONE and fourth.is_file(), result
+    assert fourth.read_bytes() == first.read_bytes(), "the video of the list as it was is the first video again"
+    assert sidecar_of(fourth)["plan_sha256"] == sidecar_of(first)["plan_sha256"], sidecar_of(fourth)
+    assert sidecar_of(fourth)["corrections_revision"] == 10 and sidecar_of(first)["corrections_revision"] == 0
+    assert listed() == with_video, listed()
+    # The chapters are the newest video's; of one archive, where that is asked.
+    assert games.run("list", game, "--format", "chapters", "--player", "home:17", "--archive", ARCHIVE).stdout == (
+        "0:00 Shift 1 of 3\n0:23 Shift 3 of 3\n")
+    result = games.run("list", game, "--format", "chapters", "--player", "home:17", "--archive", "another.mp4")
+    assert result.returncode == MISSING and result.stdout == "" and result.stderr == (
+        f"hstream-shifts list: home:17 has no video in {shifts} that was cut from another.mp4: `hstream-shifts video` "
+        "cuts one\n"), result
+    result = games.run("list", game, "--format", "chapters", "--player", "home:4")
+    assert result.returncode == MISSING and result.stderr == (
+        f"hstream-shifts list: home:4 has no video in {shifts}: `hstream-shifts video` cuts one\n"), result
+    # Times of a player no video would hold a shift of, and of one the list does not hold.
+    result = games.run("list", game, "--format", "times", "--player", "home:22")
+    assert result.returncode == REFUSED and result.stdout == "" and result.stderr.endswith(
+        "hstream-shifts list: home:22 has no shift a video of his holds\n"), result
+    result = games.run("list", game, "--format", "times", "--player", "home:44")
+    assert result.returncode == MISSING and result.stderr.endswith(
+        "hstream-shifts list: the list imported-first holds no player home:44\n"), result
+    result = games.run("list", game, "--player", "home:44")
+    assert result.returncode == MISSING and result.stdout == "" and result.stderr.endswith(
+        "hstream-shifts list: the list imported-first holds no player home:44\n"), result
+    result = games.run("list", game, "--format", "times", "--player", "home:17", "--archive", "another.mp4")
+    assert result.returncode == MISSING and result.stderr.endswith(
+        "hstream-shifts list: another.mp4 is not in the game directory\n"), result
+
+    # What the new views of `list` do not take.
+    usage = f"Usage: hstream-shifts {LIST} [--no-wait] [--follow-stdin]\n"
+    for arguments, said in (
+            ((game, "--player", "17"), "--player is SIDE:NUMBER, such as home:17"),
+            ((game, "--player", "home:17", "--player", "home:4"), "--player is given twice"),
+            ((game, "--review", "0"), "--review is how many shifts to show: a number from 1 to 999999"),
+            ((game, "--review", "ten"), "--review is how many shifts to show: a number from 1 to 999999"),
+            ((game, "--review", "-5"), "--review is how many shifts to show: a number from 1 to 999999"),
+            ((game, "--review", "1000000"), "--review is how many shifts to show: a number from 1 to 999999"),
+            ((game, "--review", ""), "--review is how many shifts to show: a number from 1 to 999999"),
+            ((game, "--review", "5", "--player", "home:17"),
+             "--review shows the game's shifts to look at: it goes with neither --player nor --json"),
+            ((game, "--review", "5", "--json"),
+             "--review shows the game's shifts to look at: it goes with neither --player nor --json"),
+            ((game, "--json", "--player", "home:17"), "--json prints the whole list's summary: it goes without --player"),
+            ((game, "--format", "csv", "--player", "home:17"), "--format is times or chapters"),
+            ((game, "--format", "times"),
+             "--format prints one player's clips or chapters: name him with --player SIDE:NUMBER"),
+            ((game, "--archive", ARCHIVE), "--archive goes with --format"),
+            ((game, "--player", "home:17", "--archive", ARCHIVE), "--archive goes with --format"),
+            ((game, "--format", "times", "--player", "home:17", "--archive", ""),
+             "--archive names a file of the game directory"),
+            ((game, "--game-id", "game-a"), "--game-id goes with --format times"),
+            ((game, "--format", "chapters", "--player", "home:17", "--game-id", "game-a"),
+             "--game-id goes with --format times")):
+        result = games.run("list", *arguments)
+        assert result.returncode == USAGE and result.stdout == "", (arguments, result)
+        assert result.stderr == f"hstream-shifts list: {said}\n" + usage, (arguments, result.stderr)
+    assert games.run("list", game, "--review", "999999").returncode == DONE
+
+
+# A detector's document of the minute `video` is tested on: one player with a sure shift, a shift under the
+# bar and two candidates.
+REVIEW_DOCUMENT = {
+    "game": "a-game-of-some-name", "clock": "archive_seconds", "solver": "made-up-1.0",
+    "teams": {"A": {"told_apart_by": "a made-up rule", "skaters": ["5", "17"], "goalies_not_predicted": ["31"],
+                    "discovered_not_on_roster": [], "listed_but_replaced": [], "never_read": []},
+              "B": {"told_apart_by": "a made-up rule", "skaters": ["8"], "goalies_not_predicted": [],
+                    "discovered_not_on_roster": [], "listed_but_replaced": [], "never_read": []}},
+    "players": [
+        {"team": "A", "number": "17",
+         "shifts": [{"start": 10.0, "end": 25.0, "confidence": 0.93, "inferred": False, "reads": 7, "review": False,
+                     "votes": 2.8, "posterior": 0.91},
+                    {"start": 30.0, "end": 36.0, "confidence": 0.6, "inferred": False, "reads": 2, "review": True,
+                     "votes": 2.0, "posterior": 0.7}],
+         "candidates": [{"start": 44.0, "end": 50.0, "decoder": "presence", "confidence": 0.38, "reads": 0,
+                         "posterior": 0.6},
+                        {"start": 2.0, "end": 6.0, "decoder": "paths", "confidence": 0.2, "reads": 1,
+                         "posterior": 0.2}]},
+        {"team": "A", "number": "5",
+         "shifts": [{"start": 0.0, "end": 58.0, "confidence": 0.976, "inferred": False, "reads": 15}], "candidates": []},
+        {"team": "B", "number": "8", "shifts": [], "candidates": []},
+    ],
+    "unnamed": [], "play": [[0.0, 60.0]], "periods": [[0.0, 60.0]],
+}
+
+
+def review_files(games, maker):
+    """What a person is shown to look at: `list --review`, and a review file with the candidates beside the
+    shifts; a candidate is answered by its number."""
+    game = games.new()
+    subprocess.run([str(maker), "h264", str(game / ARCHIVE), "1800", "index-first"], check=True, timeout=60)
+    (game / (ARCHIVE + ".hstream-archive.json")).write_text('{"schema": 1, "start_time_ms": 300000}\n')
+    result = games.run("import", game, "--name", "detected", games.file("detected.json", json.dumps(REVIEW_DOCUMENT)),
+                       "--format", "list", "--clock", "archive", "--archive", ARCHIVE, "--teams", "A=home,B=away")
+    assert result.returncode == DONE, result
+    shifts = game / "shifts"
+    introduced = f"list imported-detected, archive {ARCHIVE}, which begins at 00:05:00.000 of the game (sidecar)\n"
+    times = f"times are positions in {ARCHIVE}\n"
+
+    # The shifts to look at, the least sure first; beside them the candidates, the surest first.
+    result = games.run("list", game, "--review", "5")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == (
+        "imported-detected: 1 of 1 shift for review, the least sure first\n"
+        "  home:17     2  period 1  00:00:30.000  00:00:06.000  0.60  2 reads   imported, for review\n"
+        "2 of 2 candidates, the surest first: what one decoder shows and the vote drops\n"
+        "  home:17    c2  period 1  00:00:44.000  00:00:06.000  0.38  0 reads   shown by presence\n"
+        "  home:17    c1  period 1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths\n" + times), result.stdout
+    assert games.run("list", game, "--review=1").stdout == (
+        "imported-detected: 1 of 1 shift for review, the least sure first\n"
+        "  home:17     2  period 1  00:00:30.000  00:00:06.000  0.60  2 reads   imported, for review\n"
+        "1 of 2 candidates, the surest first: what one decoder shows and the vote drops\n"
+        "  home:17    c2  period 1  00:00:44.000  00:00:06.000  0.38  0 reads   shown by presence\n" + times)
+    seventeen = "home:17 in imported-detected: 2 shifts, on ice 00:00:21.000, in play 00:00:21.000, 1 to review"
+    assert games.run("list", game, "--player", "home:17").stdout == (
+        seventeen + ", 2 candidates\n"
+        "     1  period 1  00:00:10.000  00:00:15.000  0.93  7 reads   imported\n"
+        "     2  period 1  00:00:30.000  00:00:06.000  0.60  2 reads   imported, for review\n"
+        "    c1  period 1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths\n"
+        "    c2  period 1  00:00:44.000  00:00:06.000  0.38  0 reads   shown by presence\n" + times)
+    assert "  17  2 shifts, on ice 00:00:21.000, in play 00:00:21.000, 1 to review, 2 candidates\n" in games.run(
+        "list", game).stdout
+
+    # The review file: the shift under the bar, which his video holds too, and both candidates, each a chapter
+    # and a row of the sidecar. A candidate's title says what a correction names it by.
+    review = shifts / video_name(17, form="-review")
+    result = games.run("video", game, "--player", "home:17", "--only-uncertain", "--dry-run")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout.startswith(
+        introduced +
+        "home:17: 1 of 2 shifts and 2 of 2 candidates: 1 not for review\n"
+        "  candidate c1: one decoder shows him 00:05:02.000 to 00:05:06.000, shown from 00:05:00.000 for 00:00:11.000, "
+        "at 00:00:00.000 of the video\n"
+        "  shift 2: on the ice 00:05:30.000 to 00:05:36.000, shown from 00:05:27.000 for 00:00:14.000, at 00:00:11.000 "
+        "of the video, imported\n"
+        "  candidate c2: one decoder shows him 00:05:44.000 to 00:05:50.000, shown from 00:05:41.000 for 00:00:14.000, "
+        f"at 00:00:25.000 of the video\nhome:17: would write {review}: 00:00:39.000 of video in 2 ranges, "), result.stdout
+    result = games.run("video", game, "--player", "home:17", "--only-uncertain")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert said_and_progress(result.stdout)[0] == (
+        introduced + "home:17: 1 of 2 shifts and 2 of 2 candidates: 1 not for review\n"
+        f"home:17: wrote {review}: 00:00:39.000 of video in 2 ranges, {review.stat().st_size} bytes{EARLY}\n"), result.stdout
+    assert chapters(review) == [(0, "Candidate c1 · Period 1 · 00:00:00 · 0.20"),
+                                (110000000, "Shift 2 of 2 · Period 1 · 00:00:27 · 0.60"),
+                                (250000000, "Candidate c2 · Period 1 · 00:00:41 · 0.38")], chapters(review)
+    sidecar = sidecar_of(review)
+    assert (sidecar["form"], sidecar["duration_ms"]) == ("review", 39000), sidecar
+    assert sidecar["ranges"] == [{"start_ms": 300000, "end_ms": 311000, "at_ms": 0},
+                                 {"start_ms": 327000, "end_ms": 355000, "at_ms": 11000}], sidecar["ranges"]
+    assert sidecar["clips"] == [{"shift": 2, "id": "shift:home:17:330", "period": 1, "stay_ms": [330000, 336000],
+                                 "range": 1, "at_ms": 11000,
+                                 "title": "Shift 2 of 2 · Period 1 · 00:00:27 · 0.60"}], sidecar["clips"]
+    assert sidecar["candidates"] == [
+        {"candidate": 1, "id": "candidate:home:17:302", "period": 1, "span_ms": [302000, 306000], "range": 0, "at_ms": 0,
+         "title": "Candidate c1 · Period 1 · 00:00:00 · 0.20"},
+        {"candidate": 2, "id": "candidate:home:17:344", "period": 1, "span_ms": [344000, 350000], "range": 1,
+         "at_ms": 25000, "title": "Candidate c2 · Period 1 · 00:00:41 · 0.38"}], sidecar["candidates"]
+    assert list(sidecar)[-2:] == ["clips", "candidates"], list(sidecar)
+    # A player's video shows no candidate, and its sidecar names none.
+    first = shifts / video_name(17)
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    assert "candidates" not in sidecar_of(first) and [clip["shift"] for clip in sidecar_of(first)["clips"]] == [1, 2]
+    assert len(chapters(first)) == 2, chapters(first)
+
+    # A candidate is taken through the review file by its number: an on over its span. The review file is out
+    # of date, since it shows a candidate that is answered; his video is, since it lacks the new shift.
+    result = games.run("correct", game, "--video", review.name, "--confirm", "c2")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    lines = result.stdout.splitlines()
+    assert lines[:2] == [
+        f"candidate c2 of {review.name}: home:17 from 00:05:44.000 to 00:05:50.000 of the game, 6.000 s, confidence "
+        "0.38: confirmed",
+        "home:17: 3 shifts, on ice 00:00:27.000, in play 00:00:27.000, 1 to review, 1 candidate"], result.stdout
+    assert sorted(lines[2:]) == [f"out of date: {review.name}", f"out of date: {first.name}"], result.stdout
+    # The other is refused through the list: an off over its time, which is no shift's. Its number did not move.
+    result = games.run("correct", game, "--player", "home:17", "--drop", "c1")
+    assert result.returncode == DONE and result.stdout == (
+        "candidate c1 of home:17 in the list imported-detected: from 00:05:02.000 to 00:05:06.000 of the game, 4.000 s, "
+        "confidence 0.20: not his\n"
+        "home:17: 3 shifts, on ice 00:00:27.000, in play 00:00:27.000, 1 to review\n"), result
+    document = json.loads((game / "_hockeymon" / "shifts" / "corrections.json").read_text())
+    assert [(row["kind"], row.get("scope"), row["start_ms"], row["end_ms"]) for row in document["statements"]] == [
+        ("on", None, 344000, 350000), ("off", "span", 302000, 306000)], document
+    # Both are answered: neither is shown again, and the new shift is one of his.
+    assert games.run("list", game, "--review", "5").stdout == (
+        "imported-detected: 1 of 1 shift for review, the least sure first\n"
+        "  home:17     2  period 1  00:00:30.000  00:00:06.000  0.60  2 reads   imported, for review\n" + times)
+    assert games.run("list", game, "--player", "home:17").stdout.splitlines()[:4] == [
+        "home:17 in imported-detected: 3 shifts, on ice 00:00:27.000, in play 00:00:27.000, 1 to review",
+        "     1  period 1  00:00:10.000  00:00:15.000  0.93  7 reads   imported",
+        "     2  period 1  00:00:30.000  00:00:06.000  0.60  2 reads   imported, for review",
+        "     3  period 1  00:00:44.000  00:00:06.000  1.00            added"]
+    # The next review file is of the shift alone, and has no candidates in its sidecar.
+    second = shifts / video_name(17, 2, form="-review")
+    result = games.run("video", game, "--player", "home:17", "--only-uncertain")
+    assert result.returncode == DONE and (
+        "home:17: 1 of 3 shifts: 2 not for review\n" in result.stdout) and "candidates" not in sidecar_of(second), result
+    # A candidate cannot be named in a video that shows none, and the first review file still holds c1.
+    result = games.run("correct", game, "--video", second.name, "--confirm", "c1")
+    assert result.returncode == REFUSED and result.stderr.endswith(
+        f"hstream-shifts correct: {second.name} holds no candidate c1: it holds no candidate\n"), result
+    # Under another bar another shift is for review: the value is the baseline's.
+    high = games.config(shift_baseline(changed=(("review", "below"), "0.95")))
+    assert games.run("list", game, "--review", "5", config=high).stdout.splitlines()[0] == (
+        "imported-detected: 2 of 2 shifts for review, the least sure first")
+    result = games.run("video", game, "--player", "home:17", "--only-uncertain", "--dry-run", config=high)
+    assert result.returncode == DONE and "home:17: 2 of 3 shifts: 1 not for review\n" in result.stdout, result
+
+    # A candidate with no play in it gives nobody time on the ice: in a list that carries play it is shown after
+    # the others, however sure it is, and its line says so. Here play ends 40 s in, before the surer candidate.
+    idle = games.new()
+    document = dict(REVIEW_DOCUMENT, play=[[0.0, 40.0]], periods=[[0.0, 40.0]])
+    result = games.run("import", idle, "--name", "detected", games.file("idle.json", json.dumps(document)), "--format",
+                       "list", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "300", "--teams",
+                       "A=home,B=away")
+    assert result.returncode == DONE, result
+    result = games.run("list", idle, "--review", "5")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout.splitlines()[2:] == [
+        "2 of 2 candidates, the surest first, the 1 with no play in them last: what one decoder shows and the vote drops",
+        "  home:17    c1  period 1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        "  home:17    c2            00:00:44.000  00:00:06.000  0.38  0 reads   shown by presence, no play in it",
+        times.rstrip("\n")], result.stdout
+    assert games.run("list", idle, "--review", "1").stdout.splitlines()[2:] == [
+        "1 of 2 candidates, the surest first, the 1 with no play in them last: what one decoder shows and the vote drops",
+        "  home:17    c1  period 1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        times.rstrip("\n")]
+    assert games.run("list", idle, "--player", "home:17").stdout.splitlines()[3:5] == [
+        "    c1  period 1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        "    c2            00:00:44.000  00:00:06.000  0.38  0 reads   shown by presence, no play in it"]
+
+
+def own_team(games, maker):
+    """`video --own`: every dressed skater of the side the game's roster calls the owner's."""
+    game = video_game(games, maker)
+    shifts = game / "shifts"
+    before = tree(game)
+    result = games.run("video", game, "--own")
+    assert result.returncode == MISSING and result.stdout == INTRODUCED, result
+    assert result.stderr == ("hstream-shifts video: the game has no roster, which says whose videos --own cuts: "
+                             "`hstream-shifts roster GAME --set SIDE=LIST --own SIDE` types one\n"), result.stderr
+    assert tree(game) == before
+    assert games.run("roster", game, "--set", "home=4,17,22,g31,x9,44", "--set", "away=9").returncode == DONE
+    result = games.run("video", game, "--own")
+    assert result.returncode == MISSING and result.stderr == (
+        "hstream-shifts video: the game's roster does not say which side is the owner's: `hstream-shifts roster GAME "
+        "--own SIDE` does\n"), result
+    assert games.run("roster", game, "--own", "home").returncode == DONE
+    # The roster's four dressed skaters: one with a shift, one with two, one whose only shift is uncertain,
+    # and one the list does not hold. The goalie and the player who is not dressed are not asked for.
+    result = games.run("video", game, "--own", "--dry-run")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    lines = result.stdout.splitlines()
+    assert [line for line in lines if not line.startswith("  shift ")][:1] == [INTRODUCED.rstrip("\n")], lines
+    said = [line.split(": would write ")[0] for line in lines if not line.startswith("  shift ")]
+    assert said == [INTRODUCED.rstrip("\n"), "home:4: 1 of 1 shift", "home:4", "home:17: 2 of 3 shifts: 1 left out as uncertain",
+                    "home:17",
+                    "home:22 has no shift to cut: of 1 shift, 1 left out as uncertain, which --include-uncertain takes",
+                    "home:44 has no shift"], said
+    result = games.run("video", game, "--own")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert said_and_progress(result.stdout)[0].splitlines()[-1] == (
+        "2 videos written, 0 current, 2 players with nothing to cut"), result.stdout
+    assert sorted(os.listdir(shifts)) == sorted(
+        [video_name(4), video_name(4) + ".hstream-shift-video.json", video_name(17),
+         video_name(17) + ".hstream-shift-video.json"]), os.listdir(shifts)
+    # The owner's side is the roster's word: the other side's skater, once it is that.
+    assert games.run("roster", game, "--own", "away").returncode == DONE
+    result = games.run("video", game, "--own", "--dry-run")
+    assert result.returncode == DONE and "away:9: 1 of 1 shift\n" in result.stdout and "home:" not in result.stdout, result
+    # With the review file of each: `--own --only-uncertain`.
+    assert games.run("roster", game, "--own", "home").returncode == DONE
+    result = games.run("video", game, "--own", "--only-uncertain", "--dry-run")
+    assert result.returncode == DONE and "home:17: 1 of 3 shifts: 2 not for review\n" in result.stdout and (
+        "home:22: 1 of 1 shift\n" in result.stdout), result.stdout
+    # `list` checks the list against the roster: who is listed and has no shift, who is marked as not dressed
+    # and has one, who has one and is not listed.
+    assert games.run("roster", game, "--set", "home=4,22,x17,44").returncode == DONE
+    result = games.run("list", game)
+    assert result.returncode == DONE, result
+    checks = result.stdout[result.stdout.index("to check"):]
+    assert checks == (f"to check (times are positions in {ARCHIVE})\n"
+                      "  home:44 is on the roster and has no shift\n"
+                      "  home:17 is on the roster as not dressed and has a shift\n"
+                      "  home:17: shifts 1 and 2 are 15.000 s apart\n"
+                      "  home:17: shifts 2 and 3 are 11.000 s apart\n"), checks
+    assert games.run("roster", game, "--set", "home=4,17", "--set", "away=").returncode == DONE
+    checks = games.run("list", game).stdout
+    assert ("  home:22 has a shift and is not on the roster\n" in checks) and "away:9" not in checks, checks
+    # A dry run's plan is its result (`video_dry_run_output`), and a roster's skater without a shift is a line of
+    # it like any other: two of them, into an output that takes the plan's first line alone.
+    assert games.run("roster", game, "--set", "home=44,45").returncode == DONE
+    result = games.run("video", game, "--own", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        DONE, INTRODUCED + "home:44 has no shift\nhome:45 has no shift\n", ""), result
+
+    def as_long_as_the_first_line():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (len(INTRODUCED), len(INTRODUCED)))
+
+    into = games.root / "own-plan.txt"
+    with open(into, "wb") as file:
+        result = subprocess.run([str(games.tool), "video", str(game), "--own", "--dry-run"], stdout=file,
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=games.environment(None),
+                                timeout=60, preexec_fn=as_long_as_the_first_line, text=True)
+    assert (result.returncode, result.stderr) == (
+        FAILED, "hstream-shifts video: cannot write the plan to the standard output: File too large\n"), result
+    assert into.read_text() == INTRODUCED, into.read_text()
+    # A roster whose own side has no dressed skater, and one that does not read.
+    assert games.run("roster", game, "--set", "home=g31,x9").returncode == DONE
+    result = games.run("video", game, "--own")
+    assert result.returncode == MISSING and result.stderr == (
+        "hstream-shifts video: the game's roster lists no dressed skater of its own side, home\n"), result
+    roster = game / "_hockeymon" / "shifts" / "roster.json"
+    roster.write_text("{")
+    result = games.run("video", game, "--own")
+    assert result.returncode == FAILED and result.stderr.startswith(
+        f"hstream-shifts video: {roster}: is not JSON: byte "), result
+    # A player's video does not read the roster: one that is damaged stops only what asks it.
+    assert games.run("video", game, "--player", "home:4", "--dry-run").returncode == DONE
+    # `list` checks against it, and says that it cannot be read.
+    result = games.run("list", game)
+    assert result.returncode == FAILED and result.stdout == "" and result.stderr.startswith(
+        f"hstream-shifts list: {roster}: is not JSON: byte "), result
+
+
+def video_states(games, maker):
+    """A video is current where `video` would write it again as it is: `list` and `correct` ask the cut's own plan."""
+    game = video_game(games, maker,
+                      "side,number,start,end\nhome,17,10,25\nhome,17,56,58\nhome,4,30,40\naway,17,30,40\n")
+    shifts = game / "shifts"
+    first = shifts / video_name(17)
+    # Once it is imported the list says where its own archive begins: the archive's sidecar is not asked again,
+    # by `video` or by what tells a video's state.
+    (game / (ARCHIVE + ".hstream-archive.json")).unlink()
+    assert games.run("video", game, "--player", "home:17", "--player", "home:4").returncode == DONE
+    # The other side's 17 has no video: home:17's says nothing of him.
+    shown = games.run("list", game).stdout
+    assert ", video current\n" in shown.split("away\n")[0] and "video" not in shown.split("away\n")[1], shown
+    assert ".mp4: " not in games.run("list", game, "--player", "away:17").stdout
+
+    def state(player="17"):
+        result = games.run("list", game)
+        assert result.returncode == DONE, result
+        line = next(line for line in result.stdout.splitlines() if line.startswith(f"  {player} "))
+        return line.rsplit(", ", 1)[1], result.stderr
+
+    def correct(*arguments):
+        result = games.run("correct", game, *arguments)
+        return result.returncode, result.stdout, result.stderr
+
+    assert state() == ("video current", "") and state("4") == ("video current", ""), state()
+    listed, corrected = "hstream-shifts list:" + TRUST, "hstream-shifts correct:" + TRUST
+    # A stay that grows past the archive's last picture is the same cut: the video stays current, `correct`
+    # names no video, and `video` writes nothing.
+    assert correct("--player", "home:17", "--on", "00:05:58-00:06:30", "--clock", "game") == (
+        DONE,
+        "home:17 on the ice from 00:05:58.000 to 00:06:30.000 of the game, 32.000 s\n"
+        "home:17: 2 shifts, on ice 00:00:49.000\n", ""), correct("--undo")
+    assert state() == ("video current", listed), state()
+    result = games.run("video", game, "--player", "home:17")
+    assert result.returncode == DONE and f"home:17: current: {first}\n" in result.stdout, result
+    assert games.run("list", game, "--player", "home:17").stdout.endswith(f"{first.name}: current\n")
+    # He left earlier, at a time between two pictures: the video is out of date, and the one cut then, which
+    # ends with the picture that is on the screen when he leaves, is current as soon as it is cut.
+    code, out, errors = correct("--player", "home:17", "--off", "00:05:20.010-00:05:25", "--clock", "game")
+    assert (code, errors) == (DONE, corrected) and out.endswith(f"out of date: {first.name}\n"), (code, out, errors)
+    assert state() == ("video out of date", listed), state()
+    second = shifts / video_name(17, 2)
+    result = games.run("video", game, "--player", "home:17")
+    assert result.returncode == DONE and f"home:17: wrote {second}: " in result.stdout, result
+    # The picture that begins at 00:05:20.000 is the last one before he leaves at 00:05:20.010, and it is on the
+    # screen until 00:05:20.033.
+    ranges = sidecar_of(second)["ranges"]
+    assert ranges[0]["end_ms"] == 320033, ranges
+    assert state() == ("video current", listed), state()
+    result = games.run("list", game, "--player", "home:17")
+    assert result.stdout.splitlines()[-2:] == [f"{first.name}: out of date", f"{second.name}: current"], result
+    # A span that leaves pieces too short to stand takes the shift with it: the times a clipper takes are the
+    # list's as the corrections leave it, and what is taken on trust is said there too.
+    assert games.run("list", game, "--format", "times", "--player", "home:4").stdout == "00:00:27 00:00:45\n"
+    code, out, errors = correct("--player", "home:4", "--off", "00:05:32-00:05:38", "--clock", "game")
+    assert code == DONE, (code, out, errors)
+    result = games.run("list", game, "--format", "times", "--player", "home:4")
+    assert (result.returncode, result.stdout) == (REFUSED, ""), result
+    assert result.stderr.startswith(listed) and result.stderr.endswith(
+        "hstream-shifts list: home:4 has no shift a video of his holds\n"), result.stderr
+    assert correct("--undo")[0] == DONE
+
+    # Taken back, the first video is the cut of now again and the second is not; `list` speaks of the newest.
+    code, out, errors = correct("--undo")
+    assert (code, errors) == (DONE, corrected), (code, out, errors)
+    assert out.splitlines()[-2:] == [f"current again: {first.name}", f"out of date: {second.name}"], out
+    assert state() == ("video out of date", listed), state()
+    # The other player's video was never spoken of.
+    assert state("4") == ("video current", listed), state("4")
+
+    # Without the archive a cut cannot be planned: the videos are not checked, and that is said once.
+    archive = game / ARCHIVE
+    archive.rename(game / "elsewhere.mp4")
+    why = (f"hstream-shifts {{}}: whether the videos cut from {ARCHIVE} are current is not checked: {ARCHIVE} is "
+           "not in the game directory\n")
+    word, errors = state()
+    assert (word, errors) == ("video not checked", listed + why.format("list")), (word, errors)
+    assert state("4")[0] == "video not checked", state("4")
+    result = games.run("list", game, "--player", "home:17")
+    assert result.returncode == DONE and result.stdout.splitlines()[-2:] == [
+        f"{first.name}: not checked", f"{second.name}: not checked"], result
+    assert result.stderr == listed + why.format("list"), result.stderr
+    code, out, errors = correct("--redo")
+    assert code == DONE and "out of date" not in out and "current again" not in out, (code, out)
+    assert errors == corrected + why.format("correct"), errors
+    (game / "elsewhere.mp4").rename(archive)
+    assert state() == ("video current", listed), state()
+    # A video that was cut from another archive of the list's run, which nothing but its name ties to the run:
+    # what tells its state knows the game's id as `video` does, and with it where that archive begins.
+    mobile = "game-a-program_mobile_output-with-audio-3.mp4"
+    subprocess.run([str(maker), "h264", str(game / mobile), "1800", "index-first"], check=True, timeout=60)
+    result = games.run("video", game, "--player", "home:4", "--archive", mobile)
+    assert result.returncode == DONE and "home:4: wrote " in result.stdout, result
+    assert state("4") == ("video current", listed), state("4")
+    # Named by a point, a game has no id to read: its videos are not checked, and that is said.
+    result = games.run("list", ".", cwd=game)
+    assert result.returncode == DONE and result.stdout.count(", video not checked\n") == 2, result
+    assert result.stderr == listed + "".join(
+        f"hstream-shifts list: whether the videos cut from {name} are current is not checked: the game's id cannot be "
+        "read from its directory, and the archives are named by it\n" for name in (mobile, ARCHIVE)), result.stderr
+    # A game without a video asks nothing of an archive.
+    for video in sorted(shifts.iterdir()):
+        video.unlink()
+    archive.rename(game / "elsewhere.mp4")
+    result = games.run("list", game)
+    assert (result.returncode, result.stderr) == (DONE, listed) and "video" not in result.stdout, result
+
+    # A player's video keeps its clips, and its sidecar's rows, in the order of his shifts, also where two stays
+    # overlap and the trim to play makes the later one's clip begin first: its plan's hash is taken over the
+    # clips in that order, as it was before a review file showed candidates, so a video that was cut by it is
+    # current and is not cut again. A review file of the same two shifts stands by where each begins.
+    document = json.loads(json.dumps(REVIEW_DOCUMENT))
+    document["play"], document["periods"] = [[25.0, 58.0]], [[25.0, 58.0]]
+    document["players"] = [{"team": "A", "number": "17", "candidates": [], "shifts": [
+        {"start": start, "end": end, "confidence": 0.6, "inferred": False, "reads": 5}
+        for start, end in ((10.0, 40.0), (12.0, 16.0))]}]
+    game = games.new()
+    subprocess.run([str(maker), "h264", str(game / ARCHIVE), "1800", "index-first"], check=True, timeout=60)
+    assert games.run("import", game, "--name", "detected", games.file("detected.json", json.dumps(document)),
+                     "--format", "list", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "300",
+                     "--teams", "A=home,B=away").returncode == DONE
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    rows = [(row["shift"], row["at_ms"]) for row in sidecar_of(game / "shifts" / video_name(17))["clips"]]
+    assert rows == [(1, 12000), (2, 0)], rows
+    # The video's index is printed by where each chapter begins in the video, not in the rows' order: shift 2
+    # first, at the video's start, then shift 1 twelve seconds in, as the video's own chapter list has them.
+    titles = ["Shift 2 of 2", "Shift 1 of 2 · Period 1"]
+    assert chapters(game / "shifts" / video_name(17)) == [(0, titles[0]), (120000000, titles[1])]
+    result = games.run("list", game, "--format", "chapters", "--player", "home:17")
+    assert (result.returncode, result.stdout) == (DONE, f"0:00 {titles[0]}\n0:12 {titles[1]}\n"), result
+    line = next(line for line in games.run("list", game).stdout.splitlines() if line.startswith("  17 "))
+    assert line.endswith(", video current"), line
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    assert not (game / "shifts" / video_name(17, 2)).exists(), sorted(os.listdir(game / "shifts"))
+    assert games.run("video", game, "--player", "home:17", "--only-uncertain").returncode == DONE
+    review = sidecar_of(game / "shifts" / video_name(17, form="-review"))
+    assert [(row["shift"], row["at_ms"]) for row in review["clips"]] == [(2, 0), (1, 12000)], review["clips"]
+
+
+def correction_corners(games, maker):
+    """Whom `correct` speaks of and how often, which list it reads through a video, what a video is named by,
+    and what ends its wait."""
+    game = games.new()
+    assert games.run("import", game, "--name", "first", games.file("shifts.csv", CORRECT_TABLE), "--format", "table",
+                     "--clock", "game").returncode == DONE
+
+    def correct(*arguments, of=game, **options):
+        result = games.run("correct", of, *arguments, **options)
+        return result.returncode, result.stdout.splitlines(), result.stderr
+
+    # A command of several statements for one player says what is left of him once, and so does its undo.
+    code, out, errors = correct("--player", "home:22", "--same-as", "home:17")
+    assert (code, errors) == (DONE, ""), (code, out, errors)
+    assert out[0] == "home:22 on the ice for the 2 shifts a video of home:17 holds" and len(out) == 2, out
+    assert out[1] == "home:22: 2 shifts, on ice 00:01:18.000", out
+    code, out, errors = correct("--undo")
+    assert code == DONE and out == [
+        "took back action 1, 2 statements:",
+        "  home:22 on the ice from 00:00:10.000 to 00:00:25.000",
+        "  home:22 on the ice from 00:01:40.000 to 00:02:40.000",
+        "home:22: 1 shift, on ice 00:00:08.000, video holds 0: 1 uncertain, 1 to review"], out
+    # The same number on the other side is another player: both are spoken of, by the command and by its undo.
+    code, out, errors = correct("--player", "home:17", "--give", "1", "--to", "away:17")
+    assert code == DONE and len(out) == 3 and out[0].endswith(": given to away:17"), out
+    assert out[1].startswith("home:17: 4 shifts, ") and out[2] == "away:17: 1 shift, on ice 00:00:15.000", out
+    code, out, errors = correct("--undo")
+    assert code == DONE and len(out) == 5 and out[0] == "took back action 2, 2 statements:", out
+    assert out[3].startswith("home:17: 4 shifts, ") and out[4] == "away:17: no shifts", out
+
+    # `--review N` shows N shifts of the four that are for review.
+    assert games.run("list", game, "--review", "2").stdout.splitlines() == [
+        "imported-first: 2 of 4 shifts for review, the least sure first",
+        "  home:22     1  00:00:20.000  00:00:08.000  0.20            imported, not in the video, for review",
+        "  home:17     2  00:00:40.000  00:00:05.000  0.40            imported, not in the video, for review",
+        "times are game time"]
+    # What a video of his would not hold is said by kind: the uncertain ones, then the dropped.
+    code, out, errors = correct("--player", "home:17", "--drop", "1")
+    assert code == DONE and out[1] == ("home:17: 4 shifts, on ice 00:01:35.000, read 68%, 1 without a read, video "
+                                       "holds 1: 2 uncertain, 1 dropped, 3 to review"), out
+    assert correct("--undo")[0] == DONE
+
+    # A stop ends the wait for another shift command, and nothing is written.
+    shifts = game / "_hockeymon" / "shifts"
+    before = (shifts / "corrections.json").read_text()
+    lock = os.open(shifts / ".lock", os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        for number in (signal.SIGINT, signal.SIGTERM):
+            waiting = games.start("correct", game, "--redo")
+            wait_until(lambda: handles(waiting.pid, number), "the tool to set its handlers")
+            time.sleep(0.3)
+            waiting.send_signal(number)
+            try:
+                said, errors = waiting.communicate(timeout=20)
+            except subprocess.TimeoutExpired:
+                waiting.kill()
+                raise AssertionError("a stop must end the wait for the shift lock") from None
+            assert waiting.returncode == STOPPED and said == "", (number, waiting.returncode, said, errors)
+            assert errors.splitlines()[-1] == "hstream-shifts correct: stopped; nothing was written", errors
+    finally:
+        os.close(lock)
+    assert (shifts / "corrections.json").read_text() == before
+
+    # A goalie of the list is said to be one.
+    keeper = games.new()
+    result = games.run("import", keeper, "--name", "detected", games.file("detected.json", json.dumps(REVIEW_DOCUMENT)),
+                       "--format", "list", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "300",
+                       "--teams", "A=home,B=away")
+    assert result.returncode == DONE, result
+    # He is asked for no shift, also where the roster lists his number without the goalie's mark: the list calls
+    # him one. The roster's number that the list does not hold is asked for.
+    assert "  31  goalie, no shifts\n" in games.run("list", keeper).stdout
+    assert games.run("roster", keeper, "--set", "home=5,17,31,44").returncode == DONE
+    checks = games.run("list", keeper).stdout
+    assert "  home:44 is on the roster and has no shift\n" in checks and "home:31 is on" not in checks, checks
+    code, out, errors = correct("--player", "home:31", "--on", "00:05:10-00:05:20", "--clock", "game", of=keeper)
+    assert (code, errors) == (DONE, ""), (code, out, errors)
+    assert out == ["home:31 on the ice from 00:05:10.000 to 00:05:20.000 of the game, 10.000 s",
+                   "home:31: goalie, 1 shift, on ice 00:00:10.000, in play 00:00:10.000"], out
+    assert games.run("list", keeper, "--player", "home:31").stdout.splitlines()[0] == (
+        "home:31 in imported-detected: goalie, 1 shift, on ice 00:00:10.000, in play 00:00:10.000")
+
+    # Of two keys that are missing in two blocks of the baseline, the first is the one that is said.
+    for block, removed in ((("correct", "drop_share"), "    long_shift_seconds: 300\n"),
+                           (("video", "tail_seconds"), "    minimum_piece_seconds: 6\n")):
+        config = games.config(shift_baseline(without=block).replace(removed, ""))
+        result = games.run("list", keeper, config=config)
+        assert result.returncode == CONFIGURATION and result.stderr == (
+            f"hstream-shifts list: shifts.{block[0]}.{block[1]} is missing (the baseline is {config}/baseline.yaml)\n"
+        ), result.stderr
+    # Something holds the game's admission: `correct` asks again for the baseline's poll interval, then gives up.
+    quick = games.config(shift_baseline().replace("poll_interval_ms: 1000", "poll_interval_ms: 300"))
+    admission = os.open(keeper / "_hockeymon" / ".game-operation.lock", os.O_RDWR)
+    fcntl.flock(admission, fcntl.LOCK_EX)
+    began = time.monotonic()
+    result = games.run("correct", keeper, "--undo", config=quick)
+    took = time.monotonic() - began
+    os.close(admission)
+    assert result.returncode == TRY_LATER and result.stdout == "", result
+    assert result.stderr == ("hstream-shifts correct: the game's admission stayed busy for 300 ms: something is "
+                             "changing the game's settings. Try again\n"), result.stderr
+    assert 0.3 <= took < 30, took
+    # Corrections that do not read are no corrections to apply: `list` and `correct` stop, and the file stays.
+    damaged = keeper / "_hockeymon" / "shifts" / "corrections.json"
+    kept = damaged.read_bytes()
+    damaged.write_text("{")
+    for command in (("list", keeper), ("list", keeper, "--player", "home:17"), ("correct", keeper, "--undo")):
+        result = games.run(*command)
+        assert result.returncode == FAILED and result.stdout == "" and damaged.read_text() == "{", (command, result)
+        assert result.stderr.startswith(f"hstream-shifts {command[0]}: ") and str(damaged) in result.stderr, result.stderr
+    damaged.write_bytes(kept)
+
+    # A video is named by its name under GAME/shifts or by a path, also one that is relative to where the
+    # command runs: a video that was moved away with its sidecar is still a video a person watched.
+    game = video_game(games, maker)
+    first = game / "shifts" / video_name(17)
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    moved = game.parent / "moved-away"
+    moved.mkdir()
+    sidecar = first.name + ".hstream-shift-video.json"
+    (moved / sidecar).write_bytes((game / "shifts" / sidecar).read_bytes())
+    code, out, errors = correct("--video", f"{moved.name}/{first.name}", "--drop", "3", of=game, cwd=game.parent)
+    assert (code, errors) == (DONE, ""), (code, out, errors)
+    assert out[0].startswith(f"shift 3 of {first.name}: home:17 from 00:05:56.000 to 00:05:58.000") and (
+        out[-1] == f"out of date: {first.name}"), out
+    code, out, errors = correct("--undo", of=game)
+    assert code == DONE and out[-1] == f"current again: {first.name}", out
+
+    # A shift that is given away is a word about two players, and the command names the videos of both: the
+    # giver's, which holds the shift, and the other player's, which lacks it. The undo names both again.
+    pair = video_game(games, maker)
+    assert games.run("video", pair, "--player", "home:17", "--player", "home:4").returncode == DONE
+    both = [video_name(17), video_name(4)]
+    code, out, errors = correct("--player", "home:17", "--give", "1", "--to", "home:4", of=pair)
+    assert (code, errors) == (DONE, ""), (code, out, errors)
+    assert out[0].endswith(": given to home:4") and out[1].startswith("home:17: 3 shifts, "), out
+    assert out[2:] == ["home:4: 1 shift, on ice 00:00:20.000"] + [f"out of date: {name}" for name in both], out
+    code, out, errors = correct("--undo", of=pair)
+    assert code == DONE and out[-2:] == [f"current again: {name}" for name in both], out
+
+    # Through a video the list is the one the video was cut from, where the command names none and the game still
+    # has it: here the game has two lists, between which nothing else chooses.
+    table = games.file("second.csv", "side,number,start,end\nhome,17,12,25\nhome,17,56,58\n")
+    assert games.run("import", game, "--name", "second", table, "--format", "table", "--clock", "archive",
+                     "--archive", ARCHIVE).returncode == DONE
+    assert games.run("list", game).returncode == REFUSED
+    trust = "hstream-shifts correct:" + TRUST
+    code, out, errors = correct("--video", first.name, "--drop", "1", of=game)
+    assert (code, errors) == (DONE, trust) and out[1].startswith("home:17: 3 shifts, "), (code, out, errors)
+    # A list the command names is the one it reads, and a run's number is no list's name.
+    code, out, errors = correct("--video", first.name, "--drop", "3", "--shifts", "imported-second", of=game)
+    assert (code, errors) == (DONE, trust.replace("imported-first", "imported-second")), (code, out, errors)
+    assert out[1].startswith("home:17: 2 shifts, "), out
+    code, out, errors = correct("--video", first.name, "--confirm", "1", "--run", "3", of=game)
+    assert code == MISSING and out == [], (code, out, errors)
+    # A command is taken back whichever list it is read through, also one its statement changes nothing in:
+    # the second list has no number 22.
+    code, out, errors = correct("--player", "home:22", "--drop", "1", "--shifts", "imported-first", of=game)
+    assert code == DONE and out[0].endswith(": dropped"), (code, out, errors)
+    code, out, errors = correct("--undo", "--shifts", "imported-second", of=game)
+    assert code == DONE and out[0].startswith("took back action ") and out[-1] == "home:22: no shifts", (code, out)
+    statements = game / "_hockeymon" / "shifts" / "corrections.json"
+    assert json.loads(statements.read_text())["statements"][-1]["void"]
+    code, out, errors = correct("--redo", "--shifts", "imported-second", of=game)
+    assert code == DONE and out[0].startswith("brought back action "), (code, out, errors)
+    assert "void" not in json.loads(statements.read_text())["statements"][-1]
+    assert correct("--undo", "--shifts", "imported-second", of=game)[0] == DONE
+    # A sidecar whose video is gone is no video to cut again: it is not named, by `correct` or by `list`. Number
+    # 4's video is current until his shift is dropped, and would be named then if it stood there.
+    fourth = game / "shifts" / video_name(4)
+    assert games.run("video", game, "--player", "home:4", "--shifts", "imported-first").returncode == DONE
+    assert games.run("list", game, "--player", "home:4", "--shifts", "imported-first").stdout.splitlines()[-1] == (
+        f"{fourth.name}: current")
+    fourth.unlink()
+    code, out, errors = correct("--player", "home:4", "--drop", "1", "--shifts", "imported-first", of=game)
+    assert code == DONE and out[0].endswith(": dropped") and len(out) == 2, out
+    assert fourth.name not in games.run("list", game, "--player", "home:4", "--shifts", "imported-first").stdout
+    first.unlink()
+    code, out, errors = correct("--video", first.name, "--drop", "1", "--shifts", "imported-first", of=game)
+    assert code == DONE and not any("current" in line or "out of date" in line for line in out), out
+    assert first.name not in games.run("list", game, "--player", "home:17", "--shifts", "imported-first").stdout
+    assert not re.search(", video (current|out of date|not checked)$",
+                         games.run("list", game, "--shifts", "imported-first").stdout, re.M)
+    # Once the game no longer has the video's list, the game's choice is asked: the one list that is left.
+    (game / "_hockeymon" / "shifts" / "imported-first.json").unlink()
+    code, out, errors = correct("--video", first.name, "--confirm", "1", of=game)
+    assert (code, errors) == (DONE, trust.replace("imported-first", "imported-second")), (code, out, errors)
+
+    # The corrections are saved and the flush of their directory fails after them: the step that makes their
+    # name last through a power cut. They are there, whole, and the inventory lists them: the command says so,
+    # says what its word did and what is left of the player, and fails.
+    path = game / "_hockeymon" / "shifts" / "corrections.json"
+    before = json.loads(path.read_text())
+    result = unflushed(games, game, "correct", game, "--player", "home:17", "--off", "00:05:20-00:05:22", "--clock",
+                       "game")
+    out, after = result.stdout.splitlines(), json.loads(path.read_text())
+    assert result.returncode == FAILED, result
+    assert result.stderr.splitlines()[-1] == f"hstream-shifts correct: {left_unflushed(path)}", result.stderr
+    assert out[:1] == ["home:17 not on the ice from 00:05:20.000 to 00:05:22.000 of the game, 2.000 s"], out
+    assert len(out) == 2 and out[1].startswith("home:17: "), out
+    assert after["revision"] == before["revision"] + 1, (before["revision"], after["revision"])
+    assert after["statements"][:-1] == before["statements"] and after["statements"][-1]["start_ms"] == 320000, after
+    assert tree(path.parent / "work") == [], tree(path.parent / "work")
+    listed = [row for row in inventory(game) if row[0].endswith("/corrections.json")]
+    assert listed == [("_hockeymon/shifts/corrections.json", "file", "saved-state", "shifts")], inventory(game)
+    # So with an undo: the word is taken back, and the command says which. Told no more than that it failed, a
+    # person takes back a second one.
+    result = unflushed(games, game, "correct", game, "--undo")
+    out = result.stdout.splitlines()
+    assert result.returncode == FAILED, result
+    assert out[:2] == [f"took back action {after['statements'][-1]['action']}, 1 statement:",
+                       "  home:17 not on the ice from 00:05:20.000 to 00:05:22.000"], out
+    assert result.stderr.splitlines()[-1] == f"hstream-shifts correct: {left_unflushed(path)}", result.stderr
+    undone = json.loads(path.read_text())
+    assert undone["statements"][-1]["void"] and undone["revision"] == after["revision"] + 1, undone
+    assert [statement.get("void", False) for statement in undone["statements"][:-1]] == [
+        statement.get("void", False) for statement in before["statements"]], "one action is taken back"
+
+    # The corrections are saved and the game's inventory cannot be refreshed after them: said, and the status
+    # is a failure, with the statement where it is and what is left of the player still printed.
+    count = len(json.loads(path.read_text())["statements"])
+    (game / "_hockeymon" / ".manifest.lock").unlink()
+    (game / "_hockeymon" / ".manifest.lock").mkdir()
+    code, out, errors = correct("--player", "home:17", "--off", "00:05:12-00:05:14", "--clock", "game", of=game)
+    assert code == FAILED and len(json.loads(path.read_text())["statements"]) == count + 1, (code, out, errors)
+    assert errors.splitlines()[-1].startswith("hstream-shifts correct: the corrections are saved, but the game's "
+                                              "inventory could not be refreshed: "), errors
+    assert out[0] == "home:17 not on the ice from 00:05:12.000 to 00:05:14.000 of the game, 2.000 s", out
+    assert out[1].startswith("home:17: "), out
+    # Where the flush fails and the inventory cannot be refreshed, both are said, each in its line.
+    result = unflushed(games, game, "correct", game, "--player", "home:17", "--off", "00:05:30-00:05:32", "--clock",
+                       "game")
+    errors = result.stderr.splitlines()
+    assert result.returncode == FAILED and len(json.loads(path.read_text())["statements"]) == count + 2, result
+    assert errors[-2] == f"hstream-shifts correct: {left_unflushed(path)}", errors
+    assert errors[-1].startswith("hstream-shifts correct: the corrections are saved, but the game's inventory could "
+                                 "not be refreshed: "), errors
+    assert result.stdout.startswith("home:17 not on the ice from 00:05:30.000 to 00:05:32.000 of the game, "), result
+    # The corrections cannot be written: a failure, and they are as they were.
+    if os.geteuid() != 0:
+        before = path.read_bytes()
+        os.chmod(path.parent, 0o555)
+        try:
+            code, out, errors = correct("--undo", of=game)
+        finally:
+            os.chmod(path.parent, 0o755)
+        assert code == FAILED and out == [] and path.read_bytes() == before, (code, out, errors)
+        assert errors.splitlines()[-1].startswith("hstream-shifts correct: "), errors
+
+
+def roster_corners(games):
+    """What `roster` shows of a roster typed in parts or written by another hand, where its options end, and what
+    a save that fails leaves."""
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "roster.json"
+    # The own side alone is a roster: its two sides are to come.
+    result = games.run("roster", game, "--own", "away", "--show")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == (f"saved the roster as revision 1: {path}\n"
+                             "roster revision 1, own side away\nhome:\naway:\n"), result.stdout
+    assert json.loads(path.read_text())["teams"] == {}, path.read_text()
+    # A roster that says no own side says so, and what another source calls a player stands under the sides.
+    other = games.new()
+    theirs = other / "_hockeymon" / "shifts" / "roster.json"
+    result = games.run("roster", other, "--set", "home=4,g31", "--show")
+    assert result.returncode == DONE and result.stdout == (
+        f"saved the roster as revision 1: {theirs}\nroster revision 1, no own side\nhome: 4,g31\naway:\n"), result
+    document = json.loads(theirs.read_text())
+    document["teams"]["home"]["players"][0]["known_as"] = {"analyst": "41"}
+    document["teams"]["home"]["players"][1]["known_as"] = {"scoresheet": "1", "analyst": "13"}
+    document["teams"]["away"] = {"players": [{"number": "9", "known_as": {"scoresheet": "2"}},
+                                             {"number": "12", "known_as": {"scoresheet": "21"}}]}
+    theirs.write_text(json.dumps(document))
+    result = games.run("roster", other, "--show")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == ("roster revision 1, no own side\nhome: 4,g31\naway: 9,12\n"
+                             "home, known as: 4 is 41 in the analyst's table, 31 is 1 on the scoresheet, 31 is 13 in "
+                             "the analyst's table\n"
+                             "away, known as: 9 is 2 on the scoresheet, 12 is 21 on the scoresheet\n"), result.stdout
+
+    # After `--` every word is a plain one: a second plain word is no game directory, and nothing is typed.
+    fresh = games.new()
+    for words in ((fresh, "--", "--set"), (fresh, "--", "--set=home=5"), (fresh, "--", "--set", "home=5"),
+                  ("--", fresh, "--set", "home=5"), ("--", fresh, "--set=home=5")):
+        result = games.run("roster", *words)
+        assert result.returncode == USAGE and result.stdout == "", (words, result)
+        assert result.stderr.startswith("hstream-shifts roster: roster takes a game directory\n"), (words, result.stderr)
+        assert not (fresh / "_hockeymon").exists(), words
+
+    # Another game's roster that does not read is no roster to copy from.
+    broken = games.new()
+    (broken / "_hockeymon" / "shifts").mkdir(parents=True)
+    (broken / "_hockeymon" / "shifts" / "roster.json").write_text("{")
+    before = path.read_bytes()
+    result = games.run("roster", game, "--copy-from", broken)
+    assert result.returncode == FAILED and result.stdout == "" and path.read_bytes() == before, result
+    assert result.stderr.startswith("hstream-shifts roster: "), result.stderr
+
+    # A stop ends the wait for another shift command, and the roster is not changed.
+    lock = os.open(path.parent / ".lock", os.O_RDWR)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    try:
+        for number in (signal.SIGINT, signal.SIGTERM):
+            waiting = games.start("roster", game, "--set", "home=9")
+            wait_until(lambda: handles(waiting.pid, number), "the tool to set its handlers")
+            time.sleep(0.3)
+            waiting.send_signal(number)
+            try:
+                said, errors = waiting.communicate(timeout=20)
+            except subprocess.TimeoutExpired:
+                waiting.kill()
+                raise AssertionError("a stop must end the wait for the shift lock") from None
+            assert waiting.returncode == STOPPED and said == "", (number, waiting.returncode, said, errors)
+            assert errors.splitlines()[-1] == "hstream-shifts roster: stopped; the roster was not changed", errors
+    finally:
+        os.close(lock)
+    assert path.read_bytes() == before
+
+    # The roster cannot be written: a failure, and it is as it was.
+    if os.geteuid() != 0:
+        os.chmod(path.parent, 0o555)
+        try:
+            result = games.run("roster", game, "--set", "home=9")
+        finally:
+            os.chmod(path.parent, 0o755)
+        assert result.returncode == FAILED and result.stdout == "" and path.read_bytes() == before, result
+        assert result.stderr.startswith("hstream-shifts roster: "), result.stderr
+    # The roster is saved and the game's inventory cannot be refreshed after it: said, and the status is a
+    # failure, with the roster where it is.
+    (game / "_hockeymon" / ".manifest.lock").unlink()
+    (game / "_hockeymon" / ".manifest.lock").mkdir()
+    result = games.run("roster", game, "--set", "home=9")
+    assert result.returncode == FAILED and result.stdout == f"saved the roster as revision 2: {path}\n", result
+    assert result.stderr.startswith("hstream-shifts roster: the roster is saved, but the game's inventory could not be "
+                                    "refreshed: "), result.stderr
+    assert json.loads(path.read_text())["revision"] == 2
+    # Where the flush of the roster's directory fails as well, after the roster has its name, both are said, each
+    # in its line, and the roster is the one that was typed.
+    result = unflushed(games, game, "roster", game, "--set", "home=8")
+    errors = result.stderr.splitlines()
+    assert result.returncode == FAILED and result.stdout == f"saved the roster as revision 3: {path}\n", result
+    assert errors[0] == f"hstream-shifts roster: {left_unflushed(path)}" and len(errors) == 2, errors
+    assert errors[1].startswith("hstream-shifts roster: the roster is saved, but the game's inventory could not be "
+                                "refreshed: "), errors
+    assert json.loads(path.read_text())["teams"]["home"] == {"players": [{"number": "8"}]}, path.read_text()
+
+    # The roster is saved and the flush of its directory fails after it: the step that makes its name last
+    # through a power cut. The roster is there, whole, and the inventory lists it: the command says so, prints
+    # what it saved, and fails. The same words again find that the roster says them already.
+    unsynced = games.new()
+    typed = unsynced / "_hockeymon" / "shifts" / "roster.json"
+    result = unflushed(games, unsynced, "roster", unsynced, "--set", "home=4,g31", "--own", "home", "--show")
+    assert result.returncode == FAILED, result
+    assert result.stderr == f"hstream-shifts roster: {left_unflushed(typed)}\n", result.stderr
+    assert result.stdout == (f"saved the roster as revision 1: {typed}\n"
+                             "roster revision 1, own side home\nhome: 4,g31\naway:\n"), result.stdout
+    assert json.loads(typed.read_text())["revision"] == 1 and tree(typed.parent) == [".lock", "roster.json", "work"], (
+        tree(typed.parent))
+    assert ("_hockeymon/shifts/roster.json", "file", "saved-state", "shifts") in inventory(unsynced), inventory(unsynced)
+    result = games.run("roster", unsynced, "--set", "home=4,g31", "--own", "home")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == "the roster says that already: nothing is written\n", result.stdout
+
+
+def roster_output(games):
+    """What `roster GAME` shows is its result: it ends well when all of it is written, and it is stopped as `list`
+    is. A command that changes the roster says its lines for whoever reads them, and goes on where nobody does."""
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "roster.json"
+    assert games.run("roster", game, "--set", "home=4,17,g31", "--own", "home").returncode == DONE
+    shown = b"roster revision 1, own side home\nhome: 4,17,g31\naway:\n"
+    stopped = "hstream-shifts roster: stopped before the roster was printed to its end\n"
+
+    def not_written(code):
+        return f"hstream-shifts roster: cannot write the roster to the standard output: {os.strerror(code)}\n"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(games.tool), "roster", str(game), *words], env=games.environment(None),
+                              stderr=subprocess.PIPE, timeout=60, **options)
+
+    for words in ((), ("--show",)):
+        whole = run(*words, stdout=subprocess.PIPE)
+        assert (whole.returncode, whole.stdout, whole.stderr) == (DONE, shown, b""), (words, whole)
+        # An output that takes nothing, as a full disk: the roster is not shown, which is said, and the
+        # command fails.
+        with open("/dev/full", "wb") as full:
+            result = run(*words, stdout=full)
+        assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), (words, result)
+    # A reader that is gone: the tool takes no signal for it, and says what the write said.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    result = run(stdout=write_end)
+    os.close(write_end)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EPIPE)), result
+    # The end of a followed input is a stop, and so is a line `q` on it: both are seen before anything is
+    # printed. A line that is no command, with the input still open, stops nothing.
+    result = run("--follow-stdin", stdout=subprocess.PIPE)
+    assert (result.returncode, result.stdout, result.stderr.decode()) == (STOPPED, b"", stopped), result
+    for line, status, printed, said in ((b"q\n", STOPPED, b"", stopped), (b"quit\r\n", STOPPED, b"", stopped),
+                                        (b"x\nqq\n", DONE, shown, "")):
+        read_end, write_end = os.pipe()
+        os.write(write_end, line)
+        result = run("--follow-stdin", stdin=read_end, stdout=subprocess.PIPE)
+        os.close(read_end)
+        os.close(write_end)
+        assert (result.returncode, result.stdout, result.stderr.decode()) == (status, printed, said), (line, result)
+    # A line `q` while the output waits, where no signal wakes the tool: it looks for a stop while it waits,
+    # and the pipe has none of its text.
+    read_end, write_end = full_pipe()
+    input_read, input_write = os.pipe()
+    process = subprocess.Popen([str(games.tool), "roster", str(game), "--follow-stdin"], env=games.environment(None),
+                               stdin=input_read, stdout=write_end, stderr=subprocess.PIPE)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: handles(process.pid, signal.SIGTERM) and sleeps(process.pid), "roster to wait for its output")
+    os.write(input_write, b"q\n")
+    try:
+        status = process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise AssertionError("a roster that was asked to stop did not end") from None
+    assert (status, process.stderr.read().decode()) == (STOPPED, stopped)
+    process.stderr.close()
+    os.close(input_write)
+    held = b""
+    while piece := os.read(read_end, 1 << 16):
+        held += piece
+    os.close(read_end)
+    assert held.strip(b"x") == b"", held[-400:]
+    # A command that changes the roster goes on where nobody takes its lines: the roster is saved, with the
+    # side that was typed, and the command ends well. So does one that finds nothing to change.
+    for expected in (2, 2):
+        with open("/dev/full", "wb") as full:
+            result = run("--set", "away=9", "--show", stdout=full)
+        assert (result.returncode, result.stderr) == (DONE, b""), result
+        document = json.loads(path.read_text())
+        assert document["revision"] == expected and [player["number"] for player in
+                                                     document["teams"]["away"]["players"]] == ["9"], document
+
+
+def list_corners(games, maker):
+    """`list --format times` and `--format chapters` past what a minute of archive shows by itself, and what a line
+    says of a shift or a candidate in lists that lack a period, a read, play or an origin."""
+    # Two clips that whole seconds make touch are one line; a list by its name; a run that has no list.
+    game = games.new()
+    subprocess.run([str(maker), "h264", str(game / ARCHIVE), "1800", "index-first"], check=True, timeout=60)
+    times = games.file("times.txt", "00:00:10 00:00:20.4\n00:00:20.6 00:00:30\n00:00:40 00:00:45\n")
+    base = ("--format", "times", "--player", "home:17", "--clock", "archive", "--archive", ARCHIVE, "--archive-start",
+            "5:00")
+    assert games.run("import", game, "--name", "clips", times, *base).returncode == DONE
+    asked = ("list", game, "--format", "times", "--player", "home:17")
+    result = games.run(*asked)
+    assert (result.returncode, result.stdout) == (DONE, "00:00:10 00:00:30\n00:00:40 00:00:45\n"), result
+    assert games.run(*asked, "--run", "3").returncode == MISSING
+    other = games.file("other.txt", "00:00:50 00:00:55\n")
+    assert games.run("import", game, "--name", "other", other, *base).returncode == DONE
+    assert games.run(*asked).returncode == REFUSED
+    assert games.run(*asked, "--shifts", "imported-other").stdout == "00:00:50 00:00:55\n"
+    assert games.run(*asked, "--shifts", "imported-clips").stdout == "00:00:10 00:00:30\n00:00:40 00:00:45\n"
+
+    # A directory that is named otherwise than its game: the game's id says which archives are of the list's own
+    # run, and so begin where the list's archive does. Here the run's other archive has nothing that states its
+    # start, so without the id nothing says where it begins.
+    elsewhere = games.new("somewhere-else")
+    subprocess.run([str(maker), "h264", str(elsewhere / ARCHIVE), "1800", "index-first"], check=True, timeout=60)
+    mobile = "game-a-program_mobile_output-with-audio-3.mp4"
+    subprocess.run([str(maker), "h264", str(elsewhere / mobile), "1800", "index-first"], check=True, timeout=60)
+    result = games.run("import", elsewhere, "--name", "clips", times, *base, "--game-id", "game-a")
+    assert result.returncode == DONE, result
+    asked = ("list", elsewhere, "--format", "times", "--player", "home:17", "--archive", mobile)
+    result = games.run(*asked, "--game-id", "game-a")
+    assert (result.returncode, result.stdout) == (DONE, "00:00:10 00:00:30\n00:00:40 00:00:45\n"), result
+    result = games.run(*asked)
+    assert result.returncode != DONE and result.stdout == "", result
+
+    # Twenty minutes of archive: a clip past a thousand seconds keeps its seconds, and one that ends where the
+    # archive does ends there.
+    game = games.new()
+    subprocess.run([str(maker), "h264", str(game / ARCHIVE), "36000", "index-first"], check=True, timeout=60)
+    late = games.file("late.txt", "00:17:00 00:17:10.4\n00:19:50 00:20:00\n")
+    assert games.run("import", game, "--name", "late", late, *base).returncode == DONE
+    result = games.run("list", game, "--format", "times", "--player", "home:17")
+    assert (result.returncode, result.stdout) == (DONE, "00:17:00 00:17:11\n00:19:50 00:20:00\n"), result
+
+    # `--review N` with a number of two digits: ten of twelve.
+    game = games.new()
+    twelve = "side,number,start,end,confidence\n" + "".join(f"home,{n},{10 * n},{10 * n + 5},0.4\n" for n in range(1, 13))
+    assert games.run("import", game, "--name", "twelve", games.file("twelve.csv", twelve), "--format", "table",
+                     "--clock", "game").returncode == DONE
+    lines = games.run("list", game, "--review", "10").stdout.splitlines()
+    assert lines[0] == "imported-twelve: 10 of 12 shifts for review, the least sure first" and len(lines) == 12, lines
+    assert lines[10].startswith("  home:10 ") and lines[11] == "times are game time", lines
+
+    # Of the archives of the list's run the times are positions in the first kind the baseline names, as a video
+    # is cut from it: this list was imported from the mobile copy, and the run's 4K archive stands beside it.
+    game = games.new()
+    for name in (ARCHIVE, mobile):
+        subprocess.run([str(maker), "h264", str(game / name), "1800", "index-first"], check=True, timeout=60)
+    assert games.run("import", game, "--name", "clips", times, "--format", "times", "--player", "home:17", "--clock",
+                     "archive", "--archive", mobile, "--archive-start", "5:00").returncode == DONE
+    result = games.run("list", game, "--format", "times", "--player", "home:17")
+    assert (result.returncode, result.stdout) == (DONE, "00:00:10 00:00:30\n00:00:40 00:00:45\n"), result
+    assert result.stderr == ("hstream-shifts list: the clips of home:17 in the list imported-clips as positions in "
+                             f"{ARCHIVE}, which begins at 00:05:00.000 of the game (person)\n"), result.stderr
+
+    # A video of more than an hour: a chapter past the hour is H:MM:SS, and the first chapter stands at the
+    # video's start wherever its clip begins. The video's sidecar is the index, so a sidecar says it.
+    game = video_game(games, maker)
+    first = game / "shifts" / video_name(17)
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    sidecar = sidecar_of(first)
+    sidecar["duration_ms"] = 4000000
+    sidecar["ranges"] = [{"start_ms": 307000, "end_ms": 4307000, "at_ms": 0}]
+    sidecar["clips"][0].update({"range": 0, "at_ms": 3000})
+    for at_ms, said in ((3540000, "59:00"), (3600000, "1:00:00"), (3725000, "1:02:05")):
+        sidecar["clips"][1].update({"range": 0, "at_ms": at_ms})
+        Path(str(first) + ".hstream-shift-video.json").write_text(json.dumps(sidecar))
+        result = games.run("list", game, "--format", "chapters", "--player", "home:17")
+        assert (result.returncode, result.stdout) == (DONE, f"0:00 Shift 1 of 3\n{said} Shift 3 of 3\n"), result
+
+    # What `list` says of a player's video is said of his newest video that is no review file, also where a
+    # review file was cut after it: a candidate that is refused ends the review file and leaves his video.
+    game = games.new()
+    subprocess.run([str(maker), "h264", str(game / ARCHIVE), "1800", "index-first"], check=True, timeout=60)
+    (game / (ARCHIVE + ".hstream-archive.json")).write_text('{"schema": 1, "start_time_ms": 300000}\n')
+    assert games.run("import", game, "--name", "detected", games.file("detected.json", json.dumps(REVIEW_DOCUMENT)),
+                     "--format", "list", "--clock", "archive", "--archive", ARCHIVE, "--teams",
+                     "A=home,B=away").returncode == DONE
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    time.sleep(1.1)
+    assert games.run("video", game, "--player", "home:17", "--only-uncertain").returncode == DONE
+    copy, review = video_name(17), video_name(17, form="-review")
+    result = games.run("correct", game, "--player", "home:17", "--drop", "c1")
+    assert result.returncode == DONE and result.stdout.splitlines()[2:] == [f"out of date: {review}"], result
+    line = next(line for line in games.run("list", game).stdout.splitlines() if line.startswith("  17 "))
+    assert line.endswith(", video current"), line
+    assert games.run("list", game, "--player", "home:17").stdout.splitlines()[-2:] == [
+        f"{copy}: current", f"{review}: out of date"]
+    # One candidate is left, and is counted as one, by `list` and by the review file's plan.
+    assert games.run("list", game, "--review", "5").stdout.splitlines()[2] == (
+        "1 of 1 candidate, the surest first: what one decoder shows and the vote drops")
+    result = games.run("video", game, "--player", "home:17", "--only-uncertain", "--dry-run")
+    assert result.returncode == DONE and "home:17: 1 of 2 shifts and 1 of 1 candidate: 1 not for review\n" in (
+        result.stdout), result
+    # An archive is named by a name.
+    result = games.run("list", game, "--format", "times", "--player", "home:17", "--archive", "")
+    assert result.returncode == USAGE and result.stderr.startswith(
+        "hstream-shifts list: --archive names a file of the game directory\n"), result
+
+    # Six skaters at once in two stretches of play: counted in play, and said so.
+    game = games.new()
+    document = json.loads(json.dumps(REVIEW_DOCUMENT))
+    document["play"], document["periods"] = [[0.0, 20.0], [30.0, 50.0]], [[0.0, 50.0]]
+    document["teams"]["A"]["skaters"] = ["1", "2", "3", "4", "5", "6"]
+    document["players"] = [
+        {"team": "A", "number": number, "candidates": [],
+         "shifts": [{"start": 0.0, "end": 50.0, "confidence": 0.95, "inferred": False, "reads": 5}]}
+        for number in ("1", "2", "3", "4", "5", "6")]
+    result = games.run("import", game, "--name", "crowd", games.file("crowd.json", json.dumps(document)), "--format",
+                       "list", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "300", "--teams",
+                       "A=home,B=away")
+    assert result.returncode == DONE, result
+    assert games.run("list", game).stdout.splitlines()[-2:] == [
+        f"to check (times are positions in {ARCHIVE})",
+        "  home: more than 5 skaters named in 2 stretches of play, 00:00:40.000 in all; the longest from 00:00:00.000 "
+        "to 00:00:20.000; 6 at most"]
+
+    # A shift with one read, a candidate without a count of reads, and spans that lie in no period.
+    game = games.new()
+    document = json.loads(json.dumps(REVIEW_DOCUMENT))
+    document["periods"] = [[8.0, 40.0]]
+    document["players"][0]["shifts"][1]["reads"] = 1
+    del document["players"][0]["candidates"][0]["reads"]
+    result = games.run("import", game, "--name", "detected", games.file("detected.json", json.dumps(document)),
+                       "--format", "list", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "300",
+                       "--teams", "A=home,B=away")
+    assert result.returncode == DONE, result
+    times = f"times are positions in {ARCHIVE}"
+    assert games.run("list", game, "--player", "home:17").stdout.splitlines()[1:] == [
+        "     1  period 1  00:00:10.000  00:00:15.000  0.93  7 reads   imported",
+        "     2  period 1  00:00:30.000  00:00:06.000  0.60  1 read    imported, for review",
+        "    c1            00:00:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        "    c2            00:00:44.000  00:00:06.000  0.38            shown by presence", times]
+    # The same list without play, written by another hand: no line speaks of play, and a candidate is a candidate.
+    path = game / "_hockeymon" / "shifts" / "imported-detected.json"
+    written = json.loads(path.read_text())
+    for member in ("play", "play_source", "periods"):
+        written.pop(member, None)
+    path.write_text(json.dumps(written))
+    result = games.run("list", game, "--player", "home:17")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout.splitlines() == [
+        "home:17 in imported-detected: 2 shifts, on ice 00:00:21.000, 1 to review, 2 candidates",
+        "     1  00:00:10.000  00:00:15.000  0.93  7 reads   imported",
+        "     2  00:00:30.000  00:00:06.000  0.60  1 read    imported, for review",
+        "    c1  00:00:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        "    c2  00:00:44.000  00:00:06.000  0.38            shown by presence", times], result.stdout
+    assert games.run("list", game, "--review", "5").stdout.splitlines()[2] == (
+        "2 of 2 candidates, the surest first: what one decoder shows and the vote drops")
+    # And without a statement of where its archive begins: its times are game time, and are said to be.
+    del written["clock"]["origin_ns"], written["clock"]["origin_source"]
+    path.write_text(json.dumps(written))
+    result = games.run("list", game, "--player", "home:17")
+    assert result.returncode == DONE and result.stdout.splitlines()[1:] == [
+        "     1  00:05:10.000  00:00:15.000  0.93  7 reads   imported",
+        "     2  00:05:30.000  00:00:06.000  0.60  1 read    imported, for review",
+        "    c1  00:05:02.000  00:00:04.000  0.20  1 read    shown by paths",
+        "    c2  00:05:44.000  00:00:06.000  0.38            shown by presence", "times are game time"], result.stdout
+
+
+def list_views(games, maker):
+    """Each view of `list` prints its result as the default view does: it fails where the text cannot be written,
+    and it stops before it prints. What a view says on the way, of an archive or a video, stands before that."""
+    game = video_game(games, maker)
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    stopped = "hstream-shifts list: stopped before the list was printed to its end"
+    not_written = f"hstream-shifts list: cannot write the list to the standard output: {os.strerror(errno.ENOSPC)}"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(games.tool), "list", str(game), *words], env=games.environment(None),
+                              stderr=subprocess.PIPE, timeout=60, **options)
+
+    for view in (("--player", "home:17"), ("--review", "5"), ("--format", "times", "--player", "home:17"),
+                 ("--format", "chapters", "--player", "home:17")):
+        whole = run(*view, stdout=subprocess.PIPE)
+        assert whole.returncode == DONE and whole.stdout, (view, whole)
+        # An output that takes nothing, as a full disk.
+        with open("/dev/full", "wb") as full:
+            result = run(*view, stdout=full)
+        assert (result.returncode, result.stderr.decode().splitlines()[-1:]) == (FAILED, [not_written]), (view, result)
+        # The end of a followed input is a stop, seen before anything is printed.
+        result = run(*view, "--follow-stdin", stdout=subprocess.PIPE)
+        assert (result.returncode, result.stdout, result.stderr.decode().splitlines()[-1:]) == (
+            STOPPED, b"", [stopped]), (view, result)
+
+
+def list_checks(games):
+    """What `list` asks a person to check, and what it says of a detected list."""
+    game = games.new()
+    shifts = game / "_hockeymon" / "shifts"
+    # Six home skaters at once for fifty seconds, one of them on for a thousand, with a guess of four seconds.
+    table = ("side,number,start,end,confidence,inferred\n"
+             "home,5,0,1000,0.9,false\nhome,5,2000,2004,0.9,true\nhome,11,100,160,,\nhome,12,100,160,,\n"
+             "home,13,100,160,,\nhome,14,100,160,,\nhome,15,100,150,,\naway,9,0,10,,\n")
+    assert games.run("import", game, "--name", "first", games.file("shifts.csv", table), "--format", "table",
+                     "--clock", "game").returncode == DONE
+    made = json.loads((shifts / "imported-first.json").read_text())["created_utc"]
+    players = ("  5   2 shifts, on ice 00:16:44.000, read 99%, 1 without a read, video holds 1: 1 uncertain, "
+               "1 to review\n"
+               "  11  1 shift, on ice 00:01:00.000\n"
+               "  12  1 shift, on ice 00:01:00.000\n"
+               "  13  1 shift, on ice 00:01:00.000\n"
+               "  14  1 shift, on ice 00:01:00.000\n"
+               "  15  1 shift, on ice 00:00:50.000\n"
+               "away\n"
+               "  9   1 shift, on ice 00:00:10.000\n")
+    crowded = ("  home: more than 5 skaters named in 1 stretch, 00:00:50.000 in all; the longest from 00:01:40.000 to "
+               "00:02:30.000; 6 at most\n")
+    result = games.run("list", game)
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    # The share of his time that a read supports is rounded down: 1000 of 1004 seconds are not all of it.
+    assert result.stdout == (f"imported-first: game game-a, imported from a table, made {made}\n"
+                             "an interval is a stay on the ice\n"
+                             "home\n" + players +
+                             "to check (times are game time)\n" + crowded +
+                             "  home:5: shift 1 lasts 00:16:40.000\n"), result.stdout
+    # What is long, and how soon is soon, are the baseline's.
+    config = games.config(shift_baseline(changed=(("review", "long_shift_seconds"), "1000.001")))
+    assert "lasts" not in games.run("list", game, config=config).stdout
+    config = games.config(shift_baseline(changed=(("review", "long_shift_seconds"), "50")))
+    assert games.run("list", game, config=config).stdout.endswith(
+        crowded + "  home:5: shift 1 lasts 00:16:40.000\n  home:11: shift 1 lasts 00:01:00.000\n"
+        "  home:12: shift 1 lasts 00:01:00.000\n  home:13: shift 1 lasts 00:01:00.000\n"
+        "  home:14: shift 1 lasts 00:01:00.000\n  home:15: shift 1 lasts 00:00:50.000\n")
+    config = games.config(shift_baseline(changed=(("video", "merge_gap_seconds"), "1000.001")))
+    assert "  home:5: shifts 1 and 2 are 1000.000 s apart\n" in games.run("list", game, config=config).stdout
+    # A goalie by the roster is no skater of the count.
+    assert games.run("roster", game, "--set", "home=5,11,12,13,14,g15").returncode == DONE
+    assert "more than 5 skaters" not in games.run("list", game).stdout
+    # A person's word removes the crowd as well: number 15 was not on.
+    assert games.run("roster", game, "--set", "home=5,11,12,13,14,15").returncode == DONE
+    assert crowded in games.run("list", game).stdout
+    assert games.run("correct", game, "--player", "home:15", "--drop", "1").returncode == DONE
+    assert "more than 5 skaters" not in games.run("list", game).stdout
+
+    # A detected list says how its sides' sweaters were told apart, as a colour; that its archive was paired
+    # on a person's word; and it records the roster it was made with, by the hash of the roster's numbers.
+    detected = json.loads((shifts / "imported-first.json").read_text())
+    roster_hash = hashlib.sha256(
+        ("hstream-shift-roster-numbers-v1\n" + "".join(
+            f"home {number} skater dressed\n"
+            for number in sorted(["5", "11", "12", "13", "14", "15"]))).encode()).hexdigest()
+    detected["source"] = {
+        "kind": "detected", "database": "game-a_telemetry-3.db", "run_id": "run-a", "sample_count": 300000,
+        "archive": {"name": ARCHIVE, "route": "program_4k", "pairing": "asserted"},
+        "generator": {"revision": "made-up", "solver": "made-up-1.0", "play_model": "play-v1", "scanner": 1,
+                      "roster_sha256": roster_hash}}
+    detected["clock"] = {"origin_ns": 300000000000, "origin_source": "launch.start-time-ns"}
+    detected["teams"] = {"home": {"decided_by": "reads", "matched_numbers": 6, "sweater_rgb": [200, 160, 40]},
+                         "away": {"matched_numbers": 1, "sweater_rgb": [16, 32, 255]}}
+    (shifts / "shifts-3.json").write_text(json.dumps(detected))
+    result = games.run("list", game)
+    assert result.returncode == DONE, result
+    lines = result.stdout.splitlines()
+    assert lines[0].startswith("shifts-3: game game-a, detected in run run-a of game-a_telemetry-3.db, made "), lines
+    assert lines[2] == f"the archive {ARCHIVE} begins at 00:05:00.000 of the game (launch.start-time-ns)", lines
+    assert lines[4] == "home: sweaters #c8a028, told apart by reads" and "away: sweaters #1020ff" in lines, lines
+    # The corrections are the game's, so the shift a person dropped is dropped in this list too, and the
+    # roster's skater then has none. The roster is the one the list was made with: its hash is over numbers,
+    # roles and dressed marks alone.
+    assert lines[3] == "corrections: 1 statement applies", lines
+    assert lines[-4:] == [
+        f"to check (times are positions in {ARCHIVE})",
+        f"  the archive {ARCHIVE} was paired with the run on a person's word, not by its name",
+        "  home:15 is on the roster and has no shift",
+        "  home:5: shift 1 lasts 00:16:40.000"], lines
+    assert games.run("roster", game, "--own", "home").returncode == DONE
+    assert "the roster's numbers" not in games.run("list", game).stdout
+    assert games.run("roster", game, "--set", "home=15,14,13,12,11,5").returncode == DONE
+    assert "the roster's numbers" not in games.run("list", game).stdout
+    # Another number, a goalie's mark or a dressed mark makes it another roster.
+    for side in ("home=5,11,12,13,14,15,16", "home=5,11,12,13,14,g15", "home=5,11,12,13,14,x15", "home=5,11,12,13,14"):
+        assert games.run("roster", game, "--set", side).returncode == DONE
+        assert "  the roster's numbers changed since this list was made with them\n" in games.run(
+            "list", game).stdout, side
+    # A game without a roster is not asked about one, whatever its list records.
+    roster_file = shifts / "roster.json"
+    kept = roster_file.read_bytes()
+    roster_file.unlink()
+    assert "the roster's numbers" not in games.run("list", game).stdout
+    roster_file.write_bytes(kept)
+    assert "the roster's numbers" in games.run("list", game).stdout
+    # A list that records no roster asks nothing of it.
+    del detected["source"]["generator"]["roster_sha256"]
+    (shifts / "shifts-3.json").write_text(json.dumps(detected))
+    assert "the roster's numbers" not in games.run("list", game).stdout
+
+    # A list that says how its cameras were synchronized gives the corrections that with the next command, and
+    # from then on the two clocks are compared: nothing is taken on trust, and nothing is said of it.
+    detected["clock"].update({"frame_rate": [60000, 1001], "left_offset_ns": 0, "right_offset_ns": 16683333})
+    (shifts / "shifts-3.json").write_text(json.dumps(detected))
+    trust = (" the game's corrections and the list shifts-3 state nothing of their clocks that can be compared: that "
+             "they are on one clock is taken on trust\n")
+    assert games.run("list", game).stderr == "hstream-shifts list:" + trust
+    result = games.run("correct", game, "--player", "home:5", "--off", "00:00:10-00:00:20", "--clock", "game")
+    assert (result.returncode, result.stderr) == (DONE, "hstream-shifts correct:" + trust), result
+    assert json.loads((shifts / "corrections.json").read_text())["clock"] == {
+        "frame_rate": [60000, 1001], "left_offset_ns": 0, "right_offset_ns": 16683333}
+    result = games.run("list", game)
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert games.run("correct", game, "--undo").stderr == ""
+    # A list whose cameras are a frame and more apart from that is on another clock: nothing of it is shown.
+    detected["clock"]["right_offset_ns"] = 50000000
+    (shifts / "shifts-3.json").write_text(json.dumps(detected))
+    result = games.run("list", game)
+    assert result.returncode == REFUSED and result.stdout == "", result
+    assert result.stderr.startswith("hstream-shifts list: the list is on another clock than the game's corrections "
+                                    "were made on: right_offset_ns is 50000000 in the list and 16683333 in the "
+                                    "corrections"), result.stderr
+
+
 if __name__ == "__main__":
     # A failed expectation ends the test with a status, not the interpreter with an exception.
     try:
-        main(*(Path(argument).resolve() for argument in sys.argv[1:5]))
+        main(*(Path(argument).resolve() for argument in sys.argv[1:5]), sys.argv[5])
     except Exception:  # pylint: disable=broad-except
         traceback.print_exc()
         sys.exit(1)

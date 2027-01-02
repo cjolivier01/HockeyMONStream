@@ -38,7 +38,10 @@ constexpr char kShipped[] =
     "    minimum_confidence: 0.5\n"
     "  correct:\n"
     "    drop_share: 0.5\n"
-    "    minimum_piece_seconds: 6\n";
+    "    minimum_piece_seconds: 6\n"
+    "  review:\n"
+    "    below: 0.8\n"
+    "    long_shift_seconds: 300\n";
 
 // The shipped section with one key of a block given another value; `-` takes the key away.
 YAML::Node With(const char* block, const std::string& key, const std::string& value) {
@@ -52,8 +55,11 @@ YAML::Node With(const char* block, const std::string& key, const std::string& va
 
 // What a block's resolver says of a configuration.
 absl::Status Resolved(const char* block, const YAML::Node& config) {
-  return std::string(block) == "video" ? ResolveVideoSettings(config).status()
-                                       : ResolveCorrectionSettings(config).status();
+  if (std::string(block) == "video")
+    return ResolveVideoSettings(config).status();
+  if (std::string(block) == "review")
+    return ResolveReviewSettings(config).status();
+  return ResolveCorrectionSettings(config).status();
 }
 
 void Shipped(const std::string& baseline_path) {
@@ -61,10 +67,12 @@ void Shipped(const std::string& baseline_path) {
   const YAML::Node baseline = YAML::LoadFile(baseline_path);
   const auto video = ResolveVideoSettings(baseline);
   const auto correct = ResolveCorrectionSettings(baseline);
+  const auto review = ResolveReviewSettings(baseline);
   expect(
-      video.ok() && correct.ok(),
-      "The shipped baseline resolves: " + Said(video.status()) + ", " + Said(correct.status()));
-  if (!video.ok() || !correct.ok())
+      video.ok() && correct.ok() && review.ok(),
+      "The shipped baseline resolves: " + Said(video.status()) + ", " + Said(correct.status()) + ", " +
+          Said(review.status()));
+  if (!video.ok() || !correct.ok() || !review.ok())
     return;
   expect(video->trim_to_play, "The trim is on");
   expect(video->lead_in_ms == 3000 && video->tail_ms == 5000, "Three seconds before, five after");
@@ -78,9 +86,12 @@ void Shipped(const std::string& baseline_path) {
       video->routes == std::vector<std::string>({"program_4k", "program", "program_mobile", "stitched"}),
       "The 4K copy first");
   expect(correct->drop_share == 0.5 && correct->minimum_piece_ms == 6000, "Half a shift, six seconds");
-  // Every key the two blocks hold is one that is read: a key without a reader would be a value nothing uses.
+  expect(review->below == 0.8 && review->long_shift_ms == 300000, "For review under 0.8, and five minutes are long");
+  // Every key the three blocks hold is one that is read: a key without a reader would be a value nothing uses.
   expect(baseline["shifts"]["video"].size() == 8, "The baseline's shifts.video holds the eight keys that are read");
   expect(baseline["shifts"]["correct"].size() == 2, "And shifts.correct the two");
+  expect(baseline["shifts"]["review"].size() == 2, "And shifts.review its two");
+  expect(baseline["shifts"].size() == 3, "The section holds the three blocks that have a reader");
   // The same text as this test states it.
   const YAML::Node stated = YAML::Load(kShipped);
   const auto again = ResolveVideoSettings(stated);
@@ -167,6 +178,12 @@ void Keys() {
        "must be a number of seconds from 0 to 3600",
        {"0", "6", "3600"},
        {"3600.5", "7200"}},
+      {"review", "below", "must be a number from 0 to 1", {"0", "0.8", "0.999", "1", "1.000"}, {"1.001", "2", "80"}},
+      {"review",
+       "long_shift_seconds",
+       "must be a number of seconds above 0 and at most 86400",
+       {"0.001", "300", "86400"},
+       {"0", "0.000", "86400.001", "90000"}},
   };
   for (const Key& key : keys) {
     const std::string name = std::string("shifts.") + key.block + "." + key.name;
@@ -205,6 +222,10 @@ void Keys() {
       ResolveVideoSettings(With("video", "minimum_confidence", "0.125"))->minimum_confidence == 0.125,
       "A share to three decimals");
   expect(ResolveCorrectionSettings(With("correct", "drop_share", "0.75"))->drop_share == 0.75, "Three quarters");
+  expect(ResolveReviewSettings(With("review", "below", "0.625"))->below == 0.625, "Five eighths");
+  expect(
+      ResolveReviewSettings(With("review", "long_shift_seconds", "90.5"))->long_shift_ms == 90500,
+      "A long shift to the millisecond");
   expect(ResolveVideoSettings(With("video", "trim_to_play", "false"))->trim_to_play == false, "The trim switched off");
   expect(ResolveVideoSettings(With("video", "include_inferred", "true"))->include_inferred, "Inferred shifts taken");
 
@@ -268,6 +289,9 @@ void Keys() {
     expect(
         ResolveCorrectionSettings(config).status().message() == "shifts.correct.drop_share is missing",
         std::string("And the first key of the other block: ") + text);
+    expect(
+        ResolveReviewSettings(config).status().message() == "shifts.review.below is missing",
+        std::string("And of the third: ") + text);
   }
   // One block does not ask for the other's keys.
   expect(
@@ -279,6 +303,15 @@ void Keys() {
   expect(
       ResolveCorrectionSettings(YAML::Load("shifts: {correct: {drop_share: 0.5, minimum_piece_seconds: 6}}")).ok(),
       "The correct block alone resolves");
+  expect(
+      ResolveReviewSettings(YAML::Load("shifts: {review: {below: 0.8, long_shift_seconds: 300}}")).ok(),
+      "The review block alone resolves");
+  // Of the review block's two faults the first is said, too.
+  YAML::Node both = With("review", "long_shift_seconds", "long");
+  both["shifts"]["review"].remove("below");
+  expect(
+      ResolveReviewSettings(both).status().message() == "shifts.review.below is missing",
+      "The review block's keys are read in the order of the section");
   // A key of a later build is passed over.
   expect(
       Resolved("video", With("video", "later_key", "anything")).ok(), "A key this build does not know is passed over");

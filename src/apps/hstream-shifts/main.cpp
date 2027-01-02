@@ -1,5 +1,5 @@
-// hstream-shifts: cuts archives, keeps the lists of a game's shifts, cuts a video a player from a list and,
-// with later commands, finds and corrects shifts.
+// hstream-shifts: cuts archives, keeps the lists of a game's shifts and its roster, cuts a video a player from
+// a list, takes a person's corrections and, with later commands, finds shifts.
 // docs/shift-videos.md describes what a person does with it.
 #include <fcntl.h>
 #include <limits.h>
@@ -43,14 +43,26 @@ const Command kCommands[] = {
      "Makes the game's list imported-NAME from a table of shifts, a player's list of times or a detector's document.",
      Import},
     {"list",
-     "list GAME [--shifts NAME | --run N] [--json]",
-     "Prints who has how many shifts in a list of the game, on the ice and in play, and what was left unnamed.",
+     "list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
+     "      [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]",
+     "Prints a list of the game with its corrections applied: each player's shifts, what to check, what to review.",
      List},
     {"video",
-     "video GAME (--player SIDE:NUMBER ... | --team SIDE) [--shifts NAME | --run N] [--route KIND | --archive FILE]\n"
-     "      [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run] [--game-id ID]",
+     "video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) [--shifts NAME | --run N]\n"
+     "      [--route KIND | --archive FILE] [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run]\n"
+     "      [--game-id ID]",
      "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.",
      Video},
+    {"roster",
+     "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]",
+     "Types, copies or shows the game's roster: the numbers each side wore, and which side is the owner's.",
+     Roster},
+    {"correct",
+     "correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
+     "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N]\n"
+     "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]",
+     "Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or takes that back.",
+     Correct},
 };
 
 volatile sig_atomic_t stop_signal = 0;
@@ -126,6 +138,17 @@ bool Named(std::initializer_list<const char*> names, const std::string& word) {
     if (word == name)
       return true;
   return false;
+}
+
+// A command's synopsis with the two switches every command takes: after each of its forms, since a command
+// of two forms takes them in both.
+std::string WithSwitches(const std::string& synopsis) {
+  const std::string switches = " [--no-wait] [--follow-stdin]", next_form = "\n  hstream-shifts ";
+  std::string text;
+  size_t from = 0;
+  for (size_t at; (at = synopsis.find(next_form, from)) != std::string::npos; from = at + next_form.size())
+    text += synopsis.substr(from, at - from) + switches + next_form;
+  return text + synopsis.substr(from) + switches;
 }
 } // namespace
 
@@ -317,8 +340,7 @@ int main(int argc, char** argv) {
     PrintUsage(std::cerr);
     return kUsage;
   }
-  const std::string synopsis =
-      std::string("Usage: hstream-shifts ") + command->synopsis + " [--no-wait] [--follow-stdin]\n";
+  const std::string synopsis = "Usage: hstream-shifts " + WithSwitches(command->synopsis) + "\n";
   const auto complain = [&](const std::string& text) {
     std::cerr << std::string("hstream-shifts ") + command->name + ": " + text + "\n";
   };

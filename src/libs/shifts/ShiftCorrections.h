@@ -16,7 +16,8 @@
 // A game's corrections: what a person said of who was on the ice, one JSON document a game,
 // `_hockeymon/shifts/corrections.json`. A statement is a span of game time for one player. It names no shift,
 // no run and no tracker, so it holds for every list of the game: `EffectiveShifts` applies the statements
-// whenever a list is read for a video. docs/shift-videos.md describes the document member by member.
+// whenever `video`, `list` or `correct` reads a list's shifts. docs/shift-videos.md describes the document member
+// by member.
 //
 // A player is a side and the number worn. No member holds a person's name or a text a person typed.
 namespace hm::shifts {
@@ -85,6 +86,35 @@ absl::Status CheckNoCompetingSave(const LoadedCorrections& loaded, const std::op
 // limit of the document. The tree is what was loaded with the edit applied, so members a newer build wrote
 // stay; for a game without corrections it is a new object. InvalidArgument for a tree that breaks a rule.
 absl::StatusOr<std::string> PrintCorrectionsForSave(const LoadedCorrections& loaded, const json::Node& edited);
+
+// ---- Edits of a game's corrections ---------------------------------------------------------------------------
+// What a command that corrects does to the document's tree before the one save. Each changes the tree where
+// it stands and keeps what it does not speak of, members a newer build wrote among them. No statement is ever
+// removed: one that is taken back stays in the file, marked `void`.
+
+// The tree an edit begins from: the loaded document itself, which the edit then changes where it stands, or a
+// new one for a game without corrections. What was loaded takes one edit and one save.
+json::Node CorrectionsTreeToEdit(const LoadedCorrections& loaded);
+
+// Appends the statements of one action, what a person said with one command, in the order given, and
+// returns the action's number: one more than the highest the document holds. `action` and `undone` of what
+// is given are not read. A new action empties the list of undone actions: what was undone before it stays
+// undone and can no longer be brought back. The document's clock gains each member the list's clock states
+// and it lacks, and nothing of the list's origin, which is a run's: the first action takes the clock from
+// the list in use, and a document begun against a list that states less gains the rest later.
+int64_t AppendAction(
+    json::Node* tree,
+    const Corrections& loaded,
+    const std::vector<Statement>& statements,
+    const Clock& list_clock);
+
+// Takes back the newest action of which a statement is still applied: every statement of it is marked `void`,
+// and the action is noted as the one undone last. NotFound where no statement is applied. Returns the
+// action's number.
+absl::StatusOr<int64_t> UndoAction(json::Node* tree, const Corrections& loaded);
+// Brings back the action that was undone last: its statements lose the mark, and the action leaves the list
+// of undone actions. NotFound where that list is empty. Returns the action's number.
+absl::StatusOr<int64_t> RedoAction(json::Node* tree, const Corrections& loaded);
 
 // Whether a list is on the clock a game's corrections were made on. The members both state are compared:
 // each camera's first chapter and the source starts for equality, each stitcher offset to within one frame

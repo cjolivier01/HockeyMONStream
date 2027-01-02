@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftReview.h"
 
 namespace hm::shifts {
 namespace {
@@ -99,7 +100,8 @@ ClipPlan PlanClips(
     const ShiftList& list,
     const VideoSettings& settings,
     Inclusion inclusion,
-    const ArchiveTimes& archive) {
+    const ArchiveTimes& archive,
+    const ReviewSettings& review) {
   static const std::vector<Span> kNoPlay;
   const bool stays = list.bounds == "stay";
   const std::vector<Span>& play = list.play ? *list.play : kNoPlay;
@@ -108,32 +110,19 @@ ClipPlan PlanClips(
 
   std::vector<Piece> pieces;
   std::vector<Clip> clips;
-  // Of the shifts taken so far: where the last of their stays ends, and where what is cut for them ends.
-  bool any = false;
-  int64_t stays_end = INT64_MIN, pieces_end = INT64_MIN;
-  for (const EffectiveShift& shift : player.shifts) {
-    if (shift.state == ShiftState::kDropped) {
-      ++plan.dropped;
-      continue;
-    }
-    if (inclusion != Inclusion::kAll && InPlayersVideo(shift, settings) != (inclusion == Inclusion::kCertain)) {
-      ++plan.not_taken;
-      continue;
-    }
-    Clip clip;
-    clip.shift = shift.number;
-    clip.state = shift.state;
-    clip.confidence = shift.confidence;
-    clip.stay_start_ms = shift.start_ms;
-    clip.stay_end_ms = shift.end_ms;
-    Span core{shift.start_ms, shift.end_ms};
+  // What is shown of a stay: its span with its edges moved to the play, and the period its play begins in.
+  const auto core_of = [&](Clip* clip) {
+    Span core{clip->stay_start_ms, clip->stay_end_ms};
     if (stays && settings.trim_to_play)
       core = TrimToPlay(core, play);
     for (const Period& period : list.periods)
-      if (clip.period == 0 && period.start_ms < core.end_ms && period.end_ms > core.start_ms)
-        clip.period = static_cast<int>(period.number);
-
-    // What is cut of it: nothing of the player's off-time, and no long stoppage.
+      if (clip->period == 0 && period.start_ms < core.end_ms && period.end_ms > core.start_ms)
+        clip->period = static_cast<int>(period.number);
+    return core;
+  };
+  // What is cut of it for the next clip: nothing of the player's off-time, and no long stoppage. False where
+  // that leaves nothing.
+  const auto cut_for_next_clip = [&](const Span& core) {
     std::vector<Span> parts{core};
     for (const Span& off : player.off_time)
       RemoveSpan(&parts, off.start_ms, off.end_ms);
@@ -149,7 +138,30 @@ ClipPlan PlanClips(
         }
         pieces.push_back({cut.start_ms, cut.end_ms, static_cast<int>(clips.size())});
       }
-    if (pieces.size() == first_piece) {
+    return pieces.size() > first_piece;
+  };
+  // Of the shifts taken so far: where the last of their stays ends, and where what is cut for them ends.
+  bool any = false;
+  int64_t stays_end = INT64_MIN, pieces_end = INT64_MIN;
+  for (const EffectiveShift& shift : player.shifts) {
+    if (shift.state == ShiftState::kDropped) {
+      ++plan.dropped;
+      continue;
+    }
+    const bool taken = inclusion == Inclusion::kAll ||
+        (inclusion == Inclusion::kCertain ? InPlayersVideo(shift, settings) : ForReview(shift, settings, review));
+    if (!taken) {
+      ++plan.not_taken;
+      continue;
+    }
+    Clip clip;
+    clip.shift = shift.number;
+    clip.state = shift.state;
+    clip.confidence = shift.confidence;
+    clip.stay_start_ms = shift.start_ms;
+    clip.stay_end_ms = shift.end_ms;
+    const size_t first_piece = pieces.size();
+    if (!cut_for_next_clip(core_of(&clip))) {
       // All of it is time a person removed, which a list whose shifts overlap can come to: there is nothing
       // of it to show, and it is counted with the shifts he dropped.
       ++plan.dropped;
@@ -170,6 +182,20 @@ ClipPlan PlanClips(
     stays_end = std::max(stays_end, shift.end_ms);
     any = true;
     clips.push_back(clip);
+  }
+  // A review file also shows the candidates nobody has answered: where the time nobody is named for mostly
+  // is. Each is cut as a stay is and joined to nothing.
+  const Player* listed = inclusion == Inclusion::kUncertain ? ListedPlayer(list, player) : nullptr;
+  for (const NumberedCandidate& open : listed ? OpenCandidates(*listed, player) : std::vector<NumberedCandidate>{}) {
+    ++plan.candidates;
+    Clip clip;
+    clip.candidate = open.number;
+    clip.confidence = open.candidate->confidence;
+    clip.stay_start_ms = open.candidate->start_ms;
+    clip.stay_end_ms = open.candidate->end_ms;
+    // One whose play lies wholly in time a person removed has nothing to show.
+    if (cut_for_next_clip(core_of(&clip)))
+      clips.push_back(clip);
   }
 
   // Ranges that touch or overlap are one range; each is cut off where the archive's pictures begin and end.
@@ -217,11 +243,20 @@ ClipPlan PlanClips(
     clip.title = ClipTitle(clip, plan.shifts, inclusion, archive);
     plan.clips.push_back(std::move(clip));
   }
+  // A review file's clips stand by where each begins, a shift before a candidate that begins with it. A
+  // player's video keeps its clips as his shifts stand, one by one. Where two of his stays overlap, the later
+  // one's clip can begin first; the plan's hash is taken over the clips in their order, so the other order
+  // would be another plan of the same video, and a video that was cut by this one would be cut again.
+  if (inclusion == Inclusion::kUncertain)
+    std::stable_sort(plan.clips.begin(), plan.clips.end(), [](const Clip& left, const Clip& right) {
+      return left.start_ms < right.start_ms;
+    });
   return plan;
 }
 
 std::string ClipTitle(const Clip& clip, size_t shifts, Inclusion inclusion, const ArchiveTimes& archive) {
-  std::string title = "Shift " + std::to_string(clip.shift) + " of " + std::to_string(shifts);
+  std::string title = clip.candidate > 0 ? "Candidate c" + std::to_string(clip.candidate)
+                                         : "Shift " + std::to_string(clip.shift) + " of " + std::to_string(shifts);
   if (clip.period > 0)
     title += " \xC2\xB7 Period " + std::to_string(clip.period);
   if (inclusion == Inclusion::kUncertain) {

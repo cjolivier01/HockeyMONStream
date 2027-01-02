@@ -109,11 +109,12 @@ ClipPlan Plan(
     const std::vector<Statement>& statements = {},
     const VideoSettings& settings = Video(),
     Inclusion inclusion = Inclusion::kCertain,
-    const ArchiveTimes& archive = kHour) {
+    const ArchiveTimes& archive = kHour,
+    const ReviewSettings& review = {}) {
   Corrections corrections;
   corrections.statements = statements;
   const EffectiveList effective = EffectiveShifts(list, corrections, kCorrect);
-  return PlanClips(*FindPlayer(effective, {"home", "17"}), list, settings, inclusion, archive);
+  return PlanClips(*FindPlayer(effective, {"home", "17"}), list, settings, inclusion, archive, review);
 }
 
 // The ranges of a plan on one line: `97-205, 297-405`.
@@ -123,12 +124,14 @@ std::string Ranges(const ClipPlan& plan) {
     text += (text.empty() ? "" : ", ") + T(range.start_ms) + "-" + T(range.end_ms);
   return text.empty() ? "none" : text;
 }
-// Its clips: the shift's number, where the clip begins and the range it lies in: `1@97/0, 2@297/1`.
+// Its clips: the shift's number, or a candidate's after a `c`, where the clip begins and the range it lies in:
+// `1@97/0, c2@297/1`.
 std::string Clips(const ClipPlan& plan) {
   std::string text;
   for (const Clip& clip : plan.clips)
-    text += (text.empty() ? "" : ", ") + std::to_string(clip.shift) + "@" + T(clip.start_ms) + "/" +
-        std::to_string(clip.range);
+    text += (text.empty() ? "" : ", ") +
+        (clip.candidate > 0 ? "c" + std::to_string(clip.candidate) : std::to_string(clip.shift)) + "@" +
+        T(clip.start_ms) + "/" + std::to_string(clip.range);
   return text.empty() ? "none" : text;
 }
 
@@ -519,6 +522,163 @@ void Titles() {
   same(plan.clips[0].title, "Shift 1 of 1 \xC2\xB7 01:00:00 \xC2\xB7 0.30", "an hour into the archive");
 }
 
+// A list with candidates for its player, in seconds.
+struct Maybe {
+  int64_t start_s, end_s;
+  double confidence;
+};
+ShiftList WithCandidates(ShiftList list, const std::vector<Maybe>& candidates) {
+  for (const Maybe& maybe : candidates) {
+    Candidate candidate;
+    candidate.start_ms = maybe.start_s * 1000;
+    candidate.end_ms = maybe.end_s * 1000;
+    candidate.confidence = maybe.confidence;
+    candidate.decoder = "presence";
+    list.players[0].candidates.push_back(candidate);
+  }
+  return list;
+}
+ClipPlan Review(
+    const ShiftList& list,
+    const std::vector<Statement>& statements = {},
+    const VideoSettings& settings = Video(),
+    const ArchiveTimes& archive = kHour) {
+  return Plan(list, statements, settings, Inclusion::kUncertain, archive, ReviewSettings{0.8, 300000});
+}
+
+void ReviewFiles() {
+  // Which shifts a review file holds: what a video leaves out, what is under the bar, what no read supports;
+  // never what a person spoke for or dropped.
+  const ShiftList list = List(
+      {{0, 60},
+       {100, 160, 0.4},
+       {200, 260, 0.9, true},
+       {300, 360, 0.7},
+       {400, 460, 0.8},
+       {500, 560, 0.79},
+       {600, 660, 0.6}});
+  ClipPlan plan = Review(list);
+  same(Clips(plan), "2@97/0, 3@197/1, 4@297/2, 6@497/3, 7@597/4", "a review file: left out, unread, or under 0.8");
+  expect(plan.shifts == 7 && plan.not_taken == 2 && plan.dropped == 0 && plan.candidates == 0, "Two are sure");
+  plan = Review(list, {On(300, 360), Drop(600, 660)});
+  same(Clips(plan), "2@97/0, 3@197/1, 6@497/2", "without a shift a person confirmed and one he dropped");
+  expect(plan.not_taken == 3 && plan.dropped == 1, "The confirmed one is not for review; the dropped one is dropped");
+  // The bar is the setting's: with none, a review file is what a player's video leaves out.
+  plan = Plan(list, {}, Video(), Inclusion::kUncertain, kHour, ReviewSettings{0, 300000});
+  same(Clips(plan), "2@97/0, 3@197/1", "a bar of zero");
+  plan = Plan(list, {}, Video(), Inclusion::kUncertain, kHour, ReviewSettings{1, 300000});
+  same(Clips(plan), "2@97/0, 3@197/1, 4@297/2, 5@397/3, 6@497/4, 7@597/5", "a bar of one: all but the surest");
+  // A player's video does not read the bar.
+  same(
+      Clips(Plan(list, {}, Video(), Inclusion::kCertain, kHour, ReviewSettings{1, 300000})),
+      Clips(Plan(list)),
+      "a player's video under another bar");
+  same(
+      Clips(Plan(list, {}, Video(), Inclusion::kAll, kHour, ReviewSettings{1, 300000})),
+      Clips(Plan(list, {}, Video(), Inclusion::kAll)),
+      "and one with the uncertain shifts");
+
+  // Beside them the candidates nobody answered, each cut as a stay and titled by what a correction names it.
+  const ShiftList with = WithCandidates(List({{0, 60}, {100, 160, 0.4}}), {{200, 240, 0.38}, {300, 320, 0.2}});
+  plan = Review(with);
+  same(Clips(plan), "2@97/0, c1@197/1, c2@297/2", "a shift for review and two candidates");
+  same(Ranges(plan), "97-165, 197-245, 297-325", "each with its lead-in and its tail");
+  expect(plan.shifts == 2 && plan.not_taken == 1 && plan.candidates == 2 && plan.outside == 0, "Counted apart");
+  expect(plan.clips.size() == 3, "Three clips");
+  if (plan.clips.size() == 3) {
+    same(plan.clips[0].title, "Shift 2 of 2 \xC2\xB7 00:01:37 \xC2\xB7 0.40", "the shift's title");
+    same(plan.clips[1].title, "Candidate c1 \xC2\xB7 00:03:17 \xC2\xB7 0.38", "a candidate's title");
+    same(plan.clips[2].title, "Candidate c2 \xC2\xB7 00:04:57 \xC2\xB7 0.20", "the second candidate's");
+    expect(
+        plan.clips[1].candidate == 1 && plan.clips[1].shift == 0 && plan.clips[0].candidate == 0 &&
+            plan.clips[0].shift == 2,
+        "A clip is of a shift or of a candidate");
+    expect(
+        plan.clips[1].stay_start_ms == 200000 && plan.clips[1].stay_end_ms == 240000 &&
+            plan.clips[1].confidence == 0.38 && plan.clips[1].length_ms == 48000,
+        "A candidate's clip says what it is of");
+  }
+  ShiftList periods = with;
+  periods.periods = {{1, 100000, 250000}, {2, 290000, 1000000}};
+  plan = Review(periods);
+  same(plan.clips[1].title, "Candidate c1 \xC2\xB7 Period 1 \xC2\xB7 00:03:17 \xC2\xB7 0.38", "with its period");
+  same(plan.clips[2].title, "Candidate c2 \xC2\xB7 Period 2 \xC2\xB7 00:04:57 \xC2\xB7 0.20", "and the next one's");
+  // No other video shows a candidate.
+  plan = Plan(with, {}, Video(), Inclusion::kAll, kHour, ReviewSettings{0.8, 300000});
+  same(Clips(plan), "1@0/0, 2@97/1", "a video with the uncertain shifts has no candidates");
+  expect(plan.candidates == 0, "And counts none");
+  expect(
+      Plan(with, {}, Video(), Inclusion::kCertain, kHour, ReviewSettings{0.8, 300000}).candidates == 0,
+      "Nor a player's");
+  // A candidate a person took is a shift of his video, one he refused is off-time; the other keeps its number.
+  plan = Review(with, {On(200, 240)});
+  same(Clips(plan), "2@97/0, c2@297/1", "after the first candidate was taken");
+  expect(plan.shifts == 3 && plan.candidates == 1, "It is a shift now");
+  plan = Review(with, {Off(300, 320)});
+  same(Clips(plan), "2@97/0, c1@197/1", "after the second was refused");
+  // The clips stand by where each begins, whichever kind they are.
+  plan = Review(WithCandidates(List({{0, 60}, {100, 160, 0.4}}), {{70, 90, 0.5}}));
+  same(Clips(plan), "c1@67/0, 2@97/1", "a candidate before a shift");
+  same(Ranges(plan), "67-95, 97-165", "two ranges two seconds apart");
+  // Two that touch after lead-in and tail are one range.
+  plan = Review(WithCandidates(List({{0, 60}, {100, 160, 0.4}}), {{165, 200, 0.5}}));
+  same(Clips(plan), "2@97/0, c1@162/0", "a candidate right after a shift");
+  same(Ranges(plan), "97-205", "one range");
+  // Of a shift and a candidate that begin together the shift stands first.
+  VideoSettings long_lead = Video();
+  long_lead.lead_in_ms = 10000;
+  plan = Review(WithCandidates(List({{0, 60}, {100, 160, 0.4}}), {{96, 99, 0.5}}), {Off(80, 95)}, long_lead);
+  same(Clips(plan), "2@95/0, c1@95/0", "both begin where the player's off-time ends");
+  // A candidate is cut as a stay is: its edges move to the play, and a long stoppage inside it is cut out.
+  ShiftList played = WithCandidates(List({{0, 60}}, {{210, 220}, {300, 330}}), {{200, 340, 0.5}});
+  plan = Review(played);
+  same(Ranges(plan), "207-225, 297-335", "a candidate over a long stoppage");
+  same(Clips(plan), "c1@207/0", "one clip in two ranges");
+  expect(plan.clips[0].length_ms == 56000, "Eighteen seconds and thirty-eight");
+  // No range enters the player's off-time: a candidate of which less than half was refused shows the rest.
+  plan = Review(WithCandidates(List({{0, 60}}), {{200, 260, 0.5}}), {Off(240, 260)});
+  same(Ranges(plan), "197-240", "a candidate whose last third a person refused");
+  expect(plan.ranges[0].not_after_ms == 240000, "Its range stops at the off-time");
+  // One whose play lies wholly in off-time has nothing to show, though it is still open.
+  plan = Review(WithCandidates(List({{0, 60}}, {{280, 300}}), {{200, 300, 0.5}}), {Off(275, 300)});
+  same(Clips(plan), "none", "a candidate whose play a person refused");
+  expect(plan.candidates == 1 && plan.outside == 0, "It is counted as open, and not as outside the archive");
+  // One the archive has no picture of is outside it.
+  plan = Review(with, {}, Video(), {0, 0, 150000});
+  same(Clips(plan), "2@97/0", "an archive that ends before the candidates");
+  expect(plan.candidates == 2 && plan.outside == 2, "Both are outside");
+  // In a list of clips a candidate is cut as it stands.
+  plan = Review(WithCandidates(List({{0, 60}}, {}, "clip"), {{200, 240, 0.5}}));
+  same(Ranges(plan), "200-240", "a candidate of a list of clips");
+}
+
+// The order a plan's clips stand in, which its hash is taken over.
+void ClipOrder() {
+  // Two stays of one player that overlap, which a list may hold: the first has play only late in it, so the
+  // trim moves its start past the second's, and the second's clip begins first.
+  const std::vector<std::pair<int64_t, int64_t>> play = {{25, 58}};
+  const ShiftList sure = List({{10, 40}, {12, 16}}, play);
+  // A player's video keeps its clips as his shifts stand, one by one: the order its plan had before a review
+  // file showed candidates. Put in the order they begin, the same video would be another plan, and a video
+  // that was cut would be called out of date and cut again.
+  ClipPlan plan = Plan(sure);
+  same(Ranges(plan), "9-21, 22-45", "two stays that overlap: the ranges");
+  same(Clips(plan), "1@22/1, 2@9/0", "a player's video: the clips as his shifts stand");
+  const ShiftList unsure = List({{10, 40, 0.4}, {12, 16, 0.4}}, play);
+  same(
+      Clips(Plan(unsure, {}, Video(), Inclusion::kAll)),
+      "1@22/1, 2@9/0",
+      "a video with the uncertain shifts: as his shifts stand too");
+  // A review file's clips stand by where each begins.
+  plan = Review(unsure);
+  same(Ranges(plan), "9-21, 22-45", "the same ranges in a review file");
+  same(Clips(plan), "2@9/0, 1@22/1", "a review file: the clips by where each begins");
+  // Stays that do not overlap stand in one order either way.
+  const ShiftList apart = List({{10, 16, 0.4}, {30, 40, 0.4}}, play);
+  same(Clips(Plan(apart, {}, Video(), Inclusion::kAll)), "1@7/0, 2@27/0", "two stays apart, in a video");
+  same(Clips(Review(apart)), "1@7/0, 2@27/0", "and in a review file");
+}
+
 void Hash() {
   const ClipPlan plan = Plan(List({{100, 150}, {700, 760}}));
   std::vector<Span> ranges;
@@ -555,6 +715,10 @@ void Hash() {
   clips = plan.clips;
   clips.pop_back();
   expect(PlanSha256(name, 1000, 300000, ranges, clips) != hash, "A clip fewer");
+  // The clips are hashed in the order they stand in: the same two the other way round are another plan.
+  clips = plan.clips;
+  std::swap(clips[0], clips[1]);
+  expect(PlanSha256(name, 1000, 300000, ranges, clips) != hash, "The same clips in the other order");
   // What moves between two fields changes the hash: a name's end is not a size's beginning.
   expect(PlanSha256("a", 11, 0, {}, {}) != PlanSha256("a1", 1, 0, {}, {}), "Fields do not run into each other");
   expect(PlanSha256("a\n1:1", 0, 0, {}, {}) != PlanSha256("a", 1, 0, {}, {}), "Nor does a line end in a name");
@@ -575,6 +739,8 @@ int main() {
   ClipBounds();
   Inclusion_();
   Titles();
+  ReviewFiles();
+  ClipOrder();
   Hash();
   if (ok)
     std::cout << "shift_clips_test passed\n";

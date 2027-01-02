@@ -1605,3 +1605,14 @@ shifts:
     # twice the three seconds a boundary is known to, so a shorter piece is
     # two detections that disagree about one boundary, not a shift.
     minimum_piece_seconds: 6
+  # Which shifts a person is shown to look at, and what a list is checked for.
+  review:
+    # A shift that is less sure than this is shown for review, with every
+    # shift no read of the player's number supports and every shift a video
+    # leaves out. In eight games that was about one detected shift in eight,
+    # and 55 to 62% of the wrong shifts were among them.
+    below: 0.8
+    # A stay this long or longer is listed as a check: it is several shifts
+    # found as one more often than one. Of 3,383 hand-recorded stays of
+    # skaters in eight games, 12 lasted five minutes or more.
+    long_shift_seconds: 300

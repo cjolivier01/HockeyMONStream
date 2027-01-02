@@ -44,6 +44,15 @@ struct CorrectionSettings {
 };
 absl::StatusOr<CorrectionSettings> ResolveCorrectionSettings(const YAML::Node& baseline);
 
+// `shifts.review`: which shifts a person is shown to look at, and what a list is checked for.
+struct ReviewSettings {
+  // A shift that is less sure than this is shown for review: `below`.
+  double below = 0;
+  // A stay this long or longer is listed as a check: `long_shift_seconds`.
+  int64_t long_shift_ms = 0;
+};
+absl::StatusOr<ReviewSettings> ResolveReviewSettings(const YAML::Node& baseline);
+
 // Whether a word is one of the four kinds of archive `shifts.video.routes` and `video --route` name.
 bool IsVideoRoute(const std::string& kind);
 

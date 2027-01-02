@@ -720,6 +720,246 @@ void Clocks() {
   rate.frame_rate = std::pair<int64_t, int64_t>{30000, 1001};
   expect(CheckSameClock(rate, list, &compared).ok() && !compared, "A frame rate is no member to compare");
 }
+
+// A statement as a command makes one: `action` and `undone` are the edit's to give.
+Statement Stated(StatementKind kind, const std::string& number, int64_t start_ms, int64_t end_ms) {
+  Statement statement;
+  statement.action = 99;
+  statement.undone = true;
+  statement.kind = kind;
+  statement.side = "home";
+  statement.number = number;
+  statement.start_ms = start_ms;
+  statement.end_ms = end_ms;
+  statement.created_utc = "2026-12-29T18:04:11Z";
+  return statement;
+}
+
+// What a save of an edited tree writes and what a reader then holds, as an editor's next step begins from it.
+LoadedCorrections Saved(const LoadedCorrections& loaded, const json::Node& tree) {
+  const auto text = PrintCorrectionsForSave(loaded, tree);
+  expect(text.ok(), "The edited corrections print: " + Said(text.status()));
+  LoadedCorrections saved;
+  if (!text.ok())
+    return saved;
+  saved.corrections = *ParseCorrections(*text);
+  saved.document = *json::Parse(*text);
+  saved.sha256 = json::Sha256Hex(*text);
+  return saved;
+}
+
+// The same corrections with a tree of their own: an edit changes the tree it is given where it stands.
+LoadedCorrections Again(const LoadedCorrections& loaded) {
+  LoadedCorrections again = loaded;
+  again.document = *json::Parse(json::Print(loaded.document));
+  return again;
+}
+
+// The statements of some corrections on one line: the action, a `-` before an undone one, the kind and the
+// player: `1:on 17, -2:off-shift 8`.
+std::string Actions(const Corrections& corrections) {
+  std::string text;
+  for (const Statement& statement : corrections.statements)
+    text += (text.empty() ? "" : ", ") + std::string(statement.undone ? "-" : "") + std::to_string(statement.action) +
+        ":" +
+        (statement.kind == StatementKind::kOn            ? "on"
+             : statement.kind == StatementKind::kOffSpan ? "off-span"
+                                                         : "off-shift") +
+        " " + statement.number;
+  return text.empty() ? "none" : text;
+}
+
+// A document's text without its revision, which every save raises.
+std::string WithoutRevision(const LoadedCorrections& loaded) {
+  json::Node tree = *json::Parse(json::Print(loaded.document));
+  tree.Remove("revision");
+  return json::Print(tree);
+}
+
+void Edits() {
+  // A game without corrections: the tree an edit begins from holds the two members a save owns, first.
+  const LoadedCorrections none;
+  json::Node tree = CorrectionsTreeToEdit(none);
+  expect(tree.Names() == std::vector<std::string>({"schema", "revision"}), "The tree of no corrections");
+  // The first action takes the clock from the list in use, without its origin, which is a run's.
+  Clock list_clock;
+  list_clock.origin_ns = 300'000'000'000;
+  list_clock.origin_source = "launch.start-time-ns";
+  list_clock.frame_rate = {60000, 1001};
+  list_clock.left_offset_ns = 0;
+  list_clock.right_offset_ns = 12345678;
+  list_clock.first_chapters = {"GX010001.MP4", "GX010002.MP4"};
+  const int64_t first = AppendAction(
+      &tree,
+      none.corrections,
+      {Stated(StatementKind::kOffShift, "17", 2817000, 2889000), Stated(StatementKind::kOn, "71", 2817000, 2889000)},
+      list_clock);
+  expect(first == 1, "The first action is 1");
+  const auto printed = PrintCorrectionsForSave(none, tree);
+  expect(printed.ok(), "The first action prints: " + Said(printed.status()));
+  if (printed.ok())
+    same(
+        *printed,
+        "{\n  \"schema\" : \"hstream-shift-corrections-v1\",\n  \"revision\" : 1,\n  \"clock\" : {\n    \"frame_rate\" : "
+        "[\n      60000,\n      1001\n    ],\n    \"left_offset_ns\" : 0,\n    \"right_offset_ns\" : 12345678,\n    "
+        "\"first_chapters\" : [\n      \"GX010001.MP4\",\n      \"GX010002.MP4\"\n    ]\n  },\n  \"redo\" : [],\n  "
+        "\"statements\" : [\n    {\n      \"action\" : 1,\n      \"kind\" : \"off\",\n      \"scope\" : \"shift\",\n      "
+        "\"side\" : \"home\",\n      \"number\" : \"17\",\n      \"start_ms\" : 2817000,\n      \"end_ms\" : 2889000,\n"
+        "      \"created_utc\" : \"2026-12-29T18:04:11Z\"\n    },\n    {\n      \"action\" : 1,\n      \"kind\" : "
+        "\"on\",\n      \"side\" : \"home\",\n      \"number\" : \"71\",\n      \"start_ms\" : 2817000,\n      "
+        "\"end_ms\" : 2889000,\n      \"created_utc\" : \"2026-12-29T18:04:11Z\"\n    }\n  ]\n}\n",
+        "what a first action writes");
+  LoadedCorrections saved = Saved(none, tree);
+  same(Actions(saved.corrections), "1:off-shift 17, 1:on 71", "the action's statements, in the order given");
+  expect(!saved.corrections.statements[0].undone && saved.corrections.redo.empty(), "Applied, and nothing undone");
+
+  // A list whose clock says nothing gives the document no clock.
+  json::Node bare = CorrectionsTreeToEdit(none);
+  AppendAction(&bare, none.corrections, {Stated(StatementKind::kOffSpan, "8", 1000, 2000)}, Clock{});
+  expect(
+      !bare.Member("clock") && Saved(none, bare).corrections.statements.size() == 1,
+      "No clock from a list that has none");
+  same(Actions(Saved(none, bare).corrections), "1:off-span 8", "an off of scope span");
+  // An origin alone is nothing a game's corrections keep.
+  Clock origin_only;
+  origin_only.origin_ns = 5;
+  origin_only.origin_source = "person";
+  json::Node from_import = CorrectionsTreeToEdit(none);
+  AppendAction(&from_import, none.corrections, {Stated(StatementKind::kOn, "8", 1000, 2000)}, origin_only);
+  expect(!from_import.Member("clock"), "No clock from a list that states an origin and nothing else");
+
+  // A second action has the next number; members a later build wrote stay where they are.
+  tree = CorrectionsTreeToEdit(saved);
+  tree.Set("later", json::Node::Text("kept"));
+  tree.Member("statements").Element(0).Set("of_a_later_build", json::Node::Whole(7));
+  const int64_t second =
+      AppendAction(&tree, saved.corrections, {Stated(StatementKind::kOffSpan, "8", 912000, 925000)}, list_clock);
+  expect(second == 2, "The second action is 2");
+  saved = Saved(saved, tree);
+  same(Actions(saved.corrections), "1:off-shift 17, 1:on 71, 2:off-span 8", "two actions");
+  expect(saved.corrections.revision == 2, "The revision rose");
+  expect(
+      saved.document.Member("later").text() == "kept" &&
+          saved.document.Member("statements").Element(0).Member("of_a_later_build").whole() == 7,
+      "What a later build wrote is kept");
+  // The clock the document has is kept as it is: a list that states another offset does not change it, and
+  // a member the list has and the document lacks is gained.
+  Clock moved = list_clock;
+  moved.left_offset_ns = 400;
+  moved.input_start_times = *json::Parse("{\"GX010001.MP4\": 12.5}");
+  const LoadedCorrections fork = Again(saved);
+  tree = CorrectionsTreeToEdit(fork);
+  AppendAction(&tree, fork.corrections, {Stated(StatementKind::kOn, "8", 1, 2)}, moved);
+  LoadedCorrections gained = Saved(fork, tree);
+  expect(
+      gained.corrections.clock.left_offset_ns == 0 && gained.corrections.clock.right_offset_ns == 12345678,
+      "The document's own offsets stay");
+  expect(
+      gained.corrections.clock.input_start_times.Member("GX010001.MP4").real() == 12.5,
+      "The source starts are gained from the list");
+  expect(!gained.corrections.clock.origin_ns, "And still no origin");
+  // A document begun against a list without a clock gains the whole clock later.
+  LoadedCorrections trusted = Saved(none, bare);
+  tree = CorrectionsTreeToEdit(trusted);
+  AppendAction(&tree, trusted.corrections, {Stated(StatementKind::kOn, "8", 1, 2)}, list_clock);
+  trusted = Saved(trusted, tree);
+  expect(
+      trusted.corrections.clock.right_offset_ns == 12345678 && trusted.corrections.clock.frame_rate.has_value() &&
+          trusted.corrections.clock.first_chapters.size() == 2,
+      "A clock gained at the second save");
+  // The clock stands before what follows it where the document had none.
+  expect(
+      trusted.document.Names() == std::vector<std::string>({"schema", "revision", "redo", "statements", "clock"}),
+      "A clock that is gained later stands where a new member stands: last");
+
+  // Undo takes back the newest action whose statements are applied; redo brings back what was undone last.
+  const std::string before_undo = WithoutRevision(saved);
+  tree = CorrectionsTreeToEdit(saved);
+  auto undone = UndoAction(&tree, saved.corrections);
+  expect(undone.ok() && *undone == 2, "Undo takes back action 2");
+  LoadedCorrections after = Saved(saved, tree);
+  same(Actions(after.corrections), "1:off-shift 17, 1:on 71, -2:off-span 8", "after one undo");
+  expect(after.corrections.redo == std::vector<int64_t>({2}), "And notes it");
+  tree = CorrectionsTreeToEdit(after);
+  undone = UndoAction(&tree, after.corrections);
+  expect(undone.ok() && *undone == 1, "A second undo takes back action 1, both of its statements");
+  after = Saved(after, tree);
+  same(Actions(after.corrections), "-1:off-shift 17, -1:on 71, -2:off-span 8", "after two undos");
+  expect(after.corrections.redo == std::vector<int64_t>({2, 1}), "In the order they were undone");
+  tree = CorrectionsTreeToEdit(after);
+  const auto nothing = UndoAction(&tree, after.corrections);
+  expect(
+      absl::IsNotFound(nothing.status()) &&
+          nothing.status().message() ==
+              "the game's corrections hold no statement that is applied: there is nothing to undo",
+      "A third undo has nothing to take back: " + Said(nothing.status()));
+  auto redone = RedoAction(&tree, after.corrections);
+  expect(redone.ok() && *redone == 1, "Redo brings back what was undone last: action 1");
+  after = Saved(after, tree);
+  same(Actions(after.corrections), "1:off-shift 17, 1:on 71, -2:off-span 8", "after one redo");
+  expect(after.corrections.redo == std::vector<int64_t>({2}), "Action 2 can still be brought back");
+  tree = CorrectionsTreeToEdit(after);
+  redone = RedoAction(&tree, after.corrections);
+  expect(redone.ok() && *redone == 2, "And is");
+  after = Saved(after, tree);
+  // Two undos and two redos: the document is what it was, but for its revision.
+  same(WithoutRevision(after), before_undo, "undo and redo back to the same bytes");
+  expect(after.corrections.revision == saved.corrections.revision + 4, "Four saves later");
+  tree = CorrectionsTreeToEdit(after);
+  const auto no_redo = RedoAction(&tree, after.corrections);
+  expect(
+      absl::IsNotFound(no_redo.status()) &&
+          no_redo.status().message() ==
+              "the game's corrections hold no action that was undone and can be brought back: there is nothing to "
+              "redo",
+      "A redo with nothing undone: " + Said(no_redo.status()));
+
+  // A new action empties the list of undone actions: what was undone stays undone.
+  tree = CorrectionsTreeToEdit(after);
+  undone = UndoAction(&tree, after.corrections);
+  expect(undone.ok() && *undone == 2, "The newest action is taken back again");
+  after = Saved(after, tree);
+  tree = CorrectionsTreeToEdit(after);
+  const int64_t third =
+      AppendAction(&tree, after.corrections, {Stated(StatementKind::kOn, "9", 5000, 9000)}, list_clock);
+  expect(third == 3, "The action after an undone one has the number after it, not the same");
+  after = Saved(after, tree);
+  same(Actions(after.corrections), "1:off-shift 17, 1:on 71, -2:off-span 8, 3:on 9", "a new action after an undo");
+  expect(after.corrections.redo.empty(), "Nothing is left to bring back");
+  tree = CorrectionsTreeToEdit(after);
+  expect(absl::IsNotFound(RedoAction(&tree, after.corrections).status()), "So a redo finds nothing");
+  // Undo then passes over the undone action to the newest one that is applied.
+  undone = UndoAction(&tree, after.corrections);
+  expect(undone.ok() && *undone == 3, "Undo takes back the new action");
+  after = Saved(after, tree);
+  tree = CorrectionsTreeToEdit(after);
+  undone = UndoAction(&tree, after.corrections);
+  expect(undone.ok() && *undone == 1, "And then action 1, past the one undone before");
+  after = Saved(after, tree);
+  expect(after.corrections.redo == std::vector<int64_t>({3, 1}), "What can be brought back is those two");
+
+  // A document a hand wrote with one statement of an action undone: undo takes back the rest of it, and the
+  // list of undone actions is made where the document has none.
+  LoadedCorrections partly;
+  const std::string hand =
+      "{\"schema\": \"hstream-shift-corrections-v1\", \"revision\": 1, \"statements\": [{\"action\": 4, \"kind\": "
+      "\"on\", \"side\": \"home\", \"number\": \"17\", \"start_ms\": 1, \"end_ms\": 2, \"created_utc\": "
+      "\"2026-12-29T18:04:11Z\", \"void\": true}, {\"action\": 4, \"kind\": \"on\", \"side\": \"home\", \"number\": "
+      "\"18\", \"start_ms\": 1, \"end_ms\": 2, \"created_utc\": \"2026-12-29T18:04:11Z\"}]}";
+  partly.corrections = *ParseCorrections(hand);
+  partly.document = *json::Parse(hand);
+  tree = CorrectionsTreeToEdit(partly);
+  undone = UndoAction(&tree, partly.corrections);
+  expect(undone.ok() && *undone == 4, "An action that is half undone is undone whole");
+  partly = Saved(partly, tree);
+  same(Actions(partly.corrections), "-4:on 17, -4:on 18", "both of its statements");
+  expect(partly.corrections.redo == std::vector<int64_t>({4}), "And the list of undone actions is made");
+  // The action after actions that do not follow each other is one more than the highest.
+  tree = CorrectionsTreeToEdit(partly);
+  expect(
+      AppendAction(&tree, partly.corrections, {Stated(StatementKind::kOn, "9", 1, 2)}, Clock{}) == 5,
+      "After 4 comes 5");
+}
 } // namespace
 
 int main() {
@@ -729,6 +969,7 @@ int main() {
   Limits();
   Saves();
   Clocks();
+  Edits();
   if (ok)
     std::cout << "shift_corrections_test passed\n";
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;

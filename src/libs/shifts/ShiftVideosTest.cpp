@@ -657,6 +657,10 @@ void Sidecars() {
   std::string more = *text;
   more.replace(more.find("\"side\""), 0, "\"later\" : {\"a\": [1, 2]},\n  ");
   expect(ParseVideoSidecar(more).ok(), "A member of a later build is passed over");
+  // The clips have to be there, also where another member holds what they held.
+  std::string renamed = *text;
+  renamed.replace(renamed.find("\"clips\""), 7, "\"clipz\"");
+  same(Said(ParseVideoSidecar(renamed).status()), "INVALID_ARGUMENT: clips is missing", "a sidecar without clips");
   // From a file: a fault carries the file's path, and a file that is not there is NotFound.
   const fs::path directory = Scratch();
   Spit(directory / "a.json", *text);
@@ -1241,7 +1245,7 @@ void Plans() {
     if (none.ok())
       same(
           none->nothing,
-          "home:17 has no shift to cut: of 1 shift, 1 in the player's video, which a review file leaves out",
+          "home:17 has no shift to cut: of 1 shift, 1 not for review, which a review file leaves out",
           "why a review file holds nothing");
     SaveList(game, Imported({}));
     const auto empty = PlanOf(game);
@@ -2651,6 +2655,465 @@ void FirstState() {
           "shifts/game-a-shifts-home-17-program_4k-3-v1.mp4.hstream-shift-video.json\n",
       "everything the game holds");
 }
+// ---- Review files, a game's videos, and whether one still holds what the list says ------------------------
+
+// A sidecar's candidates on one line, as its clips: `c1@10000/0`.
+std::string Candidates(const VideoSidecar& sidecar) {
+  std::string text;
+  for (const VideoClip& row : sidecar.candidates)
+    text += (text.empty() ? "" : " ") + ("c" + std::to_string(row.shift)) + "@" + std::to_string(row.at_ms) + "/" +
+        std::to_string(row.range);
+  return text;
+}
+
+void ReviewFiles() {
+  // A review file's sidecar says where each candidate it shows is, in a list of its own after the clips.
+  VideoSidecar sidecar = Sidecar();
+  sidecar.form = "review";
+  sidecar.candidates = {
+      {3,
+       "candidate:home:17:902",
+       2,
+       902000,
+       902500,
+       1,
+       6000,
+       "Candidate c3 \xC2\xB7 Period 2 \xC2\xB7 00:10:02 \xC2\xB7 0.38"},
+      {5, "candidate:home:17:810", 0, 810000, 811000, 0, 760, "Candidate c5 \xC2\xB7 00:08:30 \xC2\xB7 0.20"}};
+  expect(ValidateVideoSidecar(sidecar).ok(), "A sidecar with candidates holds: " + Said(ValidateVideoSidecar(sidecar)));
+  const auto text = PrintVideoSidecar(sidecar);
+  expect(text.ok(), "It is written: " + Said(text.status()));
+  const std::string tail =
+      "      \"title\" : \"Shift 6 of 14\"\n    }\n  ],\n  \"candidates\" : [\n    {\n      \"candidate\" : 3,\n"
+      "      \"id\" : \"candidate:home:17:902\",\n      \"period\" : 2,\n      \"span_ms\" : [\n        902000,\n"
+      "        902500\n      ],\n      \"range\" : 1,\n      \"at_ms\" : 6000,\n"
+      "      \"title\" : \"Candidate c3 \xC2\xB7 Period 2 \xC2\xB7 00:10:02 \xC2\xB7 0.38\"\n    },\n    {\n"
+      "      \"candidate\" : 5,\n      \"id\" : \"candidate:home:17:810\",\n      \"span_ms\" : [\n        810000,\n"
+      "        811000\n      ],\n      \"range\" : 0,\n      \"at_ms\" : 760,\n"
+      "      \"title\" : \"Candidate c5 \xC2\xB7 00:08:30 \xC2\xB7 0.20\"\n    }\n  ]\n}\n";
+  expect(
+      text.ok() && text->size() > tail.size() && text->compare(text->size() - tail.size(), tail.size(), tail) == 0,
+      "The candidates stand after the clips, member by member:\n" + (text.ok() ? *text : std::string()));
+  const auto read = ParseVideoSidecar(*text);
+  expect(read.ok(), "It is read back: " + Said(read.status()));
+  if (read.ok()) {
+    same(Candidates(*read), "c3@6000/1 c5@760/0", "the candidates read back");
+    expect(
+        read->candidates[0].id == "candidate:home:17:902" && read->candidates[0].period == 2 &&
+            read->candidates[0].stay_start_ms == 902000 && read->candidates[0].stay_end_ms == 902500 &&
+            read->candidates[1].period == 0 && read->candidates[1].title == sidecar.candidates[1].title,
+        "With every member");
+    same(Clips(*read), "4@3260/0 6@5000/1", "and the clips beside them");
+    expect(*PrintVideoSidecar(*read) == *text, "What is read back is what was written");
+  }
+  // A sidecar without candidates has no such member, and one without the member has none.
+  const auto bare = PrintVideoSidecar(Sidecar());
+  expect(bare.ok() && bare->find("candidates") == std::string::npos, "A player's video's sidecar names no candidates");
+  expect(ParseVideoSidecar(*bare)->candidates.empty(), "And is read with none");
+  // A review file of candidates alone has no clip.
+  VideoSidecar alone = sidecar;
+  alone.clips.clear();
+  expect(ValidateVideoSidecar(alone).ok() && ParseVideoSidecar(*PrintVideoSidecar(alone))->clips.empty(), "No clip");
+
+  // Each rule of a candidate, by the member it names.
+  struct Fault {
+    std::string says;
+    void (*change)(VideoSidecar*);
+  };
+  const std::vector<Fault> faults = {
+      {"candidates[0].candidate must be a whole number from 1 to 1099511627776",
+       [](VideoSidecar* s) { s->candidates[0].shift = 0; }},
+      {"candidates[1].candidate must be a whole number from 1 to 1099511627776",
+       [](VideoSidecar* s) { s->candidates[1].shift = (int64_t{1} << 40) + 1; }},
+      {"candidates[0].period must be a whole number from 0 to 99",
+       [](VideoSidecar* s) { s->candidates[0].period = 100; }},
+      {"candidates[0].span_ms[0] must be a whole number from 0 to 86400000",
+       [](VideoSidecar* s) { s->candidates[0].stay_start_ms = -1; }},
+      {"candidates[0].span_ms[1] must be a whole number from 0 to 86400000",
+       [](VideoSidecar* s) { s->candidates[0].stay_end_ms = 86400001; }},
+      {"candidates[0].span_ms[1] must be after candidates[0].span_ms[0]",
+       [](VideoSidecar* s) { s->candidates[0].stay_end_ms = 902000; }},
+      {"candidates[0].id must be candidate:SIDE:NUMBER:SECOND of the video's player and the second its span begins in",
+       [](VideoSidecar* s) { s->candidates[0].id = "shift:home:17:902"; }},
+      {"candidates[0].id must be candidate:SIDE:NUMBER:SECOND of the video's player and the second its span begins in",
+       [](VideoSidecar* s) { s->candidates[0].id = "candidate:home:17:903"; }},
+      {"candidates[1].id must be candidate:SIDE:NUMBER:SECOND of the video's player and the second its span begins in",
+       [](VideoSidecar* s) { s->candidates[1].id = "candidate:away:17:810"; }},
+      {"candidates[0].range must be a whole number from 0 to 1", [](VideoSidecar* s) { s->candidates[0].range = 2; }},
+      {"candidates[0].at_ms must lie in the clip's range", [](VideoSidecar* s) { s->candidates[0].at_ms = 3999; }},
+      {"candidates[1].at_ms must lie in the clip's range", [](VideoSidecar* s) { s->candidates[1].at_ms = 4000; }},
+      {"candidates[0].title must be a line of at most 255 bytes", [](VideoSidecar* s) { s->candidates[0].title = ""; }},
+      {"candidates[0].title must be a line of at most 255 bytes",
+       [](VideoSidecar* s) { s->candidates[0].title = "two\nlines"; }},
+      // A clip's rules are said of the clips as before.
+      {"clips[0].id must be shift:SIDE:NUMBER:SECOND of the video's player and the second its stay begins in",
+       [](VideoSidecar* s) { s->clips[0].id = "candidate:home:17:812"; }},
+      {"clips[1].stay_ms[1] must be after clips[1].stay_ms[0]", [](VideoSidecar* s) { s->clips[1].stay_end_ms = 1; }},
+  };
+  for (const Fault& fault : faults) {
+    VideoSidecar changed = sidecar;
+    fault.change(&changed);
+    const absl::Status status = ValidateVideoSidecar(changed);
+    expect(absl::IsInvalidArgument(status) && status.message() == fault.says, fault.says + ": " + Said(status));
+    expect(!PrintVideoSidecar(changed).ok(), "And is not written");
+  }
+  sidecar.candidates.assign(kMaximumVideoClips + 1, sidecar.candidates[0]);
+  expect(
+      ValidateVideoSidecar(sidecar).message() == "candidates holds more than 4096 entries",
+      "A sidecar holds 4,096 candidates at most: " + Said(ValidateVideoSidecar(sidecar)));
+  // What a reader says of a document's candidates.
+  const auto with = [&](const std::string& candidates) {
+    std::string document = *bare;
+    document.insert(document.rfind("\n}"), ",\n  \"candidates\" : " + candidates);
+    return ParseVideoSidecar(document).status();
+  };
+  const std::string row =
+      "{\"candidate\": 1, \"id\": \"candidate:home:17:810\", \"span_ms\": [810000, 811000], \"range\": 0, \"at_ms\": "
+      "760, \"title\": \"Candidate c1\"}";
+  expect(with("[" + row + "]").ok(), "A document with one candidate: " + Said(with("[" + row + "]")));
+  expect(with("[]").ok(), "An empty list of candidates");
+  const std::vector<std::pair<std::string, std::string>> unread = {
+      {"{}", "candidates must be a list"},
+      {"[5]", "candidates[0] must be an object"},
+      {"[{}]", "candidates[0].candidate is missing"},
+      {"[{\"candidate\": 1}]", "candidates[0].id is missing"},
+      {"[{\"candidate\": 1, \"id\": \"candidate:home:17:810\"}]", "candidates[0].span_ms is missing"},
+      {"[{\"candidate\": 1, \"id\": \"candidate:home:17:810\", \"stay_ms\": [810000, 811000]}]",
+       "candidates[0].span_ms is missing"},
+      {"[{\"candidate\": 1, \"id\": \"candidate:home:17:810\", \"span_ms\": [810000]}]",
+       "candidates[0].span_ms must be the span's start and its end"},
+      {"[{\"candidate\": 1, \"id\": \"candidate:home:17:810\", \"span_ms\": [810000, 811000, 5]}]",
+       "candidates[0].span_ms holds more than 2 entries"},
+      {"[{\"shift\": 1, \"id\": \"candidate:home:17:810\", \"span_ms\": [810000, 811000]}]",
+       "candidates[0].candidate is missing"},
+  };
+  for (const auto& [candidates, says] : unread) {
+    const absl::Status status = with(candidates);
+    expect(
+        absl::IsInvalidArgument(status) && status.message() == says,
+        "Candidates written " + candidates + ": " + Said(status));
+  }
+
+  // A review file cut from a list with candidates: the shift for review and, beside it, the open candidate,
+  // each a row of its own list in the sidecar and a chapter of the video.
+  const fs::path game = NewGame();
+  ShiftList list = Imported({{10000, 25000}, {40000, 45000, 0.4}}, kArchive, 300000);
+  Candidate candidate;
+  candidate.start_ms = 350000;
+  candidate.end_ms = 355000;
+  candidate.decoder = "presence";
+  candidate.confidence = 0.38;
+  list.players[0].candidates = {candidate};
+  SaveList(game, list);
+  const auto review = PlanOf(game, Video(), Inclusion::kUncertain);
+  expect(review.ok(), "A review file with a candidate: " + Said(review.status()));
+  if (review.ok()) {
+    // The shift's clip ends where the candidate's begins: one range.
+    same(Ranges(review->sidecar), "337000-360000@0", "the review file's range");
+    same(Clips(review->sidecar), "2@0/0", "its shift");
+    same(Candidates(review->sidecar), "c1@10000/0", "its candidate, ten seconds in");
+    same(review->sidecar.candidates[0].id, "candidate:home:17:350", "the candidate's id");
+    same(review->sidecar.candidates[0].title, "Candidate c1 \xC2\xB7 00:00:47 \xC2\xB7 0.38", "the candidate's title");
+    expect(
+        review->sidecar.candidates[0].stay_start_ms == 350000 && review->sidecar.candidates[0].stay_end_ms == 355000,
+        "The candidate's span");
+    expect(review->clips.candidates == 1 && review->clips.clips.size() == 2, "Two clips, one of them a candidate's");
+    expect(review->splice.chapters.size() == 2, "A chapter a clip");
+    if (review->splice.chapters.size() == 2)
+      same(review->splice.chapters[1].title, "Candidate c1 \xC2\xB7 00:00:47 \xC2\xB7 0.38", "the candidate's chapter");
+    expect(
+        review->sha256 ==
+            PlanSha256(kArchive, review->sidecar.archive_size, 300000, review->asked, review->clips.clips),
+        "The plan's hash is over the candidates' clips too");
+    // The file is cut and its sidecar read back.
+    const auto source = OpenVideoSource(Request(game));
+    const auto exported = ExportPlayerVideo(*source, *review, How());
+    expect(exported.ok(), "The review file is cut: " + Said(exported.status()));
+    if (exported.ok()) {
+      const auto written = ReadVideoSidecar(exported->file.string() + kVideoSidecarSuffix);
+      expect(written.ok() && Candidates(*written) == "c1@10000/0", "Its sidecar holds the candidate");
+    }
+  }
+  // A player's video of the same list has no candidate, and its plan is another.
+  const auto copy = PlanOf(game);
+  expect(copy.ok() && copy->sidecar.candidates.empty() && copy->clips.candidates == 0, "A player's video has none");
+  // A review file of a player whose shifts are all sure holds his candidates alone.
+  const fs::path sure = NewGame();
+  list.players[0].shifts.pop_back();
+  SaveList(sure, list);
+  const auto alone_plan = PlanOf(sure, Video(), Inclusion::kUncertain);
+  expect(
+      alone_plan.ok() && alone_plan->nothing.empty(),
+      "A review file of a candidate alone: " + Said(alone_plan.status()));
+  if (alone_plan.ok()) {
+    same(Clips(alone_plan->sidecar), "", "no shift");
+    same(Candidates(alone_plan->sidecar), "c1@0/0", "one candidate");
+    same(Ranges(alone_plan->sidecar), "347000-360000@0", "its range");
+  }
+  // Which shifts are for review is the source's setting: under a bar of 0.95 the sure shift of 0.9 is too.
+  const fs::path barred = NewGame();
+  SaveList(barred, Imported({{10000, 25000, 0.9}, {40000, 45000}}, kArchive, 300000));
+  VideoSourceRequest request = Request(barred);
+  expect(
+      !PlanPlayerVideo(*OpenVideoSource(request), kPlayer, Video(), Inclusion::kUncertain)->nothing.empty(),
+      "Without a bar nothing is for review");
+  request.review = ReviewSettings{0.95, 300000};
+  const auto under = PlanPlayerVideo(*OpenVideoSource(request), kPlayer, Video(), Inclusion::kUncertain);
+  expect(under.ok() && Clips(under->sidecar) == "1@0/0", "Under a bar of 0.95 the first shift is for review");
+  same(
+      PlanPlayerVideo(*OpenVideoSource(Request(barred)), kPlayer, Video(), Inclusion::kUncertain)->nothing,
+      "home:17 has no shift to cut: of 2 shifts, 2 not for review, which a review file leaves out",
+      "why a review file holds nothing");
+
+  // A review file's clips stand by where each begins behind the fit too. A stay of 10 to 52 s over play that
+  // ends at 11.5 s and begins again at 40 s is cut in two pieces, and the range of the first cannot be cut:
+  // the player's off-time ends where it begins, and it holds no IDR picture from there on. The stay's clip
+  // then begins with its second piece, at 40 s, which is after the clip of a second stay of 28 to 30 s that
+  // lies in the stoppage. The plan had the first stay's clip first, by where it began then.
+  const fs::path moved = NewGame(Sparse());
+  ShiftList overlapping = Imported({{10000, 52000, 0.4}, {28000, 30000, 0.4}});
+  overlapping.play = std::vector<Span>{{0, 11500}, {40000, 60000}};
+  overlapping.play_source = "made-up";
+  SaveList(moved, overlapping);
+  WriteCorrections(moved, {{"span", 9000, 10000}});
+  VideoSettings pieces = Video(0, 0);
+  pieces.maximum_stoppage_ms = 10000;
+  const auto later = PlanOf(moved, pieces, Inclusion::kUncertain);
+  expect(later.ok() && later->nothing.empty(), "A review file of two stays that overlap: " + Said(later.status()));
+  if (later.ok() && later->nothing.empty()) {
+    same(
+        Ranges(later->sidecar),
+        "27000-30000@0 39000-52000@3000",
+        "the range of the first stay's first piece is left out");
+    expect(later->unstartable == 0, "The first stay keeps its second piece, so it is not counted as left out");
+    same(Clips(later->sidecar), "2@1000/0 1@4000/1", "the clips by where each begins now");
+    expect(
+        later->clips.clips.size() == 2 && later->clips.clips[0].shift == 2 && later->clips.clips[1].shift == 1 &&
+            later->clips.clips[1].start_ms == 40000,
+        "The plan's clips stand in that order, the first stay's from 40 s");
+    same(
+        later->sidecar.clips[1].title,
+        "Shift 1 of 2 \xC2\xB7 00:00:40 \xC2\xB7 0.40",
+        "its title says where it begins");
+    expect(
+        later->splice.chapters.size() == 2 && later->splice.chapters[0].title == later->sidecar.clips[0].title,
+        "The chapters are in the order of the clips");
+    expect(
+        later->sha256 == PlanSha256(kArchive, later->sidecar.archive_size, 0, later->asked, later->clips.clips),
+        "The plan's hash is over the clips in that order");
+  }
+  // A video with the uncertain shifts holds the same two clips as his shifts stand, the first stay's first.
+  const auto as_shifts = PlanOf(moved, pieces, Inclusion::kAll);
+  expect(
+      as_shifts.ok() && as_shifts->nothing.empty() && Clips(as_shifts->sidecar) == "1@4000/1 2@1000/0",
+      "A video of the same two stays keeps the order of his shifts: " +
+          (as_shifts.ok() ? Clips(as_shifts->sidecar) : Said(as_shifts.status())));
+}
+
+void GameVideos() {
+  // What stands under GAME/shifts, by the sidecars that read.
+  const fs::path game = Scratch() / "game-a";
+  expect(ListVideos(game).videos.empty() && !ListVideos(game).more, "A game without the directory has no videos");
+  const fs::path videos = game / kVideoDirectory;
+  fs::create_directories(videos);
+  expect(ListVideos(game).videos.empty() && ListVideos(game).unread.empty(), "Nor has one with an empty directory");
+  const auto put = [&](const std::string& name, const std::string& created, bool with_video = true) {
+    VideoSidecar sidecar = Sidecar();
+    sidecar.created_utc = created;
+    Spit(videos / (name + kVideoSidecarSuffix), *PrintVideoSidecar(sidecar));
+    if (with_video)
+      Spit(videos / name, "a video");
+  };
+  const std::string t0 = "2026-12-29T19:00:00Z", t1 = "2026-12-29T19:30:00Z", t2 = "2026-12-29T20:00:00Z";
+  put("a-v2.mp4", t2);
+  put("a-v10.mp4", t2);
+  put("a-v1.mp4", t1);
+  put("b.mp4", t2);
+  put("c-v3.mp4", t0, false);
+  put("e-vx.mp4", t2);
+  put("g-v1234567890.mp4", t2);
+  put("h-v123456789.mp4", t2);
+  // Names that end otherwise, are shorter than an ending, or are digits alone have no version.
+  put("i-v3.mov", t2);
+  put("v1", t2);
+  put("7.mp4", t2);
+  // And a name that is a version and nothing before it has that version.
+  put("-v7.mp4", t2);
+  Spit(videos / (std::string("d-v1.mp4") + kVideoSidecarSuffix), "{");
+  Spit(videos / "d-v1.mp4", "a video");
+  Spit(videos / "f-v4.mp4", "a video without a sidecar");
+  Spit(videos / "notes.txt", "a file of somebody's");
+  Spit(videos / kVideoSidecarSuffix, "a file that is named as a sidecar of nothing is");
+  fs::create_directory(videos / "c-v3.mp4");
+  const PublishedVideos found = ListVideos(game);
+  std::string order;
+  for (const PublishedVideo& video : found.videos)
+    order += video.file_name + ":" + std::to_string(video.version) + (video.present ? " " : "(absent) ");
+  // The oldest first by the time each sidecar states, then by version, then by name. A name's version is the
+  // K of its -vK.mp4, nine digits at most.
+  same(
+      order,
+      "c-v3.mp4:3(absent) a-v1.mp4:1 7.mp4:0 b.mp4:0 e-vx.mp4:0 g-v1234567890.mp4:0 i-v3.mov:0 v1:0 a-v2.mp4:2 "
+      "-v7.mp4:7 a-v10.mp4:10 h-v123456789.mp4:123456789 ",
+      "the game's videos, the oldest first");
+  expect(
+      found.unread == std::vector<std::string>({std::string("d-v1.mp4") + kVideoSidecarSuffix}) && !found.more,
+      "A sidecar that does not read is named and passed over");
+  expect(found.videos[0].sidecar.created_utc == t0 && found.videos[1].sidecar.side == "home", "Each with its sidecar");
+  // A directory of more sidecars than are read says so.
+  const fs::path many = Scratch() / "game-b";
+  fs::create_directories(many / kVideoDirectory);
+  const std::string one = *PrintVideoSidecar(Sidecar());
+  for (size_t i = 0; i <= kMaximumListedVideos; ++i)
+    Spit(many / kVideoDirectory / ("p-v" + std::to_string(i + 1) + ".mp4" + kVideoSidecarSuffix), one);
+  const PublishedVideos most = ListVideos(many);
+  expect(
+      most.videos.size() == kMaximumListedVideos && most.more,
+      "4,096 sidecars are read, and more are said to be there");
+  // Which are read is by their names, whatever order the file system lists them in: the last name is left out.
+  bool last = false, before_last = false;
+  for (const PublishedVideo& video : most.videos) {
+    last = last || video.file_name == "p-v999.mp4";
+    before_last = before_last || video.file_name == "p-v998.mp4";
+  }
+  expect(!last && before_last, "The sidecar whose name stands last is the one that is not read");
+  expect(kMaximumListedVideos == 4096, "The limit as the document states it");
+}
+
+void StillCurrent() {
+  // Whether a cut made now would write the video a sidecar is of: `video`'s own decision, asked of any video.
+  // A minute of archive; play from 2 s to 30 s and from 34 s on, so the stay from 31 s lies in a stoppage for
+  // its first three seconds.
+  const fs::path game = NewGame();
+  ShiftList list = Imported({{2000, 8000}, {14000, 20000, 0.4}, {31000, 40000, 0.9}});
+  list.play = std::vector<Span>{{2000, 30000}, {34000, 60000}};
+  list.play_source = "imported";
+  Candidate candidate;
+  candidate.start_ms = 50000;
+  candidate.end_ms = 54000;
+  candidate.confidence = 0.38;
+  candidate.decoder = "presence";
+  list.players[0].candidates = {candidate};
+  SaveList(game, list);
+  VideoSourceRequest request = Request(game);
+  request.review = ReviewSettings{0.8, 300000};
+  auto source = OpenVideoSource(request);
+  expect(source.ok(), "The source opens: " + Said(source.status()));
+  if (!source.ok())
+    return;
+  const auto say = [](StatementKind kind, int64_t start_ms, int64_t end_ms, const std::string& number = "17") {
+    Statement statement;
+    statement.action = 1;
+    statement.kind = kind;
+    statement.side = "home";
+    statement.number = number;
+    statement.start_ms = start_ms;
+    statement.end_ms = end_ms;
+    return statement;
+  };
+  // The list as some statements leave it.
+  const auto with = [&](const std::vector<Statement>& statements) {
+    Corrections corrections;
+    corrections.statements = statements;
+    source->effective = EffectiveShifts(source->list, corrections, kCorrect);
+  };
+  // The sidecar of a video cut now.
+  const auto cut = [&](Inclusion inclusion, const VideoSettings& settings = Video()) {
+    const auto plan = PlanPlayerVideo(*source, kPlayer, settings, inclusion);
+    expect(plan.ok() && !plan->sidecar.plan_sha256.empty(), "A plan to hold a video to: " + Said(plan.status()));
+    return plan.ok() ? plan->sidecar : VideoSidecar();
+  };
+  const auto current = [&](const VideoSidecar& sidecar,
+                           const std::vector<Statement>& statements = {},
+                           const VideoSettings& settings = Video()) {
+    with(statements);
+    const bool answer = IsCurrentCut(*source, sidecar, settings);
+    with({});
+    return answer;
+  };
+  const VideoSidecar copy = cut(Inclusion::kCertain), all = cut(Inclusion::kAll), review = cut(Inclusion::kUncertain);
+  same(Clips(copy), "1@0/0 3@13000/1", "the player's video holds the two sure shifts");
+  same(Ranges(copy), "0-13000@0 31000-45000@13000", "in two ranges, the second trimmed to the play");
+  same(Clips(all), "1@0/0 2@11000/0 3@25000/1", "the one with the uncertain shift holds three");
+  expect(review.clips.size() == 1 && review.candidates.size() == 1, "The review file: a shift and a candidate");
+  expect(current(copy), "A player's video that was just cut");
+  expect(current(all), "One that was cut with the uncertain shifts");
+  expect(current(review), "A review file that was just cut");
+  VideoSettings untrimmed = Video();
+  untrimmed.trim_to_play = false;
+  const VideoSidecar whole = cut(Inclusion::kCertain, untrimmed);
+  expect(whole.plan_sha256 != copy.plan_sha256, "A cut without trimming is another cut");
+  expect(current(whole), "And is what --no-trim would cut now");
+  expect(current(whole, {}, untrimmed), "Settings that do not trim find their own cut");
+  expect(!current(copy, {}, untrimmed), "And not the trimmed one, which no command would cut under them");
+  expect(!current(copy, {}, Video(1000, 5000)), "A video cut with another lead-in than the settings have now");
+  expect(!current(cut(Inclusion::kCertain, Video(3000, 2000))), "Or with another tail");
+  VideoSidecar elsewhere = copy;
+  elsewhere.archive_name = "game-a-program_output-with-audio-3.mp4";
+  expect(!current(elsewhere), "A video that was cut from another archive");
+  VideoSidecar others = copy;
+  others.number = "71";
+  expect(!current(others), "A video of a player the list does not hold");
+  VideoSidecar unhashed = copy;
+  unhashed.plan_sha256.clear();
+  expect(!current(unhashed), "A sidecar without a plan's hash");
+  // Nor is it the cut of a player with nothing to cut, whose plan has no hash either.
+  expect(
+      !current(
+          unhashed,
+          {say(StatementKind::kOffShift, 2000, 8000),
+           say(StatementKind::kOffShift, 14000, 20000),
+           say(StatementKind::kOffShift, 31000, 40000)}),
+      "A sidecar without a hash and a player without a shift");
+  // A review file is not held to what a player's video holds, nor the other way round.
+  VideoSidecar copy_as_review = copy;
+  copy_as_review.form = "review";
+  expect(!current(copy_as_review), "The sure shifts are no review file");
+  VideoSidecar review_as_copy = review;
+  review_as_copy.form = "copy";
+  expect(!current(review_as_copy), "And the shifts for review no player's video");
+
+  // What a person said since.
+  expect(!current(copy, {say(StatementKind::kOffShift, 31000, 40000)}), "A shift of the video was dropped");
+  expect(!current(copy, {say(StatementKind::kOn, 14000, 20000)}), "A shift the video lacks was confirmed");
+  expect(current(all, {say(StatementKind::kOn, 14000, 20000)}), "The video with every shift is then the cut");
+  expect(!current(copy, {say(StatementKind::kOffSpan, 9000, 11000)}), "Time one of its ranges shows was removed");
+  expect(current(copy, {say(StatementKind::kOffSpan, 20000, 25000)}), "Time no range shows was removed");
+  expect(!current(copy, {say(StatementKind::kOffSpan, 12999, 13900)}), "A millisecond of a range's last picture");
+  expect(current(copy, {say(StatementKind::kOffSpan, 13000, 13900)}), "Time that begins where a range ends");
+  // Off-time over a whole shift takes it out of the list, so the shifts after it have other numbers and the
+  // video other chapters.
+  expect(!current(copy, {say(StatementKind::kOffSpan, 13000, 20000)}), "Time that holds a shift the video lacks");
+  expect(current(copy, {say(StatementKind::kOffShift, 2000, 8000, "8")}), "A word of another player");
+  expect(!current(copy, {say(StatementKind::kOn, 46000, 52000)}), "A shift a person added");
+  // A stay that grows where no play is cuts to the same video: the three seconds before the puck drops.
+  expect(
+      current(copy, {say(StatementKind::kOn, 30000, 31000)}),
+      "A stay that begins a second earlier, in the stoppage, is the same cut");
+  expect(!current(whole, {say(StatementKind::kOn, 30000, 31000)}), "Which a cut without trimming is not");
+  expect(!current(copy, {say(StatementKind::kOn, 40000, 41000)}), "One that ends a second later, in play, is another");
+
+  // A video that is cut beside time a person removed is current as soon as it is cut: its range ends with
+  // the last picture that begins before that time, which is on the screen a little into it.
+  const std::vector<Statement> left_early = {say(StatementKind::kOffSpan, 37990, 45000)};
+  with(left_early);
+  const VideoSidecar after = cut(Inclusion::kCertain);
+  with({});
+  same(Ranges(after), "0-13000@0 31000-38000@13000", "the cut beside the off-time ends on a whole picture");
+  expect(current(after, left_early), "And is the cut of now");
+  expect(!current(after), "Without the statement it is not");
+  expect(!current(copy, left_early), "Nor is the first video with it");
+
+  // A review file: the shifts for review and the open candidates.
+  expect(!current(review, {say(StatementKind::kOn, 50000, 54000)}), "After the candidate was taken");
+  expect(!current(review, {say(StatementKind::kOffSpan, 50000, 54000)}), "After it was refused");
+  expect(!current(review, {say(StatementKind::kOn, 14000, 20000)}), "After its shift was confirmed");
+  expect(!current(review, {say(StatementKind::kOffSpan, 56000, 58000)}), "After time in its tail was removed");
+  expect(current(review, {say(StatementKind::kOffSpan, 26000, 28000)}), "A word of other time leaves it");
+  source->review = ReviewSettings{0.95, 300000};
+  expect(!current(review), "Under a higher bar a review file holds more");
+  expect(current(copy), "Which a player's video does not read");
+}
 } // namespace
 
 int main() {
@@ -2668,6 +3131,9 @@ int main() {
   Refusals();
   Looks();
   FirstState();
+  ReviewFiles();
+  GameVideos();
+  StillCurrent();
   if (ok)
     std::cout << "shift_videos_test passed\n";
   return ok ? EXIT_SUCCESS : EXIT_FAILURE;

@@ -88,6 +88,10 @@ struct VideoSidecar {
   int64_t corrections_revision = 0; // 0: the game had no corrections
   std::vector<VideoRange> ranges;
   std::vector<VideoClip> clips;
+  // The candidates a review file shows, the document's `candidates`: for each, `shift` is the candidate's
+  // number among the player's candidates in the list, `id` is candidate:SIDE:NUMBER:SECOND, and the stay is
+  // the candidate's span, the document's `span_ms`. A player's video has none, and its sidecar no such member.
+  std::vector<VideoClip> candidates;
 };
 // The rules a sidecar keeps. The ranges tile the video: the first begins at 0, each next where the one
 // before ends, and the last ends with the video.
@@ -98,6 +102,30 @@ absl::StatusOr<VideoSidecar> ReadVideoSidecar(const std::filesystem::path& file)
 // The game time of a position in the video, both in milliseconds: the range that holds the position, and as
 // far into it. nullopt for a position the video does not have.
 std::optional<int64_t> GameTimeAt(const VideoSidecar& sidecar, int64_t position_ms);
+
+// ---- The videos a game has ----------------------------------------------------------------------------------
+
+// How many sidecars of a game's video directory are read at most.
+inline constexpr size_t kMaximumListedVideos = 4096;
+
+// A video of GAME/shifts by its sidecar.
+struct PublishedVideo {
+  std::string file_name; // the video's name in GAME/shifts
+  int64_t version = 0; // the K of its name's `-vK.mp4`; 0 for a name that has none
+  bool present = false; // whether the video stands beside its sidecar
+  VideoSidecar sidecar;
+};
+struct PublishedVideos {
+  // The videos whose sidecars read, the oldest first: by the time their sidecars state, then by version and
+  // by name.
+  std::vector<PublishedVideo> videos;
+  // The sidecars that do not read, by their file names, and whether the directory holds more sidecars than
+  // are read.
+  std::vector<std::string> unread;
+  bool more = false;
+};
+// What stands under GAME/shifts. A game without the directory has no videos.
+PublishedVideos ListVideos(const std::filesystem::path& game);
 
 // ---- What a command reads once ----------------------------------------------------------------------------
 
@@ -112,6 +140,8 @@ struct VideoSourceRequest {
   std::string archive, route;
   std::vector<std::string> routes;
   CorrectionSettings correct;
+  // Which shifts are for review, which is what a review file holds.
+  ReviewSettings review;
 };
 
 // A game's list with its corrections applied, and the archive a video is cut from.
@@ -123,6 +153,7 @@ struct VideoSource {
   int64_t corrections_revision = 0;
   std::string corrections_sha256; // empty where the game has no corrections
   EffectiveList effective;
+  ReviewSettings review; // the request's
   std::string archive_name;
   std::filesystem::path archive_path;
   std::string route; // as a video's name has it
@@ -176,6 +207,13 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
     const PlayerKey& player,
     const VideoSettings& settings,
     Inclusion inclusion);
+
+// Whether a cut made now would write the video a sidecar is of: a plan of the sidecar's player from this
+// source has the hash the sidecar records, which is how `video` itself knows that nothing is to be cut. A
+// player's video is held to the two plans it can have been cut by, of the shifts a player's video holds and
+// of all that stand; a review file to its own; each also as `--no-trim` cuts it. Answered no for a video that
+// was cut from another archive than the source's, and for one of a player the list does not hold.
+bool IsCurrentCut(const VideoSource& source, const VideoSidecar& sidecar, const VideoSettings& settings);
 
 // Whether what a cut copies keeps to the off-time beside each range. `copied` is the cut's own account of
 // each range, positions in the archive in nanoseconds: none may begin on a picture from before the end of

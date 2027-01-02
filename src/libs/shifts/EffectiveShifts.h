@@ -10,8 +10,8 @@
 #include "hstream/src/libs/shifts/ShiftSettings.h"
 
 // A list's shifts as a person's statements leave them. This is how whatever shows a person shifts or cuts
-// them reads a list: never without the game's corrections applied. (`hstream-shifts list` still prints a list
-// as it was written; `video` reads through this.) The function is pure. A statement names a span of game time
+// them reads a list: never without the game's corrections applied. (`hstream-shifts list`, `video` and
+// `correct` read a list's shifts through this.) The function is pure. A statement names a span of game time
 // and no shift, so it is applied to whatever list is read, a later detection's too. Its span holds under any
 // list: an `off`'s is off-time and an `on`'s is time on the ice, until a later statement says otherwise. A
 // shift that an `off` of scope `shift` dropped is dropped under another list too while the statement covers
