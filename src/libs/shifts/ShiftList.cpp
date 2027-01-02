@@ -150,6 +150,30 @@ void CheckTeam(const std::string& place, const TeamReport& team, Rules* rules) {
     rules->Number(At(place + ".never_read", i), team.never_read[i]);
 }
 
+// The rules of a look, which a shift and a candidate keep alike: `best` is its place in the document, and
+// `inside` says what it has to lie in, from `start_ms` up to `end_ms`.
+void CheckLook(
+    const std::string& best,
+    const Look& look,
+    int64_t start_ms,
+    int64_t end_ms,
+    const char* inside,
+    Rules* rules) {
+  rules->Require(look.time_ms >= start_ms && look.time_ms < end_ms, best + ".time_ms", inside);
+  rules->Range(best + ".sample_id", look.sample_id, 1, kMaximumCount);
+  for (const auto& [name, box] : {std::pair{".box", look.box}, std::pair{".archive_box", look.archive_box}}) {
+    for (size_t side = 0; side < 2; ++side)
+      rules->Range(At(best + name, side), box[side], -1'000'000, 1'000'000);
+    for (size_t side = 2; side < 4; ++side)
+      rules->Range(At(best + name, side), box[side], 1, 1'000'000);
+  }
+  rules->Require(
+      !look.text.empty() && look.text.size() <= 2 && Digit(look.text[0]) && Digit(look.text.back()),
+      best + ".text",
+      "must be the one or two digits that were read");
+  rules->Share(best + ".confidence", look.confidence);
+}
+
 void CheckPlayer(const std::string& place, const Player& player, Rules* rules) {
   rules->Side(place + ".side", player.side);
   rules->Number(place + ".number", player.number);
@@ -170,24 +194,8 @@ void CheckPlayer(const std::string& place, const Player& player, Rules* rules) {
     rules->Range(row + ".reads", shift.reads, 0, kMaximumCount);
     rules->Share(row + ".votes", shift.votes, 16.0);
     rules->Share(row + ".posterior", shift.posterior);
-    if (shift.best_look) {
-      const Look& look = *shift.best_look;
-      const std::string best = row + ".best_look";
-      rules->Require(
-          look.time_ms >= shift.start_ms && look.time_ms < shift.end_ms, best + ".time_ms", "must be inside its shift");
-      rules->Range(best + ".sample_id", look.sample_id, 1, kMaximumCount);
-      for (const auto& [name, box] : {std::pair{".box", look.box}, std::pair{".archive_box", look.archive_box}}) {
-        for (size_t side = 0; side < 2; ++side)
-          rules->Range(At(best + name, side), box[side], -1'000'000, 1'000'000);
-        for (size_t side = 2; side < 4; ++side)
-          rules->Range(At(best + name, side), box[side], 1, 1'000'000);
-      }
-      rules->Require(
-          !look.text.empty() && look.text.size() <= 2 && Digit(look.text[0]) && Digit(look.text.back()),
-          best + ".text",
-          "must be the one or two digits that were read");
-      rules->Share(best + ".confidence", look.confidence);
-    }
+    if (shift.best_look)
+      CheckLook(row + ".best_look", *shift.best_look, shift.start_ms, shift.end_ms, "must be inside its shift", rules);
   }
   rules->Limit(place + ".candidates", player.candidates.size(), kMaximumCandidatesAPlayer);
   for (size_t i = 0; i < player.candidates.size(); ++i) {
@@ -202,6 +210,14 @@ void CheckPlayer(const std::string& place, const Player& player, Rules* rules) {
     rules->Share(row + ".confidence", candidate.confidence);
     rules->Range(row + ".reads", candidate.reads, 0, kMaximumCount);
     rules->Share(row + ".posterior", candidate.posterior);
+    if (candidate.best_look)
+      CheckLook(
+          row + ".best_look",
+          *candidate.best_look,
+          candidate.start_ms,
+          candidate.end_ms,
+          "must be inside its candidate",
+          rules);
   }
 }
 
@@ -217,6 +233,22 @@ std::array<int64_t, 4> Box(Fields* fields, const char* name, absl::Status* fault
   return box;
 }
 
+// The `best_look` of a shift or of a candidate, where it has one.
+std::optional<Look> ReadLook(Fields* fields, absl::Status* fault) {
+  const Node best = fields->ObjectIf("best_look");
+  if (!best)
+    return std::nullopt;
+  Fields look(best, fields->Place("best_look"), fault);
+  Look read;
+  read.time_ms = look.Whole("time_ms", INT64_MIN, INT64_MAX);
+  read.sample_id = look.Whole("sample_id", INT64_MIN, INT64_MAX);
+  read.box = Box(&look, "box", fault);
+  read.archive_box = Box(&look, "archive_box", fault);
+  read.text = look.Text("text", kMaximumTextBytes);
+  read.confidence = look.Real("confidence", 0, 1);
+  return read;
+}
+
 Shift ReadShift(const Node& node, const std::string& place, absl::Status* fault) {
   Fields fields(node, place, fault);
   Shift shift;
@@ -227,17 +259,7 @@ Shift ReadShift(const Node& node, const std::string& place, absl::Status* fault)
   shift.reads = fields.WholeIf("reads", INT64_MIN, INT64_MAX);
   shift.votes = fields.RealIf("votes", 0, 16);
   shift.posterior = fields.RealIf("posterior", 0, 1);
-  if (const Node best = fields.ObjectIf("best_look")) {
-    Fields look(best, fields.Place("best_look"), fault);
-    Look read;
-    read.time_ms = look.Whole("time_ms", INT64_MIN, INT64_MAX);
-    read.sample_id = look.Whole("sample_id", INT64_MIN, INT64_MAX);
-    read.box = Box(&look, "box", fault);
-    read.archive_box = Box(&look, "archive_box", fault);
-    read.text = look.Text("text", kMaximumTextBytes);
-    read.confidence = look.Real("confidence", 0, 1);
-    shift.best_look = read;
-  }
+  shift.best_look = ReadLook(&fields, fault);
   return shift;
 }
 
@@ -250,6 +272,7 @@ Candidate ReadCandidate(const Node& node, const std::string& place, absl::Status
   candidate.confidence = fields.Real("confidence", 0, 1);
   candidate.reads = fields.WholeIf("reads", INT64_MIN, INT64_MAX);
   candidate.posterior = fields.RealIf("posterior", 0, 1);
+  candidate.best_look = ReadLook(&fields, fault);
   return candidate;
 }
 
@@ -312,6 +335,18 @@ Node Texts(const std::vector<std::string>& texts) {
   for (const std::string& text : texts)
     array.Add(Node::Text(text));
   return array;
+}
+
+// A look as the document has it under `best_look`, a shift's and a candidate's alike.
+Node BuildLook(const Look& look) {
+  Node built = Node::Object();
+  built.Set("time_ms", Node::Whole(look.time_ms));
+  built.Set("sample_id", Node::Whole(look.sample_id));
+  built.Set("box", Numbers(look.box.data(), 4));
+  built.Set("archive_box", Numbers(look.archive_box.data(), 4));
+  built.Set("text", Node::Text(look.text));
+  built.Set("confidence", Node::Confidence(look.confidence));
+  return built;
 }
 
 Node BuildTeam(const TeamReport& team) {
@@ -436,16 +471,8 @@ Node BuildList(const ShiftList& list) {
       SetIf(&entry, "reads", shift.reads);
       SetIf(&entry, "votes", shift.votes);
       SetIf(&entry, "posterior", shift.posterior);
-      if (shift.best_look) {
-        Node look = Node::Object();
-        look.Set("time_ms", Node::Whole(shift.best_look->time_ms));
-        look.Set("sample_id", Node::Whole(shift.best_look->sample_id));
-        look.Set("box", Numbers(shift.best_look->box.data(), 4));
-        look.Set("archive_box", Numbers(shift.best_look->archive_box.data(), 4));
-        look.Set("text", Node::Text(shift.best_look->text));
-        look.Set("confidence", Node::Confidence(shift.best_look->confidence));
-        entry.Set("best_look", look);
-      }
+      if (shift.best_look)
+        entry.Set("best_look", BuildLook(*shift.best_look));
       shifts.Add(entry);
     }
     row.Set("shifts", shifts);
@@ -459,6 +486,8 @@ Node BuildList(const ShiftList& list) {
         entry.Set("confidence", Node::Confidence(candidate.confidence));
         SetIf(&entry, "reads", candidate.reads);
         SetIf(&entry, "posterior", candidate.posterior);
+        if (candidate.best_look)
+          entry.Set("best_look", BuildLook(*candidate.best_look));
         candidates.Add(entry);
       }
       row.Set("candidates", candidates);

@@ -184,13 +184,16 @@ int64_t Whole(double value, int64_t low, int64_t high) {
   return std::llround(value);
 }
 
-// The surest look of a shift as the list keeps it; nothing where no look of the shift has a place in the
-// archive's picture.
+// The surest look of a shift or of a candidate as the list keeps it: of the skater's own looks in the seconds
+// from `start` up to `end` of the solver's grid, which the list has from `start_ms` up to `end_ms`. Nothing
+// where none of them has a place in the archive's picture.
 std::optional<Look> BestLook(
     const Evidence& evidence,
     const std::vector<OwnLook>& own,
-    const SolverVotedShift& voted,
-    const Shift& shift,
+    int64_t start,
+    int64_t end,
+    int64_t start_ms,
+    int64_t end_ms,
     const SolveClock& clock) {
   const std::optional<int64_t> width = StatedWhole(evidence.meta, evidence_key::kArchiveWidth);
   const std::optional<int64_t> height = StatedWhole(evidence.meta, evidence_key::kArchiveHeight);
@@ -198,7 +201,7 @@ std::optional<Look> BestLook(
     return std::nullopt;
   const OwnLook* best = nullptr;
   for (const OwnLook& look : own) {
-    if (look.second < voted.start || look.second >= voted.end)
+    if (look.second < start || look.second >= end)
       continue;
     const EvidenceInstant& instant = evidence.instants[static_cast<size_t>(evidence.looks[look.look].k)];
     // A look of an instant without a Program camera has no place in the picture.
@@ -214,8 +217,8 @@ std::optional<Look> BestLook(
   const EvidenceLook& seen = evidence.looks[best->look];
   const EvidenceInstant& instant = evidence.instants[static_cast<size_t>(seen.k)];
   Look look;
-  // Inside its shift, whatever a millisecond's rounding makes of the instant's time.
-  look.time_ms = std::min(std::max(clock.Ms(instant.pts_ns), shift.start_ms), shift.end_ms - 1);
+  // Inside its shift or its candidate, whatever a millisecond's rounding makes of the instant's time.
+  look.time_ms = std::min(std::max(clock.Ms(instant.pts_ns), start_ms), end_ms - 1);
   look.sample_id = instant.sample_id;
   look.text = best->text.str();
   look.confidence = best->confidence;
@@ -591,7 +594,7 @@ absl::StatusOr<SolveResult> SolveToList(
       shift.reads = voted.reads;
       shift.votes = RoundDecimals(voted.votes, 3);
       shift.posterior = RoundDecimals(voted.posterior, 3);
-      shift.best_look = BestLook(*evidence, own[i], voted, shift, *clock);
+      shift.best_look = BestLook(*evidence, own[i], voted.start, voted.end, shift.start_ms, shift.end_ms, *clock);
       result.inferred += shift.inferred;
       player.shifts.push_back(shift);
     }
@@ -603,6 +606,10 @@ absl::StatusOr<SolveResult> SolveToList(
       candidate.confidence = RoundDecimals(found.confidence, 3);
       candidate.reads = found.reads;
       candidate.posterior = RoundDecimals(found.posterior, 3);
+      // A candidate that has reads keeps the surest of them, as a shift does: it is what a person is shown
+      // of it before he answers it.
+      candidate.best_look =
+          BestLook(*evidence, own[i], found.start, found.end, candidate.start_ms, candidate.end_ms, *clock);
       player.candidates.push_back(candidate);
     }
     ++result.skaters;

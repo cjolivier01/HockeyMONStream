@@ -53,8 +53,9 @@ struct Span {
   int64_t start_ms = 0, end_ms = 0;
 };
 
-// The surest read of a player's number inside a shift: when, on which sample of the run, where on the canvas
-// and where in the pixels of the list's own archive (left, top, width, height), and what was read.
+// The surest read of a player's number inside a shift or a candidate: when, on which sample of the run, where
+// on the canvas and where in the pixels of the list's own archive (left, top, width, height), and what was
+// read.
 struct Look {
   int64_t time_ms = 0, sample_id = 0;
   std::array<int64_t, 4> box{}, archive_box{};
@@ -81,6 +82,8 @@ struct Candidate {
   double confidence = 0;
   std::optional<int64_t> reads;
   std::optional<double> posterior;
+  // Where it has reads: the surest of them, as a shift has its own.
+  std::optional<Look> best_look;
 };
 
 struct Player {

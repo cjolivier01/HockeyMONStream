@@ -112,7 +112,8 @@ struct SolveResult {
 //   `best_look`: of the looks that count for the shift's reads, the one the reader is surest of, the
 //   first of those that are as sure: its instant's game time and sample, its box on the canvas and in the
 //   archive's picture, in whole pixels. A look whose instant has no Program camera has no place in the
-//   picture and is passed over, and so is every look where the evidence states no picture size.
+//   picture and is passed over, and so is every look where the evidence states no picture size. A
+//   candidate has one by the same rule, of the looks that count for its reads.
 // NotFound where the roster lists no player of either side. InvalidArgument for a roster the solver cannot take, a
 // setting or a model a decoder cannot run with, an evidence whose rows a table rules out or that lacks what a list must
 // state of its run (`game.id`, `run.id`, `database.name`, `run.samples`), and one whose names a list cannot state

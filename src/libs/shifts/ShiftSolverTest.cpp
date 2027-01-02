@@ -1472,6 +1472,7 @@ void TheList() {
   Expect(list.players.size() == 20 && result.skaters == 20, "Twenty players");
   const std::vector<int> numbers = {11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 31, 32, 33, 34, 35, 36, 37, 38, 39, 41};
   int64_t shifts = 0, candidates = 0, looks = 0, inferred = 0, first_second = 0;
+  int64_t candidate_looks = 0, candidates_unread = 0;
   for (size_t i = 0; i < std::min<size_t>(list.players.size(), 20); ++i) {
     const Player& player = list.players[i];
     const std::string who = player.side + ":" + player.number;
@@ -1525,6 +1526,12 @@ void TheList() {
               candidate.confidence == RoundDecimals(found.confidence, 3) &&
               candidate.posterior == RoundDecimals(found.posterior, 3),
           who + ": a candidate as the vote has it");
+      // A candidate's look: one where it has a read, none without (ExpectLooks holds which look it is).
+      Expect(
+          candidate.best_look.has_value() == (found.reads > 0),
+          who + ": a look for a candidate with a read, none without");
+      candidate_looks += candidate.best_look.has_value();
+      candidates_unread += found.reads == 0;
     }
     shifts += static_cast<int64_t>(player.shifts.size());
     candidates += static_cast<int64_t>(player.candidates.size());
@@ -1534,6 +1541,12 @@ void TheList() {
           result.inferred == inferred && result.seconds == 346,
       "What a solve counts: the shifts, the candidates, the guesses, the seconds");
   Expect(looks == 50 && inferred == 0, "Every shift of this game has a read, and so a look");
+  std::cout << "the list: " << candidates << " candidates, " << candidate_looks << " with a look and "
+            << candidates_unread << " without a read\n";
+  Expect(
+      candidate_looks + candidates_unread == candidates,
+      "A candidate has a look or no read: " + std::to_string(candidate_looks) + " with a look, " +
+          std::to_string(candidates_unread) + " without a read");
   Expect(first_second == 10, "Ten shifts begin in the grid's first second, and so with the run");
   // The same run where it begins at the game's first millisecond: those ten shifts begin at 0.
   {
@@ -2241,8 +2254,12 @@ void BetweenTwoGameTimes() {
       if (shift.best_look)
         inside = inside && shift.best_look->time_ms >= shift.start_ms && shift.best_look->time_ms < shift.end_ms;
     }
-    for (const Candidate& candidate : player.candidates)
+    for (const Candidate& candidate : player.candidates) {
       inside = inside && candidate.start_ms >= 400000 && candidate.end_ms <= 480500;
+      if (candidate.best_look)
+        inside = inside && candidate.best_look->time_ms >= candidate.start_ms &&
+            candidate.best_look->time_ms < candidate.end_ms;
+    }
   }
   Expect(inside, "Every shift lies between the two game times");
   Expect(
@@ -2383,9 +2400,14 @@ int64_t Kept(double value, int64_t low, int64_t high) {
 // Every shift of the list shows the look it has to, or none: of the looks whose instants lie in the shift's
 // seconds and that read the skater's number in his side's colour, by any reader in use, the one a reader is
 // surest of, the first of those that are as sure; a look of an instant without a Program camera or without
-// a sample is none. Says how many looks it held, and counts in `uneven` the shifts whose votes have more than
-// three decimals before the list rounds them.
-int64_t ExpectLooks(const std::string& what, const Whole& whole, int64_t* uneven = nullptr) {
+// a sample is none. And every candidate likewise, by its own seconds. Says how many looks of shifts it held,
+// counts in `uneven` the shifts whose votes have more than three decimals before the list rounds them, and in
+// `of_candidates` the looks of candidates it held.
+int64_t ExpectLooks(
+    const std::string& what,
+    const Whole& whole,
+    int64_t* uneven = nullptr,
+    int64_t* of_candidates = nullptr) {
   const SolverFront& front = whole.solution.paths.front;
   const SolverVote& vote = whole.solution.vote;
   const ShiftList& list = whole.result.list;
@@ -2400,22 +2422,20 @@ int64_t ExpectLooks(const std::string& what, const Whole& whole, int64_t* uneven
     Expect(player != nullptr && player->shifts.size() == vote.shifts[i].size(), who + ": his shifts are in the list");
     if (player == nullptr || player->shifts.size() != vote.shifts[i].size())
       continue;
-    for (size_t k = 0; k < player->shifts.size(); ++k) {
-      const SolverVotedShift& voted = vote.shifts[i][k];
-      const Shift& shift = player->shifts[k];
-      Expect(
-          shift.votes == RoundDecimals(voted.votes, 3) && shift.confidence == RoundDecimals(voted.confidence, 3) &&
-              shift.posterior == RoundDecimals(voted.posterior, 3),
-          who + ": the votes, the confidence and the posterior of shift " + std::to_string(k + 1) +
-              " to three decimals");
-      if (uneven && RoundDecimals(voted.votes, 4) != RoundDecimals(voted.votes, 3))
-        ++*uneven;
+    // The look that what the list has from second `start` up to second `end`, and from `start_ms` up to
+    // `end_ms`, has to show; true where it has to show one and does.
+    const auto expect_look = [&](int64_t start,
+                                 int64_t end,
+                                 int64_t start_ms,
+                                 int64_t end_ms,
+                                 const std::optional<Look>& best_look,
+                                 const std::string& which) {
       bool any = false;
       double surest = 0;
       size_t at = 0;
       for (size_t look = 0; look < whole.view->looks(); ++look) {
         const double second = std::floor(whole.view->look_t[look]);
-        if (second < static_cast<double>(voted.start) || second >= static_cast<double>(voted.end))
+        if (second < static_cast<double>(start) || second >= static_cast<double>(end))
           continue;
         if (front.fitted() && !(skater.team == SolverTeam::kA ? front.z[look] > 0 : front.z[look] < 0))
           continue;
@@ -2434,20 +2454,19 @@ int64_t ExpectLooks(const std::string& what, const Whole& whole, int64_t* uneven
           at = look;
         }
       }
-      Expect(shift.best_look.has_value() == any, who + ": whether shift " + std::to_string(k + 1) + " has a look");
-      if (!shift.best_look || !any)
-        continue;
-      ++held;
+      Expect(best_look.has_value() == any, who + ": whether " + which + " has a look");
+      if (!best_look || !any)
+        return false;
       const EvidenceLook& seen = whole.evidence.looks[at];
       const EvidenceInstant& instant = whole.evidence.instants[static_cast<size_t>(seen.k)];
-      const Look& look = *shift.best_look;
+      const Look& look = *best_look;
       Expect(
           look.confidence == surest && look.sample_id == instant.sample_id &&
               look.text == std::to_string(skater.number),
-          who + ": the look of shift " + std::to_string(k + 1) + " is the surest read of his number in it");
+          who + ": the look of " + which + " is the surest read of his number in it");
       Expect(
-          look.time_ms == std::min(std::max(clock.Ms(instant.pts_ns), shift.start_ms), shift.end_ms - 1),
-          who + ": the look's game time, inside its shift");
+          look.time_ms == std::min(std::max(clock.Ms(instant.pts_ns), start_ms), end_ms - 1),
+          who + ": the look's game time, inside " + which);
       Expect(
           look.box ==
               std::array<int64_t, 4>(
@@ -2467,6 +2486,40 @@ int64_t ExpectLooks(const std::string& what, const Whole& whole, int64_t* uneven
                      Kept(seen.height * sy, 1, 1000000)}),
             who + ": the look's box in the archive's picture");
       }
+      return true;
+    };
+    for (size_t k = 0; k < player->shifts.size(); ++k) {
+      const SolverVotedShift& voted = vote.shifts[i][k];
+      const Shift& shift = player->shifts[k];
+      Expect(
+          shift.votes == RoundDecimals(voted.votes, 3) && shift.confidence == RoundDecimals(voted.confidence, 3) &&
+              shift.posterior == RoundDecimals(voted.posterior, 3),
+          who + ": the votes, the confidence and the posterior of shift " + std::to_string(k + 1) +
+              " to three decimals");
+      if (uneven && RoundDecimals(voted.votes, 4) != RoundDecimals(voted.votes, 3))
+        ++*uneven;
+      held += expect_look(
+          voted.start, voted.end, shift.start_ms, shift.end_ms, shift.best_look, "shift " + std::to_string(k + 1));
+    }
+    // A candidate the list keeps is one of the vote's, in the vote's order: the two are walked together by
+    // their decoders and their reads, since a candidate of which no second lies inside the solve is left out.
+    Expect(player->candidates.size() == vote.candidates[i].size(), who + ": his candidates are in the list");
+    if (player->candidates.size() != vote.candidates[i].size())
+      continue;
+    for (size_t k = 0; k < player->candidates.size(); ++k) {
+      const SolverCandidate& found = vote.candidates[i][k];
+      const Candidate& candidate = player->candidates[k];
+      const bool shown = expect_look(
+          found.start,
+          found.end,
+          candidate.start_ms,
+          candidate.end_ms,
+          candidate.best_look,
+          "candidate " + std::to_string(k + 1));
+      // A candidate without a read has no look, whatever its instants show.
+      Expect(found.reads > 0 || !candidate.best_look, who + ": no look for a candidate without a read");
+      if (of_candidates && shown)
+        ++*of_candidates;
     }
   }
   return held;
@@ -2509,7 +2562,7 @@ void TheLooksAndTheColours() {
   both.front.min_confidence.pinned = 0.8;
   both.front.min_confidence.stock = 0.65;
   // Every shift of whole games: one reader, a number both sides wear, two readers.
-  int64_t held = 0, uneven = 0;
+  int64_t held = 0, uneven = 0, of_candidates = 0;
   for (const auto& [name, settings] : std::vector<std::pair<const char*, const SolverSettings*>>{
            {"two_lines", &baseline},
            {"number_on_both_teams", &baseline},
@@ -2526,10 +2579,12 @@ void TheLooksAndTheColours() {
       return joined;
     };
     const auto whole = WholeOf(Scanned(run.game), RosterOf(text(teams.a.skaters), text(teams.b.skaters)), *settings);
-    held += ExpectLooks(name, *whole, &uneven);
+    held += ExpectLooks(name, *whole, &uneven, &of_candidates);
     ExpectSweaters(name, *whole);
   }
+  std::cout << "the looks: " << held << " of shifts and " << of_candidates << " of candidates were held\n";
   Expect(held > 150, "The looks of more than a hundred and fifty shifts were held");
+  Expect(of_candidates == 7, "And the looks of seven candidates: " + std::to_string(of_candidates));
   Expect(uneven > 0, "Shifts whose votes have more than three decimals were among them: " + std::to_string(uneven));
 
   // A Program camera that is not the whole canvas, and that pans and zooms from one instant to the next: a
