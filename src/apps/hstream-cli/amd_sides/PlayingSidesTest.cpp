@@ -919,6 +919,14 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       Expect(
           hm::application::amd::calibration::RecordOfTheGraph() == (kept ? Record::kKept : Record::kPrepares),
           what + ": the record the sides are told");
+      // An epoch is not set in a graph that calibrates while its wait lasts (unit 30p): the run answers that
+      // a frame is unread from the graph's build on, with the run's deadline for an operation. This graph
+      // reads no mask: the answer is the record's.
+      const auto waits = [] {
+        const hm::application::amd::epoch::Answer answer = hm::application::amd::epoch::AskTheRun();
+        return answer.unread && answer.operation_us == 30000000;
+      };
+      Expect(waits(), what + ": built, with no event yet, the graph calibrates: an epoch's command waits");
       GstElement* source = hm::sources::Element(&bin);
       const auto* settings = source ? VaStereoSourceElement::Settings(source) : nullptr;
       Expect(settings && settings->pairs_out, what + ": the source counts the pairs that are out");
@@ -975,9 +983,18 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
               settings->pairs_out() == before + 2,
               what + ": three more batches inside the stitcher are not out: " +
                   std::to_string(settings->pairs_out() - before));
+          Expect(waits(), what + ": while the stitcher takes batches and hands none on, an epoch's command waits");
           GstBuffer* output = gst_buffer_new();
           GST_BUFFER_PTS(output) = 5 * GST_SECOND;
           gst_pad_push(out, output);
+          // The stitcher's first output: a kept graph's calibration is complete, and from here it is asked as
+          // a graph that plays, which for one that reads no mask is that nothing waits. A graph that is
+          // retired for its calibration calibrates for as long as it is there, whatever leaves its stitcher.
+          Expect(
+              waits() == !kept,
+              what +
+                  (kept ? ": from its stitcher's first output on the kept graph plays: no command waits"
+                        : ": the graph that is retired calibrates behind its stitcher's output too"));
           Expect(
               settings->pairs_out() == before + 4,
               what + ": the two batches older than the stitcher's output count as out, and its own does not: " +
@@ -987,6 +1004,7 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
         }
       }
       Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+      Expect(!hm::application::amd::epoch::AskTheRun().unread, what + ": with the graph gone no command waits");
       context->pipeline.hmstitcher_bin.elem_hmstitcher = nullptr;
       gst_object_unref(stitcher);
       application.stage_contexts[0].clear();
@@ -1704,6 +1722,50 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
             shaped && waited >= 400 && said == epoch::Gate::HandedOnAtTheDeadline(waited) + "\n",
             what + ": with the gate's one line, which says a wait of the deadline or more: " + said);
         unmake(graph);
+      }
+      {
+        // A calibration's remake. The application gives what a command set back to the graph it makes again,
+        // behind no gate, so an epoch is not set in the graph that calibrates while its wait lasts: what
+        // leaves that graph's reader does not end the wait, the wait goes on across the remake, and the
+        // command's end is handed on once the graph that plays has handed its first frame past its reader.
+        const std::string remake = "an epoch's command across a calibration's remake";
+        Graph calibrating = make("refused", Record::kPrepares, "");
+        (void)!write(ends[1], input.data(), input.size());
+        Silent(remake + ": the graph that calibrates", [&] {
+          Expect(bytes_taken() == command_text, remake + ": in the graph that calibrates the command's end is kept");
+          begin(calibrating);
+          const auto watch = turned::OfTheRun();
+          Expect(watch != nullptr, remake + ": the graph that calibrates has its watch");
+          // That graph's first frame behind its calibration leaves its stitcher, and its reader.
+          GstBuffer* frame = Frame(&launched);
+          GST_BUFFER_PTS(frame) = 0;
+          gst_pad_chain(calibrating.stitcher->sink, frame);
+          gst_pad_chain(calibrating.reader->sink, Frame(&launched));
+          Expect(
+              watch && !watch->Unread(), remake + ": the watch of the graph that calibrates says its frame has read");
+          Expect(
+              epoch::AskTheRun().unread, remake + ": and the run answers that a frame is unread: the graph calibrates");
+          Expect(bytes_taken().empty(), remake + ": what leaves the calibrating graph's reader does not end the wait");
+        });
+        // The application makes its pipeline again in one call on its main thread: no poll comes between.
+        unmake(calibrating);
+        Graph playing = make("refused", Record::kPlays, "");
+        Silent(remake + ": the graph that plays", [&] {
+          Expect(
+              epoch::AskTheRun().unread && bytes_taken().empty(),
+              remake + ": the wait goes on in the graph that plays, built and with no event yet");
+          begin(playing);
+          GstBuffer* frame = Frame(&launched);
+          GST_BUFFER_PTS(frame) = 0;
+          gst_pad_chain(playing.stitcher->sink, frame);
+          Expect(bytes_taken().empty(), remake + ": and while that graph's first frame is on its way to its reader");
+          gst_pad_chain(playing.reader->sink, Frame(&launched));
+          Expect(
+              bytes_taken() == "\nq\n",
+              remake + ": when that frame has left the reader the command's end is handed on, and the stop behind it");
+          Expect(bytes_taken().empty(), remake + ": once");
+        });
+        unmake(playing);
       }
       dup2(saved_input, STDIN_FILENO);
       close(saved_input);

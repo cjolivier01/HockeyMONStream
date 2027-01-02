@@ -88,10 +88,24 @@ struct Answer {
   int64_t operation_us = 0;
 };
 
-// The run's answer: the watch at its stitcher's (turned::OfTheRun, Unread), or, for a graph with a stitcher
-// and a mask's reader that has not taken its first event and so has no watch yet, that its first frame has
-// not read. Nothing to wait for where no graph has a stitcher. Asked on the application's main thread.
-// (Sources.cpp: the sources' side knows the graph before its first event.)
+// The run's answer.
+//
+// For a graph that still calibrates: that a frame is unread, whatever has left that graph's reader. The
+// application gives what a command set back to a pipeline it makes again (PipelineApp.cpp,
+// reapply_runtime_properties), behind no gate and beside that pipeline's first pair, and on AMD the one
+// pipeline it makes again is a calibration's. So an epoch is not set in a graph that calibrates while its
+// wait lasts: the wait goes on across the remake, until the graph that plays has handed its first frame
+// past its reader. Which graph calibrates is the record its sources began it with (CalibrationRecord.h):
+// one that prepares a calibration and is retired for it does for as long as it is there; one that
+// calibrates and is kept does until its stitcher has handed on its first output, which comes when the
+// calibration is complete. The wait keeps its deadline there: an epoch whose deadline passes while its
+// graph calibrates is set as its command names it, and the application gives it back to the graph it makes
+// again.
+//
+// For any other graph: the watch at its stitcher's (turned::OfTheRun, Unread), or, for a graph with a
+// stitcher and a mask's reader that has not taken its first event and so has no watch yet, that its first
+// frame has not read. Nothing to wait for where no graph has a stitcher. Asked on the application's main
+// thread. (Sources.cpp: the sources' side knows the graph before its first event.)
 Answer AskTheRun();
 
 // The gate itself: what the input's seam asks of each byte before it hands it on. Not synchronized: the

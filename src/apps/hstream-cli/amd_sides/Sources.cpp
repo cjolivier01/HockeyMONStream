@@ -1816,6 +1816,33 @@ bool Begin(const YAML::Node& resolved, const YAML::Node& pipeline, const Opener&
 
 // What the run says of an epoch's command that stands first in its input (EpochGate.h, unit 30p).
 hm::application::amd::epoch::Answer hm::application::amd::epoch::AskTheRun() {
+  // A graph that still calibrates: what leaves its reader does not end an epoch's wait (EpochGate.h). Which
+  // graph that is, is the record its sources began it with: one that prepares a calibration and is retired
+  // for it, for as long as it is there; one that calibrates and is kept, until its stitcher has handed on an
+  // output, which it does when its calibration is complete. The count at the stitcher's pads is asked with
+  // no lock of this side held.
+  {
+    bool retired = false, is_kept = false;
+    std::shared_ptr<StitcherPairs> kept_stitcher;
+    int64_t operation_us = 0;
+    {
+      std::lock_guard lock(kept_mutex);
+      for (const auto& [bin, record] : kept) {
+        (void)bin;
+        if (!record.element || (record.record != Record::kPrepares && record.record != Record::kKept))
+          continue;
+        operation_us = static_cast<int64_t>(record.operation / GST_USECOND);
+        if (record.record == Record::kPrepares) {
+          retired = true;
+          break;
+        }
+        is_kept = true;
+        kept_stitcher = record.stitcher;
+      }
+    }
+    if (retired || (is_kept && (!kept_stitcher || kept_stitcher->HandedOn() == 0)))
+      return {true, operation_us};
+  }
   // The run's watch, from its graph's first event on: whether a frame has its mask still to read.
   if (const std::shared_ptr<TurnedOutput> watch = hm::application::amd::turned::OfTheRun())
     return {watch->Unread(), watch->OperationUs()};
