@@ -10,7 +10,7 @@ from uuid import uuid4
 from .files import locked, private_directory, read_json, write_json
 from .setup_progress import emit
 from .schema import WorkflowError, positive, require
-from .setup import SetupStore, absolute, run_readonly
+from .setup import DamagedDraft, SetupStore, absolute, legacy_controller, run_readonly, setup_document
 
 # This bootstrap needs only Python, not a launcher in the folder being tested.
 # A reply file proves writes are shared too; matching path names are insufficient.
@@ -98,6 +98,7 @@ def check(root, computers, timeout, parallel):
 def recovered(root):
     """Recover a moved draft, without redirecting any execution/history reads."""
     visited = set()
+    saved = None
     while True:
         root = Path(root)
         require(
@@ -105,32 +106,36 @@ def recovered(root):
             "The saved setup locations form a loop",
         )
         visited.add(root)
-        saved = SetupStore(root).read()
-        location = root / "setup-location.json"
-        if not location.exists():
+        try:
+            current = SetupStore(root).read()
+        except DamagedDraft:
+            if saved is None:
+                raise
             return saved
-        value = read_json(location)
-        if value["source_revision"] != saved["revision"]:
+        if not current["draft"] and saved is not None:
+            return saved
+        saved = current
+        location = root / "setup-location.json"
+        value, _ = setup_document(location)
+        if (
+            not value
+            or value.get("source_revision") != saved["revision"]
+            or not saved["draft"]
+        ):
+            return saved
+        if not value.get("registry"):
             return saved
         root = absolute(value["registry"], "Shared settings folder")
-        require(
-            SetupStore(root).read()["draft"] is not None,
-            "The relocated setup draft is missing: " + str(root),
-        )
+        if not (root / "setup.json").exists():
+            return saved
 
 
 def require_retired_controller(root, server, timeout):
     """Older controllers lack the service lock; check their PID on their host."""
     heartbeat = root / "heartbeat.json"
-    if not heartbeat.exists():
+    identity = legacy_controller(root)
+    if identity is None:
         return
-    identity = read_json(heartbeat)
-    require(
-        identity.get("boot_id")
-        and type(identity.get("pid")) is int
-        and type(identity.get("start_time")) is int,
-        "The previous controller has no verifiable process identity",
-    )
     # Reuse the controller's exact host/boot/PID check without depending on a
     # launcher or Python package in the folder that is being relocated.
     script = Path(__file__).with_name("processes.py").read_text() + """
@@ -160,7 +165,7 @@ print(json.dumps({'retired': saved.get('host') == host_identity()['host'] and no
 
 def prepare(request):
     """Move only editable choices; never move active registries or test history."""
-    from .setup_execution import generation, idle, remote
+    from .setup_execution import check_setup_helper, idle, previous_build, remote
     from .state import Registry
 
     root = private_directory(absolute(request["registry"], "Settings folder"))
@@ -174,9 +179,14 @@ def prepare(request):
         return prepare(
             {**request, **restored, "registry": restored["draft"]["registry"]}
         )
+    # A relocated draft may now name a different server. Check only that
+    # installation before writing probes or moving any choices.
+    server = saved["draft"]["server"]
+    require(server, "Enter your main server name and save it first")
+    check_setup_helper(server, request["timeout_seconds"], "Prepare computers")
     computers = sorted(
         {
-            saved["draft"]["server"],
+            server,
             *(
                 node
                 for profile in saved["draft"]["profiles"].values()
@@ -200,7 +210,7 @@ def prepare(request):
         not check(target, computers, timeout, parallel),
         "The suggested settings folder is not shared by every selected computer. Choose storage mounted at the same path across the cluster.",
     )
-    previous = generation(root)[1] if (root / "setup-build.json").exists() else None
+    previous = previous_build(root)
     if previous and previous["tests"]:
         status = remote({**request, "action": "test-status", "tick": False})
         require(
@@ -216,7 +226,7 @@ def prepare(request):
             recovered(root) == saved,
             "Setup moved while checking storage. Recover the saved setup before building again.",
         )
-        current = generation(root)[1] if (root / "setup-build.json").exists() else None
+        current = previous_build(root)
         require(
             current == previous,
             "Sample tests changed while checking storage. Resume/check tests before rebuilding.",
@@ -226,7 +236,10 @@ def prepare(request):
         # retiring the old registry, whose historical files may be unavailable.
         # Normal qualification and activation still operate on the destination.
         with locked(target / "setup.lock", blocking=False):
-            existing = SetupStore(target).read()
+            try:
+                existing = SetupStore(target).read()
+            except DamagedDraft:
+                existing = {"draft": None}
             if not (target / "setup-location.json").exists() and existing["draft"] == {
                 **saved["draft"],
                 "registry": str(target),
@@ -248,10 +261,19 @@ def prepare(request):
                     # Hold the destination lock through pointer publication so
                     # another relocation cannot create a cycle between checks.
                     with locked(target / "setup.lock", blocking=False):
-                        existing = SetupStore(target).read()
-                        if (target / "setup-location.json").exists() or (
-                            existing["draft"] is not None and existing["draft"] != draft
-                        ):
+                        if (target / "setup-location.json").exists():
+                            return None
+                        # Only replace damage at our own previous destination.
+                        location, _ = setup_document(root / "setup-location.json")
+                        linked = location == {
+                            "source_revision": saved["revision"],
+                            "registry": str(target),
+                        }
+                        try:
+                            existing = SetupStore(target).read(replacing=linked)
+                        except DamagedDraft:
+                            return None
+                        if existing["draft"] is not None and existing["draft"] != draft:
                             return None
                         registry.archive_missing(missing)
                         write_json(target / "setup.json", draft)
