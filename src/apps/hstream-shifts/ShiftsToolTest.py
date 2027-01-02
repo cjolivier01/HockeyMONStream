@@ -3221,7 +3221,8 @@ def video_dry_run_output(games, maker):
     A write that fails is the command's failure, at whichever piece of the plan. A stop is a signal, and under
     --follow-stdin a line `q` or the end of the input: it is looked for before anything is printed and while
     the output takes nothing. A cut prints its lines for whoever reads them and goes on where nobody does. And
-    a synopsis that was asked for is a result as a plan is.
+    a synopsis that was asked for is a result as a plan is. A usage that goes to the standard error is none, and
+    where nobody reads it the tool ends with its status, not by a signal.
     """
     game = video_game(games, maker)
     before = tree(game)
@@ -3337,6 +3338,15 @@ def video_dry_run_output(games, maker):
         os.close(write_end)
         said = f"{what}: cannot write the usage to the standard output: {os.strerror(errno.EPIPE)}\n"
         assert (result.returncode, result.stderr.decode()) == (FAILED, said), (words, result)
+    # The usage that answers a call without words, and an unknown command, goes to the standard error. Where
+    # nobody reads that, the tool takes no signal for it either: it ends with the status of such a command line.
+    for words in ((), ("no-such-command",)):
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        result = subprocess.run([str(games.tool), *words], stdout=subprocess.DEVNULL, stderr=write_end,
+                                env=games.environment(None), stdin=subprocess.DEVNULL, timeout=60)
+        os.close(write_end)
+        assert result.returncode == USAGE, (words, result)
 
 
 def video_stops(games, maker):
