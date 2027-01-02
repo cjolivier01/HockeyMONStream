@@ -253,11 +253,14 @@ ClipPlan PlanClips(
     }
     plan.clips.push_back(std::move(clip));
   }
-  // The clips stand by where each begins, a shift before a candidate that begins with it. Shifts alone stand
-  // so already.
-  std::stable_sort(plan.clips.begin(), plan.clips.end(), [](const Clip& left, const Clip& right) {
-    return left.start_ms < right.start_ms;
-  });
+  // A review file's clips stand by where each begins, a shift before a candidate that begins with it. A
+  // player's video keeps its clips as his shifts stand, one by one. Where two of his stays overlap, the later
+  // one's clip can begin first; the plan's hash is taken over the clips in their order, so the other order
+  // would be another plan of the same video, and a video that was cut by this one would be cut again.
+  if (inclusion == Inclusion::kUncertain)
+    std::stable_sort(plan.clips.begin(), plan.clips.end(), [](const Clip& left, const Clip& right) {
+      return left.start_ms < right.start_ms;
+    });
   return plan;
 }
 

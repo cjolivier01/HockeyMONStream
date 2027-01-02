@@ -31,6 +31,12 @@ const RosterPlayer* Listed(const std::vector<RosterPlayer>& side, const std::str
 }
 } // namespace
 
+std::optional<int64_t> ArchiveOriginMs(const ShiftList& list) {
+  if (!list.clock.origin_ns || !list.source.archive)
+    return std::nullopt;
+  return *list.clock.origin_ns / 1'000'000;
+}
+
 bool ForReview(const EffectiveShift& shift, const VideoSettings& video, const ReviewSettings& review) {
   switch (shift.state) {
     case ShiftState::kDropped:
@@ -164,7 +170,10 @@ ListChecks CheckList(
       for (const RosterPlayer& player : listed) {
         const EffectivePlayer* found = FindPlayer(effective, {side, player.number});
         const bool plays = found && has_shift(*found);
-        if (player.dressed && !player.goalie && !plays)
+        // A goalie is asked for no shift, whichever of the two calls him one: a detector's document names a
+        // side's goalies and gives them no shifts.
+        const bool goalie = player.goalie || (found && found->role == "goalie");
+        if (player.dressed && !goalie && !plays)
           checks.without_shift.push_back({side, player.number});
         if (!player.dressed && plays)
           checks.not_dressed_with_shift.push_back({side, player.number});

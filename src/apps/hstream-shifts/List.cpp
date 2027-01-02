@@ -86,15 +86,16 @@ std::string Seconds(int64_t ms) {
   return std::to_string(ms / 1000) + "." + std::to_string(1000 + ms % 1000).substr(1) + " s";
 }
 
-// Where the times a person is shown are counted from: the list's own archive, where it names one, since that
-// is what a player shows while the archive plays; else the game's clock.
+// Where the times a person is shown are counted from: the list's own archive, where it names one and states
+// where it begins, since that is what a player shows while the archive plays; else the game's clock. The rule
+// is the library's, by which `correct --player` takes a time a person types: the two cannot part.
 struct Times {
   int64_t origin_ms = 0;
   std::string said;
 };
 Times TimesOf(const shifts::ShiftList& list) {
-  if (list.clock.origin_ns && list.source.archive)
-    return {*list.clock.origin_ns / 1'000'000, "times are positions in " + list.source.archive->name};
+  if (const std::optional<int64_t> origin = shifts::ArchiveOriginMs(list))
+    return {*origin, "times are positions in " + list.source.archive->name};
   return {0, "times are game time"};
 }
 

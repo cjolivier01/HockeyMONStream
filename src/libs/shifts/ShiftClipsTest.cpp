@@ -652,6 +652,33 @@ void ReviewFiles() {
   same(Ranges(plan), "200-240", "a candidate of a list of clips");
 }
 
+// The order a plan's clips stand in, which its hash is taken over.
+void ClipOrder() {
+  // Two stays of one player that overlap, which a list may hold: the first has play only late in it, so the
+  // trim moves its start past the second's, and the second's clip begins first.
+  const std::vector<std::pair<int64_t, int64_t>> play = {{25, 58}};
+  const ShiftList sure = List({{10, 40}, {12, 16}}, play);
+  // A player's video keeps its clips as his shifts stand, one by one: the order its plan had before a review
+  // file showed candidates. Put in the order they begin, the same video would be another plan, and a video
+  // that was cut would be called out of date and cut again.
+  ClipPlan plan = Plan(sure);
+  same(Ranges(plan), "9-21, 22-45", "two stays that overlap: the ranges");
+  same(Clips(plan), "1@22/1, 2@9/0", "a player's video: the clips as his shifts stand");
+  const ShiftList unsure = List({{10, 40, 0.4}, {12, 16, 0.4}}, play);
+  same(
+      Clips(Plan(unsure, {}, Video(), Inclusion::kAll)),
+      "1@22/1, 2@9/0",
+      "a video with the uncertain shifts: as his shifts stand too");
+  // A review file's clips stand by where each begins.
+  plan = Review(unsure);
+  same(Ranges(plan), "9-21, 22-45", "the same ranges in a review file");
+  same(Clips(plan), "2@9/0, 1@22/1", "a review file: the clips by where each begins");
+  // Stays that do not overlap stand in one order either way.
+  const ShiftList apart = List({{10, 16, 0.4}, {30, 40, 0.4}}, play);
+  same(Clips(Plan(apart, {}, Video(), Inclusion::kAll)), "1@7/0, 2@27/0", "two stays apart, in a video");
+  same(Clips(Review(apart)), "1@7/0, 2@27/0", "and in a review file");
+}
+
 void Hash() {
   const ClipPlan plan = Plan(List({{100, 150}, {700, 760}}));
   std::vector<Span> ranges;
@@ -688,6 +715,10 @@ void Hash() {
   clips = plan.clips;
   clips.pop_back();
   expect(PlanSha256(name, 1000, 300000, ranges, clips) != hash, "A clip fewer");
+  // The clips are hashed in the order they stand in: the same two the other way round are another plan.
+  clips = plan.clips;
+  std::swap(clips[0], clips[1]);
+  expect(PlanSha256(name, 1000, 300000, ranges, clips) != hash, "The same clips in the other order");
   // What moves between two fields changes the hash: a name's end is not a size's beginning.
   expect(PlanSha256("a", 11, 0, {}, {}) != PlanSha256("a1", 1, 0, {}, {}), "Fields do not run into each other");
   expect(PlanSha256("a\n1:1", 0, 0, {}, {}) != PlanSha256("a", 1, 0, {}, {}), "Nor does a line end in a name");
@@ -709,6 +740,7 @@ int main() {
   Inclusion_();
   Titles();
   ReviewFiles();
+  ClipOrder();
   Hash();
   if (ok)
     std::cout << "shift_clips_test passed\n";

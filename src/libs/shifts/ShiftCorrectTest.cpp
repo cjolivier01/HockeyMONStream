@@ -14,6 +14,7 @@
 #include "hstream/src/libs/shifts/ShiftCorrections.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftReview.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
 #include "hstream/src/libs/shifts/ShiftVideos.h"
 
@@ -68,11 +69,14 @@ Candidate Maybe(int64_t start_s, int64_t end_s, double confidence) {
   return candidate;
 }
 
-// A list whose archive begins five minutes into the game: home:17 with three shifts and two candidates,
-// home:71 with one shift, away:9 with one, and home:22, whose one shift no video would hold.
+// A list that names its archive, which begins five minutes into the game: home:17 with three shifts and two
+// candidates, home:71 with one shift, away:9 with one, and home:22, whose one shift no video would hold.
+constexpr char kArchive[] = "game-a-program_4k_output-with-audio-3.mp4";
 ShiftList List() {
   ShiftList list;
   list.source.kind = "detected";
+  list.source.archive.emplace();
+  list.source.archive->name = kArchive;
   list.bounds = "stay";
   list.clock.origin_ns = 300'000'000'000;
   list.clock.origin_source = "launch.start-time-ns";
@@ -512,8 +516,10 @@ void ThroughTheList() {
           "video you watched with --video, or cut it again",
       "a candidate that is another in the newest video");
 
-  // Times with a player are positions in the list's own archive, which begins 300 s into the game.
+  // Times with a player are positions in the list's own archive, which the list names and which begins 300 s
+  // into the game: the times `list` prints of such a list.
   game.Reset();
+  expect(ArchiveOriginMs(game.list) == 300000, "The list names its archive and where it begins");
   CorrectionRequest on = Of("home:8", CorrectionVerb::kOn);
   on.typed = {912000, 978000};
   same(
@@ -536,18 +542,47 @@ void ThroughTheList() {
       "a position that is past a day of game time");
   on.typed = {86'000'000, 86'100'000};
   expect(Planned(on, game).find("on home:8 86300-86400 |") == 0, "The day's last moment");
-  // A list that names no archive takes game time only.
+  // A list whose times `list` prints as game time takes game time only, and has to be told so. One that states
+  // where its run begins and names no archive: a typed time is not counted from the run's origin.
+  const std::string no_archive =
+      "INVALID_ARGUMENT: the list shifts-3 names no archive whose positions the times could be: give game time with "
+      "--clock game";
+  game.list.source.archive.reset();
+  game.Refresh();
+  on.typed = {912000, 978000};
+  expect(!ArchiveOriginMs(game.list), "A run's origin without an archive");
+  same(Planned(on, game), no_archive, "a list that states its run's origin and names no archive");
+  CorrectionRequest left = Of("home:17", CorrectionVerb::kOff);
+  left.typed = {400000, 413000};
+  same(Planned(left, game), no_archive, "and an off of such a list");
+  on.game_clock = true;
+  expect(Planned(on, game).find("on home:8 912-978 |") == 0, "Game time with such a list");
+  left.game_clock = true;
+  expect(Planned(left, game).find("off-span home:17 400-413 |") == 0, "The times `list` prints of it, said so");
+  // One that states nothing of where anything begins.
   game.list.clock.origin_ns.reset();
   game.list.clock.origin_source.clear();
   game.Refresh();
-  on.typed = {912000, 978000};
+  on.game_clock = false;
+  same(Planned(on, game), no_archive, "a list without an archive and without an origin");
+  on.game_clock = true;
+  expect(Planned(on, game).find("on home:8 912-978 |") == 0, "Game time with that list");
+  // One that names its archive and not where it begins: said by the archive's name.
+  game.list.source.archive.emplace();
+  game.list.source.archive->name = kArchive;
+  game.Refresh();
+  on.game_clock = false;
   same(
       Planned(on, game),
-      "INVALID_ARGUMENT: the list shifts-3 names no archive whose positions the times could be: give game time with "
-      "--clock game",
-      "a list without an archive");
+      std::string("INVALID_ARGUMENT: the list shifts-3 does not say where its archive ") + kArchive +
+          " begins, so the times can be no positions in it: give game time with --clock game",
+      "a list that names its archive and not where it begins");
   on.game_clock = true;
-  expect(Planned(on, game).find("on home:8 912-978 |") == 0, "Game time with such a list");
+  expect(Planned(on, game).find("on home:8 912-978 |") == 0, "Game time with it");
+  // A number needs no clock: a shift of any of these lists is named as before.
+  expect(
+      Planned(Of("home:17", CorrectionVerb::kDrop, "2"), game).find("off-shift home:17 500-560 |") == 0,
+      "A number through a list whose times are game time");
 
   // The same shifts as a line-mate: one on for each shift a video of his holds.
   game.Reset();

@@ -229,13 +229,20 @@ absl::StatusOr<PlannedCorrection> PlanCorrection(const CorrectionRequest& reques
           return in_game.status();
         span = *in_game;
       } else if (!request.game_clock) {
-        // What a player shows while the list's own archive plays.
-        if (!context.list->clock.origin_ns)
+        // What a player shows while the list's own archive plays: the times `list` prints of this list, by the
+        // rule `list` prints them by. A list whose times `list` prints as game time takes game time only, and
+        // has to be told so: a run's origin without an archive is no clock a person reads a time off.
+        const std::optional<int64_t> origin = ArchiveOriginMs(*context.list);
+        if (!origin && context.list->source.archive)
+          return absl::InvalidArgumentError(
+              "the list " + context.list_name + " does not say where its archive " +
+              context.list->source.archive->name +
+              " begins, so the times can be no positions in it: give game time with --clock game");
+        if (!origin)
           return absl::InvalidArgumentError(
               "the list " + context.list_name +
               " names no archive whose positions the times could be: give game time with --clock game");
-        const int64_t origin = *context.list->clock.origin_ns / 1'000'000;
-        span = {origin + request.typed.start_ms, origin + request.typed.end_ms};
+        span = {*origin + request.typed.start_ms, *origin + request.typed.end_ms};
       }
       if (span.end_ms > kMaximumTimeMs)
         return absl::InvalidArgumentError(

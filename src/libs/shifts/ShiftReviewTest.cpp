@@ -1,6 +1,6 @@
 // What a person is shown of a list to look at: which shifts are for review, which candidates are open, the
-// two orders they are shown in, what is said of one player, the checks of a list, and when two lists say the
-// same. Every player, number and time is made up.
+// two orders they are shown in, what is said of one player, the checks of a list, which clock a list's times
+// are shown on, and when two lists say the same. Every player, number and time is made up.
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
@@ -435,6 +435,59 @@ void Checks() {
   expect(checks.crowded.empty(), "Five skaters, with one who leaves as another comes");
   expect(checks.back_soon.size() == 1 && checks.back_soon[0].gap_ms == 0, "A shift that begins where the last ended");
   expect(kSkatersOnTheIce == 5, "Five skaters a side");
+  // Two shifts of one player that overlap, which a list may hold and an import keeps: he did not leave the ice
+  // between them, so he is not back soon, by a millisecond or by fifty seconds, and not where one lies in another.
+  Player by_a_millisecond = Of("home", "3", {{0, 100}, {100, 150}});
+  by_a_millisecond.shifts[1].start_ms -= 1;
+  const ShiftList overlapping =
+      List({Of("home", "1", {{0, 100}, {50, 150}}), Of("home", "2", {{0, 300}, {100, 200}}), by_a_millisecond});
+  checks = CheckList(overlapping, Effective(overlapping), nullptr, Video(), kReview);
+  expect(checks.back_soon.empty(), "A shift that begins before the one before it ends is no return to the ice");
+  // A goalie by the list is asked for no shift either, also where the roster lists his number without the
+  // mark: the list calls him one. The same number on the other side is another player, and is asked.
+  Player keeper = Of("home", "31", {});
+  keeper.role = "goalie";
+  const ShiftList kept = List({Of("home", "1", {{0, 100}}), keeper, Of("away", "9", {{0, 100}})});
+  Roster typed;
+  typed.home = {{"1"}, {"31"}, {"44"}};
+  same(
+      Names(CheckList(kept, Effective(kept), &typed, Video(), kReview).without_shift),
+      "home:44",
+      "a goalie by the list, whom the roster lists as a skater, without a shift");
+  typed.away = {{"9"}, {"31"}};
+  same(
+      Names(CheckList(kept, Effective(kept), &typed, Video(), kReview).without_shift),
+      "home:44 away:31",
+      "the other side's 31 is no goalie of the list");
+  // A player of the list who is no goalie, and a player only the roster has, are asked as before.
+  typed.away.clear();
+  keeper.role.clear();
+  const ShiftList skater = List({Of("home", "1", {{0, 100}}), keeper});
+  same(
+      Names(CheckList(skater, Effective(skater), &typed, Video(), kReview).without_shift),
+      "home:31 home:44",
+      "a skater of the list without a shift");
+}
+
+// Which clock the times a person reads and types are on.
+void Clocks() {
+  ShiftList list = List({Of("home", "17", {{400, 460}})});
+  expect(!ArchiveOriginMs(list), "A list that states nothing of a clock: game time");
+  // Where its run begins, and no archive: still game time. A run's first sample is no position a person reads.
+  list.clock.origin_ns = 300'000'000'000;
+  list.clock.origin_source = "launch.start-time-ns";
+  expect(!ArchiveOriginMs(list), "A run's origin without an archive: game time");
+  // The archive named as well: positions in it, counted from the origin in whole milliseconds.
+  list.source.archive.emplace();
+  list.source.archive->name = "game-a-program_4k_output-with-audio-3.mp4";
+  expect(ArchiveOriginMs(list) == 300000, "An archive and where it begins: positions in it");
+  list.clock.origin_ns = 300'000'999'999;
+  expect(ArchiveOriginMs(list) == 300000, "A part of a millisecond is not counted");
+  list.clock.origin_ns = 0;
+  expect(ArchiveOriginMs(list) == 0, "An archive that begins with the game has positions too");
+  // The archive without where it begins: game time.
+  list.clock.origin_ns.reset();
+  expect(!ArchiveOriginMs(list), "An archive whose start the list does not state: game time");
 }
 
 void Same() {
@@ -461,6 +514,7 @@ int main() {
   Orders();
   Summaries();
   Checks();
+  Clocks();
   Same();
   if (ok)
     std::cout << "shift_review_test passed\n";

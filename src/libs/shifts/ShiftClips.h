@@ -80,8 +80,9 @@ struct Clip {
 
 struct ClipPlan {
   std::vector<ClipRange> ranges; // ascending and apart
-  // One a shift the video holds, in the order of the game. A review file's also has one a candidate it shows,
-  // and its clips then stand by where each begins.
+  // One a shift the video holds, in the order of the player's shifts. A review file's also has one a candidate
+  // it shows, and its clips stand by where each begins: another order than the shifts' where two stays overlap
+  // and the later one's clip begins first.
   std::vector<Clip> clips;
   // All of the player's shifts, and why one is not in the video: a person dropped it or removed all of its
   // time, the inclusion that was asked for leaves it out, or the archive has no picture of it.

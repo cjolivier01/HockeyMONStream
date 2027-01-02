@@ -4435,6 +4435,34 @@ TRUST = (" the game's corrections and the list imported-first state nothing of t
          "they are on one clock is taken on trust\n")
 
 
+def shown_times(games, game, player, *which):
+    """The line of `list --player` that says which clock its times are on."""
+    lines = games.run("list", game, "--player", player, *which).stdout.splitlines()
+    return next(line for line in lines if line.startswith("times are "))
+
+
+def typed_back(games, game, player, number, *which, clock=None):
+    """Types the span `list --player` prints for one shift back to `correct --player` as an `--off`.
+
+    The digits a person reads are the digits a person types: the shift's start as printed, and that start plus
+    the length as printed. Returns what `correct` answers, the line that was read, and the span that was typed.
+    """
+    def milliseconds(text):
+        hours, minutes, seconds = text.split(":")
+        return (int(hours) * 60 + int(minutes)) * 60000 + round(float(seconds) * 1000)
+
+    def as_printed(ms):
+        return f"{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02}.{ms % 1000:03}"
+
+    shown = games.run("list", game, "--player", player, *which)
+    assert shown.returncode == DONE, shown
+    line = next(line for line in shown.stdout.splitlines() if line.split()[:1] == [str(number)])
+    start, length = line.split()[1:3]
+    span = start + "-" + as_printed(milliseconds(start) + milliseconds(length))
+    more = ("--clock", clock) if clock else ()
+    return games.run("correct", game, "--player", player, "--off", span, *which, *more), line, span
+
+
 def corrections(games):
     """`correct` through the list: each verb appends statements, `list` shows what they leave, and they are undone."""
     game = games.new()
@@ -4814,6 +4842,8 @@ def corrections(games):
     detected["clock"] = {"origin_ns": 300000000000, "origin_source": "launch.start-time-ns", "frame_rate": [60000, 1001],
                          "left_offset_ns": 0, "right_offset_ns": 12345678, "first_chapters": ["a.MP4", "b.MP4"]}
     (other / "shifts-3.json").write_text(json.dumps(detected))
+    first_of_run = [games.run("list", clocked, "--run", "3", *view).stdout for view in ((), ("--player", "home:17"))]
+    assert all(first_of_run), first_of_run
     # The first word takes the clock from the list in use, without the origin, which is a run's.
     result = games.run("correct", clocked, "--player", "home:17", "--drop", "1", "--run", "3")
     assert result.returncode == DONE and result.stderr == "", result
@@ -4821,11 +4851,69 @@ def corrections(games):
     assert saved["clock"] == {"frame_rate": [60000, 1001], "left_offset_ns": 0, "right_offset_ns": 12345678,
                               "first_chapters": ["a.MP4", "b.MP4"]}, saved
     assert list(saved) == ["schema", "revision", "clock", "redo", "statements"], list(saved)
-    # In a list that names its archive's start a typed time is a position in the archive.
-    result = games.run("correct", clocked, "--player", "home:8", "--on", "5:12-5:42", "--run=3")
+
+    # A time typed for a player is on the clock `list` prints the list's times on: the digits a person reads off
+    # `list --player` are the digits `correct --player` takes, or the command is refused. This list says where
+    # its run begins and names no archive. `list` prints game time and says so, and a typed time is not counted
+    # from the run's origin: without `--clock game` it is refused, as for a list that states no clock.
+    before = (other / "corrections.json").read_text()
+    result, line, span = typed_back(games, clocked, "home:17", 3, "--run=3")
+    assert line == "     3  00:01:40.000  00:01:00.000  0.70            detected, for review", line
+    assert span == "00:01:40.000-00:02:40.000" and shown_times(games, clocked, "home:17", "--run=3") == (
+        "times are game time"), span
+    assert (result.returncode, result.stdout) == (REFUSED, "") and result.stderr == (
+        "hstream-shifts correct: the list shifts-3 names no archive whose positions the times could be: give game "
+        "time with --clock game\n"), result
+    assert (other / "corrections.json").read_text() == before
+    # Said to be game time, they speak of the shift `list` printed them for: he was not on the ice then, and
+    # the shift that began at 00:01:40 is gone.
+    result, line, span = typed_back(games, clocked, "home:17", 3, "--run=3", clock="game")
+    assert result.returncode == DONE and result.stdout.splitlines()[0] == (
+        "home:17 not on the ice from 00:01:40.000 to 00:02:40.000 of the game, 60.000 s"), result
+    assert json.loads((other / "corrections.json").read_text())["statements"][-1]["start_ms"] == 100000
+    assert "  00:01:40.000  " not in games.run("list", clocked, "--run", "3", "--player", "home:17").stdout
+    assert games.run("correct", clocked, "--undo", "--run", "3").returncode == DONE
+
+    # A list that names its archive and says where it begins, five minutes into the game: `list` prints positions
+    # in that archive, and the digits it prints are taken for such positions.
+    positioned = games.new()
+    statements = positioned / "_hockeymon" / "shifts" / "corrections.json"
+    assert games.run("import", positioned, "--name", "first", games.file("shifts.csv", CORRECT_TABLE), "--format",
+                     "table", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "5:00").returncode == DONE
+    assert shown_times(games, positioned, "home:17") == f"times are positions in {ARCHIVE}"
+    result, line, span = typed_back(games, positioned, "home:17", 3)
+    assert line == "     3  00:01:40.000  00:01:00.000  0.70            imported, for review", line
+    assert result.returncode == DONE and result.stdout.splitlines()[0] == (
+        "home:17 not on the ice from 00:06:40.000 to 00:07:40.000 of the game, 60.000 s"), result
+    assert json.loads(statements.read_text())["statements"][-1]["start_ms"] == 400000
+    assert "  00:01:40.000  " not in games.run("list", positioned, "--player", "home:17").stdout
+    # A shift nobody found, said as positions, is printed at the positions that were typed.
+    result = games.run("correct", positioned, "--player", "home:8", "--on", "5:12-5:42")
     assert result.returncode == DONE and result.stdout == (
         "home:8 on the ice from 00:10:12.000 to 00:10:42.000 of the game, 30.000 s\n"
         "home:8: 1 shift, on ice 00:00:30.000\n"), result
+    assert games.run("list", positioned, "--player", "home:8").stdout.splitlines()[1:] == [
+        "     1  00:05:12.000  00:00:30.000  1.00            added", f"times are positions in {ARCHIVE}"]
+    # The same list without a statement of where its archive begins, as another hand may write one: `list` prints
+    # game time, and a typed time is refused by the archive's name until it is said to be game time.
+    path_of_list = positioned / "_hockeymon" / "shifts" / "imported-first.json"
+    without_start = json.loads(path_of_list.read_text())
+    del without_start["clock"]["origin_ns"], without_start["clock"]["origin_source"]
+    path_of_list.write_text(json.dumps(without_start))
+    before = statements.read_text()
+    trust = "hstream-shifts correct:" + TRUST
+    result, line, span = typed_back(games, positioned, "home:17", 1)
+    assert line == "     1  00:05:10.000  00:00:15.000  0.90            imported", line
+    assert shown_times(games, positioned, "home:17") == "times are game time"
+    assert (result.returncode, result.stdout) == (REFUSED, "") and result.stderr == (
+        trust + f"hstream-shifts correct: the list imported-first does not say where its archive {ARCHIVE} begins, so "
+        "the times can be no positions in it: give game time with --clock game\n"), result
+    assert statements.read_text() == before
+    result, line, span = typed_back(games, positioned, "home:17", 1, clock="game")
+    assert result.returncode == DONE and result.stdout.splitlines()[0] == (
+        "home:17 not on the ice from 00:05:10.000 to 00:05:25.000 of the game, 15.000 s"), result
+    assert "  00:05:10.000  " not in games.run("list", positioned, "--player", "home:17").stdout
+
     # The same list after another synchronization, half a second off: the corrections are not its.
     detected["clock"]["right_offset_ns"] = 512345678
     (other / "shifts-4.json").write_text(json.dumps(detected))
@@ -4842,6 +4930,15 @@ def corrections(games):
     # The list they were made on is still corrected, and still shown.
     assert games.run("list", clocked, "--run", "3").returncode == DONE
     assert games.run("correct", clocked, "--undo", "--shifts", "shifts-3").returncode == DONE
+    # With that every statement is taken back, and the list they were made on prints its first bytes. The
+    # corrections keep their clock through every undo: the list on another clock stays refused, whichever view.
+    assert all(row["void"] is True for row in json.loads((other / "corrections.json").read_text())["statements"])
+    assert [games.run("list", clocked, "--run", "3", *view).stdout
+            for view in ((), ("--player", "home:17"))] == first_of_run
+    for view in ((), ("--player", "home:17"), ("--review", "3"), ("--json",)):
+        result = games.run("list", clocked, *view)
+        assert (result.returncode, result.stdout, result.stderr) == (REFUSED, "", "hstream-shifts list: " + apart), (
+            view, result)
 
 
 def sidecar_of(video):
@@ -5448,6 +5545,31 @@ def video_states(games, maker):
     result = games.run("list", game)
     assert (result.returncode, result.stderr) == (DONE, listed) and "video" not in result.stdout, result
 
+    # A player's video keeps its clips, and its sidecar's rows, in the order of his shifts, also where two stays
+    # overlap and the trim to play makes the later one's clip begin first: its plan's hash is taken over the
+    # clips in that order, as it was before a review file showed candidates, so a video that was cut by it is
+    # current and is not cut again. A review file of the same two shifts stands by where each begins.
+    document = json.loads(json.dumps(REVIEW_DOCUMENT))
+    document["play"], document["periods"] = [[25.0, 58.0]], [[25.0, 58.0]]
+    document["players"] = [{"team": "A", "number": "17", "candidates": [], "shifts": [
+        {"start": start, "end": end, "confidence": 0.6, "inferred": False, "reads": 5}
+        for start, end in ((10.0, 40.0), (12.0, 16.0))]}]
+    game = games.new()
+    subprocess.run([str(maker), "h264", str(game / ARCHIVE), "1800", "index-first"], check=True, timeout=60)
+    assert games.run("import", game, "--name", "detected", games.file("detected.json", json.dumps(document)),
+                     "--format", "list", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "300",
+                     "--teams", "A=home,B=away").returncode == DONE
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    rows = [(row["shift"], row["at_ms"]) for row in sidecar_of(game / "shifts" / video_name(17))["clips"]]
+    assert rows == [(1, 12000), (2, 0)], rows
+    line = next(line for line in games.run("list", game).stdout.splitlines() if line.startswith("  17 "))
+    assert line.endswith(", video current"), line
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    assert not (game / "shifts" / video_name(17, 2)).exists(), sorted(os.listdir(game / "shifts"))
+    assert games.run("video", game, "--player", "home:17", "--only-uncertain").returncode == DONE
+    review = sidecar_of(game / "shifts" / video_name(17, form="-review"))
+    assert [(row["shift"], row["at_ms"]) for row in review["clips"]] == [(2, 0), (1, 12000)], review["clips"]
+
 
 def correction_corners(games, maker):
     """Whom `correct` speaks of and how often, which list it reads through a video, what a video is named by,
@@ -5519,6 +5641,12 @@ def correction_corners(games, maker):
                        "--format", "list", "--clock", "archive", "--archive", ARCHIVE, "--archive-start", "300",
                        "--teams", "A=home,B=away")
     assert result.returncode == DONE, result
+    # He is asked for no shift, also where the roster lists his number without the goalie's mark: the list calls
+    # him one. The roster's number that the list does not hold is asked for.
+    assert "  31  goalie, no shifts\n" in games.run("list", keeper).stdout
+    assert games.run("roster", keeper, "--set", "home=5,17,31,44").returncode == DONE
+    checks = games.run("list", keeper).stdout
+    assert "  home:44 is on the roster and has no shift\n" in checks and "home:31 is on" not in checks, checks
     code, out, errors = correct("--player", "home:31", "--on", "00:05:10-00:05:20", "--clock", "game", of=keeper)
     assert (code, errors) == (DONE, ""), (code, out, errors)
     assert out == ["home:31 on the ice from 00:05:10.000 to 00:05:20.000 of the game, 10.000 s",
