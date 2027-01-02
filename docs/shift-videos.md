@@ -765,12 +765,29 @@ times are positions in game-a-program_4k_output-with-audio-3.mp4
 game-a-shifts-home-17-program_4k-3-v1.mp4: out of date
 ```
 
-A line holds the shift's number, the period it begins in, in a list that has
-periods, where it begins, how long it is, how sure the list is of it, how
-many reads support it (`no read` for a guess), and its state: one of the six
-of "A game's corrections", then `not in the video` where a player's video
-leaves it out, and `for review`. A candidate's line begins with its number,
-written `c2`, and ends with the decoder that shows it. The times are positions
+A shift's line holds, in this order:
+
+- the shift's number ("The numbers a person sees");
+- in a list that has periods, the first period the shift shares time with,
+  and a blank where it shares time with none;
+- where it begins, and how long it is;
+- how sure the list is of it, and how many reads of the number support it
+  where the list counts them, or `no read` for a guess. A shift that
+  statements made, joined, lengthened or cut takes these from the list's
+  shifts it overlaps: the lowest confidence, their reads together, and
+  `no read` where each of them is a guess. Where it overlaps none, which is
+  a shift a person added, it has `1.00` and no count;
+- its state, one of the six of "A game's corrections"; then `not in the
+  video` where the shift stands and a player's video leaves it out; then
+  `for review` where it is for review ("What to look at first").
+
+A candidate's line begins with its number, written `c2`, and holds its period
+by the same rule, where it begins, how long it is, how sure the list is of
+it, and its reads where the list counts them. Then it says which decoder
+shows it (`shown by presence`), and after that `no play in it` where the list
+carries play and the candidate lies in none of it.
+
+The times are positions
 in the list's own archive, which is what a player shows while that archive
 plays, where the list names its archive and says where it begins; any other
 list prints game time, one that says where its run begins and names no
@@ -1815,12 +1832,21 @@ home:4: 1 shift, on ice 00:00:18.000
 ```
 
 With every command taken back, `list` prints of the list they were made on
-what it printed before the first, but for the state of a video that was cut
-in between, which is out of date now. A video that is cut then is the first
-video's bytes again, under the next version, and `list` prints its first
-bytes. One thing stays: the corrections keep the `clock` their commands gave
-them, so a list of the game that is on another clock, which `list` printed
-before the first command, stays refused.
+what it printed before the first, but for what it says of a video that was
+cut in between. It tells such a video as it tells every video ("Look at a
+list"): by whether a cut made now, which is a cut of the list as it read
+before the first command, would write it again as it is. So a video of a
+player whom none of the commands spoke of keeps the state it had when it was
+cut. A video that was cut from what a command had changed is out of date
+where no cut made now, in any of the ways it can have been cut, would write
+its ranges under its chapters: a player's video, for one, that lacks a
+shift's chapter because a command had dropped the shift, where a player's
+video cut now has that chapter. A video that is cut then, in the way one was
+cut from that list before the first command, is that video's bytes again,
+under the next version, and its player's line of `list` is what it was
+before the first command. One thing stays: the corrections keep the `clock`
+their commands gave them, so a list of the game that is on another clock,
+which `list` printed before the first command, stays refused.
 
 ### What it does to a game, and what it refuses
 

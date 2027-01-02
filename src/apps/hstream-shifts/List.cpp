@@ -102,8 +102,8 @@ Times TimesOf(const shifts::ShiftList& list) {
   return {0, "times are game time"};
 }
 
-// The column that says which period a span of game time begins in: `period 2`, blank where the list has none
-// for it, and no column at all in a list without periods.
+// The column that names the first period a span of game time shares time with: `period 2`, blank where it
+// shares time with none, and no column at all in a list without periods.
 std::string PeriodOf(const shifts::ShiftList& list, int64_t start_ms, int64_t end_ms) {
   if (list.periods.empty())
     return {};

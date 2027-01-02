@@ -41,8 +41,9 @@ enum class Inclusion {
   // least as sure as `minimum_confidence`.
   kCertain,
   kAll, // those and the uncertain ones
-  // A review file: the shifts that are for review, which are the shifts a player's video leaves out and those
-  // of it that are less sure than `shifts.review.below` or that no read supports, and the open candidates.
+  // A review file: the shifts that are for review (`ForReview`) and the open candidates. A shift is for review
+  // where nobody spoke for it or dropped it, and a player's video leaves it out, it is less sure than
+  // `shifts.review.below`, or no read supports it.
   kUncertain,
 };
 
