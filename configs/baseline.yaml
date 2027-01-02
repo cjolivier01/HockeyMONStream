@@ -1886,7 +1886,7 @@ shifts:
       fly_extra_cost: -2
       # A swap costs this much less ...
       fly_burst_bonus: 2
-      # ... when it comes this many seconds or less after the last swap on
+      # ... when it comes less than this many seconds after the last swap on
       # the fly.
       fly_burst_window_s: 10
       # Leaving on the fly costs more when the player's number was read less

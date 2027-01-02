@@ -1764,9 +1764,13 @@ that program.
   program adds in that program's order. A row of values is added the way its array library adds one
   (`LineupSum`: under eight values in order; up to 128 in eight interleaved partial sums that are added
   in pairs, then the rest in order; more by halves). A column, a count with weights and the affinities
-  of a set's pairs are added one after the other. The seconds since a player came on are added step by
-  step, because his age is their whole part; the instants since his last read are whole numbers and are
-  kept as a count.
+  of a set's pairs are added one after the other. So is what a step's reads say for a set, where the
+  team has more than one set. The program works those values out of an array it takes, by the list of
+  the reads' texts, from each text's rate from each set; its array library lays an array taken so out
+  read by read, and what is worked out of it likewise, and adds an array that lies so a read at a time.
+  For a team that is one set the array is one row, and it is added as a row. The seconds since a player
+  came on are added step by step, because his age is their whole part; the instants since his last read
+  are whole numbers and are kept as a count.
 - **Two products** are done in a plain order: the rate of each number from each set, and the play time
   two players have together. The program multiplies them through a linear algebra library, whose order
   depends on the machine and on the sizes. Where it is another order, a value differs from the program's
@@ -1788,6 +1792,15 @@ the program's bound for bound. The scores each decoded period ends with, the bes
 added, were the program's to within 3 parts in 10^15 in each of the 216 periods. With the rosters of
 numbers worn, the seconds are also those the program stored when it was measured: 769,434 cells.
 
+None of these comparisons turns on the order in which what a step's reads say for a set is added: what
+is said of them above holds with those values added as a row too. That order was held against the program
+in two other ways. The program's own expression for that sum, run with its array library on drawn
+numbers, adds one set's values as a row and, for 2 to 53,130 sets and 1 to 1,000 reads, every row that was
+looked at one read after the other. And on five runs of the made-up games, drawn with other settings and
+other tables by age, on each of which a decoder that adds those values as a row answers otherwise than
+the program, the decoder answers as the program does, by every check the table's runs get, when it is
+handed the program's colour values, so that decoder L alone is compared.
+
 On one thread decoder L takes 2 to 7 s for a game of 61 to 84 minutes with 26 to 31 skaters; the
 program's takes 5 to 16 s on the same machine. It holds, for the team it is decoding, about 60 bytes for
 each set and player with one reader in use and 75 with two, and, for the period it is walking, two bytes
@@ -1806,8 +1819,9 @@ which every set scores alike, a period whose score does not reach the next, and 
 what an event is, at the floor and below it; what a player is read as beside his own number; the first
 guess of the rates and each measured rate against its arithmetic, a player decoded off for one instant
 among them; which decode reads which reader; the affinity of two players over half a second of play, at
-the clip and under the evidence it asks for; who is left out of a roster too long, ties included; each
-refusal by its whole message; and that a stop is asked for once a step of every decode.
+the clip and under the evidence it asks for; who is left out of a roster too long, ties included, and
+two looks of one instant counted once; each refusal by its whole message; and that a stop is asked for
+once a step of every decode.
 
 The test holds the target's `-ffp-contract=off` as well. It works the score of a team of five out once
 more from what a decode started from and what its trace holds, each product and each sum by itself and in
@@ -1820,6 +1834,14 @@ more it does not. The sequence's games, the two silent ones, the ages and the ra
 for: in each, one product fused alone into the sum after it gives another double. Without the option GCC
 13.3 fuses products on fourteen lines of the decoder (30 fused instructions for x86-64 with `-mfma`, 28
 for ARM64). With one line's product fused alone, by `std::fma`, the test fails for each of the fourteen.
+
+It holds the order in which what a step's reads say for a set is added the same way, on seven games that
+are one period of one step of play with 20, 24 or 160 reads. Every set's score is worked out by hand,
+those values added one read after the other for a team of six, seven or eight skaters and as a row for a
+team of five; the decoder's best score and its sum of all sets' scores have to be those to the bit, and
+its set the first of those that score best, in all three decodes. The games were looked for, on x86-64:
+in each, the other of the two orders gives every decode another best score and another sum. The table's
+runs, below, do not tell the two orders apart: the test's checks of all 39 pass with either.
 
 It also holds the port to the program on the made-up games of `solver_cases.py`.
 `testdata/solver_lineup_cases.inc` is what the program's decoder L answered for 39 runs: the 22 of

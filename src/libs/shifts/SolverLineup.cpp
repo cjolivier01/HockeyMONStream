@@ -440,7 +440,10 @@ absl::Status Decode(
       if (step.play)
         for (size_t set = 0; set < sets; ++set)
           value[set] = value[set] + duration * coherence[set];
-      // The reads, a channel after the other.
+      // The reads, a channel after the other. What a step's reads of a channel say for a set is added one
+      // read after the other where the team has more than one set, and as a row is added where the team is
+      // one set: the measured program holds them as an array of sets by reads that lies read by read unless
+      // it is one row, and its array library adds such an array a read at a time.
       for (const size_t c : use) {
         std::vector<size_t> of;
         for (size_t i = first_of_step[j]; i < first_of_step[j + 1]; ++i)
@@ -453,7 +456,9 @@ absl::Status Decode(
             said[i] =
                 std::log(constant[e] + weight[e] * from_set[c][set * texts + static_cast<size_t>(events[e].text)]);
           }
-          value[set] = value[set] + LineupSum(said.data(), said.size());
+          const double reads =
+              sets == 1 ? LineupSum(said.data(), said.size()) : std::accumulate(said.begin(), said.end(), 0.0);
+          value[set] = value[set] + reads;
         }
       }
     }

@@ -31,7 +31,7 @@ namespace hm::shifts {
 enum class SolverLineupChange {
   kNone, // nothing: the first step of a period and of a play stretch, and most steps of a stoppage
   kFly, // one swap on the fly: every other step of a play stretch
-  kFree, // the free change of a stoppage: one step of each
+  kFree, // the free change of a stoppage: at most one step of each
 };
 
 struct SolverLineupStep {
@@ -48,13 +48,15 @@ struct SolverLineupStep {
   // A step of a stoppage: the seconds from its start to the faceoff. 0 in play.
   double to_faceoff = 0;
 };
-// The steps, in time order. A period's play stretches are those that start in it; the period is a stoppage
-// from `pre_period_s` before its first faceoff, then play and stoppage in turn up to its last whistle. Each
-// of these segments' instants (those from its start up to but not including its end) are cut, in order,
-// into steps of as many instants as the game has in `step_seconds`, at least one; the last may be shorter.
-// A stoppage's free change stands before the first of its steps whose first instant lies
-// `stop_change_after_s` or more after the whistle, or before its last step. A period without a play
-// stretch and a segment without an instant have no step.
+// The steps, a period after the other and in time order inside a period: where two periods overlap, the
+// later one's steps come after all of the earlier one's. A period's play stretches are those that start in
+// it; the period is a stoppage from `pre_period_s` before its first faceoff, then play and stoppage in turn
+// up to its last whistle. Each of these segments' instants (those from its start up to but not including
+// its end) are cut, in order, into steps of as many instants as the game has in `step_seconds`, at least
+// one; the last may be shorter. A stoppage's free change stands before the first of its steps whose first
+// instant lies `stop_change_after_s` or more after the stoppage's start, or before its last step where none
+// lies that late; where that step is the period's first, nothing stands before it and the stoppage has no
+// free change. A period without a play stretch and a segment without an instant have no step.
 std::vector<SolverLineupStep> LineupSteps(const SolverEvidence& evidence, const SolverLineupSettings& settings);
 
 // ---- A sum.
@@ -63,7 +65,11 @@ std::vector<SolverLineupStep> LineupSteps(const SolverEvidence& evidence, const 
 // than eight values one after the other; up to 128 as eight interleaved partial sums that are then added in
 // pairs, the values past the last whole eight one after the other; more than 128 as the sum of two halves,
 // the first a whole number of eights. Which of two sets is the better can hang on a sum's last place, so
-// the decoder adds what that program adds this way in this order.
+// what that program's library adds as a row the decoder adds this way. One sum that is a row here is none
+// there: what a step's reads of a channel say for a set. The program holds those values as an array of sets
+// by reads, which lies read by read unless it is one row, and the library adds such an array a read at a
+// time. So the decoder adds them one read after the other for a team of more than one set, and this way
+// for a team that is one set.
 double LineupSum(const double* values, size_t count);
 
 // ---- A table by age.
@@ -238,9 +244,10 @@ struct SolverLineup {
   // Whether the decoder has an answer: there was a skater and there was an instant. Where it has none it
   // has no say in the vote; where it has one and found no step to walk, it shows nobody.
   bool ran = false;
-  // Each skater's stays on the ice, in time order: for each identity of the front end that is no goalie,
-  // in their order. A stay runs from the start of the first step that has him in his team's set to the end
-  // of the last, inside one period.
+  // Each skater's stays on the ice, for each identity of the front end that is no goalie, in their order.
+  // A stay runs from the start of the first step that has him in his team's set to the end of the last,
+  // inside one period. A skater's stays stand a period after the other and in time order inside a period:
+  // where two periods overlap, a stay of the later one can begin before a stay of the earlier one ends.
   std::vector<std::vector<SolverSpan>> stays;
   // The skaters of a team with more than `max_skaters` that the decoder left out, a team each, in the
   // roster's order: those whose number is read at the fewest instants. They have no stay.
