@@ -1,0 +1,56 @@
+{
+  "id": "solver-v1",
+  "provenance": {
+    "fitted": "2026-12-29",
+    "data": "Labelled games of the developer's: for each game a list of who was on the ice from when to when, made by hand by a third party and placed on the run's clock. Three development games and three validation games. Two more games were kept apart and scored once after every number here was fixed: nothing was fitted on them.",
+    "evidence": "Each game was scanned once at every key frame of its Program archive, 2.1 looks a second, with the stock number reader; a read counts from confidence 0.65. The rate table and the vote's weights are for that look rate and that reader: another rate or reader needs them fitted again.",
+    "measured": "The whole solver against the labels, as F1 over skater and second of play with three seconds of grace at a shift's ends: 0.865 on the development games, 0.900 on the validation games, 0.899 on the two games kept apart."
+  },
+  "paths": {
+    "origin": "Decoder T's read weights: the log-likelihood ratio that a segment is the player whose two-digit number (not 10) a look reads, at the reader's floor and at confidence 0.95, and what is added when both readers give the number on one look. Measured on the development games as the share of segments whose player was on the ice by the labels, by what the segment's looks read.",
+    "w2_pinned": [1.4, 2.8],
+    "w2_stock": [3.0, 4.0],
+    "w2_agree": 0.5
+  },
+  "presence": {
+    "origin": "Decoder P's rate table: sightings a second of each mark, on the ice and off it, for a player by the class of his number (two: two digits other than 10; ten; one: one digit). A mark is the instants that read the number in a sighting (1, 2, 3 or more) and how many of them the stock reader gave (0, 1, 2 or more). Measured on the three development games pooled, over the seconds of play that no sighting of the player covers.",
+    "rate_init": {
+      "two": {
+        "1,0": [0.0127, 0.0032], "1,1": [0.0109, 0.0009], "2,0": [0.0035, 0.0002], "2,1": [0.0051, 9e-05],
+        "2,2": [0.0046, 5e-05], "3,0": [0.0021, 5e-05], "3,1": [0.0037, 5e-05], "3,2": [0.0252, 0.00025]
+      },
+      "ten": {
+        "1,0": [0.01, 0.01], "1,1": [0.0105, 0.0061], "2,0": [0.01, 0.01], "2,1": [0.0049, 0.0015],
+        "2,2": [0.002, 0.0002], "3,0": [0.01, 0.01], "3,1": [0.0114, 0.0015], "3,2": [0.0318, 0.0017]
+      },
+      "one": {
+        "1,0": [0.01, 0.01], "1,1": [0.0064, 0.004], "2,0": [0.01, 0.01], "2,1": [0.0053, 0.0014],
+        "2,2": [0.001, 0.0002], "3,0": [0.01, 0.01], "3,1": [0.01, 0.0029], "3,2": [0.0127, 0.0015]
+      }
+    }
+  },
+  "lineup": {
+    "origin": "Decoder L's four age tables, each as knots [seconds, value] joined by straight lines and flat outside them: the probability that a player who has been on for so long leaves at a stoppage, that one who has rested for so long enters at a stoppage, and the same two for a second of play, on the fly. Measured on the three development games pooled, the value of each age bin at the bin's middle.",
+    "stop_leave_by_age": [
+      [5.0, 0.078], [15.0, 0.148], [25.0, 0.339], [37.5, 0.511], [52.5, 0.675],
+      [70.0, 0.757], [90.0, 0.8], [115.0, 0.846], [150.0, 0.725]
+    ],
+    "stop_enter_by_rest": [
+      [15.0, 0.03], [37.5, 0.069], [52.5, 0.163], [75.0, 0.288], [105.0, 0.29],
+      [150.0, 0.357], [210.0, 0.43], [300.0, 0.3], [480.0, 0.205]
+    ],
+    "fly_leave_by_age": [
+      [5.0, 0.00042], [15.0, 0.00011], [25.0, 0.00025], [37.5, 0.00125], [52.5, 0.0053],
+      [70.0, 0.00852], [90.0, 0.01243], [115.0, 0.01335], [150.0, 0.01002]
+    ],
+    "fly_enter_by_rest": [
+      [15.0, 0.00018], [37.5, 0.00017], [52.5, 0.00036], [75.0, 0.00188], [105.0, 0.00288],
+      [150.0, 0.00347], [210.0, 0.00445], [300.0, 0.00401], [480.0, 0.00317]
+    ]
+  },
+  "vote": {
+    "origin": "The confidence of a shift: a logistic fit on the 2,476 shifts the vote showed in the development and the validation games, against whether the player was on for more than half of the shift's play seconds by the labels. Fitted on the development games alone it gives, on the validation games, an area under the curve of 0.86 and a calibration error of 0.03. The confidence of a candidate: the same fit on those games' 1,907 candidates, a third of which are right.",
+    "confidence_weights": {"bias": -0.6545, "votes_minus_2": 1.8984, "posterior": 1.8111, "log1p_reads": 0.5218, "weak_number": -0.6273},
+    "candidate_weights": {"bias": -1.1909, "posterior": 2.7745, "by_presence": -1.5817}
+  }
+}

@@ -87,6 +87,9 @@ python3 scripts/sync_stream_contract.py --hstream-root . \
 
 make HOST_CUDA_FLAGS="--config=${BAZEL_DEB_CONFIG}" \
   hstream-job hstream-process-guard hstream-runtime-worker hstream-cli hstream-calibration-export hstream-model-prepare hstream-model-infer hstream-assets hstream-ui hstream-web-job hstream-experiment-task yolo-custom-lib hstream-gst-plugins
+# The shift-video tool, which is two programs: hstream-shifts and, in the same
+# directory of bazel-bin, hstream-shifts-scan, which it starts for a scan.
+make HOST_CUDA_FLAGS="--config=${BAZEL_DEB_CONFIG}" hstream-shifts
 
 VIDEOPREP_PLUGIN="${BUILD_DIR}/bazel-bin/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so"
 CUDA_NEEDED="$(patchelf --print-needed "${VIDEOPREP_PLUGIN}" | grep -E '^lib(cudart|npp[^.]*)[.]so[.]' || true)"

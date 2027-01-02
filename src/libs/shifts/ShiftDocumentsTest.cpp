@@ -2449,6 +2449,100 @@ void GivesBack() {
 }
 } // namespace
 
+// A candidate that has reads keeps the surest of them, as a shift does: the member is written, read and held
+// to a look's rules, with the candidate's span in the place of a shift's.
+void CandidateLooks() {
+  ShiftList list = Whole();
+  Candidate read{1200000, 1212000, "paths", 0.41, 3, 0.6};
+  read.best_look = Look{1203417, 54090, {5000, 2100, 180, 400}, {1300, 760, 93, 206}, "17", 0.97};
+  list.players[0].candidates.push_back(read);
+  expect(
+      ValidateShiftList(list).ok(), "A candidate with a look keeps a list's rules: " + Said(ValidateShiftList(list)));
+  const std::string text = Printed(list);
+  const std::string member =
+      "          \"decoder\" : \"paths\",\n"
+      "          \"confidence\" : 0.40999999999999998,\n"
+      "          \"reads\" : 3,\n"
+      "          \"posterior\" : 0.59999999999999998,\n"
+      "          \"best_look\" : {\n"
+      "            \"time_ms\" : 1203417,\n"
+      "            \"sample_id\" : 54090,\n"
+      "            \"box\" : [\n"
+      "              5000,\n"
+      "              2100,\n"
+      "              180,\n"
+      "              400\n"
+      "            ],\n"
+      "            \"archive_box\" : [\n"
+      "              1300,\n"
+      "              760,\n"
+      "              93,\n"
+      "              206\n"
+      "            ],\n"
+      "            \"text\" : \"17\",\n"
+      "            \"confidence\" : 0.96999999999999997\n"
+      "          }\n"
+      "        }\n"
+      "      ]\n";
+  expect(text.find(member) != std::string::npos, "A candidate's look is written after its posterior:\n" + text);
+  // The candidate before it has no read, and gains no member.
+  expect(
+      text.find("\"posterior\" : 0.77500000000000002\n        },") != std::string::npos,
+      "A candidate without a look is written as it was");
+  const auto again = ParseShiftList(text);
+  expect(again.ok(), "A list with a candidate's look is read: " + Said(again.status()));
+  if (again.ok()) {
+    const std::vector<Candidate>& candidates = again->players[0].candidates;
+    expect(
+        candidates.size() == 2 && !candidates[0].best_look && candidates[1].best_look &&
+            candidates[1].best_look->time_ms == 1203417 && candidates[1].best_look->sample_id == 54090 &&
+            candidates[1].best_look->box == std::array<int64_t, 4>{5000, 2100, 180, 400} &&
+            candidates[1].best_look->archive_box == std::array<int64_t, 4>{1300, 760, 93, 206} &&
+            candidates[1].best_look->text == "17" && candidates[1].best_look->confidence == 0.97,
+        "A candidate's look is read member by member");
+    expect(Printed(*again) == text, "And written again as it was");
+  }
+  // The rules are a shift's look's, held to the candidate's own span.
+  const std::string share = "must be a number from 0 to 1";
+  const std::vector<std::pair<std::function<void(Look&)>, std::string>> faults = {
+      {[](Look& look) { look.time_ms = 1199999; }, "time_ms must be inside its candidate"},
+      {[](Look& look) { look.time_ms = 1212000; }, "time_ms must be inside its candidate"},
+      {[](Look& look) { look.sample_id = 0; }, "sample_id must be a whole number from 1 to 1099511627776"},
+      {[](Look& look) { look.box[2] = 0; }, "box[2] must be a whole number from 1 to 1000000"},
+      {[](Look& look) { look.archive_box[0] = 1000001; },
+       "archive_box[0] must be a whole number from -1000000 to 1000000"},
+      {[](Look& look) { look.text = "u1"; }, "text must be the one or two digits that were read"},
+      {[](Look& look) { look.confidence = 1.5; }, "confidence " + share},
+  };
+  for (const auto& [break_it, fault] : faults) {
+    ShiftList broken = list;
+    break_it(*broken.players[0].candidates[1].best_look);
+    expect(
+        Said(ValidateShiftList(broken)) == "INVALID_ARGUMENT: players[0].candidates[1].best_look." + fault,
+        "A candidate's look: " + fault + ": " + Said(ValidateShiftList(broken)));
+  }
+  // A look at the two ends of its candidate's span that it may have.
+  for (const int64_t at : {int64_t{1200000}, int64_t{1211999}}) {
+    ShiftList edge = list;
+    edge.players[0].candidates[1].best_look->time_ms = at;
+    expect(ValidateShiftList(edge).ok(), "A candidate's look at " + std::to_string(at) + " is inside its candidate");
+  }
+  // And a member that is no look is refused where it stands.
+  const auto with = [&](const std::string& look) {
+    std::string changed = text;
+    const size_t at = changed.find("\"best_look\" : {", changed.find("\"decoder\" : \"paths\""));
+    const size_t end = changed.find("          }\n", at) + 11;
+    changed.replace(at, end - at, "\"best_look\" : " + look);
+    return Said(ParseShiftList(changed).status());
+  };
+  expect(
+      with("7") == "INVALID_ARGUMENT: players[0].candidates[1].best_look must be an object",
+      "A candidate's look that is no object: " + with("7"));
+  expect(
+      with("{}") == "INVALID_ARGUMENT: players[0].candidates[1].best_look.time_ms is missing",
+      "A candidate's look without its members: " + with("{}"));
+}
+
 int main() {
   // A read that does not end ends the test: the whole of it takes a second.
   ::alarm(60);
@@ -2461,6 +2555,7 @@ int main() {
   Edges();
   Utf8();
   GivesBack();
+  CandidateLooks();
   fs::remove_all(root);
   return ok ? 0 : 1;
 }

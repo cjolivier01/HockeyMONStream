@@ -53,8 +53,9 @@ struct Span {
   int64_t start_ms = 0, end_ms = 0;
 };
 
-// The surest read of a player's number inside a shift: when, on which sample of the run, where on the canvas
-// and where in the pixels of the list's own archive (left, top, width, height), and what was read.
+// The surest read of a player's number inside a shift or a candidate: when, on which sample of the run, where
+// on the canvas and where in the pixels of the list's own archive (left, top, width, height), and what was
+// read.
 struct Look {
   int64_t time_ms = 0, sample_id = 0;
   std::array<int64_t, 4> box{}, archive_box{};
@@ -81,6 +82,8 @@ struct Candidate {
   double confidence = 0;
   std::optional<int64_t> reads;
   std::optional<double> posterior;
+  // Where it has reads: the surest of them, as a shift has its own.
+  std::optional<Look> best_look;
 };
 
 struct Player {
@@ -120,6 +123,13 @@ struct Clock {
   json::Node input_start_times; // an object as the run's configuration had it, or no node
   std::vector<std::string> first_chapters;
 };
+// A document's `clock` object, which a list and a game's corrections both have: read from its JSON, held to
+// its rules, and written. `ReadClock` keeps the first fault in `fault`, as the reads of `json::Fields` do; a
+// fault of either names the member as `clock.NAME`. `BuildClock` answers an object without members for a
+// clock that says nothing.
+Clock ReadClock(const json::Node& object, absl::Status* fault);
+absl::Status ValidateClock(const Clock& clock);
+json::Node BuildClock(const Clock& clock);
 
 // An archive by its name in the game directory, and what was known of it when the list was made.
 struct ArchiveRecord {

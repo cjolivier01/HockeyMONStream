@@ -1,95 +1,70 @@
-// hstream-shifts: cuts archives, keeps the lists of a game's shifts and, with later commands, finds and
-// corrects them.
+// hstream-shifts: cuts archives, keeps the lists of a game's shifts and its roster, cuts a video a player from
+// a list, takes a person's corrections, and finds a run's shifts: a scan of its Program archive, then a solve.
 // docs/shift-videos.md describes what a person does with it.
-#include <fcntl.h>
-#include <poll.h>
-#include <unistd.h>
-
-#include <csignal>
-#include <exception>
-#include <initializer_list>
 #include <iostream>
-#include <optional>
+#include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "src/apps/hstream-shifts/Commands.h"
 
 namespace hm::shifts_tool {
 namespace {
-struct Command {
-  const char* name;
-  const char* synopsis;
-  const char* summary;
-  int (*run)(const std::vector<std::string>& arguments);
-};
 const Command kCommands[] = {
     {"cut",
      "cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]",
      "Copies the time ranges RANGES.txt lists out of SOURCE.mp4 into the new file OUT.mp4, without decoding.",
      Cut},
     {"import",
-     "import GAME --name NAME FILE --format table|times|list [--player SIDE:NUMBER]\n"
+     "import GAME --name NAME FILE --format table|times|list|rows [--player SIDE:NUMBER] [--side SIDE]\n"
      "      (--clock game | --clock archive --archive FILE [--archive-start TIME]) [--bounds stay|clip]\n"
      "      [--teams TEAM=SIDE,TEAM=SIDE] [--game-id ID]",
-     "Makes the game's list imported-NAME from a table of shifts, a player's list of times or a detector's document.",
+     "Makes the game's list imported-NAME from a table of shifts, a player's list of times, a detector's document "
+     "or the league's shift rows.",
      Import},
     {"list",
-     "list GAME [--shifts NAME | --run N] [--json]",
-     "Prints who has how many shifts in a list of the game, on the ice and in play, and what was left unnamed.",
+     "list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
+     "      [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]",
+     "Prints a list of the game with its corrections applied: each player's shifts, what to check, what to review.",
      List},
+    {"video",
+     "video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) [--shifts NAME | --run N]\n"
+     "      [--route KIND | --archive FILE] [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run]\n"
+     "      [--game-id ID]",
+     "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.",
+     Video},
+    {"roster",
+     "roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME]\n"
+     "      [--known-as SOURCE SIDE:NUMBER=OTHER ...] [--show]\n"
+     "  hstream-shifts roster GAME --suggest [--run N]",
+     "Types, copies or shows the game's roster: the numbers each side wore, which side is the owner's, and what a "
+     "scoresheet or an analyst's table calls a player; or prints the numbers a scan read, as a roster to type.",
+     Roster},
+    {"correct",
+     "correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
+     "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N]\n"
+     "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]\n"
+     "  hstream-shifts correct GAME --sheet FILE [--apply] [--shifts NAME | --run N]",
+     "Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or takes that "
+     "back; or says what a sheet that a person changed says.",
+     Correct},
+    {"scan", kScanSynopsis, kScanSummary, RunScanProgram},
+    {"solve",
+     "solve GAME [--run N] [--from TIME] [--to TIME]\n"
+     "  hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] [--to TIME]",
+     "Finds each player's shifts from a run's evidence and the game's roster, and writes them as the run's list.",
+     Solve},
+    {"detect",
+     "detect GAME [--run N] [--work-dir DIR] [--game-id ID]",
+     "Scans a finished run and solves it; for a game without a roster it prints the numbers to type one from.",
+     Detect},
+    {"sheet",
+     "sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE] [--game-id ID]",
+     "Writes a list of the game with its corrections applied as a sheet for a spreadsheet program, into "
+     "GAME/shifts/: `correct --sheet` takes it back.",
+     Sheet},
+    {"stills", kStillsSynopsis, kStillsSummary, RunStillsProgram},
 };
-
-volatile sig_atomic_t stop_signal = 0;
-bool follow_stdin = false;
-bool no_wait = false;
-bool input_stopped = false;
-
-void Stop(int signal) {
-  stop_signal = signal;
-}
-
-// A file gets the lowest number that is free when it is opened. Were a command to run with a
-// standard descriptor closed, a file of the command would get that number, and what the tool says
-// there would be written into a file that is open for writing: with more than one of the three
-// closed, into a cut's own output. So each of the three that is closed is opened on /dev/null before
-// a command runs: what the tool says there is dropped, and such an input has ended. False where
-// /dev/null cannot be opened.
-bool OpenStandardDescriptors() {
-  for (int descriptor = STDIN_FILENO; descriptor <= STDERR_FILENO; ++descriptor)
-    // The descriptors below this one are open by now, so the lowest free number is its own.
-    if (::fcntl(descriptor, F_GETFD) < 0 && ::open("/dev/null", O_RDWR) != descriptor)
-      return false;
-  return true;
-}
-
-// Reads what standard input holds now. A stop is a whole line `q` or `quit`, as either system ends its
-// lines, or the end of the input: whoever started the command went away. An input that cannot be read
-// is an input that ended.
-void ReadInput() {
-  static std::string line;
-  while (!input_stopped) {
-    struct pollfd input {};
-    input.fd = STDIN_FILENO;
-    input.events = POLLIN;
-    if (::poll(&input, 1, 0) <= 0)
-      return;
-    char buffer[4096];
-    const auto count = ::read(STDIN_FILENO, buffer, sizeof(buffer));
-    input_stopped = count <= 0;
-    for (ssize_t i = 0; i < count; ++i) {
-      if (buffer[i] != '\n') {
-        // No command is longer than this; a longer line only has to stay unequal to one.
-        if (line.size() < 8)
-          line.push_back(buffer[i]);
-        continue;
-      }
-      input_stopped |= line == "q" || line == "quit" || line == "q\r" || line == "quit\r";
-      line.clear();
-    }
-  }
-}
 
 void PrintUsage(std::ostream& out) {
   out << "Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n";
@@ -103,94 +78,7 @@ void PrintUsage(std::ostream& out) {
          "69 something needed is not there, 75 try again later, 78 a baseline key is missing or malformed,\n"
          "130 stopped.\n";
 }
-
-bool Named(std::initializer_list<const char*> names, const std::string& word) {
-  for (const char* name : names)
-    if (word == name)
-      return true;
-  return false;
-}
 } // namespace
-
-Arguments::Arguments(
-    const std::vector<std::string>& words,
-    std::initializer_list<const char*> with_value,
-    std::initializer_list<const char*> flags) {
-  bool options = true;
-  for (size_t i = 0; i < words.size(); ++i) {
-    const std::string& word = words[i];
-    if (!options || word.size() < 2 || word[0] != '-') {
-      plain_.push_back(word);
-      continue;
-    }
-    if (word == "--") {
-      options = false;
-      continue;
-    }
-    const size_t equals = word.find('=');
-    const std::string name = word.substr(0, equals);
-    if (Named(flags, name)) {
-      if (equals != std::string::npos)
-        throw UsageError{name + " takes no value"};
-      if (Flag(name))
-        throw UsageError{name + " is given twice"};
-      flags_.push_back(name);
-      continue;
-    }
-    if (!Named(with_value, name))
-      throw UsageError{"unknown option " + name};
-    if (Value(name))
-      throw UsageError{name + " is given twice"};
-    if (equals != std::string::npos) {
-      values_.emplace_back(name, word.substr(equals + 1));
-    } else if (i + 1 < words.size()) {
-      values_.emplace_back(name, words[++i]);
-    } else {
-      throw UsageError{name + " needs a value"};
-    }
-  }
-}
-
-bool Arguments::Flag(const std::string& name) const {
-  for (const std::string& flag : flags_)
-    if (flag == name)
-      return true;
-  return false;
-}
-
-std::optional<std::string> Arguments::Value(const std::string& name) const {
-  for (const auto& [option, value] : values_)
-    if (option == name)
-      return value;
-  return std::nullopt;
-}
-
-bool StopRequested() {
-  if (follow_stdin)
-    ReadInput();
-  return stop_signal != 0 || input_stopped;
-}
-
-bool NoWait() {
-  return no_wait;
-}
-
-int ExitStatusOf(const absl::Status& status) {
-  switch (status.code()) {
-    case absl::StatusCode::kCancelled:
-      return kStopped;
-    case absl::StatusCode::kNotFound:
-      return kMissing;
-    case absl::StatusCode::kInvalidArgument:
-    case absl::StatusCode::kFailedPrecondition:
-    case absl::StatusCode::kAlreadyExists:
-      return kRefused;
-    case absl::StatusCode::kAborted:
-      return kTryLater;
-    default:
-      return kFailed;
-  }
-}
 } // namespace hm::shifts_tool
 
 int main(int argc, char** argv) {
@@ -201,8 +89,13 @@ int main(int argc, char** argv) {
     return kUsage;
   }
   if (words[0] == "--help" || words[0] == "-h") {
-    PrintUsage(std::cout);
-    return kDone;
+    // The usage that was asked for is what this run is for: it ends well only when all of it is written.
+    std::ostringstream usage;
+    PrintUsage(usage);
+    const absl::Status printed = PrintCommandResult(usage.str(), "the usage");
+    if (!printed.ok())
+      std::cerr << "hstream-shifts: " + std::string(printed.message()) + "\n";
+    return printed.ok() ? kDone : ExitStatusOf(printed);
   }
   const Command* command = nullptr;
   for (const Command& known : kCommands)
@@ -213,52 +106,5 @@ int main(int argc, char** argv) {
     PrintUsage(std::cerr);
     return kUsage;
   }
-  const std::string synopsis =
-      std::string("Usage: hstream-shifts ") + command->synopsis + " [--no-wait] [--follow-stdin]\n";
-  const auto complain = [&](const std::string& text) {
-    std::cerr << std::string("hstream-shifts ") + command->name + ": " + text + "\n";
-  };
-  // What every command takes is read here; the rest is the command's. After `--` every word is a file.
-  std::vector<std::string> arguments;
-  bool options = true;
-  for (size_t i = 1; i < words.size(); ++i) {
-    if (options && (words[i] == "--help" || words[i] == "-h")) {
-      std::cout << synopsis + command->summary + "\n";
-      return kDone;
-    }
-    if (options && words[i] == "--follow-stdin") {
-      follow_stdin = true;
-      continue;
-    }
-    if (options && words[i] == "--no-wait") {
-      no_wait = true;
-      continue;
-    }
-    options = options && words[i] != "--";
-    arguments.push_back(words[i]);
-  }
-  // No SA_RESTART: a read that waits, as for ranges from a pipe, ends with the signal.
-  struct sigaction action {};
-  action.sa_handler = Stop;
-  sigemptyset(&action.sa_mask);
-  sigaction(SIGINT, &action, nullptr);
-  sigaction(SIGTERM, &action, nullptr);
-  // Whoever reads this command's output may go away. A command whose result is a file goes on: its result is
-  // that file and its status. `list`, whose result is what it prints, fails with the write's error instead.
-  std::signal(SIGPIPE, SIG_IGN);
-  if (!OpenStandardDescriptors()) {
-    complain("a standard descriptor is closed and /dev/null cannot be opened in its place");
-    return kFailed;
-  }
-  try {
-    return command->run(arguments);
-  } catch (const UsageError& error) {
-    complain(error.message);
-    std::cerr << synopsis;
-    return kUsage;
-  } catch (const std::exception& error) {
-    // Nothing a command does is known to throw. An error nobody foresaw still ends in a line and a status.
-    complain(error.what());
-    return kFailed;
-  }
+  return RunCommand(command, words, 1);
 }

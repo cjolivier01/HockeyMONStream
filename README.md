@@ -300,15 +300,41 @@ same average zoom. See [look-ahead camera](docs/look-ahead-camera.md).
 `hstream-shifts cut GAME.mp4 OUT.mp4 RANGES.txt` copies the time ranges a
 list names, such as one player's shifts, out of a published archive into one
 new MP4. Nothing is decoded: the pictures are the archive's own, no GPU is
-used, and twenty ranges of a 19 GB archive take seconds. Build it in a source
-checkout with `make hstream-shifts`. See [shift videos](docs/shift-videos.md).
+used, and twenty ranges of a 19 GB archive take seconds. The Ubuntu and Jetson
+packages install it as `hstream-shifts`; a source checkout builds it with
+`make hstream-shifts`. See [shift videos](docs/shift-videos.md).
 
-The same tool keeps a game's shift lists. `hstream-shifts import GAME --name
+The same tool finds the shifts. `hstream-shifts detect GAME` reads the
+sweater numbers out of a finished run's Program archive and, with the numbers
+a roster lists, finds when each player was on the ice; for a game without a
+roster it prints the numbers it read, as a roster to type. See
+[shift detection](docs/shift-detection.md) for how well it does and what it
+gets wrong.
+
+It also keeps a game's shift lists. `hstream-shifts import GAME --name
 NAME FILE --format table|times|list --clock game` makes a list from a table of
-shifts, from one player's times or from a detector's document, and
-`hstream-shifts list GAME` prints who has how many shifts and how long on the
-ice. A list names a player by a side and a number and has no member for a
-person's name.
+shifts, from one player's times or from a detector's document, `--format rows
+--side home --clock archive --archive FILE` makes one from the league's shift
+rows, and `hstream-shifts list GAME` prints who has how many shifts and how
+long on the ice. A list names a player by a side and a number and has no
+member for a person's name.
+
+`hstream-shifts roster GAME --set home=4,8,17,g31 --own home` types the
+numbers a side wore. `hstream-shifts correct GAME --video FILE --drop 5` says
+that shift 5 of that video is not the player's; `--confirm`, `--give`, `--on`,
+`--off` and `--same-as` say the rest, and `--undo` takes a word back.
+`hstream-shifts list GAME --review 20` prints the shifts to look at first.
+`hstream-shifts sheet GAME` writes a list as a sheet for a spreadsheet
+program, and `hstream-shifts correct GAME --sheet FILE --apply` takes the
+sheet back with what a person changed in it.
+
+`hstream-shifts video GAME --player home:17` cuts that player's video from a
+list: the clips of his shifts, copied out of the run's 4K archive into
+`GAME/shifts/` with a chapter a shift. `--team home` cuts a whole side,
+`--own` the roster's own side, `--only-uncertain` a review file of the shifts
+that want a look, and `--dry-run` prints the plan, its bytes and the free
+space without writing. A skater's video of a one-hour game is 6 to 42 minutes
+and 1 to 9 GB.
 
 ## Side-by-side video comparisons
 
