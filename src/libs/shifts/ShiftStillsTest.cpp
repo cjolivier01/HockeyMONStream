@@ -1362,7 +1362,10 @@ void Archives() {
     const auto named = OpenGameStills(Request(odd));
     expect(named.ok(), "A game whose archive has a name of its own: " + Said(named.status()));
     if (named.ok())
-      same(StillsPrefix(odd, *named, kPlayer), "TO-SEE-C", "a grid's name for an archive that is named as no run's");
+      same(
+          StillsPrefix(odd, *named, kPlayer),
+          "game-a-shifts-home-17-archive-stills",
+          "a grid's name for an archive that is named as no run's");
   }
   // A game named by a point, from inside it, and by two from a directory of it: the directory's own name.
   {
