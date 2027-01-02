@@ -114,6 +114,25 @@ unavailable with their ordinary help. The **File** and **Tools** menu entries
 for **Save Preset**, **Level rink…** and **Adjust crop…** are enabled exactly
 when their buttons are, before any menu has been opened.
 
+`HSTREAM_UI_TEST_SHIFT_VIDEOS_ONLY=1` runs `test_shift_videos_button` alone.
+**Shift videos…** stands after **Highlights…** in the action bar and in the
+**Tools** menu, with an icon in both places. For a game without a published
+archive the button and its entry are off, the tooltip says to publish one,
+and a click opens nothing; for a game with one they are on, with the
+button's ordinary help. A click opens the dialog of the selected game, not
+modal, and leaves Play and the window's buttons as they were; a second
+click and the menu's entry raise that dialog and open no second one;
+selecting another game closes it; and a dialog a person closed is not shown
+again by the next click, which opens one anew.
+`HSTREAM_UI_SHIFT_VIDEOS_SCREENSHOT=FILE` writes a picture of the window
+with the button on. The dialog itself has two tests of its own, which need
+no display: `//src/apps/hstream-ui:shift_videos_model_test` for what it
+shows, on games made in a temporary directory, and
+`//src/apps/hstream-ui:shift_videos_dialog_test` for the window, offscreen,
+which writes a picture of each state into the directory
+`HSTREAM_TEST_SHIFT_VIDEOS_SCREENSHOTS` names. See `docs/shift-videos.md`,
+"The Shift videos dialog".
+
 For a genuinely fresh Calibration workflow, run the built `hstream_ui_test`
 directly with `HSTREAM_UI_E2E_CALIBRATION_COMPLETION_ONLY=1`,
 `HSTREAM_UI_E2E_FRESH_CALIBRATION=1` and

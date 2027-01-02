@@ -2480,6 +2480,208 @@ held no play; twenty drawn at random held three wrong ones. Of its 411
 candidates 92 were right, 193 wrong, and 126 held no play; of the twenty shown
 first, eight were right, against four or five in twenty drawn at random.
 
+## The Shift videos dialog
+
+The desktop has a window for what the commands show of a game: **Shift
+videos…**, after Highlights in the action bar and in the Tools menu. It is
+built on both GPU backends and on a Jetson that builds the Qt applications.
+The button is on wherever the selected game has a published archive, and its
+help says why while it is off. That is the one condition the window sets it
+by (`HStreamWindow::updateRunControls`): the dialog needs no GPU and claims
+no game, so it opens while a game plays, and Play is not refused while it is
+open. One dialog a game: a second click raises the one that is open, and
+selecting another game closes it.
+
+This is the dialog's first part, and it only shows. It reads the game and
+starts nothing that writes: it is what `list` prints of a game, in a window,
+with the sentences a window owes a person who has no terminal. The roster, a
+detection and its solve, the corrections, a review file and the exports are
+the command line's until the parts that follow.
+
+### What the game holds
+
+The line at the top says which of five things the game holds, with the
+reason. It is read from the game's recordings, the evidence's meta rows, the
+roster and the list; nothing is started for it.
+
+| The game has | The dialog says what it lacks |
+| --- | --- |
+| no recording a scan takes | no telemetry database of a completed run (a game played with DriveGPT database off); or a recording without an archive of a kind a scan reads, the kinds named from `shifts.scan.routes` |
+| a recording, and no evidence of it | that no sweater numbers were read from it yet, and which archive a scan would read first |
+| evidence, and no roster | that shifts are worked out once the numbers of one side are typed, and that the owner's own side is enough. A roster that lists nobody is none |
+| evidence and a roster, and no list | that no shifts were worked out from the two yet |
+| a list | which list it is and when it was made; for a detected list, whether the roster's numbers are still the ones it was made with; how many statements of a person apply to it |
+
+A list that is shown is the fifth state whatever the recordings are: an
+imported list needs no run. Where the game has lists and none is shown, the
+line ends with how many they are and where to choose one. A sixth answer is
+for a game that cannot be read at all, which is a baseline without the
+`shifts` keys, a directory without a name, or a list or corrections that do
+not read: the line points at the log, where the reader's own sentence
+stands.
+
+"Old" has one reason in this part, the roster. A list also records its
+solver, the solver's settings, the scanner and its evidence; the dialog says
+nothing of those yet.
+
+### Recording, Cut from, Shifts from
+
+- **Recording** is the picker of a game's recording versions that the main
+  window's telemetry controls and Camera Experiments share, without its
+  entry for a recording from outside the game. It chooses the run that is
+  looked at.
+- **Shifts from** lists the game's lists: the detections, the newest run
+  first, then the imports. Where a person chose nothing it shows the game's
+  own choice, which is `list`'s without `--shifts` and without `--run`: the
+  detection of the highest run, or the game's only list. A game that leaves
+  two lists to choose from shows none until a person picks one.
+- **Cut from** names the archive a player's video is cut from. Its first
+  entry, Automatic, names none, as `video` without `--archive`; the Video
+  column then shows a player's newest video whichever archive it was cut
+  from. With an archive picked, it shows the newest that was cut from that
+  archive.
+
+The selectors move together. Picking a recording shows that run's own
+detection, or no list where it has none, and the line at the top then says
+what that run lacks. Picking a detected list moves Recording to the list's
+run, where that run's database is still in the game; picking an imported
+list leaves Recording where it was.
+
+### Players and shifts
+
+**Players** has a row a player of the list, home before away: side, number,
+role, shifts, on ice, in play, read, in the video, left out, to review,
+candidates and video. The counts and the times are `list`'s
+(`PlayerSummary`). "Left out" counts the shifts a video leaves out by their
+reason: without a read, unsure, dropped. "Video" is one of four words
+(`none`, `current`, `out of date`, `not checked`) with the newest file's
+name and size; it reads `checking` until the archives the videos were cut
+from have been opened, which comes after the table is shown. The colour a
+detection found a side's sweaters to be stands beside the side.
+
+After a side's players stands one row for the time nobody of that side is
+named for, and an imported list that holds time of a number both sides wear
+has a third row without a side. A goalie and a player without a readable
+number are listed without shifts.
+
+A player's row has a tick. The line under the table adds up the ticked
+players' newest videos; nothing else reads the ticks in this part.
+
+Selecting a player shows his **shifts** in the order of the game, the
+dropped among them, and then his candidates that nobody has answered, which
+are written `c3`: number, period, start, end, length, confidence, reads,
+state, whether a video of his holds the row and why not, and whether it is
+for review. Times are positions in the list's own archive where the list
+names one, else game time, as `list` shows them, and the line under the
+table says which. The period is the first the row overlaps. A candidate's
+state names the one decoder that shows it and says where it has no play in
+it. Beside the shifts are the player's **videos** in the game's video
+folder, the newest first, his review files and earlier versions among them,
+each with its size; **Open folder** opens that folder.
+
+### Checks and warnings
+
+Under the tables, a group each and no group without a line:
+
+- **To check**: the eight checks of `list`, a sentence a finding: an archive
+  paired on a person's word, a roster that changed since the list was made,
+  a roster number without a shift, a player listed as not dressed who has
+  one, a player with a shift who is not on the roster, more skaters of a
+  side named at once than skate, a player back too soon, and a long shift.
+- **Warnings of this list**: the list's own warnings, as the document has
+  them.
+- **What the scan noted**, from the evidence's meta rows: fewer looks a
+  second than `shifts.scan.warn_below_looks_per_second`, a turned picture,
+  moments without a place in the picture. Three more (a BF16 detector, an
+  unfitted frame rate, a picture the run drew into) are a detected list's
+  own warnings, and are said here only while no list is shown. Under an
+  imported list the group is left out: the scan is of another thing.
+- **What was found of the roster**: per side the numbers a detection found
+  worn and not listed, the listed numbers it took off for them, and the
+  numbers it never read; and the numbers an import read often that no roster
+  holds.
+- **Time nobody is named for**, a side, with its share of the play, and what
+  a detection's count assumes: five skaters a side at all times.
+- **For review**: how many shifts are for review, how many candidates are
+  open and how many of those have no play in them, and how many shifts a
+  person has answered. It never says "reviewed": correcting the unsure
+  shifts does not find a shift that is wrong and sure.
+
+### What it reads, and when
+
+Every read of the game runs on one worker thread of the dialog; nothing of
+a game on a network share is read on the interface thread. A read has a
+number, and what it delivers for a selection a person has left is dropped.
+A read delivers twice: first everything but whether the videos are current,
+so that the table is shown; then the same with each video checked, which
+opens each archive the videos were cut from once and plans each video again
+(`IsCurrentCut`). Closing the dialog asks the read in hand to stop and waits
+for the document it is reading.
+
+Everything the dialog draws comes from one snapshot of one read: the list
+with the game's corrections applied, the roster, the evidence's meta rows,
+the recordings and the videos. **Refresh** reads again; the dialog does not
+watch the game's files.
+
+The settings are the bundled baseline's `shifts` section alone, as the
+commands read it. The desktop's Defaults, the account's `hstream.yaml` and
+the game's own settings do not reach them: a table and a cut that read two
+sets of settings would disagree.
+
+### What it cannot do
+
+- It changes nothing: no roster, no detection, no correction, no cut. The
+  commands do all of those, and **Refresh** shows what they did.
+- It does not say that a list is old for another solver, other settings,
+  another scanner or other evidence.
+- A candidate a person answered is no longer listed: only open candidates
+  are.
+- It shows no picture of a shift.
+- Automatic does not name the archive a cut would take: it is the cut that
+  chooses.
+
+### Its sources and tests
+
+`src/apps/hstream-ui/ShiftVideosModel.{h,cpp}` (target `shift_videos_model`)
+is what the dialog shows, without Qt: the snapshot of one read (`Snapshot`),
+the read itself (`ReadGame`), the line at the top (`StateOf`), the items of
+the selectors, the rows of the two tables, a player's videos, the groups of
+checks, and the sentences. It calls `src/libs/shifts/` for what the commands
+print (`OpenShownList`, `Summarize`, `CheckList`, `VideoStates`,
+`NewestVideo`, `UnnamedTimes`, `TimesOf`, `FirstPeriodOverlapped`). What is
+its own is which list and which recording are in view, the line at the top,
+and the wording. Two answers it needed are the library's now:
+`WhyLeftOut` (`ShiftClips`), why a player's video leaves a shift out, with a
+name a program can carry (`LeftOutName`: `dropped`, `no-read`, `unsure`), and
+`Answered` (`ShiftReview`), whether a person has answered a shift.
+`ShiftVideosWorker.{h,cpp}` is the thread: one read at a time, the newest
+request kept while one runs, a number a request, and a delivery of an older
+number dropped on the interface thread. `ShiftVideosDialog.{h,cpp}` is the
+widgets, and draws from the snapshot it was last delivered.
+
+A sentence the dialog says is written once, as a literal, in a call of
+`Sentence(KEY, TEXT, VALUES)`, and a sentence that counts something in a
+call of `CountedSentence(KEY, ONE, MANY, COUNT, VALUES)`; `{}` is a value's
+place. `scripts/sync_stream_contract.py` reads each by its key from the two
+sources into the generated web contract's `shift_videos_text`, a counted one
+as `KEY.one` and `KEY.many`, and stops on a call whose key or text is no
+literal, on a key that two statements say, and on an empty text. So a new
+sentence is a new call, and a sentence that two places say is a function
+both call.
+
+`//src/apps/hstream-ui:shift_videos_model_test` holds the model on games it
+makes in a temporary directory (`ShiftVideosTestGame.h`: a telemetry
+database from the recording schema, archives written by hand, a roster, a
+detected or an imported list, corrections and cut videos), with no Qt and no
+display. `//src/apps/hstream-ui:shift_videos_dialog_test` holds the window
+offscreen on the same games: the five states and the sixth, the three
+selectors, the two tables against the model's rows, the four words of a
+video, a selection that changes and a close while a read is under way, the
+wheel, the icons and the log. With
+`HSTREAM_TEST_SHIFT_VIDEOS_SCREENSHOTS=DIRECTORY` it writes a picture of
+each state. `hstream_ui_test` has the button
+(`docs/hstream-ui-e2e-testing.md`).
+
 ## Building it
 
 The tool needs neither a GPU nor Qt. It builds for both GPU backends and on
@@ -2672,13 +2874,15 @@ the same game.
 None of the four may link the decoder or ONNX Runtime: a desktop on the
 Jetson has no software decoder, and a program that loads either starts
 slower. `//src/libs/shifts:window_link_test` asks the system's loader what it
-mapped for a program that links the four and fails on a decoder's library or
+mapped for a program that links the four, and `scan_settings` with them
+(the scan's settings, which the Shift videos dialog reads to name the kinds
+of archive a scan takes), and fails on a decoder's library or
 on `libonnxruntime`; `window_link_control_test` is the same program with the
 number reader and the key-frame reader linked too and a function of each
 named, and fails where neither library shows, so the names the first looks
 for are the build's. It is a check of what a program loads. Bazel links a
 test so that every shared library a target names is among what the program
-needs, and a dependency one of the four gains in the build file fails the
+needs, and a dependency one of the five gains in the build file fails the
 test before any code uses it. The desktop package builds let the linker
 leave out a library that nothing uses (`build:deb_ubuntu24` in `.bazelrc`);
 linked with their flags, such a dependency loads nothing, in the test and in
