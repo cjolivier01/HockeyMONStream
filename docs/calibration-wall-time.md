@@ -1581,7 +1581,15 @@ staging directory, which the solver itself reads and writes before and after
 each tool; ExifTool and ffmpeg start without a working directory and
 `pano_trafo` in a private temporary one. The mask run for the Rink map editor
 is the one start whose executable and working directory can both be on shared
-storage. A tool that hangs once it runs is cancelled as before.
+storage. That run is asked to stop by an interrupt first and is started by a
+shell for it ("Rink map editor's mask run" in `docs/amd-gpu.md`), so for it
+`posix_spawn()` returns once `/bin/sh` has been exec'ed, in the working
+directory, and the callback is first asked while the shell has still to exec
+the runner. A cancellation that comes while that exec blocks is answered by
+the termination, after the interrupt's whole time, because the shell ignores
+the interrupts before it; one that comes before the shell has set the
+interrupt to ignored ends the shell, and no runner is started. A tool that
+hangs once it runs is cancelled as before.
 
 `process_test --benchmark` prints the first table's numbers for the build it
 belongs to: add `--resident-mb=4096` for the larger caller, and a command

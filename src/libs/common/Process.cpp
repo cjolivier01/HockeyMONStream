@@ -71,8 +71,27 @@ int start_child(
   return error;
 }
 
+// The shell that starts a command with SIGINT ignored, and what it is told: to ignore the signal and
+// become the command. The command is `$0` and its arguments are `"$@"`, so the shell reads none of them.
+// There is no `--` before the name: dash, which is `/bin/sh` on Ubuntu, takes one for the command's
+// name. The name it is given never begins with a dash instead (NameForShell).
+constexpr char kInterruptShell[] = "/bin/sh";
+constexpr char kIgnoreInterruptAndBecome[] = "trap '' INT; exec \"$0\" \"$@\"";
+// How often a cancelled group is sent SIGINT again while it is asked to end by an interrupt.
+constexpr auto kInterruptEvery = std::chrono::seconds(1);
+
+// The name the shell is to become. A name without a slash the shell would look up in PATH, and one
+// that begins with a dash bash's `exec` would read as an option: either is the same file of the working
+// directory as `./NAME`. That is the file the start without the shell runs too: start_child() calls
+// posix_spawn(), not posix_spawnp(), which searches no PATH and takes a name without a slash for a file
+// of the child's working directory.
+std::string NameForShell(const std::string& name) {
+  return name.find('/') == std::string::npos || name.front() == '-' ? "./" + name : name;
+}
+
 // Both run_command() calls; their contracts are in Process.h. `kill_after` is the time a
-// cancelled group gets between SIGTERM and SIGKILL.
+// cancelled group gets between SIGTERM and SIGKILL, and `interrupt_for` the time it is first
+// asked by SIGINT, zero for none.
 int run(
     const std::vector<std::string>& cmd,
     const std::string& working_dir,
@@ -80,7 +99,8 @@ int run(
     const std::function<void(const std::string&, const std::string&)>& callback,
     const std::function<bool()>& is_cancelled,
     int input_fd,
-    std::chrono::milliseconds kill_after) {
+    std::chrono::milliseconds kill_after,
+    std::chrono::milliseconds interrupt_for) {
   if (cmd.empty()) {
     std::cerr << "Error: command is empty." << std::endl;
     return -1;
@@ -97,14 +117,27 @@ int run(
     envp.push_back(value.data());
   envp.push_back(nullptr);
 
+  const bool cancellable = static_cast<bool>(is_cancelled);
+  // A command that is first asked to end by an interrupt is started by the shell, which ignores the
+  // signal and becomes it. Any other command is started as it is.
+  const bool interruptible = cancellable && interrupt_for.count() > 0;
+  const std::string own_name = interruptible ? NameForShell(cmd.front()) : cmd.front();
   std::vector<char*> argv;
-  argv.reserve(cmd.size() + 1);
-  for (const auto& argument : cmd)
-    argv.push_back(const_cast<char*>(argument.c_str()));
+  argv.reserve(cmd.size() + 4);
+  if (interruptible) {
+    argv.push_back(const_cast<char*>(kInterruptShell));
+    argv.push_back(const_cast<char*>("-c"));
+    argv.push_back(const_cast<char*>(kIgnoreInterruptAndBecome));
+    argv.push_back(const_cast<char*>(own_name.c_str()));
+    for (size_t index = 1; index < cmd.size(); ++index)
+      argv.push_back(const_cast<char*>(cmd[index].c_str()));
+  } else {
+    for (const auto& argument : cmd)
+      argv.push_back(const_cast<char*>(argument.c_str()));
+  }
   argv.push_back(nullptr);
 
-  const bool cancellable = static_cast<bool>(is_cancelled);
-  const char* const executable = cmd.front().c_str();
+  const char* const executable = interruptible ? kInterruptShell : cmd.front().c_str();
   const char* const directory = working_dir.empty() ? nullptr : working_dir.c_str();
   char* const* const arguments = argv.data();
   char* const* const environment = envp.data();
@@ -153,7 +186,9 @@ int run(
     else if (input_fd >= 0 && fcntl(input_fd, F_GETFD) == -1)
       fputs("dup2 stdin failed\n", stderr);
     else
-      callback("execve failed", "");
+      // The shell that was to start the command, where the command is started by one: nothing was
+      // started, and the command is not started without it.
+      callback(interruptible ? std::string("execve failed: ") + kInterruptShell : std::string("execve failed"), "");
     return 127;
   }
   // A cancellable child leads its process group by now: it made the group
@@ -176,9 +211,15 @@ int run(
   bool stderr_open = true;
   bool child_exited = false;
   bool cancellation_requested = false;
+  bool cancellation_terminated = false;
   bool cancellation_killed = false;
   int status = 0;
-  std::chrono::steady_clock::time_point cancellation_started;
+  // When the group was first asked to end, when it was last sent SIGINT, and when it was sent SIGTERM.
+  std::chrono::steady_clock::time_point cancellation_started, interrupted_at, terminated_at;
+  const auto signal_group = [pid](int number, const char* what) {
+    if (::kill(-pid, number) != 0 && errno != ESRCH)
+      perror(what);
+  };
 
   // A cancellable command is waited for in 100 ms ticks, so that the callback
   // is asked while the child is quiet. The child's exit as a descriptor
@@ -206,21 +247,43 @@ int run(
     }
     // The child is reaped and both streams have ended: nothing is left, and
     // the select() below would sleep a whole tick over it.
-    if (child_exited && !stdout_open && !stderr_open)
+    if (child_exited && !stdout_open && !stderr_open) {
+      // This pass reaped a command that had been asked by interrupts alone. What it left in its
+      // group gets the termination here, as it gets it below where a stream is still open.
+      if (cancellation_requested && !cancellation_terminated)
+        signal_group(SIGTERM, "kill(SIGTERM)");
       break;
+    }
     if (!cancellation_requested && is_cancelled && is_cancelled()) {
       cancellation_requested = true;
       cancellation_started = std::chrono::steady_clock::now();
-      if (::kill(-pid, SIGTERM) != 0 && errno != ESRCH) {
-        perror("kill(SIGTERM)");
+      if (interruptible) {
+        interrupted_at = cancellation_started;
+        signal_group(SIGINT, "kill(SIGINT)");
+      } else {
+        cancellation_terminated = true;
+        terminated_at = cancellation_started;
+        signal_group(SIGTERM, "kill(SIGTERM)");
       }
     }
-    if (cancellation_requested && !cancellation_killed &&
-        std::chrono::steady_clock::now() - cancellation_started >= kill_after) {
-      cancellation_killed = true;
-      if (::kill(-pid, SIGKILL) != 0 && errno != ESRCH) {
-        perror("kill(SIGKILL)");
+    if (cancellation_requested && !cancellation_terminated) {
+      // Asked by an interrupt: again every second, for a command that had no handler for the last
+      // one yet, and by a termination once its time is over. The time is the command's: what it
+      // left in its group when it has ended itself is terminated at once, as it always was.
+      const auto now = std::chrono::steady_clock::now();
+      if (child_exited || now - cancellation_started >= interrupt_for) {
+        cancellation_terminated = true;
+        terminated_at = now;
+        signal_group(SIGTERM, "kill(SIGTERM)");
+      } else if (now - interrupted_at >= kInterruptEvery) {
+        interrupted_at = now;
+        signal_group(SIGINT, "kill(SIGINT)");
       }
+    }
+    if (cancellation_terminated && !cancellation_killed &&
+        std::chrono::steady_clock::now() - terminated_at >= kill_after) {
+      cancellation_killed = true;
+      signal_group(SIGKILL, "kill(SIGKILL)");
     }
 
     fd_set readfds;
@@ -335,7 +398,15 @@ int run_command(
     std::function<void(const std::string&, const std::string&)> callback,
     const std::function<bool()>& is_cancelled,
     int input_fd) {
-  return run(cmd, working_dir, env, callback, is_cancelled, input_fd, std::chrono::milliseconds(500));
+  return run(
+      cmd,
+      working_dir,
+      env,
+      callback,
+      is_cancelled,
+      input_fd,
+      std::chrono::milliseconds(500),
+      std::chrono::milliseconds(0));
 }
 
 int run_command(
@@ -344,8 +415,9 @@ int run_command(
     const std::map<std::string, std::string>& env,
     std::function<void(const std::string&, const std::string&)> callback,
     const std::function<bool()>& is_cancelled,
-    std::chrono::milliseconds kill_after) {
-  return run(cmd, working_dir, env, callback, is_cancelled, -1, kill_after);
+    std::chrono::milliseconds kill_after,
+    std::chrono::milliseconds interrupt_for) {
+  return run(cmd, working_dir, env, callback, is_cancelled, -1, kill_after, interrupt_for);
 }
 
 // Splits a colon-separated string into a vector of strings.

@@ -547,7 +547,10 @@ absl::StatusOr<std::vector<rink::RinkMapObservation>> MaskIntersections(
 }
 
 // How long a mask run that was asked to stop gets to end by itself: the time the runners give
-// their own helpers. The run has claimed the game, and a run that is killed leaves it claimed.
+// their own helpers. The run has claimed the game, and only a run that ends in order gives it
+// back. Every runner ends an interrupt in order once it has its handler for one, and NVIDIA's
+// application dies of a termination with its claim, so the run is first asked by an interrupt,
+// for this time, and only then by a termination and, this time later, a kill (hm::run_command).
 absl::StatusOr<std::chrono::milliseconds> MaskRunStopTime() {
   const auto baseline = hm::baseline_config::load();
   if (!baseline.ok())
@@ -615,7 +618,8 @@ RinkMaskPreparation RinkMaskPreparer(
           }
         },
         cancelled,
-        *stop_time);
+        /*kill_after=*/*stop_time,
+        /*interrupt_for=*/*stop_time);
     if (cancelled && cancelled())
       return absl::CancelledError("Rink mask preparation stopped. Your marks are retained.");
     if (result != 0)

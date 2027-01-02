@@ -575,22 +575,45 @@ layout, detection contours, mask assistance and partial/inconsistent/ready
 state. Automatic suggestions must be reviewed before a separate Save.
 The canonical baseline supplies rink dimensions to both interfaces.
 Mask assistance (`use_mask`) starts the same `hstream-cli` mask run as the
-desktop editor, on the request's clone. A cancelled request asks that run to
-end and gives it `workflow.shutdown_timeout_seconds` before killing it, as the
-desktop does; the outer supervisor's containment of every descendant is
-unchanged. For a job the service runs itself that supervisor ends every
-descendant, with SIGTERM for ten seconds and then SIGKILL, so the adapter's
-own wait ends there at the latest; a native worker retires within
-`workflow.shutdown_timeout_seconds`. The browser's editor already says
-"Stopping rink analysis… Waiting for supervised cleanup." meanwhile. No test
-starts the adapter with `use_mask` or cancels such a request.
+desktop editor, on the request's clone, through the same `RinkMaskPreparer`,
+and a cancelled request stops it as the desktop does: by an interrupt, again
+every second, for `workflow.shutdown_timeout_seconds`, then by a termination
+and, that time later, a kill ("Rink map editor's mask run" in
+`docs/amd-gpu.md`). The adapter is cancelled by a termination or an interrupt
+of its own process, and that is all its supervisor sends: the service's
+supervisor signals its direct children alone, as the process guard of a job
+under the native worker does, and the mask run is the adapter's child in a
+group of its own. So the run of a stopped job is interrupted first, through
+the adapter. It ends in order and gives the clone back where it does so
+inside the time its supervisor gives. The service's own supervisor
+terminates its children for ten seconds and then kills them
+(`stop_descendants` in HockeyMONWeb's `stream/process_ownership.py`). Under
+a native worker the task's process guard does the same for the `retire_ms`
+of the worker's request, which the service sets to ten seconds
+(`stream/runtime_worker.py`) and the desktop's cluster executor to
+`workflow.shutdown_timeout_seconds` (`scripts/hstream_workflow/executor.py`).
+Past that time the supervisor kills the adapter while the adapter still
+repeats the interrupt, the run becomes the supervisor's own child and is
+killed at its next pass, and its claim stays on the clone, which is that
+request's alone and which nothing else reads. The supervisor's containment
+of every descendant is unchanged. A Stop of such a job takes as long as the
+run takes to end by an interrupt; a termination ended NVIDIA's runner at
+once, with its claim. The browser's editor says "Stopping rink analysis…
+Waiting for supervised cleanup." meanwhile. `web_rink_map_test` cancels such
+a request whose run is a stand-in: it starts the adapter with `use_mask`,
+terminates the adapter alone once the stand-in has claimed, and holds that
+the stand-in was started with the interrupt ignored, was sent an interrupt
+first and no termination and ended in order, and that the adapter ended by
+itself with the answer of a cancelled operation. No test starts the
+adapter's mask run with a real runner.
 
 Only a successful `rink-map-save` receipt can become the selected calibration;
 Read and Update retain drafts without replacing the original source. Empty
 and partial maps can be saved, matching Qt. Playback readiness is checked
 separately for a fitted saved map. `web_rink_map_test` uses actual Hugin ray
 transforms and covers read/fit/save, baseline precision, stale saved-map and
-calibration revisions, and rejection of browser-provided rays.
+calibration revisions, rejection of browser-provided rays, and the cancelled
+`use_mask` request above.
 
 `rink-map-check` (feature `rink-map-check-v1`) accepts an empty payload and
 runs the same `LoadPlaybackRinkMap` used by Qt and Program startup in a private
