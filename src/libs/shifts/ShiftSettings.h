@@ -53,6 +53,25 @@ struct ReviewSettings {
 };
 absl::StatusOr<ReviewSettings> ResolveReviewSettings(const YAML::Node& baseline);
 
+// `shifts.stills`: the shape of a sheet of stills, one picture a player with a cell for each of his shifts,
+// and how far around a shift its key pictures are offered.
+struct StillSettings {
+  // The cells a row holds at most: `columns`.
+  int columns = 0;
+  // A cell's picture, in pixels: `cell_width`, `cell_height`.
+  int cell_width = 0, cell_height = 0;
+  // The strip under a cell's picture that says which shift it is and what the picture shows, and the strip
+  // at the sheet's top that says whose it is: `caption_height`, in pixels.
+  int caption_height = 0;
+  // The space between two cells and around the sheet, in pixels: `gap`.
+  int gap = 0;
+  // How much more than a look's box a crop shows on each side, as a share of the box's larger side: `margin`.
+  double margin = 0;
+  // A shift's key pictures are offered from this long before it to this long after it: `around_seconds`.
+  int64_t around_ms = 0;
+};
+absl::StatusOr<StillSettings> ResolveStillSettings(const YAML::Node& baseline);
+
 // Whether a word is one of the four kinds of archive `shifts.video.routes` and `video --route` name.
 bool IsVideoRoute(const std::string& kind);
 

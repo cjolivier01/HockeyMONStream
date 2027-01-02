@@ -74,6 +74,16 @@ class Block {
                      : " from " + std::to_string(low) + " to " + std::to_string(high)));
     return value;
   }
+  // A whole number from `low` to `high`, written in digits alone: what is none is below every range.
+  int Whole(const char* key, int low, int high, const char* unit) {
+    const int64_t value = Decimal(Scalar(key), 0).value_or(-1);
+    if (value < low || value > high)
+      Fail(
+          key,
+          std::string("must be a whole number") + unit + " from " + std::to_string(low) + " to " +
+              std::to_string(high));
+    return static_cast<int>(value);
+  }
   bool Truth(const char* key) {
     const std::string text = Scalar(key);
     if (text != "true" && text != "false")
@@ -159,6 +169,21 @@ absl::StatusOr<ReviewSettings> ResolveReviewSettings(const YAML::Node& baseline)
   ReviewSettings settings;
   settings.below = static_cast<double>(block.Thousandths("below", 0, 1, false, "")) / 1000;
   settings.long_shift_ms = block.Thousandths("long_shift_seconds", 0, 86400, true, " of seconds");
+  if (!block.status().ok())
+    return block.status();
+  return settings;
+}
+
+absl::StatusOr<StillSettings> ResolveStillSettings(const YAML::Node& baseline) {
+  Block block(baseline, "stills");
+  StillSettings settings;
+  settings.columns = block.Whole("columns", 1, 32, "");
+  settings.cell_width = block.Whole("cell_width", 32, 1024, " of pixels");
+  settings.cell_height = block.Whole("cell_height", 32, 1024, " of pixels");
+  settings.caption_height = block.Whole("caption_height", 8, 128, " of pixels");
+  settings.gap = block.Whole("gap", 0, 64, " of pixels");
+  settings.margin = static_cast<double>(block.Thousandths("margin", 0, 4, false, "")) / 1000;
+  settings.around_ms = block.Thousandths("around_seconds", 0, 600, false, " of seconds");
   if (!block.status().ok())
     return block.status();
   return settings;

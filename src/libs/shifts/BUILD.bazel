@@ -1430,3 +1430,67 @@ cc_test(
         ":rows",
     ],
 )
+
+# ---- Stills: what a person is shown of a player's shifts as pictures. docs/shift-videos.md, "A sheet of
+# stills".
+
+# The crops of a player's shifts, the key pictures around one shift, and the sheet of a player's crops as
+# one PNG. It reads key pictures, so it links the key-frame reader and with it libavcodec, and it draws with
+# OpenCV: it is linked by who asks for pictures, the program `hstream-shifts stills` runs in, and by nothing
+# a command or a window links without asking. No Qt and no GPU: it builds for both GPU backends and in the
+# plain Jetson build, whose libavcodec decodes no picture in software, which the library says by name.
+cc_library(
+    name = "stills",
+    srcs = ["ShiftStills.cpp"],
+    hdrs = ["ShiftStills.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+        ":storage",
+        ":videos",
+        "//src/libs/media:keyframe_reader",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/recording:published_archives",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@opencv_linux//:opencv",
+    ],
+)
+
+# Pictures drawn by formula behind a stand-in for the archive's reader, so on every host: which look a
+# shift has, the crop around a box, a stop between two pictures, the sheet's geometry and what stands where
+# on it, the archive that is not the list's, and a sheet written into a made-up game.
+cc_test(
+    name = "shift_stills_test",
+    size = "small",
+    srcs = ["ShiftStillsTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":stills",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/media:keyframe_reader",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/media:synthetic_mp4",
+        "@opencv_linux//:opencv",
+    ],
+)
+
+cc_test(
+    name = "shift_still_settings_test",
+    size = "small",
+    srcs = ["ShiftStillSettingsTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":settings",
+        "@yaml-cpp",
+    ],
+)
