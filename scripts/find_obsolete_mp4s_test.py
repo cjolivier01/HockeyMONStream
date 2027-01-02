@@ -458,6 +458,18 @@ class PlexLinksTest(unittest.TestCase):
             'b_telemetry-1/shifts/b_telemetry-1-sheet-shifts-3-v2.csv',
             'tracking-/shifts/tracking--sheet-shifts-3-v1.csv',
             'tracking-/shifts/tracking--sheet-shifts-3-v2.csv',
+            # A sheet of stills as `hstream-shifts stills` names one, GAME-shifts-SIDE-NUMBER-KIND[-N]-stills-vK.png:
+            # of an archive without a number, of a player without one, and in those games.
+            'game/shifts/game-shifts-away-u1-tracking-stills-v1.png',
+            'game/shifts/game-shifts-home-07-stitched-44288-stills-v12.png',
+            'game/shifts/game-shifts-home-17-archive-stills-v1.png',
+            'a-tracking_output/shifts/a-tracking_output-shifts-home-17-program_4k-3-stills-v1.png',
+            'a-tracking_output/shifts/a-tracking_output-shifts-home-17-program_4k-3-stills-v2.png',
+            'b_telemetry-1/shifts/b_telemetry-1-shifts-home-17-program_4k-3-stills-v1.png',
+            'b_telemetry-1/shifts/b_telemetry-1-shifts-home-17-program_4k-3-stills-v2.png',
+            # And a picture a person named with `--out`, in a game's shifts and beside its recordings.
+            'game/shifts/seventeen.png',
+            'game/seventeen.png',
         )]
         for name in kept:
             for pattern in (VIDEO_RE, TELEMETRY_RE, CONFIG_BASE_RE, CONFIG_EVENT_RE, MASK_RE):
