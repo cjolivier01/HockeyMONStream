@@ -212,8 +212,8 @@ VideoSourceRequest Request(const fs::path& game, const std::string& archive = kA
   return request;
 }
 
-// What a source says of its archive and of its clock on one line, or what refused it: everything but the place
-// its bytes are read from.
+// What a source says of its archive and of its clock on one line, or what refused it. The place its bytes are
+// read from is not in it: that is what differs between a file of the game and a caller's.
 std::string Shape(const absl::StatusOr<VideoSource>& source) {
   if (!source.ok())
     return Said(source.status());
@@ -353,7 +353,7 @@ void Equal() {
   same(cut_link.said, "OK", "the export from a link to the file");
   expect(cut_link.video == cut_inside.video, "the video cut through a link is the same bytes");
 
-  // Without a file nothing changed: a link of the archive's name in the game is still no archive of the list.
+  // Without a file, as before: a link of the archive's name in the game is no archive of the list.
   const fs::path linked = NewGame();
   SaveList(linked, list);
   fs::create_symlink(held, linked / kArchive);
@@ -415,8 +415,8 @@ void Bound() {
       unrecorded.ok() && unrecorded->index.video.samples() == 1790,
       "a list that recorded nothing of its archive: " + Said(unrecorded.status()));
 
-  // Only the archive that is named as the list's own is held to the list's record: another archive of the
-  // list's run is held to nothing, whatever the list recorded of its own.
+  // The archive that is named as the list's own is held to the list's record. Another archive of the list's
+  // run is held to nothing, whatever the list recorded of its own.
   list.source.archive->size = static_cast<int64_t>(bytes.size());
   list.source.archive->frames = 1800;
   SaveList(game, list);
@@ -424,6 +424,20 @@ void Bound() {
   expect(
       of_run.ok() && of_run->index.video.samples() == 1790 && of_run->archive_name == kMobile,
       "another archive of the list's run, of another size: " + Said(of_run.status()));
+
+  // Where the game holds a file of the archive's name as well, a caller's file is the archive and the game's
+  // is not asked: here the game's is another file than the list knew, and refused as that without a file.
+  Spit(game / kArchive, shorter);
+  const auto beside_the_games = OpenVideoSource(Request(game, kArchive, held));
+  expect(
+      beside_the_games.ok() && beside_the_games->index.video.samples() == 1800 &&
+          beside_the_games->archive_path == held,
+      "a caller's file beside a file of the game under the archive's name: " + Said(beside_the_games.status()));
+  same(
+      Said(OpenVideoSource(Request(game)).status()),
+      "FAILED_PRECONDITION: " + (game / kArchive).string() + " has " + std::to_string(shorter.size()) +
+          " bytes and had " + std::to_string(bytes.size()) + " when the list was made: it is another file",
+      "the game's own file of that name, with no file given");
 }
 
 // ---- What is refused of a file and of a request that gives one.
