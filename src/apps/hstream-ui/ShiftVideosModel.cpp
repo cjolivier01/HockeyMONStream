@@ -235,7 +235,8 @@ bool ReadDocuments(Snapshot* snapshot, const std::function<bool()>& stopped) {
   snapshot->settings = *settings;
   const auto scan = shifts::ResolveScanSettings(baseline->values);
   if (!scan.ok())
-    return unreadable(std::string(scan.status().message()) + " (the baseline is " + baseline->path.string() + ")");
+    return unreadable(Sentence(
+        "log.baseline", "{} (the baseline is {})", {std::string(scan.status().message()), baseline->path.string()}));
   snapshot->scan_routes = scan->routes;
   snapshot->scan_warn_below_looks_per_second = scan->warn_below_looks_per_second;
   const auto id = shifts::GameIdOf(game, std::nullopt);
@@ -453,7 +454,7 @@ void ReadGame(
 
   // Whether each video is the one a cut would write now, against the list that is shown. Each archive the
   // videos were cut from is opened once; an archive that does not open leaves its videos unchecked and says
-  // why in one line.
+  // why in one line, and those videos are not counted among the checked.
   size_t checked = 0;
   if (second->shown) {
     try {
@@ -463,8 +464,9 @@ void ReadGame(
           return;
         if (!video.present)
           continue;
-        second->video_facts[video.file_name].state = states.StateOf(&video, second->shown->effective);
-        ++checked;
+        const shifts::VideoState state = states.StateOf(&video, second->shown->effective);
+        second->video_facts[video.file_name].state = state;
+        checked += state != shifts::VideoState::kNotChecked;
       }
       for (const std::string& unchecked : states.unchecked())
         second->log.push_back(unchecked);
@@ -631,8 +633,17 @@ Choice WithRecording(Choice choice, const std::string& database, const std::stri
 Choice WithList(const Snapshot& snapshot, Choice choice, const std::string& list) {
   choice.list = list;
   const auto parsed = shifts::ParseListName(list);
-  if (!parsed || parsed->imported)
+  if (!parsed || parsed->imported) {
+    // An import is of no run, and the recording stays. Where nobody picked one, the one in view is named:
+    // left unnamed, the next read would work it out again without the detection that had put it in view,
+    // and show the newest of the game's recordings that is not planned.
+    if (choice.database.empty() && snapshot.recording >= 0) {
+      const Recording& in_view = snapshot.recordings[static_cast<size_t>(snapshot.recording)];
+      choice.database = in_view.database_name;
+      choice.run_id = in_view.published.run_id;
+    }
     return choice;
+  }
   choice.database.clear();
   choice.run_id.clear();
   for (const Recording& recording : snapshot.recordings)

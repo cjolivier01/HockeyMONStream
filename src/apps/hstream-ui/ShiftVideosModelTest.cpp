@@ -1,18 +1,20 @@
 // The Shift videos dialog without its widgets: the sentences, the five things a game can hold and the sixth
 // answer, which list and which recording a read shows, the players' rows against the library's summary, one
 // player's shifts and candidates, the four words of a video and the fifth while they are checked, the checks
-// and warnings, a player's videos, the ticks, the settings' one source, and a read that is stopped. The games
-// are made up (ShiftVideosTestGame.h).
+// and warnings, a player's videos, the ticks, the settings' one source, a read that is stopped, and that a
+// read leaves every file of a game as it was. The games are made up (ShiftVideosTestGame.h).
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/shifts/EffectiveShifts.h"
 #include "hstream/src/libs/shifts/ShiftClips.h"
 #include "hstream/src/libs/shifts/ShiftReview.h"
@@ -500,6 +502,18 @@ void Selectors(const fs::path& scratch) {
     expect(
         of_import.second->recordings[of_import.second->recording].published.generation == 4,
         "with the chosen recording in view");
+    // He picks the import where he picked no recording: the recording that was in view stays, which is the
+    // detection's run 3, though the game's newest recording that is not planned is run 4.
+    const Choice unpicked = WithList(*read.second, {}, "imported-first");
+    expect(
+        unpicked.database == kDatabase3 && unpicked.run_id == "run-three" && unpicked.list == "imported-first",
+        "an import picked where no recording was picked names the recording in view: " + unpicked.database);
+    const Two of_unpicked = ReadTwo(game, unpicked);
+    same(of_unpicked.second->list_name, "imported-first", "the import is shown where no recording was picked");
+    expect(
+        of_unpicked.second->recording >= 0 &&
+            of_unpicked.second->recordings[of_unpicked.second->recording].database_name == kDatabase3,
+        "with the recording that was in view, not the game's newest unplanned one");
     // A recording chosen after a list lets the list go.
     expect(
         WithRecording(import, "game-a_telemetry-4.db", "run-four").list.empty(), "a recording shows its own detection");
@@ -514,6 +528,18 @@ void Selectors(const fs::path& scratch) {
     expect(read.second->run && read.second->run->run == 3, "the run in view is the list's");
     const Choice moved = WithList(*read.second, WithRecording({}, "game-a_telemetry-4.db", "run-four"), "shifts-3");
     expect(moved.database.empty() && moved.run_id.empty(), "a detected list whose database is gone names no recording");
+    // The import picked here, where no recording is in view to keep: the choice names none, and the read puts
+    // in view what it does under an import nobody picked a recording for, the newest that is not planned.
+    const Choice import = WithList(*read.second, {}, "imported-first");
+    expect(
+        import.database.empty() && import.run_id.empty() && import.list == "imported-first",
+        "an import picked where no recording is in view names none");
+    const Two of_import = ReadTwo(game, import);
+    same(of_import.second->list_name, "imported-first", "the import is shown where no recording was in view");
+    expect(
+        of_import.second->recording >= 0 &&
+            of_import.second->recordings[of_import.second->recording].published.generation == 4,
+        "and the game's newest unplanned recording comes into view");
   }
 
   // Without a detection the recording in view is the newest that is not planned.
@@ -693,13 +719,16 @@ void Players(const fs::path& game) {
     expect(four->video_bytes == bytes && bytes > 0, "the row knows its video's size");
     expect(Has(four->cells[kPlayerVideo], "(" + SizeText(bytes) + ")"), "and shows it");
   }
-  // The archive that did not open is said once, in the second delivery's log.
+  // The archive that did not open is said once, in the second delivery's log. The game has five videos; the
+  // one that was cut from that archive was not checked and is not counted among those that were.
   size_t unchecked = 0;
   for (const std::string& line : read.second->log)
     unchecked += Has(line, std::string("whether the videos cut from ") + kArchiveMobile);
   expect(unchecked == 1, "one line says which archive did not open");
+  expect(read.second->videos.videos.size() == 5, "the game has five videos");
   expect(
-      read.second->log.size() == 2 && Has(read.second->log.back(), "Checked whether 5 videos"),
+      read.second->log.size() == 2 &&
+          read.second->log.back() == "Checked whether 4 videos are the ones a cut would write now.",
       "and one how many videos were checked: " + (read.second->log.empty() ? std::string() : read.second->log.back()));
   same(read.first->log.back(), "Read game-a: showing shifts-3.", "the first delivery says what is shown");
 
@@ -995,7 +1024,7 @@ void Checks(const fs::path& game) {
     for (const std::string& line : group.lines)
       expect(!Has(line, "reviewed"), "no line says reviewed: " + line);
 
-  // Crowded stretches and a long shift, in a game made for them.
+  // Crowded stretches, in a game made for them.
   const fs::path crowded_game = NewGame(game.parent_path().parent_path(), "crowded");
   shifts::ShiftList crowded = DetectedList("");
   crowded.players.clear();
@@ -1025,6 +1054,43 @@ void Checks(const fs::path& game) {
               "Home: more than 5 skaters are named in 1 stretch, 00:00:14.000 in all; the longest runs "
               "from 00:00:06.000 to 00:00:20.000, and 6 are named at most.";
   expect(six, "and without play the sentence names none");
+
+  // The four checks that the games above have no finding of, in a game made for them: an archive that was
+  // paired with its run on a person's word, a player the roster lists as not dressed who has a shift, a player
+  // with a shift whom the roster does not list, and a stay of `shifts.review.long_shift_seconds`.
+  const fs::path findings_game = NewGame(game.parent_path().parent_path(), "findings");
+  SetRoster(findings_game, "4,x6", "", "home");
+  shifts::ShiftList findings = DetectedList("");
+  findings.source.archive->pairing = "asserted";
+  findings.players = {Of("home", "4", {{100, 400}}), Of("home", "6", {{6, 20}}), Of("home", "7", {{30, 40}})};
+  findings.periods.clear();
+  findings.unnamed.clear();
+  SaveList(findings_game, findings, "shifts-3");
+  const Two of_findings = ReadTwo(findings_game);
+  expect(of_findings.second->shown.has_value(), "the game of the four findings shows its list");
+  if (of_findings.second->shown) {
+    const Snapshot& found = *of_findings.second;
+    const shifts::ListChecks four = shifts::CheckList(
+        found.shown->list, found.shown->effective, &found.roster.roster, found.settings.video, found.settings.review);
+    expect(
+        four.asserted_archive == kArchive4k && !four.roster_changed && four.without_shift.empty() &&
+            four.not_dressed_with_shift.size() == 1 && four.not_on_roster.size() == 1 && four.crowded.empty() &&
+            four.back_soon.empty() && four.long_shifts.size() == 1,
+        "the library finds the four, one of each, and nothing of the other four");
+    expect(found.settings.review.long_shift_ms == 300'000, "the stay is as long as the baseline's long shift");
+    std::vector<std::string> said;
+    for (const CheckGroup& group : ChecksAndWarnings(found))
+      if (group.heading == "To check")
+        said = group.lines;
+    same(
+        Cells(said),
+        std::string("The archive ") + kArchive4k +
+            " was taken for this recording's on a person's word, not by its name. | home:6 is on the roster as not "
+            "dressed and has a shift. | home:7 has a shift and is not on the roster. | home:4: shift 1 lasts "
+            "00:05:00.000.",
+        "a line for each of the four, in the checks' order");
+    NoPlaceLeft(found, "the game of the four findings");
+  }
 
   // Under an imported list the scan's notes are of another thing than the list, and are not shown.
   SaveList(game, ImportedList(), "imported-first");
@@ -1069,6 +1135,41 @@ void SettingsAndStops(const fs::path& scratch, const fs::path& game) {
   expect(delivered == 0, "a read that is stopped at once delivers nothing");
   ReadGame(game, {}, [&](std::shared_ptr<const Snapshot>) { ++delivered; }, [&] { return delivered > 0; });
   expect(delivered == 1, "a read that is stopped after its first delivery makes no second");
+  // The same of a game that shows no list. No video of it is checked, and a read looks for a stop before
+  // each video it checks: what keeps this second delivery back is the look before that delivery alone.
+  const fs::path listless = NewGame(scratch, "stopped-without-a-list");
+  delivered = 0;
+  ReadGame(listless, {}, [&](std::shared_ptr<const Snapshot>) { ++delivered; }, [&] { return delivered > 0; });
+  expect(delivered == 1, "a read of a game without a list that is stopped after its first delivery makes no second");
+  // A stop that comes behind the last document and before the first delivery. A read asks whether to stop
+  // five times between its documents and a sixth time with everything read, just before it delivers: the
+  // number is held here, so that the stop below is known to begin at that sixth question. A look that is
+  // added to the documents or taken from them moves the number, and this case with it.
+  constexpr size_t kAskedBeforeItDelivers = 6;
+  size_t asked = 0, asked_before_first = 0;
+  delivered = 0;
+  ReadGame(
+      game,
+      {},
+      [&](std::shared_ptr<const Snapshot>) {
+        if (delivered++ == 0)
+          asked_before_first = asked;
+      },
+      [&] {
+        ++asked;
+        return false;
+      });
+  expect(
+      delivered == 2 && asked_before_first == kAskedBeforeItDelivers,
+      "a read asks six times whether to stop before it delivers: " + std::to_string(asked_before_first));
+  asked = 0;
+  delivered = 0;
+  ReadGame(
+      game,
+      {},
+      [&](std::shared_ptr<const Snapshot>) { ++delivered; },
+      [&] { return ++asked >= kAskedBeforeItDelivers; });
+  expect(delivered == 0, "a read that is stopped with everything read and nothing delivered delivers nothing");
   // The second delivery shares nothing that the first one's reader could change: its log is its own.
   expect(read.first->log != read.second->log && !read.second->log.empty(), "each delivery has its own lines");
 
@@ -1082,6 +1183,122 @@ void SettingsAndStops(const fs::path& scratch, const fs::path& game) {
           !nameless.first->fault.empty() && nameless.second->log.empty(),
       "and the reason, once");
   expect(PlayerRows(*nameless.second).empty() && ChecksAndWarnings(*nameless.second).empty(), "nothing else is shown");
+}
+
+// ---- A baseline the scan's settings do not resolve from: the sixth answer, and in the log the library's
+// sentence with the baseline it was read from.
+
+void BaselineWithoutAKey(const fs::path& scratch, const fs::path& game) {
+  const auto bundled = hm::baseline_config::load();
+  expect(bundled.ok(), "the bundled baseline loads");
+  if (!bundled.ok())
+    return;
+  std::string text;
+  {
+    std::ifstream in(bundled->path, std::ios::binary);
+    text.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  }
+  // The bundled baseline with one key of `shifts.scan` under another name.
+  const std::string key = "warn_below_looks_per_second:";
+  const size_t at = text.find(key);
+  expect(at != std::string::npos && text.find(key, at + 1) == std::string::npos, "the baseline names the key once");
+  if (at == std::string::npos)
+    return;
+  text.replace(at, key.size(), "warn_below_looks_a_second:");
+  const fs::path root = scratch / "baseline-without-a-key";
+  fs::create_directories(root);
+  Spit(root / "baseline.yaml", text);
+  const char* set = std::getenv("HM_CONFIG_ROOT");
+  const std::string before = set ? set : "";
+  ::setenv("HM_CONFIG_ROOT", root.c_str(), 1);
+  const Two read = ReadTwo(game);
+  if (set)
+    ::setenv("HM_CONFIG_ROOT", before.c_str(), 1);
+  else
+    ::unsetenv("HM_CONFIG_ROOT");
+
+  const StateLine line = StateOf(*read.second);
+  expect(line.state == GameState::kUnreadable, "a game whose settings cannot be read cannot be shown");
+  same(line.text, "This game's shifts cannot be shown. The log says why.", "with the way to the reason");
+  const std::string& fault = read.first->fault;
+  const std::string ending = " (the baseline is " + (root / "baseline.yaml").string() + ")";
+  expect(
+      read.first->log.size() == 1 && read.first->log[0] == fault && read.second->log.empty(),
+      "the reason is said once");
+  expect(
+      Has(fault, "shifts.scan.warn_below_looks_per_second") && fault.size() > ending.size() &&
+          fault.compare(fault.size() - ending.size(), ending.size(), ending) == 0,
+      "the reason is the library's sentence of the key, and then which baseline was read: " + fault);
+  NoPlaceLeft(*read.first, "a game whose settings cannot be read");
+}
+
+// ---- A read changes nothing: every entry of a game's directory, and of the directory it stands in, is after
+// a read what it was before it.
+
+void ChangesNothing(const fs::path& scratch) {
+  // Reads the game and answers the read's second delivery; fails for every entry that is not as it was.
+  const auto unchanged = [&](const fs::path& game, const Choice& choice, const std::string& what) {
+    const fs::path root = game.parent_path();
+    PastItsWrites(scratch);
+    const auto before = Tree(root);
+    const Two read = ReadTwo(game, choice);
+    const auto after = Tree(root);
+    expect(before.count(".") == 1 && before.count(kGameId) == 1, what + ": the listing holds the game's directory");
+    for (const std::string& difference : Differences(before, after))
+      expect(false, what + ": a read changed the game: " + difference);
+    return read.second;
+  };
+
+  // The game with everything and an import beside its detection: nothing chosen, an archive named, its
+  // recording picked, and the import picked. The first of the four is held to have checked its videos, which
+  // opens the archive they were cut from.
+  const fs::path full = FullGame(scratch, "unchanged");
+  SaveList(full, ImportedList(), "imported-first");
+  const auto of_full = unchanged(full, {}, "the full game");
+  expect(
+      StateOf(*of_full).state == GameState::kList && of_full->list_name == "shifts-3" && !of_full->log.empty() &&
+          of_full->log.back() == "Checked whether 4 videos are the ones a cut would write now.",
+      "the read of the full game shows its list and has checked its videos");
+  expect(of_full->video_folder && of_full->videos.videos.size() == 5, "the game has its five videos");
+  Choice named;
+  named.archive = kArchive4k;
+  same(unchanged(full, named, "the full game with an archive named")->asked.archive, kArchive4k, "an archive is named");
+  const auto of_recording = unchanged(full, WithRecording({}, kDatabase3, "run-three"), "the full game's recording");
+  expect(of_recording->recording == 0 && of_recording->asked.database == kDatabase3, "a recording is picked");
+  Choice import;
+  import.list = "imported-first";
+  same(unchanged(full, import, "the full game's import")->list_name, "imported-first", "the import is shown");
+
+  // A game in each of the four states it has before it has a list.
+  const fs::path game = NewGame(scratch, "unchanged-states");
+  expect(StateOf(*unchanged(game, {}, "a game without a recording")).state == GameState::kNoRun, "no run");
+  AddRecording(game, 3, "run-three");
+  AddArchive(game, kArchive4k);
+  expect(StateOf(*unchanged(game, {}, "a game without evidence")).state == GameState::kNoEvidence, "no evidence");
+  AddEvidence(game, "shifts-3.evidence", {{shifts::evidence_key::kLooksPerSecond, "1.2"}});
+  expect(StateOf(*unchanged(game, {}, "a game without a roster")).state == GameState::kNoRoster, "no roster");
+  SetRoster(game, "4,17", "5,12", "home");
+  expect(StateOf(*unchanged(game, {}, "a game without a list")).state == GameState::kNoList, "no list");
+
+  // The listing would tell. A file written over with the bytes it has keeps its size, its inode and its
+  // hash, and only its two times move: that is the least a write changes, and it is one line.
+  const fs::path roster = shifts::RosterPath(game);
+  PastItsWrites(scratch);
+  const auto before = Tree(game.parent_path());
+  std::string bytes;
+  {
+    std::ifstream in(roster, std::ios::binary);
+    bytes.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  }
+  {
+    std::fstream over(roster, std::ios::binary | std::ios::in | std::ios::out);
+    over.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+  }
+  const std::vector<std::string> told = Differences(before, Tree(game.parent_path()));
+  expect(
+      !bytes.empty() && told.size() == 1 && Has(told[0], roster.filename().string() + " was file "),
+      "the listing tells a file that was written over with its own bytes: " +
+          (told.empty() ? std::string("nothing") : told[0]));
 }
 
 // ---- Snapshots made by hand: what no read delivers, and what is said of it all the same.
@@ -1126,6 +1343,8 @@ int main() {
   const fs::path second = FullGame(scratch, "full-again");
   Checks(second);
   SettingsAndStops(scratch, second);
+  BaselineWithoutAKey(scratch, second);
+  ChangesNothing(scratch);
   std::error_code error;
   fs::remove_all(scratch, error);
   if (ok)

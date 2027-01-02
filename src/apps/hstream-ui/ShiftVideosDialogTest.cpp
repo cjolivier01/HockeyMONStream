@@ -1,8 +1,9 @@
 // The Shift videos dialog as a window, offscreen: what it says of each of the five things a game can hold,
 // its three selectors, the players' table and one player's shifts and videos against the model's rows, the
 // ticks, the checks, a selection that is changed while a read is under way, a dialog that is closed while a
-// read is under way, the wheel over every table and selector, the icons, the log and the folder button. The
-// games are made up (ShiftVideosTestGame.h).
+// read is under way, the wheel over every table and selector, the icons, the log and the folder button, and
+// that the window leaves the files of the game it shows as they were. The games are made up
+// (ShiftVideosTestGame.h).
 //
 // HSTREAM_TEST_SHIFT_VIDEOS_SCREENSHOTS names a directory: the dialog is then saved there as a picture in
 // each of the five states and with a player selected. The pictures decide nothing.
@@ -153,8 +154,11 @@ void States(const fs::path& scratch) {
     ShiftVideosDialog dialog(directory);
     expect(dialog.objectName() == "shiftVideosDialog", "the dialog's name");
     same(dialog.windowTitle().toStdString(), "Shift videos \xE2\x80\x94 game-a", "the title names the game");
+    // Its type is a window's, not a dialog's: a native window of the dialog type cannot maximize under Mutter
+    // even when it asks for a maximize button (PreviewDialogWindow.h). The type itself is held, because a
+    // dialog built without one has the flag Qt::Window too: Qt::Dialog holds that bit.
     expect(
-        dialog.windowFlags().testFlag(Qt::Window) && dialog.windowFlags().testFlag(Qt::WindowMaximizeButtonHint) &&
+        dialog.windowType() == Qt::Window && dialog.windowFlags().testFlag(Qt::WindowMaximizeButtonHint) &&
             dialog.isSizeGripEnabled() && !dialog.isModal(),
         "a window of its own that resizes and maximizes, and is not modal");
     same(
@@ -253,6 +257,9 @@ void Tables(const fs::path& game) {
     opened = url;
     return true;
   });
+  // The game's directory and the one it stands in, as they are before the window is made.
+  PastItsWrites(game.parent_path().parent_path());
+  const auto tree_before = Tree(game.parent_path());
   ShiftVideosDialog dialog(Q(game.string()));
   dialog.resize(1500, 900);
   dialog.show();
@@ -373,8 +380,9 @@ void Tables(const fs::path& game) {
   expect(
       log->toPlainText().contains(QString("whether the videos cut from ") + kArchiveMobile),
       "and which archive did not open");
+  // Of the game's five videos, the four whose archive opened.
   expect(
-      log->toPlainText().contains("Checked whether 5 videos are the ones a cut would write now."),
+      log->toPlainText().contains("Checked whether 4 videos are the ones a cut would write now."),
       "and what was checked");
 
   // Refresh reads again: the selection and the ticks stay, by their players.
@@ -390,6 +398,47 @@ void Tables(const fs::path& game) {
       "the selected player stays selected");
   expect(shift_rows->rowCount() == 5, "with his shifts");
   expect(dialog.tickedPlayers().size() == 2, "and the ticks stay");
+  same(ticked->text().toStdString(), TickedLine(*dialog.snapshot(), two), "with their line");
+
+  // The window shows, and changes nothing. Its first read and a Refresh's, each with the videos checked,
+  // players selected and ticked, and the folder asked for of the test's stand-in for the desktop's handler
+  // have left every entry of the game's directory, and of the directory it stands in, as it was before the
+  // window was made.
+  for (const std::string& difference : Differences(tree_before, Tree(game.parent_path())))
+    expect(false, "the window changed the game: " + difference);
+  expect(tree_before.count(kGameId) == 1 && tree_before.size() > 10, "the listing holds the game's entries");
+
+  // A Refresh after the list gained a player who stands before the others. Every row has moved down by one,
+  // and the selection and the ticks have moved with their players, not stayed with their rows' numbers.
+  const auto roster_now = shifts::LoadRoster(shifts::RosterPath(game));
+  shifts::ShiftList longer = DetectedList(roster_now.ok() ? shifts::RosterSha256(roster_now->roster) : std::string());
+  longer.players.insert(longer.players.begin(), Of("home", "6", {{1, 4, 0.9, false, 3}}));
+  SaveList(game, longer, "shifts-3");
+  refresh->click();
+  expect(Idle(&dialog), "the read after the list gained a player");
+  const int six = RowOfPlayer(&dialog, "home", "6");
+  const int moved_seventeen = RowOfPlayer(&dialog, "home", "17");
+  const int moved_four = RowOfPlayer(&dialog, "home", "4");
+  expect(
+      six == seventeen && moved_seventeen == seventeen + 1 && moved_four == seventeen + 2,
+      "the new player stands where home:17 stood, and the two others a row further down");
+  expect(
+      players->selectionModel()->selectedRows().size() == 1 &&
+          players->selectionModel()->selectedRows().first().row() == moved_seventeen,
+      "the selection has moved with its player");
+  same(Child<QLabel>(&dialog, "shiftsHeadingLabel")->text().toStdString(), "Shifts of home:17", "whose shifts still");
+  expect(shift_rows->rowCount() == 5, "with his five rows");
+  const std::vector<shifts::PlayerKey> still = dialog.tickedPlayers();
+  expect(
+      still.size() == 2 && still[0].side == "home" && still[0].number == "17" && still[1].side == "home" &&
+          still[1].number == "4",
+      "the ticks have moved with their players");
+  if (six >= 0 && moved_seventeen >= 0 && moved_four >= 0)
+    expect(
+        players->item(six, kPlayerTicked)->checkState() == Qt::Unchecked &&
+            players->item(moved_seventeen, kPlayerTicked)->checkState() == Qt::Checked &&
+            players->item(moved_four, kPlayerTicked)->checkState() == Qt::Checked,
+        "and the table shows them there: the new player's row has no tick");
   same(ticked->text().toStdString(), TickedLine(*dialog.snapshot(), two), "with their line");
 
   // What changed on disk is seen by a Refresh: the roster gains a number, and the list is old.
@@ -438,6 +487,15 @@ void Selectors(const fs::path& scratch) {
   same(archives->currentText().toStdString(), "Automatic", "no archive is named");
   expect(lists->count() == 2 && archives->count() == 3, "two lists, Automatic and two archives");
   expect(players->rowCount() > 0, "the list's players are shown");
+
+  // He picks the import where he picked no recording: Recording stays on the run that was in view, the
+  // detection's, though the game's newest recording that is not planned is version 4.
+  Pick(lists, lists->findData("imported-first"));
+  expect(Idle(&dialog), "the read of the import where no recording was picked");
+  same(dialog.snapshot()->list_name, "imported-first", "the import is shown where no recording was picked");
+  expect(
+      recordings->currentText().startsWith("Version 3"),
+      "and Recording stays on the run that was in view: " + recordings->currentText().toStdString());
 
   // A person picks recording 4: its own detection, which it has not.
   Pick(recordings, recordings->findText("Version 4", Qt::MatchStartsWith));
@@ -530,14 +588,16 @@ void Reads(const fs::path& game) {
   }
 
   // A dialog that is closed while its read is under way: the read is asked to stop, nothing of it is drawn,
-  // and destroying the dialog waits for it.
-  std::atomic<int> entered{0}, stopped{0}, delivered{0};
+  // and destroying the dialog waits for it. The stand-in reads until it is asked to stop, and then takes
+  // `stop_takes_ms` more before it has stopped, as a read does that has a document in hand.
+  std::atomic<int> entered{0}, stopped{0}, delivered{0}, stop_takes_ms{0};
   std::atomic<bool> deliver_anyway{false};
   const hm::ui::ShiftVideosReader waits =
       [&](const fs::path& of, const Choice& choice, const Deliver& deliver, const std::function<bool()>& cancelled) {
         ++entered;
         while (!cancelled())
           QThread::msleep(1);
+        QThread::msleep(static_cast<unsigned long>(stop_takes_ms.load()));
         ++stopped;
         if (deliver_anyway) {
           auto late = std::make_shared<Snapshot>();
@@ -564,15 +624,20 @@ void Reads(const fs::path& game) {
         Child<QLabel>(dialog.get(), "shiftGameStateLabel")->text().toStdString(),
         "Reading game-a\xE2\x80\xA6",
         "and is not drawn");
-    // Shown again, the dialog reads again; destroyed while that read runs, it waits for it.
+    // Shown again, the dialog reads again; destroyed while that read runs, it waits for it. This read takes
+    // a fifth of a second to stop once it is asked to: a destructor that asked and did not wait would return
+    // before the read has stopped, and well inside that time.
     deliver_anyway = false;
+    stop_takes_ms = 200;
     dialog->show();
     expect(QTest::qWaitFor([&] { return entered == 2; }, 10000), "a dialog that is shown again reads again");
     QElapsedTimer waited;
     waited.start();
     dialog.reset();
+    const qint64 took_ms = waited.elapsed();
     expect(stopped == 2, "destroying the dialog waits until its read has stopped");
-    expect(waited.elapsed() < 5000, "which a read does at once");
+    expect(took_ms >= 200, "for as long as the read takes to stop: " + std::to_string(took_ms) + " ms");
+    expect(took_ms < 5000, "and not for long after it");
   }
   // A dialog that closes for another game closes, and says that it did.
   {
@@ -612,7 +677,7 @@ void WheelAndLog(const fs::path& game) {
   players->item(RowOfPlayer(&dialog, "home", "4"), kPlayerTicked)->setCheckState(Qt::Checked);
   QApplication::processEvents();
 
-  // Over a selector, focused or not, by notches and by pixels: the entry stays, and the gesture is taken.
+  // Over a selector, focused or not, by notches and by pixels: the entry stays.
   for (const char* name : {"shiftRecordingCombo", "shiftArchiveCombo", "shiftListCombo"}) {
     auto* combo = Child<QComboBox>(&dialog, name);
     expect(combo->count() > 1, std::string(name) + " has entries to move between");
@@ -647,7 +712,7 @@ void WheelAndLog(const fs::path& game) {
     expect(players->selectionModel()->selectedRows() == selected, "the wheel selects no other row");
     expect(dialog.tickedPlayers().size() == ticks.size() && ticks.size() == 1, "and changes no tick");
   }
-  // Over a button and over a tick's cell: nothing is pressed and nothing is ticked.
+  // Over a button: nothing is pressed.
   auto* refresh = Child<QPushButton>(&dialog, "shiftRefreshButton");
   const auto snapshot = dialog.snapshot();
   Wheel(refresh);

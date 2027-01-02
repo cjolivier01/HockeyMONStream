@@ -3,7 +3,8 @@
 // Made-up games for the tests of the Shift videos dialog, written with the shift library itself: telemetry
 // databases of completed runs, archives written by hand (SyntheticMp4.h), evidence, a roster, detected and
 // imported lists, corrections, and videos cut from the archives. Every game, player, number and time is made
-// up.
+// up. And a listing of a game's tree (`Tree`), for the cases that hold that showing a game changes nothing
+// of it.
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -13,10 +14,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
+#include <map>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -361,7 +367,8 @@ inline shifts::ShiftList ImportedList() {
 }
 
 // The game the tables are tested on: run 3 with its 4K copy and its mobile copy, its evidence, a roster, the
-// detected list, four statements of a person, and videos in each of the four states.
+// detected list, five statements of a person (four after the first two cuts, one after the last), and videos
+// in each of the four states.
 //   home:17  his video was cut before he was corrected: out of date. An earlier version and a review file too.
 //   home:4   cut after the corrections: current.
 //   away:5   cut from the mobile copy, which is then taken away: not checked.
@@ -411,6 +418,76 @@ inline std::vector<std::shared_ptr<const Snapshot>> Read(const fs::path& game, c
   ReadGame(
       game, choice, [&](std::shared_ptr<const Snapshot> snapshot) { delivered.push_back(std::move(snapshot)); }, {});
   return delivered;
+}
+
+// Every entry under `root`, and `root` itself, by its path from there: its kind, mode, inode, links and size,
+// when it was last written, when its inode last changed, and for a file a hash of its bytes. Reading a file
+// moves neither time. A write, a new name, a name that is gone and a changed mode each change a line, once
+// the file system's clock has moved past the writes that made the tree (`PastItsWrites`).
+inline std::map<std::string, std::string> Tree(const fs::path& root) {
+  std::map<std::string, std::string> entries;
+  const auto add = [&](const fs::path& path) {
+    const std::string name = path == root ? std::string(".") : path.lexically_relative(root).string();
+    struct stat status {};
+    if (::lstat(path.c_str(), &status) != 0) {
+      entries[name] = "cannot be read";
+      return;
+    }
+    std::ostringstream text;
+    text << (S_ISDIR(status.st_mode)       ? "directory"
+                 : S_ISREG(status.st_mode) ? "file"
+                                           : "other")
+         << " mode " << std::oct << status.st_mode << std::dec << " inode " << status.st_ino << " links "
+         << status.st_nlink << " size " << status.st_size << " written " << status.st_mtim.tv_sec << "."
+         << status.st_mtim.tv_nsec << " changed " << status.st_ctim.tv_sec << "." << status.st_ctim.tv_nsec;
+    if (S_ISREG(status.st_mode)) {
+      std::ifstream in(path, std::ios::binary);
+      const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      text << " hash " << std::hash<std::string>{}(bytes);
+    }
+    entries[name] = text.str();
+  };
+  add(root);
+  for (const auto& entry : fs::recursive_directory_iterator(root))
+    add(entry.path());
+  return entries;
+}
+// Waits until a write made from now on gets another time than every write made so far. A file system stamps a
+// write with a clock that moves in steps: a file of this function's own is written in `outside`, a directory
+// of the same file system that is no part of a listed tree, until its stamp is later than its first one was.
+inline void PastItsWrites(const fs::path& outside) {
+  const fs::path file = outside / "the-file-systems-clock";
+  const auto stamp = [&] {
+    Spit(file, "written");
+    struct stat status {};
+    const bool read = ::stat(file.c_str(), &status) == 0;
+    expect(read, "the file system's clock is read from " + file.string());
+    return std::pair<int64_t, int64_t>(status.st_mtim.tv_sec, status.st_mtim.tv_nsec);
+  };
+  const auto first = stamp();
+  bool moved = false;
+  for (int tries = 0; tries < 500 && !moved; ++tries) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    moved = stamp() > first;
+  }
+  expect(moved, "the file system's clock moves within five seconds");
+}
+// What differs between two listings of one tree, a line a name; nothing where they are the same.
+inline std::vector<std::string> Differences(
+    const std::map<std::string, std::string>& before,
+    const std::map<std::string, std::string>& after) {
+  std::vector<std::string> lines;
+  for (const auto& [name, said] : before) {
+    const auto found = after.find(name);
+    if (found == after.end())
+      lines.push_back(name + " is gone");
+    else if (found->second != said)
+      lines.push_back(name + " was " + said + " and is " + found->second);
+  }
+  for (const auto& [name, said] : after)
+    if (!before.count(name))
+      lines.push_back(name + " is new: " + said);
+  return lines;
 }
 
 } // namespace hm::ui::shift_videos::test

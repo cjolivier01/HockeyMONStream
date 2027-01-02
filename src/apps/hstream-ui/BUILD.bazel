@@ -1068,14 +1068,15 @@ cc_test(
     deps = [
         ":shift_videos_model",
         ":shift_videos_test_game",
+        "//src/libs/common:baseline_config",
         "//src/libs/shifts:effective",
         "//src/libs/shifts:shown",
         "//src/libs/shifts:time",
     ],
 )
 
-# The dialog and its one worker thread. Portable Qt: both x86-64 backends and a Jetson build with the Qt
-# applications have it.
+# The dialog and its worker, which reads the game on a thread a read, one read at a time. Portable Qt: both
+# x86-64 backends and a Jetson build with the Qt applications have it.
 cc_library(
     name = "shift_videos_dialog",
     srcs = ["ShiftVideosDialog.cpp", "ShiftVideosWorker.cpp"],

@@ -60,7 +60,8 @@ struct Choice {
   // Recording: the telemetry database's file name and its run. Empty: the run of the list that is shown,
   // else the game's newest unplanned recording.
   std::string database, run_id;
-  // Cut from: an archive by its file name. Empty: chosen for the list, as a cut chooses one.
+  // Cut from: an archive by its file name. Empty: none is named, and the Video column is a player's newest
+  // video of any archive.
   std::string archive;
   // Shifts from: a list without `.json`. Empty: the detection of the recording that was chosen, else the
   // game's choice (`ChooseAmong` with neither a name nor a run).
@@ -180,7 +181,11 @@ std::vector<Item> ArchiveItems(const Snapshot& snapshot);
 
 // What the selectors ask of the next read once a person picks an entry of one of them. A recording shows its
 // own detection, so the list that was chosen is let go. A detected list moves the recording to its run, where
-// that run's database is still in the game; an imported list is of no run and leaves the recording as it is.
+// that run's database is still in the game. An imported list is of no run and leaves the recording as it is:
+// the one a person picked, else the one `snapshot` has in view, which the choice then names. Where the
+// snapshot has none in view, the choice names none, and the next read puts in view what it does under an
+// import that nobody picked a recording for: the game's newest recording that is not planned, or its newest
+// where every one is planned.
 Choice WithRecording(Choice choice, const std::string& database, const std::string& run_id);
 Choice WithList(const Snapshot& snapshot, Choice choice, const std::string& list);
 
