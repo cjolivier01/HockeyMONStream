@@ -372,12 +372,14 @@ void TheCopyOfAVideo() {
           std::to_string(said.Of('r', "publish").size()) + " and " + std::to_string(said.Of('r', "discard").size()));
 }
 
+// The signals this process took when it began, before any writer was made.
+sigset_t at_start;
+
 // The writer's own thread: what it says of a copy that has not begun, which signals it takes, what the thread
 // that makes a writer keeps, and how soon a writer is gone.
 void TheSecondThread() {
-  sigset_t before, after, seen;
+  sigset_t after, seen;
   sigemptyset(&seen);
-  pthread_sigmask(SIG_SETMASK, nullptr, &before);
   std::mutex mutex;
   std::vector<std::string> repeated;
   ProgressOutput output;
@@ -406,9 +408,11 @@ void TheSecondThread() {
   expect(
       repeated.size() == 1 && repeated[0] == "HSTREAM_SHIFTS stage=cut done=0 total=9\n",
       "before its first byte a copy says that it has none, once: " + std::to_string(repeated.size()) + " lines");
+  // Held to the process's first mask and not to the one before this writer: the cases before this one made
+  // writers too, and a writer that kept a signal from its maker would have done so there already.
   bool kept = true, blocked = true;
   for (int number = 1; number < NSIG; ++number) {
-    kept = kept && sigismember(&before, number) == sigismember(&after, number);
+    kept = kept && sigismember(&at_start, number) == sigismember(&after, number);
     // Two signals cannot be blocked, and the C library keeps two for itself.
     if (number != SIGKILL && number != SIGSTOP && number != 32 && number != 33)
       blocked = blocked && sigismember(&seen, number) == 1;
@@ -572,6 +576,7 @@ void ToAStream() {
 } // namespace
 
 int main() {
+  pthread_sigmask(SIG_SETMASK, nullptr, &at_start);
   // A write to a pipe nobody reads answers with an error, as in a command.
   std::signal(SIGPIPE, SIG_IGN);
   WhatIsWritten();
