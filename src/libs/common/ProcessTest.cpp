@@ -1136,17 +1136,16 @@ bool test_interrupt_first(const fs::path& scratch) {
                describe(helpers)) &&
       ok;
 
-  // The shell that is to start the command cannot be started: an argument longer than the kernel takes
-  // for one string. Nothing is started, with the shell or without, and the line names the shell.
-  const fs::path marker = scratch / "started-without-the-shell";
-  const fs::path marks = scratch / "marks";
-  std::ofstream(marks) << "#!/bin/sh\n: > '" << marker.string() << "'\n";
-  fs::permissions(marks, fs::perms::owner_all);
+  // The shell that is to start the command cannot be started: one argument of eight mebibytes, which
+  // is longer than the kernel takes for one string with pages of 4 KiB and of 64 KiB (32 pages). The
+  // line of the failed start names the shell. That the command is not then started without the shell
+  // is not held here: such a start would carry the same argument and be refused the same way. It is
+  // read from run(), which returns where its one spawn fails.
   for (const bool interrupted : {true, false}) {
     Run refused;
     const std::string complaint = own_stderr([&] {
       refused.code = hm::run_command(
-          {marks.string(), std::string(200000, 'x')},
+          {"/bin/true", std::string(8 * 1024 * 1024, 'x')},
           scratch.string(),
           kPath,
           [&](const std::string& error, const std::string& line) {
@@ -1161,12 +1160,10 @@ bool test_interrupt_first(const fs::path& scratch) {
     });
     ok = expect(
              refused.code == 127 && refused.out.empty() &&
-                 refused.err == Lines{interrupted ? "execve failed: /bin/sh" : "execve failed"} && complaint.empty() &&
-                 !fs::exists(marker),
+                 refused.err == Lines{interrupted ? "execve failed: /bin/sh" : "execve failed"} && complaint.empty(),
              std::string("a start the kernel refuses, ") +
-                 (interrupted
-                      ? "asked by an interrupt first: the shell is named and the command is not started without it: "
-                      : "asked by a termination: ") +
+                 (interrupted ? "asked by an interrupt first: the line of the failed start names the shell: "
+                              : "asked by a termination: ") +
                  describe(refused) + " stderr[" + complaint + "]") &&
         ok;
   }

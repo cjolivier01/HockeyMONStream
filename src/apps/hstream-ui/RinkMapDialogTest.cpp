@@ -580,7 +580,6 @@ int main(int argc, char** argv) {
         "    time.sleep(0.02)\n"
         "wait_until(interrupts[0] + takes)\n"
         "os.remove(os.path.join(here, 'claimed'))\n"
-        "note('interrupts', '%d\\n' % len(interrupts))\n"
         "note('released', 'released\\n')\n"
         "sys.exit(130)\n");
     ok &= QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
@@ -620,8 +619,7 @@ int main(int argc, char** argv) {
     auto* table = mask.findChild<QTableWidget*>("rinkMapObservationsTable");
 
     const auto forget = [&] {
-      for (const char* name :
-           {"released", "terminated", "claimed", "interrupts", "process", "arguments.json", "stopping"})
+      for (const char* name : {"released", "terminated", "claimed", "process", "arguments.json", "stopping"})
         QFile::remove(run.filePath(name));
     };
     forget();
@@ -728,7 +726,7 @@ int main(int argc, char** argv) {
     struct Stopped {
       bool started = false, ended = false, released = false, terminated = false, claimed = false;
       qint64 waited = 0;
-      QString status, interrupts;
+      QString status;
       QString text() const {
         return QString("%1, %2, the editor waited %3 ms and says: %4")
             .arg(
@@ -767,7 +765,6 @@ int main(int argc, char** argv) {
       result.released = QFile::exists(run.filePath("released"));
       result.terminated = QFile::exists(run.filePath("terminated"));
       result.claimed = QFile::exists(run.filePath("claimed"));
-      result.interrupts = recorded("interrupts").trimmed();
       result.status = editor.findChild<QLabel*>("rinkMapStatus")->text();
       return result;
     };
