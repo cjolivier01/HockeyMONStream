@@ -22,8 +22,9 @@ using ShiftVideosReader = std::function<void(
     const shift_videos::Deliver& deliver,
     const std::function<bool()>& cancelled)>;
 
-// The Shift videos dialog's one worker. Every read of the game runs on its thread, one at a time, so that
-// nothing of a game on a network share is read on the interface thread.
+// The Shift videos dialog's one worker. Every read of the game runs on a thread the worker makes for it, a
+// thread a read and one read at a time, so that nothing of a game on a network share is read on the interface
+// thread.
 //
 // Each request has a generation, one more than the request before it. What a read delivers reaches
 // `delivered`, on the interface thread, only while its request is still the newest: the result of a selection
@@ -31,8 +32,14 @@ using ShiftVideosReader = std::function<void(
 // arrives while a read runs asks that read to stop and starts when it has ended; of several such requests the
 // last is read.
 //
-// Destroying the worker asks the read in hand to stop and waits for its thread. A read looks for that
-// between two documents, so the wait is one document's read at most, and nothing is delivered after it.
+// Destroying the worker asks the read in hand to stop and waits for its thread, on the thread that destroys
+// it: the interface thread, when the dialog goes. Nothing is delivered after that. The wait lasts until the
+// read's next look for a stop. `ReadGame` looks five times while it reads the documents, before each of its
+// two deliveries, and before each video of the second. Before its first look, and then between two looks,
+// stands one of these: the baseline's settings and the game's id; the game's archives and every recording of
+// it, with a telemetry database opened for each; the names of the lists; the evidence and its meta rows; the
+// roster and the list with the game's corrections; every video's sidecar and size; one video's check, which
+// opens the video's archive where no video before it was cut from that one.
 class ShiftVideosWorker : public QObject {
  public:
   using Delivered = std::function<void(std::shared_ptr<const shift_videos::Snapshot>)>;

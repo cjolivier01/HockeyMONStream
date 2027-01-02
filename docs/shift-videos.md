@@ -2555,11 +2555,19 @@ nothing of those yet.
   from. With an archive picked, it shows the newest that was cut from that
   archive.
 
-The selectors move together. Picking a recording shows that run's own
-detection, or no list where it has none, and the line at the top then says
-what that run lacks. Picking a detected list moves Recording to the list's
-run, where that run's database is still in the game; picking an imported
-list leaves Recording where it was.
+The selectors move together. Where nobody has picked a recording, Recording
+shows the run that the list in view was detected in, or nothing where that
+run's database is no longer in the game; under an imported list, and where
+no list is shown, it shows the game's newest recording that is not planned,
+or its newest where every one is planned. Picking a recording shows that
+run's own detection, or no list where it has none, and the line at the top
+then says what that run lacks. Picking a detected list moves Recording to
+the list's run, where that run's database is still in the game. Picking an
+imported list leaves Recording where it was: on the recording a person
+picked, else on the one that was in view, so an import picked over a
+detection keeps the detection's run though the game has a newer recording.
+Where Recording showed nothing, it then shows what it shows under any
+imported list.
 
 ### Players and shifts
 
@@ -2623,14 +2631,30 @@ Under the tables, a group each and no group without a line:
 
 ### What it reads, and when
 
-Every read of the game runs on one worker thread of the dialog; nothing of
-a game on a network share is read on the interface thread. A read has a
-number, and what it delivers for a selection a person has left is dropped.
-A read delivers twice: first everything but whether the videos are current,
-so that the table is shown; then the same with each video checked, which
-opens each archive the videos were cut from once and plans each video again
-(`IsCurrentCut`). Closing the dialog asks the read in hand to stop and waits
-for the document it is reading.
+Every read of the game runs on a thread of its own, which the dialog's
+worker makes for it, and one read runs at a time; nothing of a game on a
+network share is read on the interface thread. A read has a number, and what
+it delivers for a selection a person has left is dropped. A read delivers
+twice: first everything but whether the videos are current, so that the
+table is shown; then the same with each video checked, which opens each
+archive the videos were cut from once and plans each video again
+(`IsCurrentCut`). Where a video was checked, the log then says how many
+were. A video whose archive did not open is not counted among them, and a
+line of its own says which archive that was and why.
+
+A close that reaches the dialog's `closeEvent`, as the Close button's and
+the title bar's do, asks the read in hand to stop and does not wait for it.
+Destroying the dialog asks too, and waits for the read on the interface
+thread; the main window's dialog is destroyed once it is closed
+(`WA_DeleteOnClose`). The wait lasts until the read's next look for a stop.
+A read looks five times while it reads the documents, before each of its
+two deliveries, and before each video of the second. Before its first look,
+and then between two looks, stands one of these: the baseline's settings and
+the game's id; the game's archives and every recording of it, with a
+telemetry database opened for each; the names of the lists; the evidence and
+its meta rows; the roster and the list with the game's corrections; every
+video's sidecar and size; one video's check, which opens the video's archive
+where no video before it was cut from that one.
 
 Everything the dialog draws comes from one snapshot of one read: the list
 with the game's corrections applied, the roster, the evidence's meta rows,
@@ -2668,32 +2692,50 @@ and the wording. Two answers it needed are the library's now:
 `WhyLeftOut` (`ShiftClips`), why a player's video leaves a shift out, with a
 name a program can carry (`LeftOutName`: `dropped`, `no-read`, `unsure`), and
 `Answered` (`ShiftReview`), whether a person has answered a shift.
-`ShiftVideosWorker.{h,cpp}` is the thread: one read at a time, the newest
-request kept while one runs, a number a request, and a delivery of an older
-number dropped on the interface thread. `ShiftVideosDialog.{h,cpp}` is the
-widgets, and draws from the snapshot it was last delivered.
+`ShiftVideosWorker.{h,cpp}` runs the reads: a thread a read and one read at
+a time, the newest request kept while one runs, a number a request, and a
+delivery of an older number dropped on the interface thread.
+`ShiftVideosDialog.{h,cpp}` is the widgets, and draws from the snapshot it
+was last delivered.
 
-A sentence the dialog says is written once, as a literal, in a call of
-`Sentence(KEY, TEXT, VALUES)`, and a sentence that counts something in a
-call of `CountedSentence(KEY, ONE, MANY, COUNT, VALUES)`; `{}` is a value's
-place. `scripts/sync_stream_contract.py` reads each by its key from the two
-sources into the generated web contract's `shift_videos_text`, a counted one
-as `KEY.one` and `KEY.many`, and stops on a call whose key or text is no
-literal, on a key that two statements say, and on an empty text. So a new
-sentence is a new call, and a sentence that two places say is a function
-both call.
+A sentence of the dialog's own that belongs to no control is written once,
+as a literal, in a call of `Sentence(KEY, TEXT, VALUES)`, and one that counts
+something in a call of `CountedSentence(KEY, ONE, MANY, COUNT, VALUES)`; `{}`
+is a value's place. `scripts/sync_stream_contract.py` reads each by its key
+from the two sources into the generated web contract's `shift_videos_text`,
+a counted one as `KEY.one` and `KEY.many`, and stops on a call whose key or
+text is no literal, on a key that two statements say, and on an empty text.
+So a new sentence is a new call, and a sentence that two places say is a
+function both call. A value goes into its place as it is: a player as the
+library names him (`home:17`), a time, a number, a file's name, an archive
+kind the model has no word for as the settings spell it. Several numbers of
+one place, and the reasons in one Left out cell, are joined by a comma and a
+space.
+
+The dialog also shows words that are not its own, and the section does not
+carry them. The log has the shift library's sentences as they are: what a
+reader says of a file it does not take, the notes of `OpenShownList`, which
+lists the game leaves to choose from, the line of an archive that did not
+open, and an exception's text. The list's stored warnings are shown as the
+document has them. And the entries of Recording are the shared picker's
+(`RecordingVersionCombo.cpp`). A control's label, help and name are literals
+of the control's own statements, which the contract carries in
+`control_labels`, `control_help` and `accessible_names`.
 
 `//src/apps/hstream-ui:shift_videos_model_test` holds the model on games it
 makes in a temporary directory (`ShiftVideosTestGame.h`: a telemetry
 database from the recording schema, archives written by hand, a roster, a
 detected or an imported list, corrections and cut videos), with no Qt and no
-display. `//src/apps/hstream-ui:shift_videos_dialog_test` holds the window
-offscreen on the same games: the five states and the sixth, the three
-selectors, the two tables against the model's rows, the four words of a
-video, a selection that changes and a close while a read is under way, the
-wheel, the icons and the log. With
-`HSTREAM_TEST_SHIFT_VIDEOS_SCREENSHOTS=DIRECTORY` it writes a picture of
-each state. `hstream_ui_test` has the button
+display: the five states and the sixth answer among it, and that a read
+leaves every entry of a game's directory as it was.
+`//src/apps/hstream-ui:shift_videos_dialog_test` holds the window offscreen
+on the same games: the five states, the three selectors, the two tables
+against the model's rows, the four words of a video, a selection that
+changes and a close while a read is under way, the wheel, the icons and the
+log, and that the window leaves the files of the game it shows as they were.
+With `HSTREAM_TEST_SHIFT_VIDEOS_SCREENSHOTS=DIRECTORY` it writes a picture of
+each state. No case shows a window in the sixth state: the model's test
+holds that answer. `hstream_ui_test` has the button
 (`docs/hstream-ui-e2e-testing.md`).
 
 ## Building it

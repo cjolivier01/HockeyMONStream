@@ -1003,18 +1003,23 @@ def camera_experiment_text(root):
 def shift_videos_text(root):
     """The Shift videos dialog's own sentences, by the key each is said under.
 
-    The dialog and its model say every sentence that belongs to no control
-    through two functions, with the key and the sentence as literals in the
-    call: `Sentence("state.no_list", "…")` and, for a sentence that takes a
-    count, `CountedSentence("review.shifts", "{} shift …", "{} shifts …",
-    count, …)`, whose form for one and form for any other number are
-    carried as `<key>.one` and `<key>.many`. `{}` is the place of a value,
-    in the order the call gives them; the count is a value like the others
-    where the sentence shows it. The browser's dialog says the same
-    sentences from here and picks a counted sentence's form by the number.
+    The dialog and its model say every sentence of their own that belongs
+    to no control through two functions, with the key and the sentence as
+    literals in the call: `Sentence("state.no_list", "…")` and, for a
+    sentence that takes a count,
+    `CountedSentence("review.shifts", "{} shift …", "{} shifts …", count, …)`,
+    whose form for one and form for any other number are carried as
+    `<key>.one` and `<key>.many`. `{}` is the place of a value, in the order
+    the call gives them; the count is a value like the others where the
+    sentence shows it. The browser's dialog says the same sentences from
+    here and picks a counted sentence's form by the number.
 
     Each sentence has one wording: a call whose key or sentence is no
     literal, and a key that is said twice, stop the generator.
+
+    Not carried here, because they are not the dialog's own: what the shift
+    library says in the dialog's log, a list's stored warnings, and the
+    entries of Recording, which are the shared recording picker's.
     """
     key = r'"([a-z0-9_]+(?:\.[a-z0-9_]+)*)"'
     result = {}
