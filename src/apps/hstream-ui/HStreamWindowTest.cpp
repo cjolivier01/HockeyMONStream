@@ -4679,6 +4679,148 @@ bool test_game_with_shift_state_alone() {
           added.join(' ').toStdString());
 }
 
+// The Shift videos button: off, with a help that says why, while the selected game has no published archive,
+// and on where it has one; its Tools menu entry follows it; it opens one dialog a game, which a second click
+// raises and a change of the selected game closes; and the dialog keeps nothing of the window away.
+bool test_shift_videos_button() {
+  QTemporaryDir fixtures;
+  QTemporaryDir preferences;
+  if (!fixtures.isValid() || !preferences.isValid())
+    return false;
+  const QByteArray previous_root = qgetenv("HM_GAME_DIR");
+  const QByteArray previous_config = qgetenv("XDG_CONFIG_HOME");
+  absl::Cleanup restore = [&] {
+    qputenv("HM_GAME_DIR", previous_root);
+    qputenv("XDG_CONFIG_HOME", previous_config);
+  };
+  qputenv("XDG_CONFIG_HOME", preferences.path().toLocal8Bit());
+  const QString root = fixtures.filePath("games");
+  const QString plain = root + "/plain";
+  const QString archived = root + "/archived";
+  if (!QDir().mkpath(plain) || !QDir().mkpath(archived))
+    return false;
+  {
+    // A published archive is a file of the game's directory that is named as one.
+    QFile archive(archived + "/archived-program_4k_output-with-audio-1.mp4");
+    if (!expect(archive.open(QIODevice::WriteOnly) && archive.write("archive") == 7, "Could not stage an archive"))
+      return false;
+  }
+  qputenv("HM_GAME_DIR", root.toLocal8Bit());
+  HStreamWindow window;
+  window.show();
+  auto* button = require_child<QPushButton>(&window, "shiftVideosButton");
+  auto* highlights = require_child<QPushButton>(&window, "highlightsButton");
+  auto* start = require_child<QPushButton>(&window, "startPipelineButton");
+  auto* entry = require_child<QAction>(&window, "menuAction_shiftVideosButton");
+  auto* highlights_entry = require_child<QAction>(&window, "menuAction_highlightsButton");
+  if (!button || !highlights || !start || !entry || !highlights_entry)
+    return false;
+  const auto dialogs = [&] {
+    QList<QDialog*> open;
+    for (auto* dialog : window.findChildren<QDialog*>("shiftVideosDialog"))
+      if (dialog->isVisible())
+        open << dialog;
+    return open;
+  };
+  const auto select = [&](const QString& id) {
+    window.openGame(id, false, false);
+    QApplication::processEvents();
+    return window.gameIdText() == id;
+  };
+
+  // The button and its entry, as they are built.
+  QMenu* tools = nullptr;
+  for (auto* menu : window.menuBar()->findChildren<QMenu*>())
+    if (menu->actions().contains(entry))
+      tools = menu;
+  if (!expect(
+          button->text() == QString::fromUtf8("Shift videos\u2026") && !button->icon().isNull() &&
+              entry->text() == button->text() && !entry->icon().isNull(),
+          "The Shift videos button and its menu entry must have the button's words and an icon") ||
+      !expect(
+          tools && tools->actions().indexOf(entry) == tools->actions().indexOf(highlights_entry) + 1,
+          "The Tools menu must hold Shift videos right after Highlights") ||
+      !expect(
+          button->parentWidget() == highlights->parentWidget() && button->y() == highlights->y() &&
+              button->x() > highlights->x(),
+          "The Shift videos button must stand after Highlights in the action bar"))
+    return false;
+
+  // A game without a published archive: off, and the help says why.
+  if (!expect(select("plain"), "The game without an archive must be selected") ||
+      !expect(
+          !button->isEnabled() && !entry->isEnabled() &&
+              button->toolTip() == "Publish an archive for this game before using Shift videos.",
+          "Shift videos must be off, and say why, while the game has nothing published: " +
+              button->toolTip().toStdString()))
+    return false;
+  button->click();
+  entry->trigger();
+  if (!expect(dialogs().isEmpty(), "A button that is off must open nothing"))
+    return false;
+
+  // A game with one: on, whatever else the window does, and the entry follows.
+  if (!expect(select("archived"), "The game with an archive must be selected") ||
+      !expect(
+          button->isEnabled() && entry->isEnabled() &&
+              button->toolTip() ==
+                  "See which players were on the ice when in a recording of this game, what a video of each holds, and "
+                  "the videos that were cut.",
+          "Shift videos must be on, with its help, where the game has a published archive: " +
+              button->toolTip().toStdString()))
+    return false;
+  if (const QString path = qEnvironmentVariable("HSTREAM_UI_SHIFT_VIDEOS_SCREENSHOT"); !path.isEmpty()) {
+    QApplication::processEvents();
+    if (!expect(window.grab().save(path), "Could not save the window's picture"))
+      return false;
+  }
+  const bool play_was_enabled = start->isEnabled();
+  activate(button);
+  QList<QDialog*> open = dialogs();
+  if (!expect(open.size() == 1, "The button must open the Shift videos dialog"))
+    return false;
+  QPointer<QDialog> first = open.first();
+  if (!expect(
+          !first->isModal() && first->windowModality() == Qt::NonModal && first->windowTitle().contains("archived") &&
+              first->testAttribute(Qt::WA_DeleteOnClose),
+          "The dialog must be of the selected game and not modal: " + first->windowTitle().toStdString()) ||
+      !expect(
+          start->isEnabled() == play_was_enabled && button->isEnabled() && highlights->isEnabled(),
+          "The open dialog must keep neither Play nor a button of the window away"))
+    return false;
+  // A second click, and the menu's entry, raise the dialog that is open.
+  activate(button);
+  entry->trigger();
+  open = dialogs();
+  if (!expect(open.size() == 1 && open.first() == first, "A second click must raise the dialog, not open another"))
+    return false;
+
+  // Another game is selected: the dialog closes, and the next click opens that game's.
+  if (!expect(select("plain"), "The other game must be selected") ||
+      !expect(QTest::qWaitFor([&] { return first.isNull(); }, 10000), "A change of the selected game must close the dialog") ||
+      !expect(dialogs().isEmpty() && !button->isEnabled(), "And leave none open"))
+    return false;
+  if (!expect(select("archived"), "The game with an archive must be selected again"))
+    return false;
+  activate(button);
+  open = dialogs();
+  if (!expect(open.size() == 1 && open.first() != first, "The button must open a dialog anew"))
+    return false;
+  // Closed by a person and opened again at once, before the closed one is deleted: a new dialog, not the
+  // closed one shown again.
+  QPointer<QDialog> second = open.first();
+  second->close();
+  activate(button);
+  open = dialogs();
+  if (!expect(open.size() == 1 && open.first() != second, "A click after a close must open a dialog anew"))
+    return false;
+  QPointer<QDialog> third = open.first();
+  third->close();
+  return expect(
+      QTest::qWaitFor([&] { return second.isNull() && third.isNull(); }, 10000),
+      "A closed Shift videos dialog must be deleted");
+}
+
 bool test_game_setup(HStreamWindow* window, const QString& source_dir) {
   auto* game_id = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
@@ -29141,6 +29283,8 @@ int main(int argc, char** argv) {
     return test_game_selection_history() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SHIFT_STATE_ONLY"))
     return test_game_with_shift_state_alone() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SHIFT_VIDEOS_ONLY"))
+    return test_shift_videos_button() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FRESH_EXPERIMENTS_ONLY"))
     return test_fresh_stitching_experiments() && test_first_use_after_imports() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SAVED_INPUTS_ONLY"))
@@ -29238,7 +29382,8 @@ int main(int argc, char** argv) {
     QGuiApplication::sync();
     return test_preview_remap_geometry(&window) ? 0 : 1;
   }
-  if (!test_path_preferences() || !test_game_selection_history() || !test_game_with_shift_state_alone())
+  if (!test_path_preferences() || !test_game_selection_history() || !test_game_with_shift_state_alone() ||
+      !test_shift_videos_button())
     return 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PATHS_ONLY"))
     return 0;

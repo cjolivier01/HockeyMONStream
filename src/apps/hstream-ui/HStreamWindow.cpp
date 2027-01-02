@@ -59,6 +59,7 @@
 #include "src/apps/hstream-ui/ScoreboardCameraDialog.h"
 #include "src/apps/hstream-ui/ScoreboardLayoutDialog.h"
 #include "src/apps/hstream-ui/ScoreboardSelectionDialog.h"
+#include "src/apps/hstream-ui/ShiftVideosDialog.h"
 #include "src/apps/hstream-ui/SourceCameraTrack.h"
 #include "src/apps/hstream-ui/StitchingExperimentDialog.h"
 #include "src/apps/hstream-ui/StitchingStillPreview.h"
@@ -6165,6 +6166,7 @@ void HStreamWindow::buildUi() {
        {"cameraExperimentsButton",
         "stitchingExperimentsButton",
         "highlightsButton",
+        "shiftVideosButton",
         "resetCameraButton",
         "selectRinkLevelingButton",
         "projectionCropButton"})
@@ -7082,6 +7084,11 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   });
 #endif
   action_bar->addWidget(highlights_button_);
+  shift_videos_button_ = new QPushButton(action_icon(ActionIcon::Players), "Shift videos…");
+  shift_videos_button_->setObjectName("shiftVideosButton");
+  // Its help says which of its two states the button is in, so updateRunControls() owns it.
+  connect(shift_videos_button_, &QPushButton::clicked, this, [this]() { openShiftVideos(); });
+  action_bar->addWidget(shift_videos_button_);
   action_bar->addStretch(1);
   auto* playback_start_label = new QLabel("Playback start");
   playback_start_label->setObjectName("playbackStartTimeLabel");
@@ -9452,6 +9459,42 @@ bool HStreamWindow::isCalibrationRun() const {
 void HStreamWindow::refreshArchiveAvailability() {
   const QString game_id = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
   have_published_archives_ = !game_id.isEmpty() && !hm::ui::DiscoverArchives(gameDirectory(game_id), game_id).isEmpty();
+  // Every change of the selected game comes through here.
+  closeShiftVideosOfAnotherGame();
+}
+
+void HStreamWindow::openShiftVideos() {
+  const QString game_id = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
+  if (game_id.isEmpty())
+    return;
+  const QString directory = gameDirectory(game_id);
+  // One dialog a game: the one that is open is raised. A dialog of another game has closed when the selection
+  // changed; one that could not, because it holds what a person typed, is raised for him to finish there. A
+  // dialog that is closed and not yet deleted is gone.
+  if (shift_videos_dialog_ && shift_videos_dialog_->isVisible()) {
+    auto* open = static_cast<hm::ui::ShiftVideosDialog*>(shift_videos_dialog_.data());
+    if (open->gameDirectory() == directory || !open->closeForAnotherGame()) {
+      if (open->isMinimized())
+        open->showNormal();
+      open->raise();
+      open->activateWindow();
+      return;
+    }
+  }
+  // The dialog reads the game and starts nothing that writes: it is not modal, and Play goes on beside it.
+  auto* dialog = new hm::ui::ShiftVideosDialog(directory, this);
+  dialog->setAttribute(Qt::WA_DeleteOnClose);
+  shift_videos_dialog_ = dialog;
+  dialog->show();
+}
+
+void HStreamWindow::closeShiftVideosOfAnotherGame() {
+  if (!shift_videos_dialog_ || !shift_videos_dialog_->isVisible())
+    return;
+  auto* open = static_cast<hm::ui::ShiftVideosDialog*>(shift_videos_dialog_.data());
+  const QString game_id = game_id_edit_ ? game_id_edit_->text().trimmed() : QString();
+  if ((game_id.isEmpty() || open->gameDirectory() != gameDirectory(game_id)) && open->closeForAnotherGame())
+    shift_videos_dialog_ = nullptr;
 }
 
 void HStreamWindow::synchronizeStitchedColorControls() {
@@ -21512,6 +21555,16 @@ void HStreamWindow::updateRunControls() {
             ? "Play highlight intervals from a published archive of this game, or export them as one video."
             : "Publish an archive for this game before using Highlights.");
 #endif
+  }
+  // The dialog reads the game's shift documents and the videos cut from its archives. It needs no GPU and
+  // claims no game, so nothing that plays or finalizes keeps it away: a published archive is all it asks.
+  if (shift_videos_button_) {
+    shift_videos_button_->setEnabled(have_published_archives_);
+    shift_videos_button_->setToolTip(
+        have_published_archives_
+            ? "See which players were on the ice when in a recording of this game, what a video of each holds, and "
+              "the videos that were cut."
+            : "Publish an archive for this game before using Shift videos.");
   }
   if (archive_toggle != output_toggles_.end() && archive_toggle->second)
     archive_toggle->second->setEnabled(!isCalibrationRun());

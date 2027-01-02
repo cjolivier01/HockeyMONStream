@@ -32,6 +32,7 @@
 #include <QtCore/QFile>
 #include <QtCore/QJsonObject>
 #include <QtCore/QList>
+#include <QtCore/QPointer>
 #include <QtCore/QProcess>
 #include <QtCore/QStringList>
 
@@ -648,6 +649,10 @@ class HStreamWindow : public QMainWindow {
   // Re-reads the game directory for published archives. Highlights has nothing
   // to cut from until one exists, so the button follows this.
   void refreshArchiveAvailability();
+  // Shift videos: one dialog a game. The button opens the selected game's, or raises the one that is open.
+  void openShiftVideos();
+  // The Shift videos dialog of another game than the selected one closes, unless it holds what a person typed.
+  void closeShiftVideosOfAnotherGame();
   void updateRunControls();
   void updateStitchingStillPreview();
   void synchronizeStitchedColorControls();
@@ -952,6 +957,9 @@ class HStreamWindow : public QMainWindow {
   QPushButton* apply_camera_button_{nullptr};
   QPushButton* stitching_experiments_button_{nullptr};
   QPushButton* highlights_button_{nullptr};
+  QPushButton* shift_videos_button_{nullptr};
+  // The Shift videos dialog that is open, a ShiftVideosDialog; null where none is.
+  QPointer<QDialog> shift_videos_dialog_;
   QPushButton* clean_stitching_button_{nullptr};
   QPushButton* stop_button_{nullptr};
   QCheckBox* render_video_toggle_{nullptr};
