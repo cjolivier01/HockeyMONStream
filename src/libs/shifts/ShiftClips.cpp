@@ -83,7 +83,7 @@ bool InPlayersVideo(const EffectiveShift& shift, const VideoSettings& settings) 
     case ShiftState::kConfirmed:
       return true;
     case ShiftState::kEdited:
-      // A person who lengthened a shift has looked at it.
+      // Where `on` statements speak for some of an edited shift, a person has looked at it.
       if (shift.said_on_ms > 0)
         return true;
       break;

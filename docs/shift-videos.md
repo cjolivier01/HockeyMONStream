@@ -893,14 +893,20 @@ sense: it ends with status 1 where it cannot be written.
 ### Which shifts a video holds
 
 `video` never reads a list as it stands: the game's corrections are applied
-to it first ("A game's corrections", below). Of the shifts that leaves, a
+to it first ("A game's corrections", below, which has the states a shift can
+be in and what `on` statements speak for). Of the shifts that leaves, a
 player's video takes:
 
-- every shift a person spoke for: one he added, one he confirmed, one he made
-  longer;
+- a shift a person added, one he confirmed, and an edited one of which `on`
+  statements speak for some part: the states `added` and `confirmed`, and
+  `edited` with such a part. A shift is edited by a cut as well as by an
+  `on`;
 - of the others, those a read of the number supports
   (`shifts.video.include_inferred: false` leaves the rest out) and that are at
-  least as sure as `shifts.video.minimum_confidence`, 0.5.
+  least as sure as `shifts.video.minimum_confidence`, 0.5. An `on` that lies
+  inside one shift that no statement changed, and touches no other, leaves
+  that shift as the list has it: it puts the shift into the video only by
+  confirming it, once `on` statements speak for half of it.
 
 A shift a person dropped is in no video. `--include-uncertain` takes the
 shifts the second rule leaves out as well. `--only-uncertain` cuts exactly
@@ -1242,8 +1248,15 @@ prints at the end of its line:
 | `dropped` | an `off` of scope `shift` took it | never |
 | `added` | it overlaps no shift of the list: a person said so | always |
 | `confirmed` | it overlaps a shift of the list, and `on` statements speak for at least half of it | always |
-| `edited` | it overlaps a shift of the list, is not confirmed, and a statement moved one of its ends | always where an `on` lies in it; otherwise by the confidence and the reads of the list's shifts it overlaps |
+| `edited` | it overlaps a shift of the list, is not confirmed, and a statement moved one of its ends | always where `on` statements speak for some of it; otherwise by the confidence and the reads of the list's shifts it overlaps |
 | `detected`, `imported` | no statement changed it | by the rule of "Which shifts a video holds" |
+
+What `on` statements speak for in a shift is the time an `on` covers that no
+later `off` took. An `off` takes what was said in its span, in the whole of a
+shift it drops, and in a short piece that goes with its cut. So what was said
+in a shift goes when the shift is dropped, and does not come back when a later
+`on` takes the shift back: of that shift's time, only what is said after the
+drop counts.
 
 The player's off-time is every moment an `off` covers, with the whole of each
 shift one dropped, less what a later `on` took back: its own span and the
@@ -1255,7 +1268,10 @@ shift takes the shift out of the list, and the shifts after it move up by one;
 only a shift-scoped `off` leaves a dropped shift in its place, so that the
 numbers a person saw stay. And both scopes look at the list as it is when it
 is read: an `off` of scope `shift` over 0 to 60 s still drops that shift when
-a later detection finds it from -1 to 61 s.
+a later detection finds it from -1 to 61 s. Where a later detection finds the
+shift so much longer that the statement covers less than one half of it, as
+from 0 to 150 s, the shift is not dropped: the span is cut out of it as above,
+and the shift stands from 60 s on.
 
 What a reader refuses:
 

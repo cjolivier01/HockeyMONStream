@@ -33,16 +33,16 @@ namespace hm::shifts {
 
 // Which of a player's shifts a video holds. A dropped shift is in none.
 enum class Inclusion {
-  // A player's video: the shifts a person spoke for, and the others that a read supports and that are at
-  // least as sure as `minimum_confidence`.
-  kCertain,
+  kCertain, // a player's video: the shifts `InPlayersVideo` takes
   kAll, // those and the uncertain ones
   kUncertain, // a review file: exactly the shifts a player's video leaves out
 };
 
-// Whether a player's video holds a shift: a person added it, confirmed it, or lengthened it with an `on`; or
-// it is not inferred, unless `include_inferred` takes those too, and its confidence is at least
-// `minimum_confidence`. Never a dropped one.
+// Whether a player's video holds a shift, by its state. Added or confirmed: always. Edited: always where `on`
+// statements speak for some of it (`said_on_ms` above 0), however it came to be edited, by a cut as well as
+// by an `on`. An edited shift they speak for none of, and a detected or an imported one whatever was said
+// inside it: where it is not inferred, unless `include_inferred` takes those too, and its confidence is at
+// least `minimum_confidence`. Dropped: never.
 bool InPlayersVideo(const EffectiveShift& shift, const VideoSettings& settings);
 
 // The archive a video is cut from, on the game's clock.
