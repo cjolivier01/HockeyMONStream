@@ -439,6 +439,30 @@ void Bound() {
       "FAILED_PRECONDITION: " + (game / kArchive).string() + " has " + std::to_string(shorter.size()) +
           " bytes and had " + std::to_string(bytes.size()) + " when the list was made: it is another file",
       "the game's own file of that name, with no file given");
+
+  // A list that states no origin of its clock. Its own archive still has to be the file the list knew, and the
+  // size is asked before the start, as of a file of the game. The start is then read as an import reads one,
+  // from the game: here the game records none, and then its sidecar of the archive does; nothing calls the
+  // archive another run's.
+  const fs::path unstated = NewGame();
+  list.clock.origin_ns.reset();
+  list.clock.origin_source.clear();
+  SaveList(unstated, list);
+  same(
+      Said(OpenVideoSource(Request(unstated, kArchive, other)).status()),
+      Said(refused),
+      "a file of another size under a list without an origin: the size is asked before the start");
+  const absl::Status startless = OpenVideoSource(Request(unstated, kArchive, held)).status();
+  expect(
+      absl::IsFailedPrecondition(startless) &&
+          startless.message().find("No start is assumed") != std::string_view::npos,
+      "the list's own archive under a list without an origin, where the game records no start: " + Said(startless));
+  Spit(unstated / (std::string(kArchive) + kArchiveSidecar), "{\"schema\": 1, \"start_time_ms\": 123000}\n");
+  const auto from_sidecar = OpenVideoSource(Request(unstated, kArchive, held));
+  expect(
+      from_sidecar.ok() && from_sidecar->times.start_ms == 123000 && from_sidecar->start_source == "sidecar" &&
+          from_sidecar->notes.empty(),
+      "the same archive begins where the game's sidecar of it says: " + Shape(from_sidecar));
 }
 
 // ---- What is refused of a file and of a request that gives one.
@@ -708,6 +732,8 @@ void States() {
   expect(with_none.unchecked().size() == 2, "a line an archive");
   VideoStates with_no_files(staged, kList, settings, {});
   same(words(with_no_files, of_staged), words(with_none, of_staged), "an empty set of files is no file");
+  VideoStates with_empty_paths(staged, kList, settings, {{kArchive, fs::path()}, {kMobile, fs::path()}});
+  same(words(with_empty_paths, of_staged), words(with_none, of_staged), "an empty path for an archive is no file");
 
   // A file under another archive's name serves that name alone.
   VideoStates misnamed(staged, kList, settings, {{kMaster, held}});
