@@ -27,6 +27,7 @@
 #include "hstream/src/libs/shifts/ShiftEvidence.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftNumbersRead.h"
+#include "hstream/src/libs/shifts/ShiftProgress.h"
 #include "hstream/src/libs/shifts/ShiftRun.h"
 #include "hstream/src/libs/shifts/ShiftScan.h"
 #include "hstream/src/libs/shifts/ShiftScanSettings.h"
@@ -82,9 +83,11 @@ std::optional<std::chrono::milliseconds> AdmissionPatience(const YAML::Node& bas
 }
 
 void Progress(const shifts::ScanProgress& progress) {
-  std::cout << "HSTREAM_SHIFTS stage=" + progress.stage + " done=" + std::to_string(progress.done) +
-          " total=" + std::to_string(progress.total) + "\n"
-            << std::flush;
+  shifts::ProgressLine line;
+  line.stage = progress.stage;
+  line.done = static_cast<uint64_t>(progress.done);
+  line.total = static_cast<uint64_t>(progress.total);
+  std::cout << shifts::FormatProgressLine(line) + "\n" << std::flush;
 }
 
 // The work files of a run in the work directory, by their names. A directory that cannot be listed may hold

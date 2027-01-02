@@ -101,7 +101,8 @@ struct Command {
 // command the rest. The status is the command's; a UsageError is said with the command's synopsis.
 int RunCommand(const Command* command, const std::vector<std::string>& words, size_t first);
 
-// What more than one command asks.
+// What more than one command asks. `NowUtc`, `GameIdOf` and `AdmissionPatience` are the library's answers
+// (ShiftShown.h), as a command takes them.
 // The time it is, as a document writes when it was made: YYYY-MM-DDTHH:MM:SSZ.
 std::string NowUtc();
 // A game's id: what the command line states, else the name of the game's directory. A UsageError for a

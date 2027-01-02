@@ -17,6 +17,7 @@
 #include "hstream/src/libs/shifts/ShiftJson.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
 #include "hstream/src/libs/shifts/ShiftReview.h"
+#include "hstream/src/libs/shifts/ShiftSteps.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "hstream/src/libs/shifts/ShiftVideos.h"
 #include "src/apps/hstream-shifts/Commands.h"
@@ -89,19 +90,6 @@ std::string Report(
       text += "current again: " + video.file_name + "\n";
   }
   return text;
-}
-
-// The players some statements speak of, each once, in the order they are first named.
-std::vector<shifts::PlayerKey> PlayersOf(const std::vector<shifts::Statement>& statements, int64_t action) {
-  std::vector<shifts::PlayerKey> players;
-  for (const shifts::Statement& statement : statements) {
-    bool known = statement.action != action;
-    for (const shifts::PlayerKey& player : players)
-      known = known || (player.side == statement.side && player.number == statement.number);
-    if (!known)
-      players.push_back({statement.side, statement.number});
-  }
-  return players;
 }
 } // namespace
 
@@ -247,122 +235,61 @@ int Correct(const std::vector<std::string>& words) {
   }
   request.created_utc = NowUtc();
 
-  shifts::Waiting waiting;
-  waiting.wait = !NoWait();
-  waiting.cancelled = StopRequested;
-  waiting.told = [] { Say("waiting for another shift command that changes this game"); };
-  if (const absl::Status free = shifts::CheckGameIsFree(game, settings->patience, waiting.cancelled); !free.ok())
-    return Fail(free);
-  // Which list is asked before the lock as well: taking the lock makes the game's private state and its shift
-  // directory, and a command that is refused for the list leaves a game without them as it was.
-  if (const auto chosen = shifts::ChooseList(game, named, run); !chosen.ok())
-    return Fail(chosen.status());
-  std::string said;
-  std::vector<shifts::PlayerKey> players;
-  shifts::ShiftList list;
-  std::string list_name;
-  shifts::EffectiveList before, after;
-  std::vector<shifts::PublishedVideo> videos;
-  int status = kDone;
-  {
-    // The corrections are read, changed and saved under the lock, so no other command's save lies between.
-    auto lock = shifts::ShiftLock::Take(game, waiting);
-    if (!lock.ok())
-      return Fail(lock.status());
-    auto shown = OpenShownList(game, named, run, settings->correct);
-    if (!shown.ok())
-      return Fail(shown.status());
-    for (const std::string& note : shown->notes)
-      Say(note);
-    videos = shifts::ListVideos(game).videos;
-    const shifts::Corrections& loaded = shown->corrections.corrections;
-    shifts::json::Node tree = shifts::CorrectionsTreeToEdit(shown->corrections);
-    shifts::Corrections edited = loaded;
-    if (undo || redo) {
-      const auto action = undo ? shifts::UndoAction(&tree, loaded) : shifts::RedoAction(&tree, loaded);
-      if (!action.ok())
-        return Fail(action.status());
-      size_t count = 0;
-      for (shifts::Statement& statement : edited.statements)
-        if (statement.action == *action) {
-          statement.undone = undo;
-          said += "  " + shifts::DescribeStatement(statement) + "\n";
-          ++count;
-        }
-      said = std::string(undo ? "took back" : "brought back") + " action " + std::to_string(*action) + ", " +
-          Counted(count, "statement", "statements") + ":\n" + said;
-      players = PlayersOf(edited.statements, *action);
-    } else {
-      shifts::CorrectionContext context;
-      context.list = &shown->list;
-      context.list_name = shown->chosen.name;
-      context.effective = &shown->effective;
-      context.videos = &videos;
-      context.video = &settings->video;
-      const auto plan = sheet ? PlanSheetCorrection(*sheet, game, *shown, settings->correct, request.created_utc)
-                              : shifts::PlanCorrection(request, context);
-      if (!plan.ok())
-        return Fail(plan.status());
-      shifts::AppendAction(&tree, loaded, plan->statements, shown->list.clock);
-      // The list as it reads with them: what a statement does depends on neither its action's number nor on
-      // what can be brought back.
-      edited.statements.insert(edited.statements.end(), plan->statements.begin(), plan->statements.end());
-      said = plan->said + "\n";
-      players = plan->players;
-    }
-    after = shifts::EffectiveShifts(shown->list, edited, settings->correct);
-    // A sheet's statements are said, and appended only where the command says so.
-    if (sheet) {
-      const bool same = shifts::SameShifts(shown->effective, after);
-      if (same || !arguments.Flag("--apply")) {
-        // Without --apply the command says what --apply would do, so it refuses what --apply would refuse
-        // before it writes: corrections that cannot hold these statements, in the save's own words.
-        if (!same)
-          if (const auto saved = shifts::PrintCorrectionsForSave(shown->corrections, tree); !saved.ok())
-            return Fail(saved.status());
-        // Nothing is written, so the lock is given back before anything is printed: a reader who takes no
-        // line holds this command, and no other command that changes the game with it.
-        lock->reset();
-        // What is said of a sheet that writes nothing is the command's result: it goes through the tool's
-        // writer of one (Commands.h), which fails where a write fails and stops where the command is asked to.
-        const absl::Status printed = PrintCommandResult(
-            said +
-                (same ? "the list " + shown->chosen.name + " says that already: nothing is written\n"
-                      : std::string("nothing is written without --apply\n")),
-            "what the sheet says");
-        if (!printed.ok())
-          Say(std::string(printed.message()));
-        return printed.ok() ? kDone : ExitStatusOf(printed);
-      }
-    }
-    // A word that changes nothing in the list is not written: the list says it already.
-    if (!undo && !redo && shifts::SameShifts(shown->effective, after)) {
-      std::cout << said + "the list " + shown->chosen.name + " says that already: nothing is written\n" << std::flush;
+  // One step (ShiftSteps.h): the look for an owner of the game, the shift lock, the list and the corrections
+  // read under it, the word planned against them, the save and the game's inventory.
+  shifts::StepHow how;
+  how.patience = settings->patience;
+  how.waiting.wait = !NoWait();
+  how.waiting.cancelled = StopRequested;
+  how.waiting.told = [] { Say("waiting for another shift command that changes this game"); };
+  how.note = [](const std::string& note) { Say(note); };
+  shifts::CorrectionStep step;
+  step.game = game;
+  step.list = named;
+  step.run = run;
+  step.action = undo ? shifts::CorrectionStep::Action::kUndo
+      : redo         ? shifts::CorrectionStep::Action::kRedo
+      : sheet        ? shifts::CorrectionStep::Action::kStatements
+                     : shifts::CorrectionStep::Action::kVerb;
+  step.request = request;
+  // Asked only of a sheet's action.
+  step.statements = [&](const ShownList& shown) {
+    return PlanSheetCorrection(*sheet, game, shown, settings->correct, request.created_utc);
+  };
+  // A sheet's statements are said, and appended only where the command says so.
+  step.apply = !sheet || arguments.Flag("--apply");
+  const auto stepped = shifts::RunCorrectionStep(step, settings->correct, settings->video, how);
+  if (!stepped.ok())
+    return Fail(stepped.status());
+  const std::string& said = stepped->said;
+  const std::string& list_name = stepped->chosen.name;
+  if (stepped->outcome != shifts::StepOutcome::kSaved) {
+    // A word that changes nothing in the list is not written: the list says it already. And without --apply
+    // a sheet says what --apply would do.
+    const std::string nothing = stepped->outcome == shifts::StepOutcome::kNothingToDo
+        ? "the list " + list_name + " says that already: nothing is written\n"
+        : std::string("nothing is written without --apply\n");
+    if (!sheet) {
+      std::cout << said + nothing << std::flush;
       return kDone;
     }
-    if (StopRequested())
-      return Fail(absl::CancelledError(""));
-    if (const absl::Status written = shifts::SaveCorrections(lock->get(), game, shown->corrections, tree);
-        !written.ok()) {
-      // Corrections that have their name are saved, whatever failed after that: the command says what failed,
-      // goes on as after a save, and fails. Told only that it failed, a person takes back a second command.
-      if (!shifts::SavedUnflushed(written))
-        return Fail(written);
-      Say(std::string(written.message()));
-      status = kFailed;
-    }
-    list = std::move(shown->list);
-    list_name = shown->chosen.name;
-    before = std::move(shown->effective);
+    // What is said of a sheet that writes nothing is the command's result: it goes through the tool's
+    // writer of one (Commands.h), which fails where a write fails and stops where the command is asked to.
+    const absl::Status printed = PrintCommandResult(said + nothing, "what the sheet says");
+    if (!printed.ok())
+      Say(std::string(printed.message()));
+    return printed.ok() ? kDone : ExitStatusOf(printed);
   }
-  // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
-  if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok()) {
-    Say("the corrections are saved, but the game's inventory could not be refreshed: " +
-        std::string(refreshed.message()));
+  // Corrections that have their name are saved, whatever failed after that: the command says what failed,
+  // goes on as after a save, and fails. Told only that it failed, a person takes back a second command.
+  int status = kDone;
+  for (const std::string& failed : stepped->failed_after) {
+    Say(failed);
     status = kFailed;
   }
   VideoStates states(game, list_name, *settings);
-  const std::string report = Report(players, list, before, after, videos, *settings, &states);
+  const std::string report =
+      Report(stepped->players, stepped->list, stepped->before, stepped->after, stepped->videos, *settings, &states);
   for (const std::string& unchecked : states.unchecked())
     Say(unchecked);
   std::cout << said + report << std::flush;

@@ -320,6 +320,11 @@ it say. The number reader's session says `ONNX CPU inference threads=N` on stand
 opened, which is before the look at the game's evidence, so both of those scans say it too; and a reader that
 has to fetch its model says `Downloading pretrained asset: ` with the file on standard output before that.
 
+The progress lines have one writer of their grammar and one reader, `FormatProgressLine` and
+`ParseProgressLine` of `src/libs/shifts/ShiftProgress.{h,cpp}`: the scan's program says its two stages
+through the first, as `solve`, `cut` and `video` say theirs, and a program that starts a scan asks the second
+of each line the scan prints and takes every other line as it is.
+
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the evidence is published; or the game holds this scan's evidence already |
@@ -1981,7 +1986,12 @@ where the numbers worn give 0.865 and 0.900; with both sides suggested, 0.817 an
 The solver knows two teams, A and B, numbers from 0 to 99 and seconds of the run's clock. A shift list knows
 the roster's two sides, numbers as the roster spells them and game time (`docs/shift-videos.md`, "The
 document"). `SolveToList` is where the one becomes the other. It knows nothing of a game's layout: a caller
-names the evidence and the roster and places the list.
+names the evidence and the roster and places the list. Which file of a game's shift directory is a run's
+evidence, and that file read whole with the hash of what was read, is
+`src/libs/shifts/ShiftGameEvidence.{h,cpp}` (`FindGameEvidence`, `ReadEvidenceWhole`; target
+`//src/libs/shifts:game_evidence`), which `solve` and `roster --suggest` ask. It links neither the number
+reader nor the key-frame reader, so a program that solves or suggests loads neither a decoder nor ONNX
+Runtime.
 
 - **Sides.** The roster's `home` is the solver's team A and `away` its team B. The names say nothing of which
   sweater is which; the solver finds that out.

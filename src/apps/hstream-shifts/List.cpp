@@ -46,13 +46,6 @@ absl::Status PrintResult(std::string_view text) {
   return PrintCommandResult(text, "the list");
 }
 
-// What `list` says of the time nobody was named for: a side's, or that of numbers both sides wear.
-struct Unnamed {
-  std::string side;
-  size_t stretches = 0;
-  int64_t length_ms = 0;
-};
-
 // What an imported list was imported from, by its format.
 const char* ImportedFrom(const std::string& format) {
   if (format == "table")
@@ -83,31 +76,13 @@ std::string Confidence(double confidence) {
   return text;
 }
 
-// A length in seconds and milliseconds: `12.000 s`.
-std::string Seconds(int64_t ms) {
-  return std::to_string(ms / 1000) + "." + std::to_string(1000 + ms % 1000).substr(1) + " s";
-}
-
-// Where the times a person is shown are counted from: the list's own archive, where it names one, since that
-// is what a player shows while the archive plays; else the game's clock.
-struct Times {
-  int64_t origin_ms = 0;
-  std::string said;
-};
-Times TimesOf(const shifts::ShiftList& list) {
-  if (list.clock.origin_ns && list.source.archive)
-    return {*list.clock.origin_ns / 1'000'000, "times are positions in " + list.source.archive->name};
-  return {0, "times are game time"};
-}
-
 // The column that says which period a span of game time begins in: `period 2`, blank where the list has none
 // for it, and no column at all in a list without periods.
 std::string PeriodOf(const shifts::ShiftList& list, int64_t start_ms, int64_t end_ms) {
   if (list.periods.empty())
     return {};
-  for (const shifts::Period& period : list.periods)
-    if (period.start_ms < end_ms && period.end_ms > start_ms)
-      return Column("period " + std::to_string(period.number), 8);
+  if (const shifts::Period* period = shifts::FirstPeriodOverlapped(list, start_ms, end_ms))
+    return Column("period " + std::to_string(period->number), 8);
   return Column("", 8);
 }
 
@@ -142,20 +117,6 @@ std::string CandidateWords(const shifts::Candidate& candidate, const shifts::Shi
       (list.play && shifts::PlayedMilliseconds({{candidate.start_ms, candidate.end_ms}}, *list.play) == 0
            ? ", no play in it"
            : "");
-}
-
-// The newest video of a player that stands in the game's video directory and is no review file; null where
-// he has none.
-const shifts::PublishedVideo* NewestVideo(
-    const std::vector<shifts::PublishedVideo>& videos,
-    const shifts::EffectivePlayer& player,
-    const std::string& archive = {}) {
-  const shifts::PublishedVideo* newest = nullptr;
-  for (const shifts::PublishedVideo& video : videos)
-    if (video.present && video.sidecar.side == player.side && video.sidecar.number == player.number &&
-        video.sidecar.form != "review" && (archive.empty() || video.sidecar.archive_name == archive))
-      newest = &video;
-  return newest;
 }
 
 // H:MM:SS or M:SS, as a video host's description writes where a chapter begins.
@@ -380,20 +341,7 @@ int List(const std::vector<std::string>& words) {
   }
 
   const bool stays = list.bounds == "stay";
-  std::vector<Unnamed> unnamed;
-  for (const char* side : {"home", "away", ""}) {
-    Unnamed of_side{side};
-    std::vector<shifts::Span> spans;
-    for (const shifts::UnnamedRow& row : list.unnamed)
-      if (row.side == side) {
-        ++of_side.stretches;
-        spans.push_back({row.start_ms, row.end_ms});
-      }
-    // Two empty places at one time are two stretches and one time.
-    of_side.length_ms = shifts::CoveredMilliseconds(spans);
-    if (of_side.stretches)
-      unnamed.push_back(of_side);
-  }
+  const std::vector<Unnamed> unnamed = shifts::UnnamedTimes(list);
   std::vector<shifts::PlayerSummary> summaries;
   for (const shifts::EffectivePlayer& player : effective.players)
     summaries.push_back(shifts::Summarize(player, list, settings->video, settings->review));
@@ -544,35 +492,7 @@ int List(const std::vector<std::string>& words) {
   const bool has_roster = !roster->sha256.empty();
   const shifts::ListChecks checks =
       shifts::CheckList(list, effective, has_roster ? &roster->roster : nullptr, settings->video, settings->review);
-  std::vector<std::string> lines;
-  if (list.source.archive && list.source.archive->pairing == "asserted")
-    lines.push_back(
-        "the archive " + list.source.archive->name + " was paired with the run on a person's word, not by its name");
-  if (has_roster && list.source.generator && !list.source.generator->roster_sha256.empty() &&
-      list.source.generator->roster_sha256 != shifts::RosterSha256(roster->roster))
-    lines.push_back("the roster's numbers changed since this list was made with them");
-  for (const shifts::PlayerKey& player : checks.without_shift)
-    lines.push_back(PlayerName(player) + " is on the roster and has no shift");
-  for (const shifts::PlayerKey& player : checks.not_dressed_with_shift)
-    lines.push_back(PlayerName(player) + " is on the roster as not dressed and has a shift");
-  for (const shifts::PlayerKey& player : checks.not_on_roster)
-    lines.push_back(PlayerName(player) + " has a shift and is not on the roster");
-  for (const shifts::ListChecks::Crowded& crowded : checks.crowded)
-    lines.push_back(
-        crowded.side + ": more than " + std::to_string(shifts::kSkatersOnTheIce) + " skaters named in " +
-        Counted(crowded.stretches, "stretch", "stretches") + (list.play ? " of play, " : ", ") +
-        shifts::FormatTime(crowded.total_ms) + " in all; the longest from " +
-        shifts::FormatTime(crowded.longest.start_ms - times.origin_ms) + " to " +
-        shifts::FormatTime(crowded.longest.end_ms - times.origin_ms) + "; " + std::to_string(crowded.most) +
-        " at most");
-  for (const shifts::ListChecks::BackSoon& back : checks.back_soon)
-    lines.push_back(
-        PlayerName(back.player) + ": shifts " + std::to_string(back.first) + " and " + std::to_string(back.second) +
-        " are " + Seconds(back.gap_ms) + " apart");
-  for (const shifts::ListChecks::LongShift& longest : checks.long_shifts)
-    lines.push_back(
-        PlayerName(longest.player) + ": shift " + std::to_string(longest.shift) + " lasts " +
-        shifts::FormatTime(longest.length_ms));
+  const std::vector<std::string> lines = shifts::CheckSentences(checks, list, times);
   if (!lines.empty()) {
     text += "to check (" + times.said + ")\n";
     for (const std::string& line : lines)

@@ -2,7 +2,6 @@
 // to the run's shift list; the scan and then the solve in one command, the scan in the program the tool
 // starts for one (ScanProgram.cpp) and the solve here; and a roster from the evidence alone, for a game
 // nobody typed one for. A solve and a suggestion start no program.
-#include <dirent.h>
 #include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -23,10 +22,13 @@
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/shifts/ShiftEvidence.h"
+#include "hstream/src/libs/shifts/ShiftGameEvidence.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
 #include "hstream/src/libs/shifts/ShiftNumbersRead.h"
+#include "hstream/src/libs/shifts/ShiftProgress.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
 #include "hstream/src/libs/shifts/ShiftScanSettings.h"
+#include "hstream/src/libs/shifts/ShiftShown.h"
 #include "hstream/src/libs/shifts/ShiftSolver.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
@@ -38,7 +40,6 @@ namespace hm::shifts_tool {
 namespace {
 namespace fs = std::filesystem;
 
-constexpr char kEvidenceSuffix[] = ".evidence";
 // How many of the numbers that were read most a suggestion names beside its two sides.
 constexpr size_t kSummaryNumbers = 40;
 
@@ -74,80 +75,6 @@ std::string Joined(const std::vector<std::string>& numbers) {
   for (const std::string& number : numbers)
     text += (text.empty() ? "" : ", ") + number;
   return text;
-}
-
-// The evidence of a game's run: of the run of that number or, without one, the game's only evidence.
-struct GameEvidence {
-  fs::path file; // GAME/_hockeymon/shifts/shifts[--label]-N.evidence
-  std::string name; // the file's name
-  std::string list_name; // the list of that run, without `.json`: shifts[--label]-N
-};
-// NotFound where the game has none, or none of that number; FailedPrecondition, which names them, where the
-// game has the evidence of more than one run and no number says which, and where two labels carry the number.
-absl::StatusOr<GameEvidence> FindGameEvidence(const fs::path& game, const std::optional<int64_t>& run) {
-  const fs::path directory = shifts::ShiftDirectory(game);
-  std::vector<std::pair<int64_t, std::string>> found;
-  if (DIR* listing = ::opendir(directory.c_str())) {
-    const size_t suffix = std::strlen(kEvidenceSuffix);
-    while (const dirent* entry = ::readdir(listing)) {
-      const std::string name = entry->d_name;
-      if (name.size() <= suffix || name.compare(name.size() - suffix, suffix, kEvidenceSuffix) != 0)
-        continue;
-      const auto parsed = shifts::ParseListName(name.substr(0, name.size() - suffix));
-      if (parsed && !parsed->imported)
-        found.emplace_back(parsed->run, name);
-    }
-    ::closedir(listing);
-  }
-  std::sort(found.begin(), found.end());
-  std::vector<std::string> names;
-  for (const auto& [number, name] : found)
-    if (!run || number == *run)
-      names.push_back(name);
-  if (names.empty())
-    return absl::NotFoundError(
-        game.string() + " has no evidence" + (run ? " of run " + std::to_string(*run) : std::string()) +
-        ": `hstream-shifts scan` reads a run's numbers into one");
-  if (names.size() > 1)
-    return absl::FailedPreconditionError(
-        game.string() +
-        (run ? " has the evidence of more than one run of the number " + std::to_string(*run)
-             : std::string(" has the evidence of more than one run")) +
-        ": " + Joined(names) +
-        (run ? ". Solve one of them by its file: --evidence FILE --roster FILE --out FILE"
-             : ". Say which with --run N"));
-  GameEvidence evidence;
-  evidence.name = names[0];
-  evidence.file = directory / evidence.name;
-  evidence.list_name = evidence.name.substr(0, evidence.name.size() - std::strlen(kEvidenceSuffix));
-  return evidence;
-}
-
-// An evidence file read whole, with the hash of the bytes that were read: where the file changed between the
-// hashing and the reading, Aborted.
-struct ReadWhole {
-  shifts::Evidence evidence;
-  std::string sha256;
-};
-absl::StatusOr<ReadWhole> ReadEvidenceWhole(const fs::path& file) {
-  const auto identity = [&file](struct stat* status) { return ::stat(file.c_str(), status) == 0; };
-  struct stat before {
-  }, after{};
-  if (!identity(&before))
-    return absl::NotFoundError(file.string() + " is not there: " + std::strerror(errno));
-  auto hash = shifts::FileSha256(file);
-  if (!hash.ok())
-    return hash.status();
-  auto evidence = shifts::ReadEvidence(file);
-  if (!evidence.ok())
-    return evidence.status();
-  if (!identity(&after) || before.st_ino != after.st_ino || before.st_size != after.st_size ||
-      before.st_mtim.tv_sec != after.st_mtim.tv_sec || before.st_mtim.tv_nsec != after.st_mtim.tv_nsec)
-    return absl::AbortedError(file.string() + " changed while it was read: a scan published it anew. Solve again");
-  ReadWhole read;
-  read.evidence = std::move(*evidence);
-  read.sha256 = std::move(*hash);
-  return read;
 }
 
 // The solver's part of the baseline. Every value comes from there, and none has a fallback here: a status of
@@ -235,17 +162,10 @@ std::string SideLine(const shifts::ShiftList& list, const char* side, const shif
       ++skaters;
       shifts += static_cast<int64_t>(player.shifts.size());
     }
-  std::vector<shifts::Span> unnamed;
-  for (const shifts::UnnamedRow& row : list.unnamed)
-    if (row.side == side)
-      unnamed.push_back({row.start_ms, row.end_ms});
-  const int64_t play = list.play ? shifts::CoveredMilliseconds(*list.play) : 0;
   std::string line =
       std::string(side) + ": " + Plural(skaters, "skater", "skaters") + ", " + Plural(shifts, "shift", "shifts");
-  if (play > 0)
-    line += "; fewer than five named in " +
-        OneDecimal(100.0 * static_cast<double>(shifts::CoveredMilliseconds(unnamed)) / static_cast<double>(play)) +
-        "% of the play";
+  if (const auto unnamed = shifts::UnnamedPercentOfPlay(list, shifts::UnnamedTimeOf(list, side)))
+    line += "; fewer than five named in " + OneDecimal(*unnamed) + "% of the play";
   if (result.suggested_side == side)
     line += result.suggested.empty()
         ? "; nobody on the roster and no number to suggest"
@@ -267,8 +187,11 @@ std::string SideLine(const shifts::ShiftList& list, const char* side, const shif
 
 // A step of the solve as the tool's progress line.
 void SaySolveStep(int done, int total) {
-  std::cout << "HSTREAM_SHIFTS stage=solve done=" + std::to_string(done) + " total=" + std::to_string(total) + "\n"
-            << std::flush;
+  shifts::ProgressLine line;
+  line.stage = "solve";
+  line.done = static_cast<uint64_t>(done);
+  line.total = static_cast<uint64_t>(total);
+  std::cout << shifts::FormatProgressLine(line) + "\n" << std::flush;
 }
 } // namespace
 
@@ -337,7 +260,7 @@ int Solve(const std::vector<std::string>& words) {
     std::error_code error;
     if (!fs::is_directory(game, error))
       return Fail("solve", absl::NotFoundError(game.string() + " is not a game directory"));
-    const auto found = FindGameEvidence(game, run);
+    const auto found = shifts::FindGameEvidence(game, run);
     if (!found.ok())
       return Fail("solve", found.status());
     evidence_file = found->file;
@@ -362,7 +285,7 @@ int Solve(const std::vector<std::string>& words) {
                        "`roster GAME --suggest` prints the numbers the evidence shows"));
 
   const auto began = std::chrono::steady_clock::now();
-  auto read = ReadEvidenceWhole(evidence_file);
+  auto read = shifts::ReadEvidenceWhole(evidence_file);
   if (!read.ok())
     return Fail("solve", read.status());
   request.evidence_sha256 = read->sha256;
@@ -444,7 +367,7 @@ int PrintRosterSuggestion(
     Say(command, std::string(scan.status().message()) + " (the baseline is " + baseline->path.string() + ")");
     return kConfiguration;
   }
-  const auto found = FindGameEvidence(game, run);
+  const auto found = shifts::FindGameEvidence(game, run);
   if (!found.ok())
     return Fail(command, found.status());
   const auto roster = shifts::LoadRoster(shifts::RosterPath(game));

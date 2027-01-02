@@ -80,6 +80,11 @@ PlayerSummary Summarize(
 
 // The checks that find a wrong list fast. Each is a question for a person, not a fault.
 struct ListChecks {
+  // Of what the list was made from. The name of its archive, where that was paired with the run on a person's
+  // word, not by its name or by a receipt. And whether the game's roster has other numbers now than the roster
+  // the list was made with, where the list records that roster and the game has one.
+  std::string asserted_archive;
+  bool roster_changed = false;
   // Of the roster, where a side lists players: a dressed skater without a shift, a player who is marked as
   // not dressed and has one, and a player of the list with a shift whom the side's roster lacks.
   std::vector<PlayerKey> without_shift, not_dressed_with_shift, not_on_roster;
