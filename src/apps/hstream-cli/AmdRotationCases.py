@@ -12,8 +12,10 @@ runs play, as the desktop does.
 
 The cases are those of the launcher's own two tests of a turned output, as functions of a program and its
 role: the rotation during Play (AmdLiveRotationTest.py) and a game whose settings or whose line turn its
-stitched output (AmdSavedRotationTest.py); and one case more that neither test has, a rotation in a run that
-replays a recording. One game is made for an invocation, a private recording that holds the two cameras and
+stitched output (AmdSavedRotationTest.py); and two cases more that neither test has, a rotation in a run
+that replays a recording, and an epoch that comes while the run's first frame has its rink mask still to
+read, with that frame held back so that the order is certain (`epoch_waits`). One game is made for an
+invocation, a private recording that holds the two cameras and
 a saved rotation and nothing else, made of links; it is calibrated by the program under test, which is the
 first thing held (a new game whose settings turn it calibrates and plays), and the cases then play it in the
 order they are listed, each on the game the one before it left: every case launches at the rotation the

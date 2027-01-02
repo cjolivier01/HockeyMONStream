@@ -4396,7 +4396,8 @@ py_test(
 # game the invocation calibrates. The rotation during Play: a committed rotation with a seek, a pause and an
 # epoch while its mask is made; what is refused; a superseding rotation; a Stop during the mask; the stitched
 # panorama; an abandoned rotation; the Rink layer; a recording; a seek's recorded camera; dropped pairs, and
-# a seek behind them; the angle the output has; a rotation as the run starts; the drain's deadline; both
+# a seek behind them; the angle the output has; a rotation as the run starts, and an epoch that waits for the
+# run's first frame to have its rink mask; the drain's deadline; both
 # archives; the scoreboard's selector in a run that is turned (a rotation under an open page, beside a
 # request and at the start of a game without corners; corners chosen on a turned output; a run that reads
 # the board through a layout, turned, its board's levels in the pictures a pause keeps, and corners saved
