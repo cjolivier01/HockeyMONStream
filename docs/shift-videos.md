@@ -1041,14 +1041,25 @@ home:17: 2 of 4 shifts: 2 left out as uncertain
 home:17: would write /home/me/Videos/game-a/shifts/game-a-shifts-home-17-program_4k-3-v1.mp4: 00:01:43.749 of video in 2 ranges, 382644318 bytes; its ranges begin 1.874 s early on average and 2.286 s at most; 1200000000000 bytes are free
 ```
 
-A dry run refuses what the cut refuses before it stages a video, in the cut's
-words and with its status, and prints no plan for such a video: a sidecar
-that would not keep a sidecar's rules, as an archive whose name is not UTF-8
-gives one; a `GAME/shifts` that is a symbolic link or no directory of the
-game, or that lies on another filesystem than the game's private state; a
-video larger than the free space. It does not ask who owns the game and takes
-no lock, since both are about writing: a dry run of a game that an operation
-owns prints its plan.
+A dry run refuses five things the cut refuses before it stages a video, in
+the cut's words and with its status, and prints no plan for such a video: a
+sidecar that would not keep a sidecar's rules, as an archive whose name is
+not UTF-8 gives one; a `GAME/shifts` that is a symbolic link or no directory
+of the game, or that lies on another filesystem than the game's private
+state; a name that has no version left; a video larger than the free space.
+
+That is not all a cut can end on before it stages a video, so a plan that is
+printed is no promise that the cut goes through. A dry run does not ask who
+owns the game and takes no lock, since both are about writing: a dry run of a
+game that an operation owns prints its plan. Nor does it look at what comes
+with the lock, a `_hockeymon/shifts/work` that is a link or a file; at a list
+or corrections that change before the cut; or at whether `GAME/shifts` can be
+made where it is not there. In a game directory that may not be written, a
+dry run prints its plan and the cut ends with `cannot make GAME/shifts:
+Permission denied`. A link in the place of `work`, or of the shift directory
+above it, is not followed: the cut would not stage where it leads. The dry run
+asks the directory above the link for its filesystem and says nothing of the
+link, which the cut refuses with the lock.
 
 What a dry run prints is its result, as what `list` prints is. It ends with
 status 0 only when all of it is written; where a write fails, on a full disk
@@ -1061,14 +1072,20 @@ sense: it ends with status 1 where it cannot be written.
 ### Which shifts a video holds
 
 `video` never reads a list as it stands: the game's corrections are applied
-to it first ("A game's corrections", below). Of the shifts that leaves, a
+to it first ("A game's corrections", below, which has the states a shift can
+be in and what `on` statements speak for). Of the shifts that leaves, a
 player's video takes:
 
-- every shift a person spoke for: one he added, one he confirmed, one he made
-  longer;
+- a shift a person added, one he confirmed, and an edited one of which `on`
+  statements speak for some part: the states `added` and `confirmed`, and
+  `edited` with such a part. A shift is edited by a cut as well as by an
+  `on`;
 - of the others, those a read of the number supports
   (`shifts.video.include_inferred: false` leaves the rest out) and that are at
-  least as sure as `shifts.video.minimum_confidence`, 0.5.
+  least as sure as `shifts.video.minimum_confidence`, 0.5. An `on` that lies
+  inside one shift that no statement changed, and touches no other, leaves
+  that shift as the list has it: it puts the shift into the video only by
+  confirming it, once `on` statements speak for half of it.
 
 A shift a person dropped is in no video. `--include-uncertain` takes the
 shifts the second rule leaves out as well. `--only-uncertain` cuts a review
@@ -1142,18 +1159,28 @@ counterpart here.
 Three things follow, and `video` does them before it asks for the cut:
 
 - A range whose cut would begin at or before the end of the range before it is
-  one range with it, so nothing is shown twice.
-- Where the IDR picture before a range lies in the player's off-time, the
-  range begins on the first IDR picture after that off-time instead. A range
-  that holds no such picture cannot be cut without showing what a person
-  removed: its shifts are left out and counted (`with no picture in the
-  archive that a cut can begin on`). So is a shift that lies before an
-  archive's first IDR picture, in a file that begins with another kind of key
-  picture.
+  one range with it, so nothing is shown twice, unless the player's off-time
+  lies between the two: the next rule then moves the later range or leaves it
+  out, and the two are not joined.
+- Where the IDR picture a range's cut would begin on lies before the end of
+  the player's off-time before the range, in that off-time or before it, the
+  range begins on the first IDR picture at or after the end of that off-time
+  instead. That picture has to lie inside the range and among the 32 key
+  pictures that follow the range's start. A range that holds no such picture
+  cannot be cut without showing what a person removed, and is left out. So is
+  a range that lies before an archive's first IDR picture, in a file that
+  begins with another kind of key picture.
 - A master of the older pipeline is cut in whole groups of pictures, which
-  ends a range late. Before off-time such a range ends with the last whole
-  group instead, and a short shift that lay in the group that goes is left
-  out with it.
+  ends a range late. Where the group a range ends in would run on into
+  off-time, the range ends where that group begins instead, and a range that
+  begins in that group is left out.
+
+A shift is in the video with what these rules leave of it. A stay that a long
+stoppage or off-time cut in pieces can lose one piece and keep another: its
+clip, and its chapter, then begin with the first piece that is left. A shift
+of which nothing is left is left out and counted (`with no picture in the
+archive that a cut can begin on`), and a range that is left with nothing of a
+shift is not cut.
 
 So no picture that begins in a player's off-time is in his video. A picture
 is on the screen for one frame, a sixtieth of a second at 59.94 frames a
@@ -1172,12 +1199,13 @@ second: the last one before off-time begins is shown for as long as any other.
 
 An archive of the list's own run begins where the list's clock begins. The
 list's own archive also has to be the file the list knew: the same size and
-the same number of pictures, or the video is refused. Any other archive is
-cut only where its start is recorded, in a receipt, a database of its run or
-its sidecar, as an import reads it; `video` then says that the archive is
-taken to be on the list's clock. So is an archive of the list's own run
-where the list states no origin of its clock, without that sentence. No start
-is assumed, and `video` takes no `--archive-start`.
+the same number of pictures, each where the list recorded it, or the video is
+refused. An import records the size and no number of pictures. Any other
+archive is cut only where its start is recorded, in a receipt, a database of
+its run or its sidecar, as an import reads it; `video` then says that the
+archive is taken to be on the list's clock. So is an archive of the list's
+own run where the list states no origin of its clock, without that sentence.
+No start is assumed, and `video` takes no `--archive-start`.
 
 A list imported with `--clock game` names no archive, so `--archive` says
 which one to cut.
@@ -1208,16 +1236,19 @@ The name is `GAME-shifts-SIDE-NUMBER-KIND-N[-review]-vK.mp4`:
   in the name: a game's numbers are one series whatever the labels.
 - `review` stands in the name of a review file.
 - `vK` is the version: one more than the highest that any entry of
-  `GAME/shifts` has under that name.
+  `GAME/shifts` has under that name. A version has nine digits at most: once
+  an entry carries version 999999999, nothing more is cut under that name,
+  and `video` says so.
 
 No name holds a person's name: it is made of the directory's name, a side and
 a number.
 
 **A video is published once and never replaced.** Cutting the same player from
 the same archive again writes the next version, and the highest version is the
-current one. `video` first looks whether the newest version is already what it
-would cut, by a hash of the plan that its sidecar keeps, and then writes
-nothing and says so:
+current one. `video` first looks whether the newest video, a file of
+`GAME/shifts` named as `video` names one, is already what it would cut, by a
+hash of the plan that the sidecar beside it keeps, and then writes nothing and
+says so:
 
 ```
 home:17: current: /home/me/Videos/game-a/shifts/game-a-shifts-home-17-program_4k-3-v1.mp4
@@ -1226,10 +1257,12 @@ home:17: current: /home/me/Videos/game-a/shifts/game-a-shifts-home-17-program_4k
 So a batch that was stopped is simply run again, and after a correction only
 the players whose plan changed get a new version. The plan is the archive, the
 ranges and the chapters. A video asked for with other switches is another
-plan: `--include-uncertain` after a plain video writes version 2, and the
+plan where the switch changes what is cut: for a player with an uncertain
+shift, `--include-uncertain` after a plain video writes version 2, and the
 plain video asked for after that is written again as version 3, because the
-newest version is what counts. Earlier versions stay until their owner removes
-them.
+newest version is what counts. Where a switch changes nothing of a player's
+ranges and chapters, his video is current. Earlier versions stay until their
+owner removes them.
 
 How a video gets there:
 
@@ -1240,8 +1273,8 @@ How a video gets there:
 2. `GAME/shifts` is made if it is not there. It has to be a directory of the
    game itself: a symbolic link, a file or a directory on another disk is
    refused by name, and nothing is written through it.
-3. The plan's bytes have to fit the free space of the game's disk, or nothing
-   is cut.
+3. The name has to have a version left, and the plan's bytes have to fit the
+   free space of the game's disk, or nothing is cut.
 4. The video is cut into `GAME/_hockeymon/shifts/work/export-XXXXXX/`, handed
    to the file system while it is written, and synchronized. Then it is
    linked into `GAME/shifts` under its version without replacing a file, its
@@ -1304,8 +1337,9 @@ wait for; and a video that is stopped gives up no more than that.
 
 - **The game's inventory** does not list them. A video's record is the sidecar
   beside it. So `GAME/shifts` can be moved to another disk without anything in
-  the game depending on it; the next `video` then refuses a `shifts` that is
-  a link, and says so.
+  the game depending on it; the next `video` that has a video to write then
+  refuses a `shifts` that is a link, and says so. One whose video is current
+  finds it through the link and writes nothing.
 - **A run's number.** The next run of the game is numbered from the files of
   the game directory itself. Nothing under `GAME/shifts` is read for it, and a
   video's name ends in `-vK`, which is no run's number.
@@ -1341,7 +1375,7 @@ version, a picture too, when it picks the next one.
 | `list` | the list's file `name` and the `sha256` of its bytes |
 | `corrections_revision` | the revision of the game's corrections that were applied; 0 where the game had none |
 | `ranges[]` | what was copied: `start_ms` and `end_ms` in game time, as the cut really began it, on its IDR picture, and `at_ms`, where the range begins in the video |
-| `clips[]` | one a shift: `shift`, its number in the player's list when the video was cut; `id`; `period` where it has one; `stay_ms`, the stay's start and end; `range`, the range it lies in; `at_ms`, where its clip begins in the video; `title`, its chapter's |
+| `clips[]` | one a shift: `shift`, its number in the player's list when the video was cut; `id`; `period` where it has one; `stay_ms`, the stay's start and end; `range`, the range its clip begins in; `at_ms`, where its clip begins in the video; `title`, its chapter's |
 | `candidates[]` | in a review file that shows candidates, one a candidate, as a clip: `candidate`, its number among the player's candidates in the list; `id`, `candidate:SIDE:NUMBER:SECOND`; `period`; `span_ms`, the candidate's start and end; `range`; `at_ms`; `title`. A player's video has no such member |
 
 The ranges tile the video: the first begins at 0, each next one where the one
@@ -1395,18 +1429,30 @@ prints it after the shift's reads, before `not in the video` and
 | `dropped` | an `off` of scope `shift` took it | never |
 | `added` | it overlaps no shift of the list: a person said so | always |
 | `confirmed` | it overlaps a shift of the list, and `on` statements speak for at least half of it | always |
-| `edited` | it overlaps a shift of the list, is not confirmed, and a statement moved one of its ends | always where an `on` lies in it; otherwise by the confidence and the reads of the list's shifts it overlaps |
+| `edited` | it overlaps a shift of the list, is not confirmed, and a statement moved one of its ends | always where `on` statements speak for some of it; otherwise by the confidence and the reads of the list's shifts it overlaps |
 | `detected`, `imported` | no statement changed it | by the rule of "Which shifts a video holds" |
 
+What `on` statements speak for in a shift is the time an `on` covers that no
+later `off` took. An `off` takes what was said in its span, in the whole of a
+shift it drops, and in a short piece that goes with its cut. So what was said
+in a shift goes when the shift is dropped, and does not come back when a later
+`on` takes the shift back: of that shift's time, only what is said after the
+drop counts.
+
 The player's off-time is every moment an `off` covers, with the whole of each
-shift one dropped, less what a later `on` took back.
+shift one dropped, less what a later `on` took back: its own span and the
+whole of each dropped shift it took back, and nothing else of a shift it was
+joined with.
 
 Two shapes of these rules are worth knowing. A span-scoped `off` over a whole
 shift takes the shift out of the list, and the shifts after it move up by one;
 only a shift-scoped `off` leaves a dropped shift in its place, so that the
 numbers a person saw stay. And both scopes look at the list as it is when it
 is read: an `off` of scope `shift` over 0 to 60 s still drops that shift when
-a later detection finds it from -1 to 61 s.
+a later detection finds it from -1 to 61 s. Where a later detection finds the
+shift so much longer that the statement covers less than one half of it, as
+from 0 to 150 s, the shift is not dropped: the span is cut out of it as above,
+and the shift stands from 60 s on.
 
 What a reader refuses:
 
@@ -1504,6 +1550,10 @@ so far to the share before the file was removed.
   is left out because in eight games such shifts were right 72 to 80 % of the
   time, where all shifts were right 90.5 to 94.5 %; and under a confidence of
   0.5 a detected shift is right about half the time, 20 of 36 in eight games.
+  The order of `routes` was reasoned, not measured: the 4K copy stands first
+  because it is what detection reads and a quarter of the master's bytes, and
+  the stitched archive last because it shows the whole rink small. For the
+  master before the mobile copy, between the two, no reason is recorded.
   The two values of `shifts.correct` were reasoned, not measured: half of a
   shift, and six seconds, twice the three a boundary is known to.
 
@@ -1527,7 +1577,7 @@ closed: no file of the game gets such a descriptor's number.
 | 0 | every video asked for is written or was current; with `--dry-run`, every plan is printed |
 | 1 | it failed: a file could not be read or written, a document of the game is not JSON, a dry run could not write its plan to the standard output, or the game's inventory could not be refreshed after the videos were written. The video it failed at is not in `GAME/shifts`, unless the command's line says that it is published: a step that failed after the video had its name ("Where a video is written and what it is called") |
 | 64 | the command line is not one the tool takes |
-| 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a video larger than the free space; an archive whose name is not UTF-8, which a video's sidecar cannot name; a player who was named and has no shift to cut |
+| 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a name whose last version, 999999999, is taken; a video larger than the free space; an archive whose name is not UTF-8, which a video's sidecar cannot name; a player whose shifts are more than one video holds, 4,096, or are cut in more ranges than that; a player who was named and has no shift to cut |
 | 69 | not there: the game directory, the list, an archive to cut from, a player the list does not hold, a side without a shift; with `--own` the game's roster, its own side, or a dressed skater of that side |
 | 75 | try again later: an operation owns the game, its admission stayed busy, `--no-wait` met another shift command, the game's shift documents kept changing while a video was planned, or the archive changed after the command had read its index |
 | 78 | a key of `shifts.video`, `shifts.correct` or `shifts.review` in the baseline is missing or malformed, said by its name; or `workflow.poll_interval_ms` is |

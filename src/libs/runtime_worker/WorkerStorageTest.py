@@ -56,6 +56,27 @@ class WorkerStorageTest(WorkerTest):
             maps = Path(f"/proc/{self.process.pid}/maps").read_text()
             self.assertIn(str(SLOW_DIRECTORY_SHIM), maps, "The shim is not loaded")
 
+    def test_unopenable_scratch_is_removed_and_the_task_can_run(self):
+        self.request["local_scratch"] = True
+        asked = self.workspace / "asked"
+        self.start(
+            environment={
+                **os.environ,
+                "LD_PRELOAD": str(SLOW_DIRECTORY_SHIM),
+                "HSTREAM_DENY_SCRATCH_OPEN": "1",
+                "HSTREAM_ASKED_LOG": str(asked),
+            }
+        )
+        task = self.launch("import os; assert not os.getenv('HSTREAM_WORKER_SCRATCH_DIR')")
+        self.assertEqual(self.completed(task)["returncode"], 0)
+        self.finish()
+        [path] = [
+            line.removeprefix("denied:")
+            for line in asked.read_text().splitlines()
+            if line.startswith("denied:")
+        ]
+        self.assertFalse(Path(path).exists())
+
     def slow(self, entries, size=0):
         """A directory of `entries` files whose every read waits READ seconds."""
         directory = self.workspace / "slow"

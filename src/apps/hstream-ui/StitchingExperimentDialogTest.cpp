@@ -3924,8 +3924,9 @@ void exercise_completed_workflow_preview(const QString& game, const QString& roo
     StitchingExperimentDialog dialog(
         game, runner, working, game + "/_hockeymon/config.yaml", environment, 100, 1, "00:00:00", nullptr, [&] {
           promoted = true;
-          if (stale_owner && !screenshots.isEmpty())
-            screenshot_saved = dialog.grab().save(screenshots + "/stale-owner-promotion-succeeded.png");
+          if (!screenshots.isEmpty())
+            screenshot_saved = dialog.grab().save(
+                screenshots + (stale_owner ? "/stale-owner-promotion-succeeded.png" : "/promotion-succeeded.png"));
         });
     dialog.show();
     auto* rows = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
@@ -3949,7 +3950,12 @@ void exercise_completed_workflow_preview(const QString& game, const QString& roo
           hm::game_operation::Authorization(result.game_directory).empty(),
           "Recovery fixture must not authorize the orphaned candidate owner");
     }
+    // A main-window reader can have the game's stitch lock when the promotion
+    // worker starts. Let it go on the UI thread after the one click.
+    auto reader = hm::stitching::lock_canvas_constraint_artifacts(store->game_directory);
+    require(reader.ok(), "Cannot hold the main game's stitching artifacts");
     apply->click();
+    QTimer::singleShot(150, &dialog, [&] { reader->reset(); });
     const bool completed = wait_until([&] { return promoted && !dialog.isVisible(); }, 10000);
     if (!completed)
       std::cerr << widget<QLabel>(dialog, "stitchExperimentStatus")->text().toStdString() << '\n'
@@ -5025,8 +5031,23 @@ void exercise_inspection_during_batch(const QString& game, const QString& root) 
   require(
       !wait_until([&] { return still->isVisible(); }, 1500),
       "The main calibration must not show its saved still during a batch");
+  // The still is a native child on X11. Its previous size can come back
+  // while it is hidden between candidates, without a resize of the host.
+  auto* video = widget<QWidget>(dialog, "stitchExperimentVideo");
+  const QSize previous_size = video->size() / 2;
   table->selectRow(1);
+  still->resize(previous_size);
   require(wait_until(shows_still, 10000), "A finished candidate's saved still must appear during a batch");
+  if (!screenshot_dir.isEmpty())
+    require(dialog.grab().save(screenshot_dir + "/selected-still.png"), "Cannot capture the selected candidate");
+  const auto fills_preview = [&] {
+    return still->geometry() == video->rect() &&
+        (!still->windowHandle() || still->windowHandle()->size() == video->size());
+  };
+  require(fills_preview(), "A selected still must fill its host on first show without resizing the dialog");
+  // A delayed native resize can also arrive just after the image is shown.
+  still->resize(previous_size);
+  require(wait_until(fills_preview, 1000) && shows_still(), "A late resize must not leave a small corner preview");
 
   const QPoint center = table->visualItemRect(table->item(1, 0)).center();
   require(table->indexAt(center).row() == 1, "The ready row must be hit-testable for the double-click check");

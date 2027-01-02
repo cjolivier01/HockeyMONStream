@@ -109,7 +109,6 @@
 #include <QtGui/QStandardItemModel>
 #include <QtGui/QTextDocument>
 #include <QtGui/QWheelEvent>
-#include <QtGui/QWindow>
 #if QT_CONFIG(xcb)
 #include <QtGui/qguiapplication_platform.h>
 #include <xcb/xcb.h>
@@ -268,17 +267,6 @@ void sync_native_display() {
   if (xcb_connection_t* connection = native_x11_connection())
     std::free(xcb_get_input_focus_reply(connection, xcb_get_input_focus(connection), nullptr));
 #endif
-}
-
-void set_native_child_geometry(QWidget* child, const QRect& geometry) {
-  child->setGeometry(geometry);
-  // QWidget defers native geometry updates while hidden. Keep its existing
-  // QWindow in sync too, so a delayed native resize cannot restore the initial
-  // 100x30 size when a preview tab is shown. QWindow uses logical coordinates.
-  if (QWindow* window = child->windowHandle()) {
-    if (QWidget* parent = child->nativeParentWidget())
-      window->setGeometry(QRect(child->mapTo(parent, QPoint()), child->size()));
-  }
 }
 
 double nonnegative_percentage(const YAML::Node& node) {
@@ -777,7 +765,7 @@ class NativeVideoTarget : public hm::ui::NativePreviewSurface {
  protected:
   void showEvent(QShowEvent* event) override {
     if (QWidget* surface = parentWidget())
-      set_native_child_geometry(this, surface->rect());
+      hm::ui::set_native_child_geometry(this, surface->rect());
     NativePreviewSurface::showEvent(event);
   }
 
@@ -811,6 +799,8 @@ class NativeVideoTarget : public hm::ui::NativePreviewSurface {
 
 class LetterboxRenderHost : public QWidget {
  public:
+  // The target stays unmapped while the pipeline starts.
+  hm::ui::PreviewWait wait{this};
   explicit LetterboxRenderHost(double aspect_ratio, QWidget* parent = nullptr)
       : QWidget(parent), aspect_ratio_(aspect_ratio > 0.0 ? aspect_ratio : 16.0 / 9.0) {
     setObjectName("letterboxRenderHost");
@@ -824,6 +814,7 @@ class LetterboxRenderHost : public QWidget {
     render_surface_->setAutoFillBackground(true);
     render_surface_->setPalette(pal);
     render_target_ = new NativeVideoTarget(render_surface_);
+    wait.setRenderer(render_target_);
     // Keep the native overlay unmapped until a pipeline explicitly enables
     // embedded rendering. A mapped, unpainted X11 child is an opaque black
     // window and can obscure Qt siblings while the initial layout settles.
@@ -976,8 +967,8 @@ class LetterboxRenderHost : public QWidget {
       focus_button_->hide();
     if (remap_target)
       render_target_->hide();
-    set_native_child_geometry(render_surface_, surface_geometry);
-    set_native_child_geometry(render_target_, target_geometry);
+    hm::ui::set_native_child_geometry(render_surface_, surface_geometry);
+    hm::ui::set_native_child_geometry(render_target_, target_geometry);
     focus_button_->move(button_position);
     if (remap_target) {
       render_target_->show();
@@ -6948,6 +6939,10 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
           this, "Stitching Experiments", "Select an existing recording in Game before opening Stitching Experiments.");
       return;
     }
+    // The dialog reads the game config during construction. Stop the window's
+    // scoreboard reader before opening it, even on a game with a saved preset.
+    if (scoreboard_layout_probe_)
+      scoreboard_layout_probe_->requestInterruption();
     // First use is a game whose operator has saved no preset. Adding its recordings under Left and Right
     // writes their roles into the settings file, and that file alone does not end it.
     const fs::path settings_path = fs::path(game_directory.toStdString()) / "_hockeymon/config.yaml";
@@ -6992,6 +6987,12 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
       QMessageBox::warning(this, "Stitching Experiments", runtime_error);
       return;
     }
+    if (scoreboard_layout_probe_ &&
+        !scoreboard_layout_probe_->wait(baseline_config_["workflow"]["poll_interval_ms"].as<int>())) {
+      QMessageBox::information(
+          this, "Stitching Experiments", "The scoreboard check is still finishing. Try again in a moment.");
+      return;
+    }
     if (initialize_preset) {
       QString error;
       if (!savePreset(false, &error, /*initialize_only=*/true)) {
@@ -7008,25 +7009,38 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
           "Save Preset stores later changes for this recording.");
     }
     stopSourceCamera();
-    auto* dialog = new StitchingExperimentDialog(
-        game_directory,
-        runner,
-        working_directory,
-        pipelineConfigPath("ds_hockey_app_config.yaml"),
-        env,
-        stitchingCalibrationControlPoints(),
-        stitchingCalibrationFrameCount(),
-        stitchFrameTime(),
-        this,
-        [this]() {
-          loadSavedControlConfig();
-          appendLog("selected stitching experiment published; main Program will reuse its maps and seam");
-        },
-        format_stitch_frame_time(playback_start_time_edit_->time()));
+    if (stitching_still_preview_)
+      stitching_still_preview_->setSource({});
+    StitchingExperimentDialog* dialog;
+    try {
+      dialog = new StitchingExperimentDialog(
+          game_directory,
+          runner,
+          working_directory,
+          pipelineConfigPath("ds_hockey_app_config.yaml"),
+          env,
+          stitchingCalibrationControlPoints(),
+          stitchingCalibrationFrameCount(),
+          stitchFrameTime(),
+          this,
+          [this]() {
+            loadSavedControlConfig();
+            appendLog("selected stitching experiment published; main Program will reuse its maps and seam");
+          },
+          format_stitch_frame_time(playback_start_time_edit_->time()));
+    } catch (const std::exception& error) {
+      updateStitchingStillPreview();
+      QMessageBox::warning(this, "Stitching Experiments", QString::fromUtf8(error.what()));
+      return;
+    }
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::WindowModal);
-    connect(
-        dialog, &QObject::destroyed, this, [this] { QTimer::singleShot(0, this, [this] { updateRunControls(); }); });
+    connect(dialog, &QObject::destroyed, this, [this] {
+      QTimer::singleShot(0, this, [this] {
+        updateRunControls();
+        checkScoreboardLayoutAvailability(true);
+      });
+    });
     dialog->show();
     updateRunControls();
   });
@@ -7433,6 +7447,7 @@ void HStreamWindow::stopSourceCamera() {
   const int camera = source_camera_index_;
   source_camera_positions_[camera] = source_camera_player_->GetStatus().position_ms;
   source_camera_player_->Close();
+  static_cast<LetterboxRenderHost*>(preview_hosts_[camera + 2])->wait.expect(false);
   source_camera_player_.reset();
   source_camera_index_ = -1;
   source_camera_redraw_pending_ = false;
@@ -7458,11 +7473,12 @@ void HStreamWindow::pollSourceCamera() {
     stopSourceCamera();
     return;
   }
+  auto* host = static_cast<LetterboxRenderHost*>(preview_hosts_[camera + 2]);
   if (status.width > 0 && status.height > 0) {
-    auto* host = static_cast<LetterboxRenderHost*>(preview_hosts_[camera + 2]);
     host->setVideoSize(status.width, status.height);
   }
   camera_preview_render_targets_[camera]->setProperty("sourceCameraPresentedPts", status.presented_ns);
+  host->wait.observe(status.playing || status.seeking, status.presented_ns);
   setPreviewFocusAvailable(QString("source%1").arg(camera), status.ready && status.presented_ns >= 0);
   source_camera_play_[camera]->setText(status.playing ? "Pause camera" : "Play camera");
   source_camera_play_[camera]->setIcon(action_icon(status.playing ? ActionIcon::Pause : ActionIcon::Play));
@@ -7984,7 +8000,12 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
       "Inspect the structured live GStreamer graph, select elements, and edit explicitly live-mutable properties.");
   auto* camera_poll = new QTimer(this);
   camera_poll->setInterval(runtime_control_debounce_ms_);
-  connect(camera_poll, &QTimer::timeout, this, [this] { pollSourceCamera(); });
+  connect(camera_poll, &QTimer::timeout, this, [this] {
+    if (source_camera_player_)
+      pollSourceCamera();
+    else
+      updatePreviewWait();
+  });
   camera_poll->start();
   connect(preview_tabs_, &QTabWidget::currentChanged, this, [this](int tab_index) {
     if (source_camera_player_ && tab_index != source_camera_index_ + 2) {
@@ -9142,6 +9163,9 @@ void HStreamWindow::prepareBackendPreview(QProcessEnvironment& environment) {
         target->setImage(image);
         if (channel == selectedPipelinePreviewChannel() &&
             (!render_video_toggle_ || render_video_toggle_->isChecked())) {
+          const int tab = preview_tabs_ ? preview_tabs_->currentIndex() : -1;
+          if (tab >= 0 && tab < static_cast<int>(preview_hosts_.size()))
+            static_cast<LetterboxRenderHost*>(preview_hosts_[tab])->wait.presented();
           if (QWidget* surface = previewSurfaceForChannel(channel))
             surface->show();
           target->show();
@@ -13709,14 +13733,14 @@ void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
   }
   const QString render_notice = !render_video
       ? "Video rendering is disabled"
-      : (embedded_render ? "Starting GPU preview…" : "Video is displayed in a separate DeepStream window");
+      : (embedded_render || active_hockeymon_program_ ? "" : "Video is displayed in a separate DeepStream window");
   if (preview_external_notice_)
     preview_external_notice_->setText(render_notice);
   if (stitched_external_notice_)
     stitched_external_notice_->setText(render_notice);
   const QString camera_render_notice = !render_video
       ? "Video rendering is disabled"
-      : (embedded_render ? "Starting GPU preview…" : "Camera preview requires embedded X11 rendering");
+      : (embedded_render || active_hockeymon_program_ ? "" : "Camera preview requires embedded X11 rendering");
   for (QLabel* notice : camera_preview_notices_) {
     if (notice)
       notice->setText(camera_render_notice);
@@ -14037,6 +14061,7 @@ void HStreamWindow::stopPipeline(bool publish_partial) {
   pending_process_pause_generation_ = 0;
   pending_process_resume_generation_ = 0;
   pipeline_stop_requested_ = true;
+  updatePreviewWait();
   pipeline_publish_partial_ = publish_partial;
   deferred_playback_seek_ns_.reset();
   pending_playback_seek_target_ns_.reset();
@@ -14482,7 +14507,28 @@ void HStreamWindow::finishPipelinePublication(
   maybeStartDeferredRestart();
 }
 
+void HStreamWindow::updatePreviewWait() {
+  const bool running = preview_tabs_ && pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning &&
+      !pipeline_stop_requested_ && !pipeline_paused_ && !previewCommandsBlockedByPause() &&
+      (pipeline_render_embedded_ || active_hockeymon_program_) &&
+      (!render_video_toggle_ || render_video_toggle_->isChecked()) && !scoreboard_selection_dialog_ &&
+      !projection_crop_dialog_ && !rink_leveling_dialog_ && !rink_mask_paint_dialog_;
+  const QString channel = running ? selectedPipelinePreviewChannel() : QString();
+  // A JPEG decode error is transient. BackendPreview keeps polling for the
+  // next file, but only for channels with a producer.
+  const bool expected = active_hockeymon_program_
+      ? !backend_launch_failed_ && !hm::ui::BackendPreview::fileName(channel).isEmpty()
+      : !channel.isEmpty() &&
+          (!preview_runtime_ready_ || pending_preview_channel_ == channel ||
+           (active_preview_channel_ == channel &&
+            (pending_playback_seek_generation_ || playback_seek_recovery_generation_)));
+  for (int i = 0; i < static_cast<int>(preview_hosts_.size()); ++i)
+    static_cast<LetterboxRenderHost*>(preview_hosts_[i])->wait.expect(expected && preview_tabs_->currentIndex() == i);
+}
+
 void HStreamWindow::clearPreviewFrames() {
+  for (auto* host : preview_hosts_)
+    static_cast<LetterboxRenderHost*>(host)->wait.expect(false);
   if (preview_focus_mode_) {
     const int restore_tab =
         focused_preview_tab_ >= 0 ? focused_preview_tab_ : (preview_tabs_ ? preview_tabs_->currentIndex() : 0);
@@ -18794,8 +18840,11 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
       scoreboard_layout_probe_->requestInterruption();
     updateScoreboardControls();
   }
+  // Claiming the game changes the watched directory. A check started by the
+  // selection itself can take the stitch lock ahead of publication on every click.
   if (game.isEmpty() || scoreboard_layout_probe_ || scoreboard_layout_game_busy_ || !operation_token_.empty() ||
-      deferred_play_requested_ || deferred_restart_requested_ || !scoreboard_layout_combo_->isEnabled())
+      deferred_play_requested_ || deferred_restart_requested_ || !scoreboard_layout_combo_->isEnabled() ||
+      findChild<QDialog*>("stitchingExperimentDialog", Qt::FindDirectChildrenOnly))
     return;
   // The game can live on network storage. Check its calibration off the UI thread
   // and discard the result if the operator switches games or changes the camera.
@@ -20193,6 +20242,7 @@ bool HStreamWindow::handleGpuPreviewStatus(const QString& line) {
       target->show();
     if (notice)
       notice->hide();
+    updatePreviewWait();
     setPreviewFocusAvailable(channel, true);
     setPreviewRenderingLayout(true);
     if (preview_frame_channels_received_.insert(channel).second)
@@ -20207,6 +20257,7 @@ bool HStreamWindow::handleGpuPreviewStatus(const QString& line) {
     }
     if (affected_active)
       active_preview_channel_.clear();
+    updatePreviewWait();
     setPreviewFocusAvailable(channel, false);
     if (target)
       target->hide();
@@ -21014,16 +21065,12 @@ void HStreamWindow::setRuntimeVideoRendering(bool enabled) {
   preview_disable_attempts_ = 0;
   setPreviewRenderingLayout(true);
   for (QLabel* notice : {preview_external_notice_, stitched_external_notice_}) {
-    if (notice) {
-      notice->setText("Starting GPU preview…");
-      notice->show();
-    }
+    if (notice)
+      notice->hide();
   }
   for (QLabel* notice : camera_preview_notices_) {
-    if (notice) {
-      notice->setText("Starting GPU preview…");
-      notice->show();
-    }
+    if (notice)
+      notice->hide();
   }
   if (preview_status_)
     preview_status_->setText("Enabling GPU preview…");
@@ -21234,6 +21281,11 @@ void HStreamWindow::setPreviewFocusMode(bool focused, int tab_index) {
 void HStreamWindow::updateStitchingStillPreview() {
   if (!stitching_still_preview_)
     return;
+  // The dialog owns its own still reader and retires it before publication.
+  if (findChild<QDialog*>("stitchingExperimentDialog", Qt::FindDirectChildrenOnly)) {
+    stitching_still_preview_->setSource({});
+    return;
+  }
   const bool running = pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning;
   const auto rotation = saved_camera_controls_.find("Stitch_Rotate_Degrees");
   const bool current = !stitching_still_starting_ && !deferred_play_requested_ && !deferred_restart_requested_ &&

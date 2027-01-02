@@ -10,7 +10,7 @@
 // What the shift commands take from the configuration: the `shifts` section of the bundled baseline, one
 // resolver a block. Nothing here has a value of its own: a key that is missing or that is not what it has
 // to be is refused by its name, and the command that asked does not run. docs/shift-videos.md says what
-// each key does and why it has the value the baseline gives it.
+// each key does and what is recorded of why it has the value the baseline gives it.
 namespace hm::shifts {
 
 // `shifts.video`: what a player's video shows of a shift, which shifts it holds and which archive it is cut

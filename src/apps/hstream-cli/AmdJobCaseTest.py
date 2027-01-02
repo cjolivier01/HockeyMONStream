@@ -190,7 +190,7 @@ def main(arguments):
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
             accepted(case, True, "the one application held to the launcher", launcher=True)
-        expect(len(module.CASES) == 24, "twenty-four cases")
+        expect(len(module.CASES) == 26, "twenty-six cases")
 
         both = (False, True)
         status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)
@@ -238,6 +238,16 @@ def main(arguments):
                 ("refusal_claims", "direct", (True,), claim),
                 ("refusal_writes", "prompts", (True,), ("a refused job changed the game",)),
                 ("refusal_writes", "direct", (True,), ("a refused job changed the game",)),
+                # A board that would have no corners behind the mask's passes or a turn: the one application
+                # refuses the job, in the job's own sentence with nobody to ask and in the managed run's with an
+                # operator. A program that plays on by its environment, or refuses in other words, is caught.
+                ("plays_a_board_behind", "corners_behind", (True,), ("the start-up's one line",)),
+                ("plays_a_board_behind", "board_turned", (True,), ("the start-up's one line",)),
+                ("refusal_other_words", "corners_behind", (True,), ("the start-up's one line",)),
+                ("refusal_other_words", "board_turned", (True,), ("the start-up's one line",)),
+                ("refusal_status", "board_turned", (True,), status),
+                ("refusal_writes", "corners_behind", (True,), ("a refused job changed the game",)),
+                ("refusal_other_words", "corners_behind", (False,), ("the launcher's words",)),
                 # The stitched-only job, which the one application publishes.
                 ("refuses_the_stitched_job", "stitched_only", (True,), status),
                 ("archive_short", "stitched_only", (True,), ("the archive's pictures",)),

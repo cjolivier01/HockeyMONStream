@@ -126,6 +126,15 @@ int main(int argc, char** argv) {
               QString::number(
                   qint64(synchronized_info.st_mtim.tv_sec) * 1000000000 + synchronized_info.st_mtim.tv_nsec),
       "Local artifacts must bind the synchronized file timestamps");
+  auto staging = request;
+  staging.operation = "calibration-controls-stage";
+  const auto input = hm::web::Artifact(staging, root / "result.json", "metadata");
+  require(
+      !synchronized_local.contains("ctime_ns") &&
+          input.value("ctime_ns").toString() ==
+              QString::number(
+                  qint64(synchronized_info.st_ctim.tv_sec) * 1000000000 + synchronized_info.st_ctim.tv_nsec),
+      "Staged inputs must also bind change time on the producing host");
   mutate_timestamp_on_read = true;
   rejected([&] { hm::web::Artifact(distributed, root / "result.json", "metadata"); });
   require(!mutate_timestamp_on_read, "Mutation during hashing was not exercised");

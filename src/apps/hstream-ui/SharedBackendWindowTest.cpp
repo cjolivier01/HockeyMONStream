@@ -694,6 +694,16 @@ struct HStreamWindowTestAccess {
             return window.stitched_render_target_->isVisible() && color(window.stitched_render_target_).green() > 200;
           }),
           "Tab switching selects and paints the stitched producer frame");
+      auto* stitched = window.preview_hosts_[1];
+      require(
+          waitFor([&] {
+            auto* wait = stitched->findChild<QWidget*>("previewWait");
+            return wait && wait->isVisible();
+          }),
+          "A silent preview shows a wait indicator over its last picture");
+      window.backend_preview_->frameReady(
+          "stitched", QImage(window.backend_preview_directory_->filePath("preview-stitched.jpg")));
+      require(stitched->findChild<QWidget*>("previewWait")->isHidden(), "A new picture clears the wait");
       for (int camera = 0; camera < 2; ++camera) {
         window.preview_tabs_->setCurrentIndex(2 + camera);
         require(

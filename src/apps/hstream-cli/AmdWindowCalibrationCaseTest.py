@@ -29,7 +29,9 @@ START = "60"
 # a calibration still to make, where that is not its one launch; and which are managed runs, where any is.
 LAUNCHES = dict(turned_stitched=2, whole_stop=2)
 PENDING = dict(restart=[True, True], turned_stitched=[True, False], whole_stop=[True, False],
-               kept_restart=[True, True])
+               kept_restart=[True, True], kept_restart_corners=[True, True])
+# The cases that restart a stage: two launches with the cleaner's line between them.
+RESTARTS = ("restart", "kept_restart", "kept_restart_corners")
 MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True], view_board=[True],
                whole_off=[True], whole_off_archive=[True], view_corners=[True], view_auto=[True], whole_begin=[True])
 # How long the application's page stands open in `whole_begin` here: the cases' own is a minute and a half.
@@ -264,7 +266,7 @@ def main():
                 # launches: the game, the word, the owner the forced line names, and the structural file.
                 cleaners = [(args[1:], env) for args, env in lines[at:] if "--clean" in args]
                 expect(["--clean" in args for args, _ in lines[at:]] == (
-                    [False, True, False] if case in ("restart", "kept_restart")
+                    [False, True, False] if case in RESTARTS
                     else [False] * LAUNCHES.get(case, 1)),
                        "%s: the cleaner's line stands between the two launches of a Restart alone" % case)
                 for words, env in cleaners:
@@ -354,13 +356,16 @@ def main():
                     expect(["--options=stitching.sync_method=imu" in args for args, _ in lines[at:]] == [True],
                            "sensors: the line names the sensors as the method")
                 forced = ["--force-reconfigure" in args for args, _ in lines[at:]]
-                expect(forced == ([False, True] if case in ("restart", "kept_restart") else [False] * len(forced)),
+                expect(forced == ([False, True] if case in RESTARTS else [False] * len(forced)),
                        "%s: Restart Stage's word on the forced line alone: %s" % (case, forced))
                 # The cases of a graph the application keeps play from the recording's beginning, whatever
                 # start the cases are given, under the embedded windows, with both dialogs on: the panorama's
                 # line under the stitched monitor, or Program's under its preview with the ice mask's review.
                 if case.startswith("kept_"):
-                    for args, env in lines[at:]:
+                    # The Restart of a game whose corners were chosen plays its forced line so: the game's own
+                    # Play, at whose page the corners are chosen, is Program's into the sink that discards.
+                    for args, env in [(args, env) for args, env in lines[at:]
+                                      if case != "kept_restart_corners" or "--force-reconfigure" in args]:
                         panorama = "--stitching-calibration-only" in args
                         shown = "--ui-preview-active=" + ("stitched" if panorama else "program")
                         expect("--start-time=00:00:00" in args and "--enable-sinks=RENDER" in args and shown in args
@@ -374,7 +379,7 @@ def main():
                 # Restart Stage forces in Stitching Calibration mode alone.
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
-        expect(len(module.CASES) == 21, "twenty-one cases")
+        expect(len(module.CASES) == 22, "twenty-two cases")
         # What a case found is each program's own where the table says so: both play the line at eight bits
         # by the box, the application at eight bits and the launcher at ten.
         for role, said in (("launcher", 0), ("one", 1)):
@@ -386,7 +391,8 @@ def main():
                "the two programs keep the frame of a rink mask at eight bits by the box in two formats")
         for case, asked in (("new_discard", ["leveling", "crop"]), ("new_preview", ["leveling", "crop"]),
                             ("restart", ["leveling"]), ("kept_stitched", ["leveling", "crop"]),
-                            ("kept_restart", ["leveling"]), ("kept_program", ["leveling", "crop", "paint"])):
+                            ("kept_restart", ["leveling"]), ("kept_restart_corners", ["leveling"]),
+                            ("kept_program", ["leveling", "crop", "paint"])):
             for role in ("launcher", "one"):
                 expect((found.get((case, role)) or {}).get("prompts") == asked,
                        "%s in the %s's role was asked %s: %s" % (case, role, asked, found.get((case, role))))
@@ -482,6 +488,13 @@ def main():
         expect(module.ANSWERS["one"]["paused"]["place"] == "at once"
                and module.ANSWERS["launcher"]["paused"]["place"] == "behind",
                "the application prepares a pause sent during a solve at once, the launcher behind the calibration")
+        # Restart Stage of a game whose corners were chosen: the one pause, in the playback, keeps the
+        # stitcher's sentence for an output without corners by either program, and the game holds none.
+        for role in ("launcher", "one"):
+            got = found.get(("kept_restart_corners", role)) or {}
+            expect(got.get("kept") == module.OF_THE_OUTPUT == module.ANSWERS[role]["paused"]["stitched"][1]
+                   and got.get("corners") == {} and got.get("frames", 0) >= 30 and got.get("first", 0) >= 30,
+                   "kept_restart_corners in the %s's role: what the pause kept, and no corners: %s" % (role, got))
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -618,6 +631,27 @@ def main():
                 # A description names the pause it was kept at.
                 ("pause_other_number", "kept_stitched", True, ("the pause a kept description names",)),
                 ("pause_other_number", "kept_program", False, ("the pause a kept description names",)),
+                # RESTART STAGE OF A GAME WHOSE CORNERS WERE CHOSEN: the cleanup takes the corners out with the
+                # output they were chosen on; the forced line is then played, and its one pause, in the
+                # playback, keeps the stitcher's sentence and no picture.
+                ("cleaner_keeps_corners", "kept_restart_corners", True,
+                 ("the cleanup left the corners of the output it removed",)),
+                ("cleaner_keeps_corners", "kept_restart_corners", False,
+                 ("the cleanup left the corners of the output it removed",)),
+                ("cleaner_keeps", "kept_restart_corners", True, ("the cleanup left files of the calibration",)),
+                ("layout_refused", "kept_restart_corners", True, ("the line was refused",)),
+                ("restart_owner_replaced", "kept_restart_corners", False, ("the window's owner was replaced",)),
+                ("crop_always", "kept_restart_corners", True, ("the prompts' records",)),
+                ("pause_fails", "kept_restart_corners", True, ("the pause failed",)),
+                ("resume_twice", "kept_restart_corners", False, ("the acknowledgments",)),
+                ("pause_keeps_nothing", "kept_restart_corners", False, ("what the pause kept",)),
+                ("pause_other_words", "kept_restart_corners", True, ("what the pause kept",)),
+                ("pause_keeps_a_picture", "kept_restart_corners", True, ("what the pause kept",)),
+                ("pause_keeps_a_picture", "kept_restart_corners", False, ("what the pause kept",)),
+                ("pause_names_a_source", "kept_restart_corners", True, ("what the pause kept",)),
+                ("pause_other_number", "kept_restart_corners", False, ("the pause a kept description names",)),
+                ("pause_says_pairs", "kept_restart_corners", True,
+                 ("a pair was said while the process was paused",)),
                 # THE SCOREBOARD'S PAGE of a launch that calibrated: once, behind the restart's record and ahead
                 # of every pair and of the channel's first picture; the corners it saves are the chosen ones,
                 # and its record names the game's stitched output.

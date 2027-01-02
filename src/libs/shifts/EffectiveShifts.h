@@ -11,9 +11,13 @@
 
 // A list's shifts as a person's statements leave them. This is how whatever shows a person shifts or cuts
 // them reads a list: never without the game's corrections applied. (`hstream-shifts list`, `video` and
-// `correct` read a list's shifts through this.) The function is pure, and it is written so that a new
-// detection cannot bring back a shift a person removed. docs/shift-videos.md has the rules with what each is
-// for.
+// `correct` read a list's shifts through this.) The function is pure. A statement names a span of game time
+// and no shift, so it is applied to whatever list is read, a later detection's too. Its span holds under any
+// list: an `off`'s is off-time and an `on`'s is time on the ice, until a later statement says otherwise. A
+// shift that an `off` of scope `shift` dropped is dropped under another list too while the statement covers
+// `drop_share` of the shift it finds there. Where it finds the shift so much longer, or so far from where it
+// was, that it covers less, the shift is not dropped: the statement cuts its span out of it, as an `off` of
+// scope `span` does. docs/shift-videos.md has the rules with what each is for.
 //
 // For each player, from the list's shifts in game order, his statements that are not undone are applied in
 // the order of the file:
@@ -56,7 +60,10 @@ struct EffectiveShift {
   double confidence = 1;
   bool inferred = false;
   std::optional<int64_t> reads;
-  // How much of it `on` statements speak for: time an `on` covers that no later `off` covers.
+  // How much of it `on` statements speak for: time an `on` covers that no later `off` took. An `off` takes
+  // what was said in its span, in the whole of a shift it drops, and in a short piece that goes with its cut.
+  // So what was said in a shift before it was dropped does not come back when a later `on` takes the shift
+  // back. 0 for a dropped shift.
   int64_t said_on_ms = 0;
 };
 

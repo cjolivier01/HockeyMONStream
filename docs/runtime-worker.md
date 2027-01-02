@@ -29,6 +29,17 @@ runtime `files` mapped to SHA-256 hashes, and required `limits`: `poll_ms`,
 `retire_ms`, `timeout_ms`, `client_timeout_ms`, `max_bytes`, `max_log_bytes` and
 `max_tasks`. Optional `architecture` and `nodes` constrain allocation identity.
 Optional `tcp_port` supplies an owned `lease_root` and a half-open port range.
+With `local_scratch` set to true the worker tries to create a private
+`/var/tmp/hstream-worker-XXXXXX` directory on its host. If creation
+fails there, it tries the same pattern under `/tmp`. It sets
+`HSTREAM_WORKER_SCRATCH_DIR` for its tasks to that path, or to the empty
+string when it has no directory. The controller supplies no path. A task
+checks the filesystem and available space before use. The directory gives
+no grant to read files through the protocol. The worker pins the directory
+and removes it after proving its descendants stopped, including on
+cancellation. If the worker itself is killed or cannot prove retirement,
+the directory can remain on that host.
+
 Optional `read_files` grants bounded inspection of exact external files, for
 example a controller's explicit compute readiness check. It never grants execute
 permission; launch still requires the pinned `files` map.
@@ -93,6 +104,12 @@ Operations:
 - `signal`, `poll`, `retire-task`: task control and exact retirement state.
 - `retire`, `finish`: retire all tasks; Finish also closes the session.
 - `forget`: discard a completed task handle; its consumed permit remains.
+- `stat` checks a bounded regular file confined to the workspace. It refreshes
+  the open descriptor's attributes, checks that the name still agrees and
+  compares the expected identity fields on this host. It reads no contents
+  and returns no digest. A controller may use this for an input consumed
+  only on compute. A shared read still requires a content check. Workers
+  supporting the operation set `workspace_stat` to true in `state.json`.
 - `inspect`: hash a confined regular file and compare optional expected identity
   fields on the producing host. Pinned runtime files and exact `read_files` grants
   are also eligible. It returns both content and host-local stat data.
@@ -124,7 +141,8 @@ the loop does everything it does between two passes: the deadlines, the lease
 and the cancellation watches, task supervision, the look for a command, the
 state document. The pass keeps its directories open from one slice to the next,
 each opened beneath its parent without following a symlink. The pass counts
-every regular file beneath the workspace and ends the session when the count
+every regular file beneath the workspace and any worker scratch directory
+in the same pass and ends the session when the combined count
 passes `max_bytes`. The next pass begins one second after the last one ended.
 
 Cleanup can remove a temporary directory while the worker has it open.

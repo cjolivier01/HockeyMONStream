@@ -320,7 +320,11 @@ cc_library(
     hdrs = ["StitchingStillPreview.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":stitching_still_image", "@qt//:qt_widgets"],
+    deps = [
+        ":native_preview_surface",
+        ":stitching_still_image",
+        "@qt//:qt_widgets",
+    ],
 )
 
 cc_test(
@@ -656,6 +660,7 @@ cc_library(
     deps = ["//src/libs/common:game_storage",
         "//src/libs/common:baseline_config",
         "//src/libs/common:config_layers",
+        "//src/libs/common:game_operation_owner",
         "//src/libs/common:rewritten_time",
         "//src/libs/common:status_macros",
         "//src/libs/common:utils_base",

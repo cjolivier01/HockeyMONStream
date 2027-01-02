@@ -45,6 +45,26 @@ workflows. Their existing size limits are unchanged. AMD Camera Experiments,
 Highlights and browser hardware preview retain the qualification gaps described
 in [amd-gpu.md](amd-gpu.md).
 
+## Waiting for a picture
+
+After half a second waiting for a picture, the preview shows a centered
+spinner. A short gap leaves the picture alone. Pause, Stop and a completed
+frame inspection clear the indicator. Qt's animation setting controls rotation.
+
+`PreviewWait` in `NativePreviewSurface` uses the existing presentation time,
+sample number or image callback where the player provides one. The external
+GPU runners for the main window and Stitching Experiments announce the first
+picture of a selection. The indicator there covers startup and pending
+operations such as a route change. A silent stall after that first picture
+has no per-frame signal. Processing speed and ETA cannot tell us when a
+picture reached the window.
+
+The indicator draws in its own widget and takes no mouse input. On a direct
+X11 surface it sits above the renderer as a sibling. While visible it asks
+X11 to preserve the covered pixels, so a new picture drawn underneath can
+stay on screen after the indicator disappears. It never reads video pixels,
+changes the render target or requests another frame.
+
 ## Low-memory Program previews
 
 Program playback resolves the machine/session GPU memory profile before sizing desktop

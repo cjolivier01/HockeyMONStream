@@ -317,8 +317,9 @@ that shift 5 of that video is not the player's; `--confirm`, `--give`, `--on`,
 `hstream-shifts list GAME --review 20` prints the shifts to look at first.
 
 `hstream-shifts video GAME --player home:17` cuts that player's video from a
-list: the clips of his shifts, copied out of the run's 4K archive into
-`GAME/shifts/` with a chapter a shift. `--team home` cuts a whole side,
+list: the clips of his shifts, copied out of an archive of the list's run, the
+4K copy where the run has one, into `GAME/shifts/` with a chapter a shift.
+`--team home` cuts every player of that side who has a shift, but its goalies,
 `--own` the roster's own side, `--only-uncertain` a review file of the shifts
 that want a look, and `--dry-run` prints the plan, its bytes and the free
 space without writing. A skater's video of a one-hour game is 6 to 42 minutes

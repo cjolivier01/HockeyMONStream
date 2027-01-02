@@ -84,7 +84,7 @@ bool InPlayersVideo(const EffectiveShift& shift, const VideoSettings& settings) 
     case ShiftState::kConfirmed:
       return true;
     case ShiftState::kEdited:
-      // A person who lengthened a shift has looked at it.
+      // Where `on` statements speak for some of an edited shift, a person has looked at it.
       if (shift.said_on_ms > 0)
         return true;
       break;
@@ -220,37 +220,27 @@ ClipPlan PlanClips(
     plan.ranges.push_back(cut);
   }
 
-  // A clip begins where the first of its pieces that the archive has pictures of begins.
+  // A clip is its pieces as far as the archive has pictures of them, and begins where the first of them does.
   for (size_t number = 0; number < clips.size(); ++number) {
     Clip clip = clips[number];
-    bool shown = false;
     for (const Piece& piece : pieces) {
       if (piece.clip != static_cast<int>(number))
         continue;
       const int64_t from = std::max(piece.start, archive.first_ms), to = std::min(piece.end, archive.end_ms);
       if (from >= to)
         continue;
-      if (!shown)
+      if (clip.pieces.empty())
         clip.start_ms = from;
-      shown = true;
+      clip.pieces.push_back({from, to});
       clip.length_ms += to - from;
     }
-    if (!shown) {
+    if (clip.pieces.empty()) {
       ++plan.outside;
       continue;
     }
     while (clip.range + 1 < plan.ranges.size() && plan.ranges[clip.range].end_ms <= clip.start_ms)
       ++clip.range;
-    clip.title = clip.candidate > 0 ? "Candidate c" + std::to_string(clip.candidate)
-                                    : "Shift " + std::to_string(clip.shift) + " of " + std::to_string(plan.shifts);
-    if (clip.period > 0)
-      clip.title += " \xC2\xB7 Period " + std::to_string(clip.period);
-    if (inclusion == Inclusion::kUncertain) {
-      // A review file's titles say where to look in the archive and how sure the shift is.
-      char confidence[16];
-      std::snprintf(confidence, sizeof(confidence), "%.2f", clip.confidence);
-      clip.title += " \xC2\xB7 " + ClockOf(clip.start_ms - archive.start_ms) + " \xC2\xB7 " + confidence;
-    }
+    clip.title = ClipTitle(clip, plan.shifts, inclusion, archive);
     plan.clips.push_back(std::move(clip));
   }
   // A review file's clips stand by where each begins, a shift before a candidate that begins with it. A
@@ -262,6 +252,20 @@ ClipPlan PlanClips(
       return left.start_ms < right.start_ms;
     });
   return plan;
+}
+
+std::string ClipTitle(const Clip& clip, size_t shifts, Inclusion inclusion, const ArchiveTimes& archive) {
+  std::string title = clip.candidate > 0 ? "Candidate c" + std::to_string(clip.candidate)
+                                         : "Shift " + std::to_string(clip.shift) + " of " + std::to_string(shifts);
+  if (clip.period > 0)
+    title += " \xC2\xB7 Period " + std::to_string(clip.period);
+  if (inclusion == Inclusion::kUncertain) {
+    // A review file's titles say where to look in the archive and how sure the shift is.
+    char confidence[16];
+    std::snprintf(confidence, sizeof(confidence), "%.2f", clip.confidence);
+    title += " \xC2\xB7 " + ClockOf(clip.start_ms - archive.start_ms) + " \xC2\xB7 " + confidence;
+  }
+  return title;
 }
 
 std::string PlanSha256(

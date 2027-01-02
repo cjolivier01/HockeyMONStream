@@ -1,4 +1,5 @@
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/stitching/VideoLensMetadata.h"
 
@@ -8,6 +9,7 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -1830,7 +1832,9 @@ void remove_mapping_outputs(const fs::path& directory) {
 absl::Status run_autooptimiser(
     const std::string& autooptimiser,
     const fs::path& directory,
-    const HuginProject::Options& options) {
+    const HuginProject::Options& options,
+    bool* collapsed) {
+  *collapsed = false;
   const auto& cameras = options.ordered_input_cameras;
   const auto& input_lens = options.input_lens;
   // Explicit optics still need an initial relative camera pose. Starting the
@@ -1907,6 +1911,7 @@ absl::Status run_autooptimiser(
     const auto& expected_lens = cameras ? (*cameras)[camera_fovs.size()].input_lens : input_lens;
     if (!std::isfinite(fov) || fov < expected_fov / 4.0 ||
         fov >= (expected_lens.projection == "rectilinear" ? 180.0 : 360.0) || fov > expected_fov * 4.0) {
+      *collapsed = std::isfinite(fov);
       return absl::FailedPreconditionError(
           "Degenerate Hugin camera " + std::to_string(camera_fovs.size()) + " horizontal FOV: " + std::to_string(fov) +
           " degrees (configured " + std::to_string(expected_fov) + " degrees)");
@@ -1915,7 +1920,27 @@ absl::Status run_autooptimiser(
   }
   if (camera_fovs.size() != 2)
     return absl::FailedPreconditionError("Optimized Hugin project must contain two camera images");
-  return HuginProject::ValidateLensCenters(optimized);
+  return HuginProject::ValidateLensCenters(optimized, collapsed);
+}
+
+// A narrow overlap need not constrain twelve independent lens variables. If
+// the full fit ran away, a centered rectilinear camera still lets the overlap
+// determine each focal length. Never reinterpret a prescribed lens or a
+// hand-edited set of correspondences as an automatic pinhole calibration.
+std::vector<FeatureMatch> pinhole_matches(
+    const fs::path& staging,
+    const HuginProject::Options& options,
+    const std::vector<FeatureMatch>& matches) {
+  if (!options.ordered_input_cameras || !options.manual_control_point_fingerprint.empty())
+    return {};
+  for (const auto& camera : *options.ordered_input_cameras) {
+    if (!camera.auto_fov.value_or(false) || !camera.auto_lens.value_or(false) || camera.input_lens != StitchInputLens{})
+      return {};
+  }
+  const auto sizes = HuginProject::ReadSourceImageSizes(staging);
+  if (!sizes)
+    return {};
+  return PinholeFitInliers(matches, {(*sizes)[0][0], (*sizes)[0][1]}, {(*sizes)[1][0], (*sizes)[1][1]});
 }
 
 absl::Status scale_optimized_canvas(
@@ -2731,7 +2756,9 @@ absl::Status publish_artifacts(
 
 } // namespace
 
-absl::Status HuginProject::ValidateLensCenters(const std::string& pto) {
+absl::Status HuginProject::ValidateLensCenters(const std::string& pto, bool* runaway) {
+  if (runaway)
+    *runaway = false;
   if (pto.empty() || pto.size() > kMaximumProjectBytes)
     return absl::FailedPreconditionError("Invalid or oversized calibrated Hugin project");
   std::vector<PtoFields> images;
@@ -2779,6 +2806,8 @@ absl::Status HuginProject::ValidateLensCenters(const std::string& pto) {
       // source image. Runaway d/e can collapse every ray despite a plausible
       // FOV and a tiny control-point RMS (observed e=19,950,752 on 4320px input).
       if (!offset || std::abs(*offset) > *size / 2) {
+        if (runaway && offset)
+          *runaway = true;
         return absl::FailedPreconditionError(
             "Degenerate Hugin camera " + std::to_string(camera) + " lens center " + axis.first + ": " +
             (offset ? std::to_string(*offset) + " pixels" : "invalid value or link") + " (image " + axis.second + "=" +
@@ -3745,7 +3774,24 @@ absl::Status HuginProject::ConfigureOnce(
     auto autooptimiser = executable("HM_AUTOOPTIMISER", "autooptimiser");
     if (!autooptimiser.ok())
       return autooptimiser.status();
-    status = run_autooptimiser(*autooptimiser, staging, options);
+    bool collapsed = false;
+    status = run_autooptimiser(*autooptimiser, staging, options, &collapsed);
+    if (collapsed) {
+      const auto inliers = pinhole_matches(staging, options, matches);
+      if (inliers.size() >= minimum_usable_matches) {
+        std::cerr << "Automatic lens fit collapsed. Retrying with fixed centers and independent horizontal FOVs using "
+                  << inliers.size() << " of " << matches.size() << " control points.\n";
+        // Always start from pto_gen, never the rejected offsets. Publish the
+        // exact project and control points that the successful solve used.
+        std::string retry;
+        HM_ASSIGN_OR_RETURN(retry, InsertControlPoints(*project, inliers, minimum_usable_matches));
+        HM_ASSIGN_OR_RETURN(retry, ApplyStitchInputCameras(retry, *options.ordered_input_cameras, LensFit::kPinhole));
+        HM_RETURN_IF_ERROR(write_file(staging / "hm_project.pto", retry));
+        if (!fs::remove(staging / "autooptimiser_out.pto", error))
+          return absl::InternalError("Unable to discard the rejected Hugin solution: " + error.message());
+        status = run_autooptimiser(*autooptimiser, staging, options, &collapsed);
+      }
+    }
     if (!status.ok())
       return status;
     if (options.alignment_complete)
@@ -4948,7 +4994,8 @@ absl::Status HuginProject::PromoteArtifacts(const fs::path& experiment_game_dir,
 absl::Status HuginProject::PromoteArtifactsAndConfig(
     const fs::path& experiment_game_dir,
     const fs::path& game_dir,
-    const std::function<absl::StatusOr<std::string>()>& build_config) {
+    const std::function<absl::StatusOr<std::string>()>& build_config,
+    hm::game_operation::Asking* destination_retry) {
   std::error_code error;
   if (fs::equivalent(experiment_game_dir, game_dir, error) && !error)
     return absl::InvalidArgumentError("Stitching experiment source and destination must be different directories");
@@ -4957,27 +5004,35 @@ absl::Status HuginProject::PromoteArtifactsAndConfig(
   // Promotion reads a published source generation; it does not own the source
   // pipeline or authorize recovery/normalization there. Retain all snapshot
   // locks through publication and normalize only the destination's staging copy.
-  auto source_lock = try_lock_canvas_constraint_snapshot(experiment_game_dir);
-  if (!source_lock.ok())
-    return source_lock.status();
-  if (!*source_lock)
-    return absl::UnavailableError("Selected calibration is being updated or requires transaction recovery");
-  auto provenance = ReadCanvasProvenanceLocked(experiment_game_dir);
-  if (!provenance.ok())
-    return provenance.status();
-  const std::optional<size_t> maximum_dimension = provenance->has_value() && (**provenance).max_canvas_dimension > 0
-      ? std::optional<size_t>((**provenance).max_canvas_dimension)
+  std::unique_ptr<CanvasConstraintArtifactLock> source_lock;
+  std::unique_ptr<ArtifactLock> destination_lock;
+  std::optional<CanvasProvenance> provenance;
+  auto asked = std::chrono::steady_clock::now();
+  for (;;) {
+    HM_ASSIGN_OR_RETURN(source_lock, try_lock_canvas_constraint_snapshot(experiment_game_dir));
+    if (!source_lock)
+      return absl::UnavailableError("Selected calibration is being updated or requires transaction recovery");
+    HM_ASSIGN_OR_RETURN(provenance, ReadCanvasProvenanceLocked(experiment_game_dir));
+    auto destination = RecoverAndLock(game_dir, /*wait=*/false);
+    if (destination.ok()) {
+      destination_lock = std::move(*destination);
+      break;
+    }
+    // A background reader can take the game's lock after the operator's click.
+    // Another selection can have the directories in reverse order, so release
+    // the snapshot before waiting and read its provenance anew on each try.
+    source_lock.reset();
+    if (!absl::IsUnavailable(destination.status()) || !hm::game_operation::AskAgain(destination_retry, &asked))
+      return destination.status();
+  }
+  const std::optional<size_t> maximum_dimension = provenance && provenance->max_canvas_dimension > 0
+      ? std::optional<size_t>(provenance->max_canvas_dimension)
       : std::nullopt;
-  const std::optional<size_t> maximum_width = provenance->has_value() && (**provenance).max_output_width > 0
-      ? std::optional<size_t>((**provenance).max_output_width)
+  const std::optional<size_t> maximum_width = provenance && provenance->max_output_width > 0
+      ? std::optional<size_t>(provenance->max_output_width)
       : std::nullopt;
-  const bool content_crop = provenance->has_value() && (**provenance).mapping_backend == MappingBackend::kNona &&
-      (**provenance).projection_framing && (**provenance).projection_framing->auto_crop;
-  // Do not wait while retaining the source locks: another selection can have
-  // the two directories in the opposite order.
-  auto destination_lock = RecoverAndLock(game_dir, /*wait=*/false);
-  if (!destination_lock.ok())
-    return destination_lock.status();
+  const bool content_crop = provenance && provenance->mapping_backend == MappingBackend::kNona &&
+      provenance->projection_framing && provenance->projection_framing->auto_crop;
   auto staging_result = make_staging_directory(game_dir);
   if (!staging_result.ok())
     return staging_result.status();

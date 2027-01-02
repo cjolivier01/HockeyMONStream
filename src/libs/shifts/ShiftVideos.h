@@ -72,8 +72,8 @@ struct VideoClip {
   std::string id; // shift:SIDE:NUMBER:SECOND, the second its stay begins in
   int64_t period = 0; // 0: none
   int64_t stay_start_ms = 0, stay_end_ms = 0; // the document's `stay_ms`
-  int64_t range = 0; // the range it lies in
-  int64_t at_ms = 0; // where its picture lands in the video
+  int64_t range = 0; // the range its clip begins in
+  int64_t at_ms = 0; // where its clip begins in the video
   std::string title;
 };
 struct VideoSidecar {
@@ -180,13 +180,21 @@ struct PlayerVideoPlan {
   media::SplicePlan splice;
   std::string sha256; // the plan's hash
   std::string prefix; // the video's name before its version
-  std::string next_name; // the name a video cut now would get: the version after the highest there is
-  // The newest video of that prefix, where its sidecar holds this plan's hash: nothing is to be cut.
+  // The name a video cut now would get: the version after the highest that any entry of GAME/shifts has
+  // under the prefix. Past version 999999999 no video gets a name: the export and the look refuse.
+  std::string next_name;
+  // The newest video of that prefix, where its sidecar holds this plan's hash: nothing is to be cut. A video
+  // is a regular file of GAME/shifts named as an export names one, so this names a file that is there.
   std::string current;
   // The sidecar as it will be written; `created_utc` is set when it is.
   VideoSidecar sidecar;
-  // Shifts the archive has no picture to begin a cut on, and that are left out for it: after time a person
-  // removed, where the IDR picture before the range lies in that time, or before the archive's first one.
+  // Shifts of which the fit leaves nothing, and that are left out for it: every range a piece of the shift
+  // lies in is left out, or begins after that piece, or ends before it. A range is left out where the archive
+  // has no picture its cut can begin on: the IDR picture at or before its start lies before the end of time a
+  // person removed, or the archive has none there, and none of the 32 key pictures from the range's start on
+  // is an IDR picture inside the range. In an archive that is cut in whole groups of pictures a range is also
+  // left out where it begins in the group that would run on into the off-time after it. A shift that keeps a
+  // piece in a range that is cut has its clip there and is not counted here.
   size_t unstartable = 0;
   // Where no shift of his is left to cut, `clips.clips` is empty and this says how many shifts he has and why
   // each is left out; the plan then holds nothing to export.
@@ -253,11 +261,16 @@ struct ExportedVideo {
   VideoOutcome outcome = VideoOutcome::kWritten;
   std::filesystem::path file; // the video written, or the current one
 };
-// Stages, cuts and publishes one player's video, under the game's shift lock: what a dead export left is
-// removed; the game is asked for an owner; GAME/shifts is made, and refused where it is a symbolic link or no
-// directory of the game's filesystem; the plan's bytes are held to the free space; the cut is written under
-// `_hockeymon/shifts/work/`, handed to the file system a stride at a time while it is written, synchronized,
-// and linked to the first unused version without replacing a file; the sidecar is written beside it.
+// Stages, cuts and publishes one player's video; a plan that holds nothing is refused. In this order: the
+// game is asked for an owner, and the export ends there where an operation owns it. The shift lock is taken,
+// and the game is asked for an owner once more. The list and the corrections are held to the ones the plan
+// was made from (`kStale` where they changed), and a video of this plan that is there by now is answered
+// (`kCurrent`). The sidecar is made, and refused where it breaks a sidecar's rules. Only then is what a dead
+// export left under `_hockeymon/shifts/work/` removed. GAME/shifts is made, and refused where it is a
+// symbolic link or no directory of the game's filesystem; a name that has no version left is refused; the
+// plan's bytes are held to the free space. The cut is written under `work/`, handed to the file system a
+// stride at a time while it is written, synchronized, and linked under the version after the highest that any
+// entry of GAME/shifts has, without replacing a file; the sidecar is written beside it.
 // Cancelled, and nothing published, where the export is stopped. An export that fails before the video has
 // its name publishes nothing either. One that fails after it leaves what has its name by then, and its
 // answer says which: the video without its sidecar, which no later plan takes for current, or both, where
@@ -267,14 +280,21 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     const PlayerVideoPlan& plan,
     const VideoExport& how);
 
-// What `ExportPlayerVideo` refuses of a plan before it stages the video's first byte, asked without writing
-// anything, in the export's own words and codes: a sidecar that does not keep a sidecar's rules, as an
+// Five things `ExportPlayerVideo` refuses of a plan before it stages the video's first byte, asked without
+// writing anything, in the export's own words and codes: a sidecar that does not keep a sidecar's rules, as an
 // archive's name that is not UTF-8 gives one; a GAME/shifts that is a symbolic link or no directory; one on
-// another filesystem than the game's private state; a video larger than the free space. `how.created_utc` and
+// another filesystem than the game's private state; a name that has no version left; a video larger than the
+// free space. A plan that holds nothing is refused first, as the export refuses one. `how.created_utc` and
 // `how.free_bytes` are read as the export reads them. Where GAME/shifts or the private state is not there yet,
-// the directory the export would make it in is asked. Not asked: the game's owner and the shift lock, which are
-// about writing and make the files they look at; whether the documents changed since the plan was made; what
-// the shift lock refuses of `_hockeymon/shifts` itself.
+// the directory the export would make it in is asked for its filesystem and its free space. The private state
+// is asked as the shift lock opens it: from the game's directory down to `_hockeymon/shifts/work`, each step
+// without following a link. A step that is a link or a file is the lock's to refuse: the look asks the
+// directory above it, and never what a link leads to.
+// It is not all an export can end on before that byte. Not asked: the game's owner and the shift lock, which
+// are about writing and make the files they look at; whether the documents changed since the plan was made;
+// what the shift lock refuses of `_hockeymon/shifts` itself, a `work/` there that is a link or a file among
+// it; and whether what the export makes can be made: GAME/shifts where it is not there, as in a game
+// directory that may not be written, `work/`, and the staging directory in it.
 absl::Status CheckPlayerVideoExport(const VideoSource& source, const PlayerVideoPlan& plan, const VideoExport& how);
 
 // The free bytes of the filesystem a game is on, where a video is staged and published.

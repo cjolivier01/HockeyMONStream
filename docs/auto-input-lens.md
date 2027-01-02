@@ -76,6 +76,20 @@ this without a fork. Explicit optics use Hugin's pairwise pose initialization
 before fitting the selected variables. Fitting all lens terms from coincident
 camera poses can collapse FOV despite a low control-point error. The FOV and
 lens-center validation still rejects degenerate solutions before rendering.
+
+If a full fit moves a lens center outside the image or produces a degenerate
+finite horizontal FOV, NONA can retry once on the same frames. Both cameras
+must have automatic FOV and lens selection and a neutral rectilinear lens.
+The retry leaves manual control points alone by skipping any edited set.
+It requires at least 16 matches and 80% support for a single homography
+within 8 pixels per 2048 pixels of the destination's long edge. Inliers must
+span at least 10% of each axis and cover 1% of the area in each image.
+Hugin starts again from the original project with those inliers. It fits the
+poses and two horizontal fields of view independently, holding distortion and
+center offsets at zero. The same RMS, FOV and center checks apply. A failed
+retry leaves the usual frame-pair fallback in place. The calibration saves the
+successful project without changing the selected optics or filtering controls.
+
 Other mapping backends and rectified AKAZE profiles reject
 differing prescriptions or non-default lens correction. Identical neutral
 per-camera defaults retain their existing backend compatibility. Provenance versions 16/17 retain both source-bound
@@ -126,9 +140,14 @@ This is capability detection from the file, not a promise that every recording
 from those brands contains usable optics. The tested Laroche **DJI Osmo Action 5
 Pro** files have RockSteady enabled and omit the focal/distortion fields. The
 original **Insta360 Ace Pro 2** 8K clips in `stockton-r3` include v3 factory lens
-coefficients but also report FlowState and baked dewarping (Mega FOV); that raw
-prescription alone cannot describe their final pixels. Both currently use the
-explained automatic-fit fallback. Remuxed Insta360 clips in `test` have lost the
+coefficients but also report FlowState and baked dewarping (MegaView).
+That raw prescription alone cannot describe their final pixels. The reader
+shows the FOV mode (field 47), nominal angle (49) and online FlowState level
+(86) and checks them across each camera's chapters. The nominal angle has no
+axis, so the reader leaves horizontal and vertical coverage to calibration.
+For example, a pair of dewarped MegaView recordings reported 107° on both
+cameras. The centered fit measured 84.09° and 84.65° horizontal FOV from their
+overlap. Remuxed Insta360 clips in `test` have lost the
 vendor trailer entirely. No universal coefficients are guessed for these cases.
 
 The Vegas **MISSION 1 PRO**, 7680×4320 Wide with HyperSmooth On, provides the

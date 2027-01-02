@@ -328,8 +328,9 @@ int Video(const std::vector<std::string>& words) {
               shifts::FormatTime(at_ms) + " of the video" +
               (candidate ? std::string() : std::string(", ") + shifts::ShiftStateName(clip.state)) + "\n";
         }
-        // What the cut refuses before it stages the video's first byte is refused here, in the cut's words: a
-        // plan is printed only for a video the cut would go on to write.
+        // Five things the cut refuses before it stages the video's first byte are refused here, in the cut's
+        // words (CheckPlayerVideoExport). What only a write can tell is not asked: a plan is printed for a game
+        // that an operation owns, and for one in which the cut could not make GAME/shifts.
         if (plan->current.empty()) {
           how.created_utc = NowUtc();
           if (const absl::Status refused = shifts::CheckPlayerVideoExport(*source, *plan, how); !refused.ok())

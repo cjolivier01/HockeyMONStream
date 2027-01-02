@@ -59,6 +59,9 @@ void ApplyOn(const Statement& statement, const CorrectionSettings& settings, Wor
     }
     made.start = std::min(made.start, shift.start);
     made.end = std::max(made.end, shift.end);
+    // A dropped shift is taken back whole: all of it leaves the off-time, also what the span does not reach.
+    if (shift.dropped)
+      RemoveSpan(&player->off_time, shift.start, shift.end);
     last = shift;
     ++joined;
   }
@@ -68,7 +71,9 @@ void ApplyOn(const Statement& statement, const CorrectionSettings& settings, Wor
   rest.push_back(made);
   player->shifts = std::move(rest);
   AddSpan(&player->said_on, start, end);
-  RemoveSpan(&player->off_time, made.start, made.end);
+  // Of the off-time the statement takes back its own span, and nothing else of a standing shift it is joined
+  // with: such a shift can lie over a dropped one, whose whole is off-time, and joining it says nothing of that.
+  RemoveSpan(&player->off_time, start, end);
 }
 
 void ApplyOff(const Statement& statement, const CorrectionSettings& settings, WorkingPlayer* player) {

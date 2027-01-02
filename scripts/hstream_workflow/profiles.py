@@ -64,7 +64,11 @@ def controller_files():
 
 def load_config(registry):
     root = private_directory(registry)
-    config = read_json(root / "config.json")
+    return validate_config(read_json(root / "config.json"))
+
+
+def validate_config(config):
+    require(isinstance(config, dict), "Invalid workflow registry configuration")
     required = {
         "schema",
         "defaults",

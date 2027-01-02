@@ -37,9 +37,7 @@ namespace hm::shifts {
 
 // Which of a player's shifts a video holds. A dropped shift is in none.
 enum class Inclusion {
-  // A player's video: the shifts a person spoke for, and the others that a read supports and that are at
-  // least as sure as `minimum_confidence`.
-  kCertain,
+  kCertain, // a player's video: the shifts `InPlayersVideo` takes
   kAll, // those and the uncertain ones
   // A review file: the shifts that are for review (`ForReview`) and the open candidates. A shift is for review
   // where nobody spoke for it or dropped it, and a player's video leaves it out, it is less sure than
@@ -47,9 +45,11 @@ enum class Inclusion {
   kUncertain,
 };
 
-// Whether a player's video holds a shift: a person added it, confirmed it, or lengthened it with an `on`; or
-// it is not inferred, unless `include_inferred` takes those too, and its confidence is at least
-// `minimum_confidence`. Never a dropped one.
+// Whether a player's video holds a shift, by its state. Added or confirmed: always. Edited: always where `on`
+// statements speak for some of it (`said_on_ms` above 0), however it came to be edited, by a cut as well as
+// by an `on`. An edited shift they speak for none of, and a detected or an imported one whatever was said
+// inside it: where it is not inferred, unless `include_inferred` takes those too, and its confidence is at
+// least `minimum_confidence`. Dropped: never.
 bool InPlayersVideo(const EffectiveShift& shift, const VideoSettings& settings);
 
 // The archive a video is cut from, on the game's clock.
@@ -72,8 +72,12 @@ struct Clip {
   ShiftState state = ShiftState::kDetected;
   double confidence = 1;
   int64_t stay_start_ms = 0, stay_end_ms = 0; // the shift as the list and the statements have it, or the candidate
-  int64_t start_ms = 0; // where what is shown of it begins, game time
-  int64_t length_ms = 0; // how much is cut for it alone, without what joins it to a neighbour
+  // What is cut for it alone, without what joins it to a neighbour: its pieces in game time, ascending and
+  // apart, each inside one range. A stay has more than one where a long stoppage or the player's off-time is
+  // cut out of it, and then its pieces can lie in more than one range.
+  std::vector<Span> pieces;
+  int64_t start_ms = 0; // where what is shown of it begins, game time: the start of its first piece
+  int64_t length_ms = 0; // how much is cut for it alone: the lengths of its pieces together
   size_t range = 0; // the range that holds `start_ms`
   int period = 0; // the period its play begins in; 0 where the list has none for it
   std::string title;
@@ -93,10 +97,14 @@ struct ClipPlan {
   size_t candidates = 0;
 };
 
-// The titles of a review file, `Inclusion::kUncertain`, also say where the clip begins in the archive and how
-// sure the shift is: "Shift 5 of 14 · Period 2 · 00:13:32 · 0.41". A candidate's is "Candidate c3 · Period 2 ·
-// 00:41:07 · 0.38": `c3` is what a correction names it by. `review` says which shifts are for review; the
-// other two inclusions do not read it.
+// A clip's title, "Shift 5 of 14 · Period 2": its shift's number of the player's `shifts`, and its period
+// where it has one. The titles of a review file, `Inclusion::kUncertain`, also say where the clip begins in
+// the archive, by its `start_ms`, and how sure the shift is: "Shift 5 of 14 · Period 2 · 00:13:32 · 0.41". A
+// candidate's is "Candidate c3 · Period 2 · 00:41:07 · 0.38": `c3` is what a correction names it by.
+// `PlanClips` titles each clip; whoever moves a clip's start afterwards titles it again.
+std::string ClipTitle(const Clip& clip, size_t shifts, Inclusion inclusion, const ArchiveTimes& archive);
+
+// `review` says which shifts are for review; the other two inclusions do not read it.
 ClipPlan PlanClips(
     const EffectivePlayer& player,
     const ShiftList& list,
