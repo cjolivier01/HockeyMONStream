@@ -79,6 +79,8 @@ def frame(directory):
 
 def whole(path, count):
     assert len(pictures(path)) == count, ("the archive's pictures", str(path), len(pictures(path)), count)
+    # A stand-in's archive is whole unless it says that it was not closed.
+    assert json.loads(Path(path).read_text()).get("closed", True), ("the archive is not whole", str(path))
 
 
 READS = cases.Reads(
@@ -383,8 +385,39 @@ def main():
                 ("refusal_ends_run", "save_refused_archive", True, ("the status",)),
                 ("refusal_unsaid", "save_refused", False, ("did not say once that the selection was not saved",)),
                 ("refusal_unsaid", "save_refused", True, ("did not say once that the selection was not saved",)),
+                ("refusal_unsaid", "save_refused_archive", False,
+                 ("did not say once that the selection was not saved",)),
                 ("refusal_unsaid", "save_refused_archive", True,
                  ("did not say once that the selection was not saved",)),
+                # What else the run behind a refused Save is held to: it says that it keeps its selection
+                # behind why, its cropper says no failure, nothing is read back as a selection, and the page
+                # is not asked for again.
+                ("refusal_cancel_first", "save_refused", False,
+                 ("the cropper did not go on behind the refusal as behind a Cancel",)),
+                ("refusal_cancel_first", "save_refused", True,
+                 ("the cropper did not go on behind the refusal as behind a Cancel",)),
+                ("refusal_says_failure", "save_refused", False, ("the cropper failed with the selector's sentence",)),
+                ("refusal_says_failure", "save_refused", True, ("the cropper failed with the selector's sentence",)),
+                ("refusal_reads_back", "save_refused", False, ("a refused Save was read back as a selection",)),
+                ("refusal_reads_back", "save_refused", True, ("a refused Save was read back as a selection",)),
+                ("refusal_asks_again", "save_refused", False,
+                 ("a selection that was not saved was asked for again",)),
+                ("refusal_asks_again", "save_refused", True,
+                 ("a selection that was not saved was asked for again",)),
+                # The archive such a run goes on writing: it is there, holds a picture for each pair, shows a
+                # board on none of them, and is whole.
+                ("refused_no_archive", "save_refused_archive", False,
+                 ("no archive of a run that played on behind a refused Save",)),
+                ("refused_no_archive", "save_refused_archive", True,
+                 ("no archive of a run that played on behind a refused Save",)),
+                ("refused_archive_short", "save_refused_archive", False,
+                 ("the archive's pictures and the run's pairs",)),
+                ("refused_archive_short", "save_refused_archive", True,
+                 ("the archive's pictures and the run's pairs",)),
+                ("refused_draws_board", "save_refused_archive", False, ("a board behind a Save that was refused",)),
+                ("refused_draws_board", "save_refused_archive", True, ("a board behind a Save that was refused",)),
+                ("refused_archive_open", "save_refused_archive", False, ("the archive is not whole",)),
+                ("refused_archive_open", "save_refused_archive", True, ("the archive is not whole",)),
                 ("claim_left", "save_refused_archive", True, ("claimed",)),
                 ("request_twice_answered", "request_at_launch", True, ("the request's answer",)),
                 ("late_input", "request_at_launch", False, ("a request before the first picture",)),

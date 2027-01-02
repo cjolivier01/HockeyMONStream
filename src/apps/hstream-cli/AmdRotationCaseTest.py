@@ -144,6 +144,13 @@ FAULTS = (
     ("refusal_ends_run", "selector_open", "one", ("a Save under a turned output", "the run's end"), None),
     ("refusal_unsaid", "selector_open", "one",
      ("a Save under a turned output", "did not say once that the selection was not saved"), None),
+    # What else the run behind that refused Save is held to: it says that it keeps its selection behind why,
+    # its cropper says no failure, and the turned output's mask is made once, behind what it says.
+    ("refusal_cancel_first", "selector_open", "one",
+     ("a Save under a turned output", "did not go on behind the refused Save as behind a Cancel"), None),
+    ("refusal_says_failure", "selector_open", "one",
+     ("a Save under a turned output", "the cropper failed behind the refused Save"), None),
+    ("refused_mask_first", "selector_open", "one", ("The mask of a run behind a refused Save",), None),
     ("mask_under_page", "selector_open", "one", ("The run made a mask or a pair while the page stood open",), None),
     # The same line launched again makes the turned output's mask again, by its configurator's record, which
     # the run behind a refused Save did not write with the mask it made.
@@ -178,6 +185,11 @@ FAULTS = (
      ("a Save at the page asked for in the turn", "the run's end"), None),
     ("refusal_unsaid", "selected_after_turn", "one",
      ("a Save at the page asked for in the turn", "did not say once that the selection was not saved"), None),
+    # The archive the run goes on writing behind that refused Save reads, and holds a picture for each pair.
+    ("refused_archive_unread", "selected_after_turn", "one",
+     ("The archive of a run behind a refused Save does not read",), None),
+    ("refused_archive_short", "selected_after_turn", "one",
+     ("The archive of a run behind a refused Save does not hold a picture for each pair",), None),
     # Corners chosen on a turned output, in the run that turned it.
     ("request_in_turn", "selected_after_turn", "launcher", ("stopped at step",), 3),
     ("still_unturned", "selected_after_turn", "launcher",

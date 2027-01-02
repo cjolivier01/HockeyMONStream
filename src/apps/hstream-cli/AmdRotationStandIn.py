@@ -768,6 +768,8 @@ class Playback:
     # A faulty program that writes, with the mask it makes behind a Save its selector refused, the record of
     # the rotation that mask was made for.
     records_mask = False
+    # Whether the run's selector refused a Save: a faulty program's archive is then not the run's.
+    refused_a_save = False
 
     def close_page(self):
         """The page's answer. A Save the selector refused because the game changed under its page is a
@@ -788,9 +790,22 @@ class Playback:
             self.cut_archives_short()
             return 13
         if answer == ("refused",):
+            self.refused_a_save = True
+            if self.fault == "refused_mask_first" and self.job is not None:
+                # A faulty program makes the turned output's mask ahead of what it says of the refusal.
+                self.begin_job()
+                time.sleep(max(0.0, self.finishes - time.monotonic()))
+                self.finish_job()
+            if self.fault == "refusal_says_failure":
+                # A faulty program's cropper says its failure with the selector's sentence, and plays on.
+                say("ERROR from playcropper0: " + refusal)
+            if self.fault == "refusal_cancel_first":
+                # A faulty program says that it keeps its selection ahead of why.
+                say("Scoreboard selection cancelled; keeping previous selection")
             if self.fault != "refusal_unsaid":
                 say("Scoreboard selection not saved: " + refusal)
-            say("Scoreboard selection cancelled; keeping previous selection")
+            if self.fault != "refusal_cancel_first":
+                say("Scoreboard selection cancelled; keeping previous selection")
             self.records_mask = self.fault == "refused_end_records"
             return None
         if answer == ("save",):
@@ -1314,10 +1329,16 @@ class Playback:
                        boards=self.boards,
                        lengths=dict(video=len(times) * FRAME_NS / 1e9,
                                     audio=(shown[-1] if shown else 0) + FRAME_NS / 1e9))
+        if self.refused_a_save and self.fault == "refused_archive_short":
+            # A faulty program's archive behind a refused Save is a picture short of the run's pairs.
+            archive["frames"] = len(times) - 1
         for sink, key in (("ENCODE_FILE", "video_out.output_video_path"),
                           ("ENCODE_STITCHED_FILE", "pipeline.sink5.output-file")):
             if sink in launch.sinks and key in launch.options:
                 Path(launch.options[key]).write_text(json.dumps(archive))
+        if self.refused_a_save and self.fault == "refused_archive_unread":
+            # A faulty program plays on behind a refused Save and leaves its archive cut short.
+            self.cut_archives_short()
         directory = launch.options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir")
         if directory:
             name = launch.options.get("pipeline.ds-playtracker.private-properties.telemetry-game-id", "game")
