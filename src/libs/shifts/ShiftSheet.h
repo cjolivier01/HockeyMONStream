@@ -89,14 +89,15 @@ struct Sheet {
   std::vector<SheetRow> rows;
 };
 // A sheet as a spreadsheet program saves it: with or without a byte order mark, its lines ended either way,
-// cells in quotes or not, rows padded with empty cells, empty rows, columns in any order with columns of the
-// person's own among them. The cells of the first line move with their columns, so the format's name is the
-// cell of that line that holds it, wherever it stands, and the line's other cells are read in any order, past
-// empty ones. A number may come back without a zero it began with, a time as seconds, as M:SS or as H:MM:SS,
-// each with a fraction of zeros or without, or as the time of day a spreadsheet makes of H:MM:SS that is typed
-// (`12:12:34 AM` for 0:12:34). InvalidArgument for a file that is no sheet, by what it is where that can be
-// told (separated by semicolons or tabs, UTF-16), and for a cell that cannot be read as its value, by its line
-// and its column. No text of the file is repeated.
+// cells in quotes or not, rows padded with empty cells, rows that hold nothing in any place, columns in any
+// order with columns of the person's own among them. The first line is the first that holds a cell, so a row
+// put before it that holds nothing is not read either. The cells of the first line move with their columns, so
+// the format's name is the cell of that line that holds it, wherever it stands, and the line's other cells are
+// read in any order, past empty ones. A number may come back without a zero it began with, a time as seconds,
+// as M:SS or as H:MM:SS, each with a fraction of zeros or without, or as the time of day a spreadsheet makes of
+// H:MM:SS that is typed (`12:12:34 AM` for 0:12:34). InvalidArgument for a file that is no sheet, by what it is
+// where that can be told (separated by semicolons or tabs, UTF-16), and for a cell that cannot be read as its
+// value, by its line and its column. No text of the file is repeated.
 absl::StatusOr<Sheet> ParseSheet(std::string_view text);
 
 // What the game holds when a sheet comes back.

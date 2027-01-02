@@ -449,13 +449,16 @@ def as_a_spreadsheet_saves(text, way):
     a comma, and a number without the zero it began with. `quoted` has every text cell in quotes, `marked` a
     byte order mark and CR LF. `moved` has the column `id` behind the last and a column of the person's own
     before the first: a spreadsheet moves every cell of a column with it, the first line's too, so that line
-    begins with an empty cell and ends with the format's name."""
+    begins with an empty cell and ends with the format's name. `above` has a row put before the first line, which
+    a spreadsheet saves as a row of empty cells: the sheet's first line is the file's second."""
     lines = text.splitlines()
     rows = [lines[0] + ","] + [lines[1]]
     for line in lines[2:]:
         cells = line.split(",")
         cells[2] = cells[2].lstrip("0") or "0"
         rows.append(",".join(cells))
+    if way == "above":
+        rows.insert(0, "," * (max(len(row.split(",")) for row in rows) - 1))
     if way == "moved":
         width = max(len(row.split(",")) for row in rows)
         cells = [row.split(",") + [""] * (width - len(row.split(","))) for row in rows]
@@ -532,14 +535,17 @@ def round_trip(games, maker):
     # A run's number names a run's list, which this game has none of, whatever list the sheet is of.
     assert correct("--sheet", sheet, "--run", "3") == (
         MISSING, "", "hstream-shifts correct: the game has no list of run 3\n"), correct("--sheet", sheet, "--run", "3")
-    # Nor does the sheet as a spreadsheet program saves it, its columns moved among the ways.
-    for way in ("plain", "quoted", "marked", "moved"):
+    # Nor does the sheet as a spreadsheet program saves it, a row put before its first line and its columns moved
+    # among the ways.
+    for way in ("plain", "quoted", "marked", "above", "moved"):
         saved = games.root / f"saved-{way}.csv"
         saved.write_text(as_a_spreadsheet_saves(sheet.read_text(), way), newline="")
         assert correct("--sheet", saved, "--apply") == (DONE, AS_WRITTEN % saved + NOTHING, ""), (way, correct(
             "--sheet", saved))
     assert saved.read_text().startswith(",list=imported-first,") and saved.read_text().splitlines()[0].endswith(
         ",,hstream-shift-sheet-v1"), saved.read_text()
+    assert (games.root / "saved-above.csv").read_text().startswith(",,,,,,,,\nhstream-shift-sheet-v1,list="), (
+        games.root / "saved-above.csv").read_text()
     assert state(game) == held and not corrections.exists()
 
     # A changed sheet: the statements it gives are said, and nothing is written without --apply.
@@ -554,6 +560,13 @@ def round_trip(games, maker):
         saved.write_text(as_a_spreadsheet_saves(edited.read_text(), way), newline="")
         assert correct("--sheet", saved) == (
             DONE, CHANGED % saved + "nothing is written without --apply\n", JOINED), (way, correct("--sheet", saved))
+    # And behind a row put before the first line, where a line is said by its number in the file: each is one
+    # further down.
+    saved = games.root / "edited-saved-above.csv"
+    saved.write_text(as_a_spreadsheet_saves(edited.read_text(), "above"), newline="")
+    assert correct("--sheet", saved) == (
+        DONE, CHANGED % saved + "nothing is written without --apply\n",
+        JOINED.replace("lines 4 and 6", "lines 5 and 7")), correct("--sheet", saved)
     # What is printed is the result: where it cannot be written the command fails, and a stop is a stop.
     with open("/dev/full", "wb") as full:
         result = subprocess.run([str(games.tool), "correct", str(game), "--sheet", str(edited)], stdout=full,
@@ -696,10 +709,12 @@ def sheet_refusals(games, maker):
             ": is not UTF-8 text, and UTF-16 by its look: save the sheet as comma-separated values in UTF-8")
     refused(TABLE, ": is no sheet of shifts: no cell of its first line is hstream-shift-sheet-v1")
     refused("", ": is no sheet of shifts: no cell of its first line is hstream-shift-sheet-v1")
-    # The same of a sheet whose columns a spreadsheet moved, where the first line begins with another cell.
-    moved = as_a_spreadsheet_saves(text, "moved")
-    refused(moved.replace(",", ";"), ": is separated by semicolons: save the sheet as comma-separated values")
-    refused(moved.replace(",", "\t"), ": is separated by tabs: save the sheet as comma-separated values")
+    # The same of a sheet whose columns a spreadsheet moved, where the first line begins with another cell, and
+    # of one with a row put before its first line, which is a row of the file's separators.
+    for way in ("moved", "above"):
+        saved = as_a_spreadsheet_saves(text, way)
+        refused(saved.replace(",", ";"), ": is separated by semicolons: save the sheet as comma-separated values")
+        refused(saved.replace(",", "\t"), ": is separated by tabs: save the sheet as comma-separated values")
     refused(lines[0] + "\n", ": holds no line that names its columns: a sheet's second line does")
     refused(text.replace(",start,", ",begin,"),
             ": line 2 names no column start: a sheet's second line names id, side, number, start and end")

@@ -2224,10 +2224,14 @@ text, and a start moved from 10 to 8 begins at 8.000.
 - Add a row, with `side`, `number`, `start` and `end` and no `id`: he was on
   the ice from here to there.
 - The order of the rows and of the columns, columns of the person's own
-  between them, and empty rows: none of that is read. A spreadsheet moves the
-  cells of a column together, the first line's among them: the format's name,
-  which is written into the column `id`, is found wherever that column
-  stands, and behind an empty cell where a column was put before it.
+  between them, and empty rows, a row put before the first line among them:
+  none of that is read. A spreadsheet moves the cells of a column together,
+  the first line's among them: the format's name, which is written into the
+  column `id`, is found wherever that column stands, and behind an empty cell
+  where a column was put before it. The first line is the first line that
+  holds a cell: a row before it that holds nothing is passed over. The
+  command names a line by its number in the file, so behind such a row each
+  is one further down.
 
 A time is written as seconds (`754`), as minutes and seconds (`12:34`) or as
 hours, minutes and seconds (`0:12:34`), with a fraction of zeros or without.

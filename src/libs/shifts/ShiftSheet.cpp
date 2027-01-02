@@ -223,16 +223,44 @@ bool LineEnd(char character) {
   return character == '\n' || character == '\r';
 }
 
+constexpr std::string_view kMark = "\xef\xbb\xbf"; // a byte order mark, in UTF-8
+
+// Whether a line holds no cell. The reader of the cells is asked, which leaves a record that holds none out, so
+// that the look at a sheet's first line and that reader begin on one line. A spreadsheet saves a row that holds
+// nothing as its separators alone, and a file that is no sheet may be separated by semicolons or tabs: each of
+// the two is taken for a comma here, so that such a file is said to be what it is behind such a row too. A line of
+// semicolons before a sheet separated by commas is passed over here and is a cell to the reader, which then says
+// that the file is no sheet. The mark's bytes are a cell anywhere but where the text begins, and the reader
+// would pass them over at the beginning of what it is given.
+bool HoldsNoCell(std::string_view line) {
+  if (line.substr(0, kMark.size()) == kMark)
+    return false;
+  std::string commas(line);
+  for (char& character : commas)
+    if (character == ';' || character == '\t')
+      character = ',';
+  const auto records = csv::Read(commas);
+  return records.ok() && records->empty();
+}
+
 // What a file is whose first line does not hold the format's name as a sheet's does, where that can be told; OK
-// for one whose first line holds it as a cell between commas. The name is written into the line's first cell,
-// which stands in the column `id`, and a spreadsheet moves the cells of a column together: so it is looked for
-// in every place of the line, and the line may begin with the cells of other columns.
+// for one whose first line holds it as a cell between commas. The first line is the first that holds a cell: a
+// row put before it that holds nothing is passed over, as the reader of the cells passes it over. The name is
+// written into the line's first cell, which stands in the column `id`, and a spreadsheet moves the cells of a
+// column together: so it is looked for in every place of the line, and the line may begin with the cells of
+// other columns.
 absl::Status CheckFirstLine(std::string_view text) {
   if (text.substr(0, 2) == "\xff\xfe" || text.substr(0, 2) == "\xfe\xff" || text.find('\0') != std::string_view::npos)
     return Refuse(std::string("is not UTF-8 text, and UTF-16 by its look") + kSaveAs);
-  if (text.substr(0, 3) == "\xef\xbb\xbf")
-    text.remove_prefix(3);
-  const std::string_view line = text.substr(0, std::min(text.find_first_of("\r\n"), text.size()));
+  if (text.substr(0, kMark.size()) == kMark)
+    text.remove_prefix(kMark.size());
+  std::string_view line = text.substr(0, std::min(text.find_first_of("\r\n"), text.size()));
+  while (line.size() < text.size() && HoldsNoCell(line)) {
+    // Past the line and the character that ends it. Behind a CR the LF of one line end is left, which ends a
+    // line of nothing that the next turn passes over.
+    text.remove_prefix(line.size() + 1);
+    line = text.substr(0, std::min(text.find_first_of("\r\n"), text.size()));
+  }
   const std::string_view format = kSheetFormat;
   bool named = false, semicolons = false, tabs = false;
   for (size_t at = line.find(format); at != std::string_view::npos; at = line.find(format, at + 1)) {
@@ -268,7 +296,7 @@ absl::Status CheckFirstLine(std::string_view text) {
 absl::Status ReadFirstLine(const csv::Record& record, Sheet* sheet) {
   const std::string where = "line " + std::to_string(record.line);
   // The cell that is the format's name, wherever its column stands. A cell in quotes can hold the name and
-  // more, which the look at the text's first line does not see.
+  // more, which the look at the line's text does not see.
   size_t format = 0;
   while (format < record.cells.size() && record.cells[format] != kSheetFormat)
     ++format;

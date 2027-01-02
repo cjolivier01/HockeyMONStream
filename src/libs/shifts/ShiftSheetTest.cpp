@@ -189,9 +189,19 @@ struct Edited {
   //      comma, a quote and a line end; the rows from the last to the first. A spreadsheet moves the cells
   //      of a column together, so the cells of the first line go with their columns: the format's name, which
   //      was written into the first column, stands in the last.
+  //   4  rows that hold nothing put in, each as wide as the widest row, so that such a row is commas alone: two
+  //      before the first line, one between it and the names of the columns, one after every row. The first
+  //      line is the file's third, the names its fifth, and the rows its sixth, eighth and so on.
   std::string Saved(int way = 0) const {
     std::vector<std::vector<std::string>> lines{first};
     lines.insert(lines.end(), rows.begin(), rows.end());
+    if (way == 4) {
+      lines = {{}, {}, first, {}, rows[0]};
+      for (size_t i = 1; i < rows.size(); ++i) {
+        lines.push_back(rows[i]);
+        lines.push_back({});
+      }
+    }
     if (way == 3) {
       size_t columns = first.size();
       for (const auto& row : rows)
@@ -213,12 +223,12 @@ struct Edited {
     std::string text = way == 1 ? "\xef\xbb\xbf" : "";
     for (size_t i = 0; i < lines.size(); ++i) {
       std::vector<std::string> cells = lines[i];
-      if (way == 1)
-        cells.resize(widest + 2);
+      if (way == 1 || way == 4)
+        cells.resize(widest + (way == 1 ? 2 : 0));
       std::string line;
       for (size_t cell = 0; cell < cells.size(); ++cell) {
         std::string written = csv::Cell(cells[cell]);
-        if (way == 2 && written.front() != '"')
+        if (way == 2 && (written.empty() || written.front() != '"'))
           written = "\"" + written + "\"";
         line += (cell == 0 ? "" : ",") + written;
       }
@@ -457,7 +467,7 @@ void TheSheetThatIsWritten() {
 void ASheetThatComesBackAsItWas() {
   const Fixture made;
   const std::string nothing = "nothing | 6 rows: 6 unchanged, 0 moved, 0 given, 0 added; 0 removed";
-  for (int way = 0; way < 4; ++way)
+  for (int way = 0; way < 5; ++way)
     same(made.Comes(made.Sheet(), way), nothing, "A sheet nobody touched, saved way " + std::to_string(way));
   // The list's bounds lie between two seconds and the sheet holds whole ones: what a cell shows stands for
   // the list's own time, however a spreadsheet spells it.
@@ -469,7 +479,7 @@ void ASheetThatComesBackAsItWas() {
   // A cell that shows hours and minutes without seconds is said where it changed, not where it still shows
   // what was written: ten and eleven minutes.
   spelled.Set(5, "start", "0:10:00").Set(5, "end", "12:11:00 AM");
-  for (int way = 0; way < 4; ++way)
+  for (int way = 0; way < 5; ++way)
     same(made.Comes(spelled, way), nothing, "Cells spelled another way, saved way " + std::to_string(way));
   // A row without its id that shows what a row was written with is that row.
   Edited again = made.Sheet();
@@ -589,6 +599,103 @@ void ColumnsThatMoved() {
       "line 1 gives no list_sha256: it is not the first line `hstream-shifts sheet` wrote");
 }
 
+// A row that holds nothing is not read, wherever it stands: a spreadsheet saves a row a person put in as its
+// separators alone, and a sheet's first line is the first line that holds a cell. Way 4 of a saved sheet has such
+// rows before the first line, behind it and among the rows; here are the forms a line without a cell has, before
+// the first line.
+void RowsThatHoldNothing() {
+  const Fixture made;
+  const std::string sheet = made.Printed();
+  const std::string nothing = "nothing | 6 rows: 6 unchanged, 0 moved, 0 given, 0 added; 0 removed";
+  const Edited changed = made.Sheet().Set(2, "start", "500").Remove(5);
+  const std::string statements =
+      "off-shift home:71 900000-960000; on home:17 800000-812500 | 5 rows: 4 unchanged, 1 moved, 0 given, 0 added; "
+      "1 removed";
+  // A text with its lines ended another way.
+  const auto ended = [](std::string text, const std::string& end) {
+    for (size_t at = text.find('\n'); at != std::string::npos; at = text.find('\n', at + end.size()))
+      text.replace(at, 1, end);
+    return text;
+  };
+  const std::vector<std::pair<std::string, std::string>> rows = {
+      {",,,,,,,,", "a row of empty cells"},
+      {"\"\",\"\",\"\"", "a row of empty cells in quotes"},
+      {"", "an empty line"},
+      {" \t , \t", "a line of blanks and tabs"}};
+  const std::vector<std::pair<std::string, std::string>> ends = {{"\n", "LF"}, {"\r\n", "CR LF"}, {"\r", "CR"}};
+  for (const auto& [row, what] : rows)
+    for (const auto& [end, ended_by] : ends)
+      for (const std::string mark : {"", "\xef\xbb\xbf"})
+        for (const int count : {1, 3}) {
+          std::string before;
+          for (int i = 0; i < count; ++i)
+            before += row + "\n";
+          const std::string how = what + ", " + std::to_string(count) + " of it, before the first line; lines ended " +
+              ended_by + (mark.empty() ? "" : ", behind a mark");
+          same(Planned(made.Plan(mark + ended(before + sheet, end))), nothing, "A sheet nobody touched, " + how);
+          same(Planned(made.Plan(mark + ended(before + changed.Saved(), end))), statements, "A changed sheet, " + how);
+        }
+  // The columns moved as well: the line behind the row begins with the cells of other columns.
+  same(
+      Planned(made.Plan(",,,,,,,,,\n" + made.Sheet().Saved(3))),
+      nothing,
+      "A row of empty cells before the first line of a sheet whose columns moved");
+
+  // A line is said by its number in the file: behind lines that hold nothing each is further down.
+  const auto unread = [&](const std::string& text, const std::string& what, const std::string& of) {
+    same(Said(ParseSheet(text).status()), "INVALID_ARGUMENT: " + what, of);
+  };
+  same(
+      made.Comes(made.Sheet().Set(2, "start", "abc"), 4),
+      std::string("INVALID_ARGUMENT: line 8, column start: ") + kNoTime,
+      "A row that cannot be read, among rows that hold nothing");
+  unread(
+      ",,,\n\nhstream-shift-sheet-v1\n",
+      "line 3 gives no list: it is not the first line `hstream-shifts sheet` wrote",
+      "A first line that gives nothing, behind two lines that hold nothing");
+  std::string renamed = sheet;
+  renamed.replace(renamed.find(",start,"), 7, ",begin,");
+  unread(
+      ",,,,,,,,\n" + renamed,
+      "line 3 names no column start: a sheet's second line names id, side, number, start and end",
+      "The names of the columns, behind a row that holds nothing");
+
+  // What a file is that is no sheet is said of it behind such rows too. A row that holds nothing is saved as the
+  // file's separators, which are semicolons or tabs there, with empty pairs of quotes between them where every
+  // cell is put in quotes.
+  const auto separated = [](std::string text, char separator) {
+    std::replace(text.begin(), text.end(), ',', separator);
+    return text;
+  };
+  for (const char* before : {",,,,,,,,\n", "\n", ",,,,,,,,\n\n,,,,,,,,\n", "\"\",\"\",\"\"\n"}) {
+    unread(
+        separated(before + sheet, ';'),
+        "is separated by semicolons: save the sheet as comma-separated values",
+        "Semicolons, behind lines that hold nothing");
+    unread(
+        separated(before + sheet, '\t'),
+        "is separated by tabs: save the sheet as comma-separated values",
+        "Tabs, behind lines that hold nothing");
+  }
+
+  // A line that holds a cell is the first line, and what stands behind it is not looked at: behind a title, a
+  // file separated by semicolons is said to be no sheet, and not to be separated by them. A mark's bytes on a
+  // line of their own are such a line: they are a mark only where the text begins.
+  const std::string no_sheet = "is no sheet of shifts: no cell of its first line is hstream-shift-sheet-v1";
+  unread(
+      separated("Shifts of game-a,,,,,,,,\n" + sheet, ';'), no_sheet, "A title before a sheet separated by semicolons");
+  unread(
+      "\n\xef\xbb\xbf\n" + separated(sheet, ';'),
+      no_sheet,
+      "A mark's bytes on a line of their own before a sheet separated by semicolons");
+  // A line of semicolons before a sheet separated by commas holds no cell to the look, which passes over it, and
+  // is a cell to the reader of the cells, whose first line it is: that reader says what the file is.
+  unread(";;;;;;;;\n" + sheet, no_sheet, "A line of semicolons before a sheet separated by commas");
+  // Lines that hold nothing and no line behind them, with a line end after the last and without.
+  for (const char* alone : {",,,\n,,,\n", ",,,\n,,,", "\r\n\r\n", "\n", " ", ","})
+    unread(alone, no_sheet, "Lines that hold nothing, alone");
+}
+
 void EachKindOfChange() {
   const Fixture made;
   const auto comes = [&](const Edited& edited, const std::string& wanted, const std::string& what) {
@@ -596,6 +703,7 @@ void EachKindOfChange() {
     // A spreadsheet's way of saving changes nothing of it.
     same(made.Comes(edited, 1), wanted, what + ", saved with a byte order mark and CR LF");
     same(made.Comes(edited, 2), wanted, what + ", saved with every cell in quotes");
+    same(made.Comes(edited, 4), wanted, what + ", saved with rows that hold nothing put in");
   };
   comes(
       made.Sheet().Set(2, "start", "500"),
@@ -1767,6 +1875,7 @@ int main() {
   TheSheetThatIsWritten();
   ASheetThatComesBackAsItWas();
   ColumnsThatMoved();
+  RowsThatHoldNothing();
   EachKindOfChange();
   WhatTheListThenShows();
   RowsWithoutTheirIds();
