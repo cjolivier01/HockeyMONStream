@@ -7397,10 +7397,22 @@ later. An NVIDIA run records the start that was asked for alone. See
 
 The scan of shift detection (`hstream-shifts scan`, `docs/shift-detection.md`)
 reads published files on the CPU and is the same program in a ROCm build. An
-AMD run's archive has a key picture once a second, where an NVIDIA run's has
-2.1: a scan of it has half the instants and says so in a warning, and what
-that costs a solver was measured on NVIDIA archives taken at every second key
-picture, not on an AMD run's.
+AMD run's archive has a key picture once a second, where an NVIDIA run's HEVC
+archive has 2.1: a scan of it has half the instants and says so in a warning,
+and what that costs a solver was measured on NVIDIA archives taken at every
+second key picture, not on an AMD run's. What a run drew into its picture,
+whether it was cropped and where its scoreboard stood, a scan reads in the
+launch the run archived. The AMD launcher archives its settings as the layers
+were merged (`program/ProgramRunConfiguration`) and resolves what the cropper
+is given when it starts, where the NVIDIA configurator archives the cropper's
+keys as the run used them. So of an AMD run's launch the scan reads the
+canonical settings (`plot`, `apply_camera.crop_output_image`,
+`rink.scoreboard`) and every place of the cropper's section, and takes a
+switch for on where any of them turns it on: a launch whose layers contradict
+each other can be refused where its run drew nothing or was cropped. The
+document has the rule under "Digits the run drew". No AMD run's archive was
+scanned: `shift_overlays_test` holds the reading to the launcher's own
+resolvers.
 
 Its number reader (`shifts/NumberReader.*`) has no GPU in it either. A ROCm
 build compiles the same

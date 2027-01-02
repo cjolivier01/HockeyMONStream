@@ -97,8 +97,11 @@ The run's **origin**, the game time of its first sample, comes from the first so
 ### What it takes of a run
 
 - **Instants.** Every key picture of the archive that lies at least `minimum_look_interval_ms` after the
-  last one taken. An NVIDIA run's archive has a key picture every half second and, every 256 frames, one
-  that comes 267 ms after the last, which gives 2.1 instants a second; an AMD run's has one a second.
+  last one taken. An NVIDIA run's HEVC archive has a key picture every half second and, every 256 frames,
+  one that comes 267 ms after the last, which gives 2.1 instants a second; an AMD run's has one a second.
+  The H.264 4K copy of an NVIDIA run that prefers H.264 (`video_out.prefer_h264`) lists its IDR pictures
+  alone as key pictures, one every 256 frames: 0.23 instants a second, which is fewer than a scan takes
+  ("What it refuses, and what it warns of").
 - **Looks.** A look is one tracked box at one instant: every box the telemetry has for the instant's sample,
   in its order. The box stays in canvas pixels, as telemetry has it. The scan adds where it lies in the
   picture: the box moved and scaled by the sample's Program camera, and where the Program picture is turned
@@ -129,7 +132,10 @@ the evidence counts them (`instants.before_camera`) and those after the first ca
 
 The looks, the velocities and the colours are computed as the scanner was that the detection was measured
 with, operation for operation: the same sums in the same order, single precision where it had single
-precision. The colour needs OpenCV's eight-bit conversions to CIELAB and to HSV, which are integer tables;
+precision. One number is not: the place of a box in a turned picture, whose centre the shared mapping turns
+(`recording/ProgramView.h`, above) in its own order of operations. It is the measured scanner's to within
+1e-8 of a pixel, and the shares of such a box to within 1e-6, which is what `shift_looks_test` holds.
+The colour needs OpenCV's eight-bit conversions to CIELAB and to HSV, which are integer tables;
 `ShiftColour.cpp` has them, equal to OpenCV 4.14 on every one of the 16,777,216 colours, so the library
 links no OpenCV. The three libraries are compiled with `-ffp-contract=off`.
 
@@ -161,10 +167,14 @@ archived in its database for them (`ShiftLaunch.*`).
 
 - **Refused**: a launch that drew boxes on its players (`plot-player-tracking`), the play tracker's marks
   (`plot-play-tracking`), an analytics layer whose feature ran (`player-analytics.draw-pose`, `draw-jerseys`,
-  `draw-actions`, `draw-teams`), or burnt a rink map in (`output.rink-map.enable`). Digits drawn there would
-  be read as sweater numbers. `--allow-drawn-picture` scans such a run on a person's word, and the evidence
-  says so (`allowed.drawn_picture`).
-- **Refused**: a run launched without the Program crop (`no-crop`). Its picture is the whole canvas.
+  `draw-actions`, `draw-teams`), or burnt a rink map in (`output.rink-map.enable`); a launch with the sample
+  application's own drawing element on (`pipeline.osd.enable`), which stands before the sinks and draws every
+  object's box and label; and a launch that hands the cropper its private settings as one text
+  (`plugin-private-config`), which a scan does not take apart. Digits drawn there would be read as sweater
+  numbers. `--allow-drawn-picture` scans such a run on a person's word, and the evidence says so
+  (`allowed.drawn_picture`).
+- **Refused**: a run launched without the Program crop (`no-crop`). Its picture is the whole canvas. The
+  refusal names the key that says so.
 - **Marked**: a read whose band meets the brand mark's rectangle or the scoreboard's is stored with
   `overlay = 1`. Each rectangle is an upper bound made from the launch: the brand mark at the lower right,
   always; a real board at its projected size and scale; a generated scoreboard at the largest its zoom
@@ -173,6 +183,40 @@ archived in its database for them (`ShiftLaunch.*`).
   read does not count in the summary a scan prints, and a solver is to leave it out.
 - A run that archived no launch says nothing of all this: the brand mark's place is marked and no other, and
   a warning says that a scoreboard's digits would be read.
+
+The keys above are the cropper's, `resolved.pipeline.hmplaycropper.<key>`. A launch can state each in up to
+six places of that section: under its own name, and under the same name among the section's `properties` and
+`private-properties`, each spelled with dashes or with underscores. Which of them a run used depends on the
+launcher that started it, and the two launchers archive different documents.
+
+- **The configurator's document**, which the NVIDIA application archives. Before it archives, the
+  configurator maps the canonical settings onto the cropper's keys: `plot.debug_play_tracker` with
+  `plot.plot_individual_player_tracking` onto `plot-player-tracking`, and with `plot.plot_moving_boxes` onto
+  `plot-play-tracking`; `apply_camera.crop_output_image` onto `no-crop`, the other way round; the scale, the
+  projected size and the position of `rink.scoreboard` onto the scoreboard's keys. The application reads a
+  key of the section under either spelling and hands the cropper the section's `private-properties` after
+  its own keys, where the last entry wins. So a switch is on where a place of the section turns it on, and a
+  canonical setting is read only for a setting that no place of the section states. Where two places state
+  the scoreboard's scale, size or position differently, the one that marks more is taken, as below. The
+  Program output's size is the section's `output-width` and `output-height`; where two places state a side
+  differently, none is stated, and the rectangles are shares of the picture's own size, which are the larger
+  ones.
+- **The AMD launcher's document** (`program/ProgramRunConfiguration`), which a scan tells by its
+  `input-layers.defaults`. It holds the settings as the launch's layers were merged: nothing is mapped onto
+  the cropper's section, and the launcher resolves what its cropper is given when it starts, from the
+  canonical setting and the section's places, by the layer that wrote each. A scan does not repeat that
+  resolution. Every place counts, the canonical one among them: a switch is on where any of them turns it on;
+  the scoreboard's scale is the largest stated; a projected size or a position that two places state
+  differently is read as the whole width or height and as the whole top; and where one of those three has a
+  place without a value, the structural defaults' setting joins, which is what that launcher takes for it. The
+  document does not hold the size of the Program output its run resolved, so its rectangles are shares of the
+  picture's own size. A launch whose layers contradict each other, the crop off in one place and on in
+  another, can therefore be read as drawn, or as uncropped, where its run was not. Such a run is refused, and
+  a run that is read as uncropped has no word of a person's that scans it. No AMD run was scanned: this
+  reading is held to the launcher's own functions (`shift_overlays_test`), not to a recording.
+- **A document of another kind**, one without the schema `hstream-run-configuration-v1` or without its
+  settings under `resolved`, is not read, whatever it says: a warning says that such a document was archived,
+  and the run is scanned as one that archived no launch.
 
 ### What it refuses, and what it warns of
 
@@ -186,17 +230,22 @@ Refused by name, with status 65, before a picture is read:
 - an archive that cannot be the run's: too few or too many pictures, a picture whose time is not its
   sample's;
 - an archive whose stream may show its pictures in another order than it stores them;
-- an archive that gives fewer looks a second than `refuse_below_looks_per_second`, 0.75;
+- an archive that gives fewer looks a second than `refuse_below_looks_per_second`, 0.75. The H.264 4K copy
+  of an NVIDIA run that prefers H.264 is such an archive: a scan passes it over by name and takes the run's
+  master where the game holds one, and ends with this refusal where it holds none;
 - a run with no origin and no `--game-start`;
 - a launch that drew into its picture, a launch without the Program crop, a launch configuration that
   cannot be read;
 - a run none of whose instants has a Program camera and a rotation;
 - a run whose play cannot be estimated: no tracked box keeps its id for half a second, or nobody moves;
 - a run whose list could not be written: a solve copies the game's id as the run recorded it, the file
-  names of the database and of the archive and the names of the cameras' chapters into the run's shift list,
-  and a list holds text in UTF-8 and file names without a path. The scan asks the list's own rules of those
-  names where it starts, before it opens a model, and says `a shift list cannot state this run: ` with the
-  rule, as `game_id must be UTF-8`. A game whose directory is named in another encoding is such a run;
+  names of the database and of the archive, the names of the cameras' chapters and each camera's start into
+  the run's shift list, and a list holds text in UTF-8, file names without a path and a start on one line.
+  The scan asks the list's own rules of them before it says that it scans: of the game's id and the two file
+  names once it has found the run's files, before it opens a model; of what the launch states, the chapters
+  and the starts, once it knows what it is bound to, which is after the reader's model is opened. It says
+  `a shift list cannot state this run: ` with the rule, as `game_id must be UTF-8`. A game whose directory
+  is named in another encoding is such a run;
 - work of the same run that was begun under other conditions (below).
 
 With status 69, as something that is missing: what the game does not hold, which is a telemetry database
@@ -217,7 +266,8 @@ Warned of, on standard error, and scanned:
 - a detector that was a BF16 engine, whose boxes lie on a coarse lattice;
 - a frame rate the play model was not fitted on;
 - instants without a place in the picture after the run's first camera row;
-- a picture the run drew into, scanned on a person's word; a run that archived no launch.
+- a picture the run drew into, scanned on a person's word; a run that archived no launch, or a launch
+  document of a kind a scan does not read.
 
 ### Where the work is written
 
@@ -239,8 +289,9 @@ look interval, the scanner's version, what the launch drew. Work is committed ev
   is within a second or two. The scan commits what it has and ends with status 130 and the work file's
   place. Stopped during the pass over the telemetry it has written nothing.
 - **`scan` again**, with the same `--work-dir` where one was given, goes on after the last instant that was
-  kept, under the same binding. It reads the telemetry again and decodes no picture twice. Work is kept on
-  the host that made it: a scan begun on one host is not gone on with on another.
+  kept, under the same binding. It reads the telemetry again and decodes no picture of an instant that was
+  kept; the pictures the stopped scan had decoded ahead of its last instant are decoded again. Work is kept
+  on the host that made it: a scan begun on one host is not gone on with on another.
 - **Other conditions.** Work of the same run under another binding (another archive, other settings, another
   reader) is not continued and not removed: the scan says where it is and which key differs. `--restart`
   drops the run's work and scans anew.
@@ -282,7 +333,8 @@ HSTREAM_SHIFTS stage=scan done=3859 total=7718
 ```
 
 and, when it has published, how many instants and looks it stored and how many the gate kept, the evidence
-file and its size, what this run of the command added and how long each stage took, the peak memory, and
+file and its size, what this run of the command added and how long each stage took, the peak memory as it
+stood before the evidence was read back for the list that follows (the process can hold more after that), and
 the numbers that were read most with the looks that read each: a look counts for the number its surer band
 read, where that read's confidence is at least `summary_confidence`, 0.65, and it is not marked. That list
 is what a roster is typed from. Warnings and refusals go to standard error, and so does one line before
@@ -332,11 +384,11 @@ them, which the baseline's comments give beside each key:
 - `routes`, the 4K copy and then the master: the 4K copy holds 94% of the reads the run's stitched archive
   gives, and it is the kind whose whole-game scans were measured. The master is the same picture at four
   times the decoding.
-- `minimum_look_interval_ms`, 250: every key picture of an NVIDIA run's archive is taken, also the one that
-  comes 267 ms after the last ("What it takes of a run").
+- `minimum_look_interval_ms`, 250: every key picture of an NVIDIA run's HEVC archive is taken, also the one
+  that comes 267 ms after the last ("What it takes of a run").
 - `warn_below_looks_per_second`, 1.9, and `refuse_below_looks_per_second`, 0.75: with every second key
-  picture of an NVIDIA run's archive, 1.05 looks a second, a solver's score was 3 to 4 points lower; with
-  every fourth, 0.53 looks a second, it was 9 to 11 points lower.
+  picture of an NVIDIA run's HEVC archive, 1.05 looks a second, a solver's score was 3 to 4 points lower;
+  with every fourth, 0.53 looks a second, it was 9 to 11 points lower.
 - `bands`: both are read and a solver takes the surer answer. With the torso alone its score was 4 to 7
   points lower, with the narrower band alone about one.
 - `gate.share`, 0.5: the better half of the looks holds about nine in ten of the reads that count, 90.7 to
@@ -370,7 +422,8 @@ pictures.
 Two later builds scanned the same game whole and wrote the same evidence, byte for byte. One took 14 minutes
 16 s of wall time, 11.4 s of them for the pass over the telemetry, 6,264 s of CPU and 766 MB at its peak. The
 other, with the scan in the program the tool starts, took 15 minutes 50 s, 1.0 s of them for that pass,
-7,005 s of CPU and 763 MB.
+7,005 s of CPU and 801 MB at its peak. The three peaks are the system's count for the process; that last
+scan's own line said 763 MB, before it read the evidence back.
 
 Publishing is a copy of the evidence into the game, with one sync of the copy: 0.1 s onto the local disk
 above. Onto a network share, the desktop's home on a file server, over NFS, the same 83 MB were published in
@@ -450,7 +503,13 @@ Made-up data alone: no recording, no model's file.
   width or half a height to an edge, and a half is exact.
 - `shift_overlays_test`: the brand mark's rectangle holds everything the product's own drawing code emits
   for it, and the scoreboard's bound everything the generated scoreboard emits, over sizes, scales, names
-  and positions; and what a launch configuration is read as.
+  and positions; and what a launch configuration is read as, in each of the two documents. The
+  configurator's is text, key by key and place by place. The AMD launcher's is made by that launcher's own
+  functions (`ResolveProgramConfiguration`, `ProgramRunConfiguration`) from the shipped baseline and a
+  structural file, with settings in the user's, the game's and the launch's layer, and what is read of it is
+  held to what the launcher's resolvers hand the cropper for the same launch: what the cropper is told to
+  draw is read as drawn, a cropper without the crop as one, and the scoreboard it is given lies inside the
+  rectangle a scan marks.
 - `shift_scan_settings_test`, `shift_work_directory_test`: each key of the baseline, missing and wrong; the
   thread budget; which directory qualifies, with made-up answers for what file system a directory is on. The
   place whose per-user directory cannot be made says SKIPPED where the test runs as root, for whom every
