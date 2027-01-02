@@ -1445,6 +1445,54 @@ void Fitted() {
           "home:17 has no shift to cut: of 1 shift, 1 with no picture in the archive that a cut can begin on",
           "why nothing is cut");
   }
+  // A stay over a long stoppage whose two pieces can both be begun: a stay of 10 to 52 s over play from 0 to
+  // 20 s and from 40 to 60 s, where a stoppage of 10 s is allowed. Each piece is a range, 18 s and 20 s long,
+  // and the stay is one clip: it begins with the first piece, in that piece's range, and is as long as the two
+  // pieces together. Its chapter stands where it begins, and the sidecar keeps its rules. Once in an archive
+  // whose ranges begin where they are asked to, and once where each begins a second early.
+  for (const bool early : {false, true}) {
+    const fs::path game = NewGame(early ? Sparse() : Dense());
+    ShiftList list = Imported({{10000, 52000}});
+    list.play = std::vector<Span>{{0, 20000}, {40000, 60000}};
+    list.play_source = "made-up";
+    SaveList(game, list);
+    VideoSettings settings = Video();
+    settings.maximum_stoppage_ms = 10000;
+    const auto plan = PlanOf(game, settings);
+    const std::string where = early ? ", ranges a second early" : "";
+    expect(plan.ok(), "A stay over a long stoppage, both pieces cut" + where + ": " + Said(plan.status()));
+    if (!plan.ok())
+      continue;
+    same(
+        Ranges(plan->sidecar),
+        early ? "6000-25000@0 36000-57000@19000" : "7000-25000@0 37000-57000@18000",
+        "a range a piece" + where);
+    same(
+        Clips(plan->sidecar),
+        early ? "1@1000/0" : "1@0/0",
+        "the clip begins with the first piece, in its range" + where);
+    expect(plan->unstartable == 0 && plan->clips.clips.size() == 1, "The stay is one clip" + where);
+    if (plan->clips.clips.size() != 1)
+      continue;
+    const Clip& clip = plan->clips.clips[0];
+    expect(clip.start_ms == 7000 && clip.range == 0, "The clip begins where its first piece does" + where);
+    expect(
+        clip.length_ms == 38000,
+        "The clip is as long as its two pieces together" + where + ": " + std::to_string(clip.length_ms));
+    expect(
+        clip.pieces.size() == 2 && clip.pieces[0].start_ms == 7000 && clip.pieces[0].end_ms == 25000 &&
+            clip.pieces[1].start_ms == 37000 && clip.pieces[1].end_ms == 57000,
+        "Its pieces are the two that were cut" + where);
+    expect(
+        plan->splice.chapters.size() == 1 && plan->splice.chapters[0].at_ns == (early ? 1'000'000'000 : 0),
+        "Its chapter stands where it begins in the video" + where);
+    expect(
+        GameTimeAt(plan->sidecar, plan->sidecar.clips[0].at_ms) == 7000,
+        "The clip's place in the video is the game time it begins at" + where);
+    VideoSidecar stamped = plan->sidecar;
+    stamped.created_utc = kStamp;
+    same(Said(ValidateVideoSidecar(stamped)), "OK", "the sidecar of a clip whose pieces lie in two ranges" + where);
+  }
   // A stay that a long stoppage cuts in two pieces, which lie in two ranges, with the baseline's lead-in, tail
   // and longest stoppage, in an archive with an IDR picture every eight seconds. Its first piece, six seconds
   // right after time a person removed, holds no picture to begin on and goes. The shift is in the video all the
