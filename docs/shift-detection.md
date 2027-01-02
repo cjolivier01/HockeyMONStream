@@ -165,16 +165,30 @@ that was read and showed no number, which has its rows with an empty text.
 A Program picture holds things that are not players. The scan reads the launch configuration the run
 archived in its database for them (`ShiftLaunch.*`).
 
-- **Refused**: a launch that drew boxes on its players (`plot-player-tracking`), the play tracker's marks
-  (`plot-play-tracking`), an analytics layer whose feature ran (`player-analytics.draw-pose`, `draw-jerseys`,
-  `draw-actions`, `draw-teams`), or burnt a rink map in (`output.rink-map.enable`); a launch with the sample
-  application's own drawing element on (`pipeline.osd.enable`), which stands before the sinks and draws the
-  boxes and labels of the objects it is given; and a launch that hands the cropper its private settings as
-  one text (`plugin-private-config`), which a scan does not take apart. Digits drawn there would be read as
-  sweater numbers. `--allow-drawn-picture` scans such a run on a person's word, and the evidence says so
+- **Refused**: a launch that drew boxes on its players (`plot-player-tracking`) or an analytics layer whose
+  feature ran (`player-analytics.draw-pose`, `draw-jerseys`, `draw-actions`, `draw-teams`), or burnt a rink
+  map in (`output.rink-map.enable`); a launch with the sample application's own drawing element on
+  (`pipeline.osd.enable`), which stands before the sinks and draws the boxes and labels of the objects it is
+  given; and a launch whose play tracker was told to show (`show` in the play tracker's section, which the
+  NVIDIA application's `--show-playtracker` sets). With its `show` on, the play tracker draws what each frame
+  carries as drawing into the panorama, in place, and the Program picture is cut out of that panorama: the
+  play tracker's own marks are in it where its `draw` is on. A scan does not ask what the frames carried: a
+  launch with that `show` on counts as drawn, and so does one that hands the play tracker its private settings
+  as one text (`plugin-private-config`), which can say the same. The configurator switches that `show` off for
+  an encoding job (`--encode-job`). Digits drawn there would be read as sweater numbers.
+  `--allow-drawn-picture` scans such a run on a person's word, and the evidence says so
   (`allowed.drawn_picture`).
-- **Refused**: a run launched without the Program crop (`no-crop`). Its picture is the whole canvas. The
-  refusal names the key that says so.
+- **Refused, whatever a person allows**: a run launched without the Program crop (`no-crop`), whose picture
+  is the whole canvas; the refusal names the key that says so. And a run whose launch handed the cropper its
+  private settings as one text (`plugin-private-config`): in the NVIDIA application that text stands in
+  place of the section's keys, the crop's and the scoreboard's among them, and a scan does not take it
+  apart. Nothing then says whether the picture was cropped, whether the cropper drew the players' boxes into
+  it or where its scoreboard stood.
+- **Not read**: the cropper's `plot-play-tracking`. It is the switch of the window that the cropper's own
+  `show` opens, in which the cropper draws the play tracker's marks over a copy of the panorama; nothing of
+  it is in the Program picture. The canonical switches that map onto it, `plot.debug_play_tracker` and
+  `plot.plot_moving_boxes`, also turn the play tracker's `draw` on, with which the marks are attached to
+  each frame. Neither is read for the marks; the first is read for the boxes, which it switches on too.
 - **Marked**: a read whose band meets the brand mark's rectangle or the scoreboard's is stored with
   `overlay = 1`. Each rectangle is an upper bound made from the launch: the brand mark at the lower right,
   always; a real board at its projected size and scale; a generated scoreboard at the largest its zoom
@@ -184,23 +198,27 @@ archived in its database for them (`ShiftLaunch.*`).
 - A run that archived no launch says nothing of all this: the brand mark's place is marked and no other, and
   a warning says that a scoreboard's digits would be read.
 
-The keys above are the cropper's, `resolved.pipeline.hmplaycropper.<key>`. A launch can state each in up to
-six places of that section: under its own name, and under the same name among the section's `properties` and
-`private-properties`, each spelled with dashes or with underscores. Which of them a run used depends on the
-program that started it: the configurator and the AMD launcher archive different documents.
+Of the keys above the cropper's are `plot-player-tracking`, `plugin-private-config`, `no-crop`, and for the
+scoreboard `show-scoreboard` and its scale, projected size and position, under
+`resolved.pipeline.hmplaycropper`; the play tracker's are `show` and `plugin-private-config`, under
+`resolved.pipeline.ds-playtracker`. A launch can state each of them in up to six places of its section: under
+its own name, and under the same name among the section's `properties` and `private-properties`, each
+spelled with dashes or with underscores. The analytics' keys, the rink map's and the drawing element's are
+read in one place each. Which of the places a run used depends on the program that started it: the
+configurator and the AMD launcher archive different documents.
 
-- **The configurator's document**, which the NVIDIA application archives. Before it archives, the
-  configurator maps the canonical settings onto the cropper's keys: `plot.debug_play_tracker` with
+- **The configurator's document**, which the NVIDIA application archives. Before it archives, the configurator
+  maps the canonical settings onto the cropper's keys: `plot.debug_play_tracker` with
   `plot.plot_individual_player_tracking` onto `plot-player-tracking`, and with `plot.plot_moving_boxes` onto
   `plot-play-tracking`; `apply_camera.crop_output_image` onto `no-crop`, the other way round; the scale, the
-  projected size and the position of `rink.scoreboard` onto the scoreboard's keys. The application reads a
-  key of the section under either spelling and hands the cropper the section's `private-properties` after
-  its own keys, where the last entry wins. So a switch is on where a place of the section turns it on, and a
-  canonical setting is read only for a setting that no place of the section states. Where two places state
-  the scoreboard's scale, size or position differently, the one that marks more is taken, as below. The
-  Program output's size is the section's `output-width` and `output-height`; where two places state a side
-  differently, none is stated, and the rectangles are shares of the picture's own size, which are the larger
-  ones.
+  projected size and the position of `rink.scoreboard` onto the scoreboard's keys. The application reads a key
+  of the cropper's section or of the play tracker's under either spelling and hands the element the section's
+  `private-properties` after its own keys, where the last entry wins. So a switch is on where a place of its
+  section turns it on, and a canonical setting is read only for a setting that no place of the section states.
+  Where two places state the scoreboard's scale, size or position differently, the one that marks more is
+  taken, as below. The Program output's size is the section's `output-width` and `output-height`; where two
+  places state a side differently, none is stated, and the rectangles are shares of the picture's own size,
+  which are the larger ones.
 - **The AMD launcher's document** (`program/ProgramRunConfiguration`), which a scan tells by its
   `input-layers.defaults`. It holds the settings as the launch's layers were merged: nothing is mapped onto
   the cropper's section, and the launcher resolves what its cropper is given when it starts, from the
@@ -212,8 +230,10 @@ program that started it: the configurator and the AMD launcher archive different
   document does not hold the size of the Program output its run resolved, so its rectangles are shares of the
   picture's own size. A launch whose layers contradict each other, the crop off in one place and on in
   another, can therefore be read as drawn, or as uncropped, where its run was not. Such a run is refused, and
-  a run that is read as uncropped has no word of a person's that scans it. No AMD run was scanned: this
-  reading is held to the launcher's own functions (`shift_overlays_test`), not to a recording.
+  a run that is read as uncropped has no word of a person's that scans it. The play tracker's section is
+  not read in this document: the AMD launcher gives its play tracker no `show`, whatever the document states,
+  so no archive of its runs holds the play tracker's marks. No AMD run was scanned: this reading is held to
+  the launcher's own functions (`shift_overlays_test`), not to a recording.
 - **A document of another kind**, one without the schema `hstream-run-configuration-v1` or without its
   settings under `resolved`, is not read, whatever it says: a warning says that such a document was archived,
   and the run is scanned as one that archived no launch.
@@ -234,8 +254,8 @@ Refused by name, with status 65, before a picture is read:
   of an NVIDIA run that prefers H.264 is such an archive: a scan passes it over by name and takes the run's
   master where the game holds one, and ends with this refusal where it holds none;
 - a run with no origin and no `--game-start`;
-- a launch that drew into its picture, a launch without the Program crop, a launch configuration that
-  cannot be read;
+- a launch that drew into its picture, a launch without the Program crop, a launch that handed the cropper
+  its private settings as one text, a launch configuration that cannot be read;
 - a run none of whose instants has a Program camera and a rotation;
 - a run whose play cannot be estimated: no tracked box keeps its id for half a second, or nobody moves;
 - a run whose list could not be written: a solve copies the game's id as the run recorded it, the file
@@ -507,9 +527,10 @@ Made-up data alone: no recording, no model's file.
   configurator's is text, key by key and place by place. The AMD launcher's is made by that launcher's own
   functions (`ResolveProgramConfiguration`, `ProgramRunConfiguration`) from the shipped baseline and a
   structural file, with settings in the user's, the game's and the launch's layer, and what is read of it is
-  held to what the launcher's resolvers hand the cropper for the same launch: what the cropper is told to
-  draw is read as drawn, a cropper without the crop as one, and the scoreboard it is given lies inside the
-  rectangle a scan marks.
+  held to what the launcher's resolvers hand the cropper for the same launch: boxes the cropper is told to
+  draw are read as drawn, a cropper without the crop as one, and the scoreboard it is given lies inside the
+  rectangle a scan marks. The entries the launcher makes for its cropper and its play tracker name no `show`
+  in any of those launches: the play tracker draws into the panorama under its own `show` alone.
 - `shift_scan_settings_test`, `shift_work_directory_test`: each key of the baseline, missing and wrong; the
   thread budget; which directory qualifies, with made-up answers for what file system a directory is on. The
   place whose per-user directory cannot be made says SKIPPED where the test runs as root, for whom every

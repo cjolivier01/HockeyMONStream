@@ -7406,10 +7406,14 @@ launch the run archived. The AMD launcher archives its settings as the layers
 were merged (`program/ProgramRunConfiguration`) and resolves what the cropper
 is given when it starts, where the NVIDIA configurator archives the cropper's
 keys as the run used them. So of an AMD run's launch the scan reads the
-canonical settings (`plot`, `apply_camera.crop_output_image`,
-`rink.scoreboard`) and every place of the cropper's section, and takes a
-switch for on where any of them turns it on: a launch whose layers contradict
-each other can be refused where its run drew nothing or was cropped. The
+canonical settings (`plot.debug_play_tracker` and
+`plot.plot_individual_player_tracking` for the players' boxes,
+`apply_camera.crop_output_image`, `rink.scoreboard`) and every place of the
+cropper's section, and takes a switch for on where any of them turns it on: a
+launch whose layers contradict each other can be refused where its run drew
+nothing or was cropped. It reads nothing for the play tracker's marks: this
+launcher gives neither its play tracker nor its cropper a `show`, and no
+archive of its runs holds them. The
 document has the rule under "Digits the run drew". No AMD run's archive was
 scanned: `shift_overlays_test` holds the reading to the launcher's own
 resolvers.
