@@ -578,6 +578,22 @@ void Launches() {
       "      output-width: 7678\n      output-height: 4320\n",
       "      output-width: 65536\n      output-height: 65536\n");
   Check(largest.output_width == 65536 && largest.output_height == 65536, "the largest output a launch states");
+  // The application takes the last of the key's two spellings and sets the section's typed properties after
+  // it: a side that two places state differently is stated by neither, and one they state alike is stated.
+  const std::string sides = "      output-width: 7678\n      output-height: 4320\n";
+  for (const char* second :
+       {"      output_width: 1280\n",
+        "      properties:\n        output-width: 1280\n",
+        "      properties:\n        output_height: 720\n",
+        "      output_height:\n"}) {
+    const RunLaunch two = Changed(sides, sides + second);
+    Check(
+        two.output_width == 0 && two.output_height == 0 && two.overlay_keys.rfind("output=unstated ", 0) == 0,
+        std::string("an output whose side stands a second time as `") + second + "` states no size");
+  }
+  const RunLaunch alike =
+      Changed(sides, sides + "      output_width: 7678\n      properties:\n        output-height: 4320\n");
+  Check(alike.output_width == 7678 && alike.output_height == 4320, "two places that state one size state it");
 
   // What a launch drew, each by its key.
   const auto drew = [](const std::string& from, const std::string& to) { return Drew(Changed(from, to)); };

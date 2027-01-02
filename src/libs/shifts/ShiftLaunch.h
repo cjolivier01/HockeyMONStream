@@ -59,8 +59,8 @@ struct RunLaunch {
   std::vector<std::string> drew;
   ScoreboardLaunch scoreboard;
   // The Program output's size (`output-width`, `output-height` of the cropper in the configurator's
-  // document); 0 where the launch states none, and for the AMD launcher's document, which does not hold the
-  // size its run resolved.
+  // document); 0 where the launch states none, where two places of the section state a side differently, and
+  // for the AMD launcher's document, which does not hold the size its run resolved.
   int output_width = 0, output_height = 0;
   // The launch keys the rectangles are made from, as one line for the evidence. It holds no team's name.
   std::string overlay_keys;

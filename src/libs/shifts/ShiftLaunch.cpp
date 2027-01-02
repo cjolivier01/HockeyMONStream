@@ -46,8 +46,7 @@ std::string Text(const YAML::Node& node) {
 }
 
 // A whole number of 64 bits, written in decimal digits with or without a sign.
-std::optional<int64_t> Whole(const YAML::Node& node) {
-  const std::string text = Text(node);
+std::optional<int64_t> Whole(const std::string& text) {
   size_t at = 0;
   const bool negative = !text.empty() && text[0] == '-';
   at += negative;
@@ -61,6 +60,9 @@ std::optional<int64_t> Whole(const YAML::Node& node) {
     value = value * 10 + (digit - '0');
   }
   return negative ? -value : value;
+}
+std::optional<int64_t> Whole(const YAML::Node& node) {
+  return Whole(Text(node));
 }
 
 // The last part of a path: a launch names files where they stood on the host that ran it.
@@ -294,8 +296,17 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
     board.team_icon = !Text(At(settings, {"teams", "home", "icon"})).empty() ||
         !Text(At(settings, {"teams", "away", "icon"})).empty();
   }
-  // The AMD launcher resolves its output's size when it starts, and its document does not hold it.
-  const auto width = Whole(At(cropper, {"output-width"})), height = Whole(At(cropper, {"output-height"}));
+  // The Program output's size, where the cropper's section states one width and one height. The application
+  // takes the last of its own key's two spellings and sets the section's `properties` after that, so places
+  // that differ state no size here: the picture's own stands in, which gives the larger rectangles. The AMD
+  // launcher resolves its output's size when it starts, and its document does not hold it.
+  const auto side = [&](const char* name) -> std::optional<int64_t> {
+    Texts texts;
+    for (const Stated& place : Places(cropper, name))
+      texts.Add(place.value);
+    return texts.values.size() == 1 && !texts.without_value ? Whole(texts.values[0]) : std::nullopt;
+  };
+  const auto width = side("output-width"), height = side("output-height");
   if (!launch.amd_launcher && width && height && *width > 0 && *height > 0 && *width <= 65536 && *height <= 65536) {
     launch.output_width = static_cast<int>(*width);
     launch.output_height = static_cast<int>(*height);
