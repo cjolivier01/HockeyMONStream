@@ -1858,18 +1858,22 @@ runs, below, do not tell the two orders apart: the test's checks of all 39 pass 
 And it holds the rows the same way. The decoder adds a row of values with `LineupSum` at seven places.
 One of them, what a step's reads say for a team that is one set, is among the games above. For each of
 the other six there is a game in which the row added one value after the other is another double, and a
-set, a score or an affinity that is worked out by hand turns on it. A set's row by age: teams of nine,
-ten, twelve and thirteen skaters that nobody reads, each in a period that is two steps of play, where a
-set's score is minus the second step's seconds times its row; the sets do not end level, and the decoder's
-set is the first of the best, which is not the first set. The silence of a set's players, a player's read
+set, a score or an affinity that is worked out by hand turns on it. A set's row by age, which the decoder
+adds where nobody changes on the fly and where nobody changes at a stoppage: teams that nobody reads,
+whose sets' scores hold those rows and nothing else. Four of them, of nine, ten, twelve and thirteen
+skaters, have a period that is two steps of play, where a set's score is minus the second step's seconds
+times its row; the fifth, of eight, has a period that begins with two steps of a stoppage, whose free
+change adds the row of the stoppage's tables. In each the sets do not end level, and the decoder's set is
+the first of the best, which is not the first set. The silence of a set's players, a player's read
 rate over the texts and what the background gives him for his silence: five more games of one step, three
 for teams of nine, ten and twelve skaters and two with no silence weight, where a player's silence is what
 the background gives him. The steps' seconds and the play's seconds: a game whose period begins 0.7 s
 into the recording, where both sums round; the score of a team of five turns on a read that is recent by
 the instants a second counted over the row's seconds and not by the count over the seconds added one
 after the other, and two players' affinity is worked out from the play's seconds. With any one of the
-seven rows added one value after the other the test fails. The table's runs do not tell these orders
-apart either: the test's checks of all 39 pass with all seven rows added so at once.
+seven rows added one value after the other the test fails, and so it does with the row by age added so in
+play alone or at a stoppage alone. The table's runs do not tell these orders apart either: the test's
+checks of all 39 pass with all seven rows added so at once.
 
 It also holds the port to the program on the made-up games of `solver_cases.py`.
 `testdata/solver_lineup_cases.inc` is what the program's decoder L answered for 39 runs: the 22 of

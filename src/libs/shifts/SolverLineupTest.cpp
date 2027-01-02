@@ -2061,42 +2061,73 @@ void TheRows() {
   at_faceoff.pre_period_s = 0.0; // a period begins at its first faceoff
   {
     // A set's row by age: a value a player, at his place in the roster, from one table for the set's five and
-    // from another for the others. A team that nobody reads, no look at all, in one period of two steps of
-    // play. Nothing is read, so there is no channel, no silence and no affinity, and a swap on the fly costs
-    // some nats where the sets lie last places apart: a set's score after the second step is what nobody
-    // changing on the fly costs it, the step's seconds times its row by age. Every set's row holds the same
-    // values, five of the one and the rest of the other, at other places, and a row's sum depends on where
-    // its values stand. So the sets do not end level: the decoder's set is the first of the best, and that is
-    // not the first set, which ends under it.
+    // from another for the others. The decoder adds it twice: where nobody changes at a stoppage's free
+    // change, from the stoppage's tables, and where nobody changes on the fly in a step of play, from the
+    // tables of play. Teams that nobody reads, no look at all. Nothing is read, so there is no channel, no
+    // silence and no affinity, and a swap costs some nats where the sets lie last places apart: a set's score
+    // is what nobody changing costs it, its row at the free change and the step's seconds times its row for
+    // each step of play after the period's first step. Every set's row holds the same values, five of the one
+    // and the rest of the other, at other places, and a row's sum depends on where its values stand. So the
+    // sets do not end level: the decoder's set is the first of the best, and that is not the first set, which
+    // ends under it. Four teams whose period is two steps of play tell the order of the row of play; a team of
+    // eight whose period begins with two steps of a stoppage tells the order of the stoppage's row.
     const std::vector<double> fly_leave = LineupAgeTable(model.lineup.fly_leave_by_age);
     const std::vector<double> fly_enter = LineupAgeTable(model.lineup.fly_enter_by_rest);
-    for (const size_t players : {size_t{9}, size_t{10}, size_t{12}, size_t{13}}) {
+    const std::vector<double> stop_leave = LineupAgeTable(model.lineup.stop_leave_by_age);
+    const std::vector<double> stop_enter = LineupAgeTable(model.lineup.stop_enter_by_rest);
+    struct Game {
+      size_t players;
+      double pre_period_s;
+    };
+    for (const Game& game : {Game{9, 0}, Game{10, 0}, Game{12, 0}, Game{13, 0}, Game{8, 4}}) {
+      SolverLineupSettings settings = lineup_baseline;
+      settings.pre_period_s = game.pre_period_s;
       Hand hand;
       hand.Instants(0.25, 0.5, 80).Play(30, 34).Period(30, 34);
       std::vector<int> ours;
-      for (size_t i = 0; i < players; ++i)
+      for (size_t i = 0; i < game.players; ++i)
         ours.push_back(static_cast<int>(11 + i));
       hand.Skaters(kA, ours).Skaters(kB, {61, 62, 63, 64, 65});
       SolverLineupTrace trace;
-      hand.Solve(at_faceoff, &trace);
-      const std::string name = "A team of " + std::to_string(players) + " that nobody reads, two steps of play";
-      const bool two_steps = trace.steps.size() == 2 && trace.steps[0].first && trace.steps[0].play &&
-          trace.steps[1].before == kFly && trace.events.empty() && trace.channels.empty();
-      Expect(two_steps, name + ": one period of two steps of play, no event and no channel");
-      if (!two_steps)
+      hand.Solve(settings, &trace);
+      const bool stoppage = game.pre_period_s > 0;
+      const std::string name = "A team of " + std::to_string(game.players) + " that nobody reads, " +
+          (stoppage ? "a stoppage and two steps of play" : "two steps of play");
+      const std::vector<SolverLineupStep>& steps = trace.steps;
+      const bool as_made = trace.events.empty() && trace.channels.empty() &&
+          (stoppage ? steps.size() == 4 && !steps[0].play && steps[1].before == kFree && steps[2].play &&
+                   steps[2].before == kNone && steps[3].before == kFly
+                    : steps.size() == 2 && steps[0].play && steps[1].before == kFly);
+      Expect(
+          as_made,
+          name +
+              (stoppage ? ": two steps of a stoppage, the free change before the second, and two of play"
+                        : ": one period of two steps of play") +
+              ", no event and no channel");
+      if (!as_made)
         continue;
-      // At the second step everybody of a set has been on since the faceoff, and everybody else has rested
-      // for as long on top of the rest a period begins with.
-      const double elapsed = trace.steps[1].t0 - trace.steps[0].t0;
-      const double duration = trace.steps[1].t1 - trace.steps[1].t0;
-      const size_t on = static_cast<size_t>(elapsed);
-      const size_t off = static_cast<size_t>(at_faceoff.rest_at_period_start_s + elapsed);
-      const SolverLineupLattice sets(players);
-      std::vector<double> scores, row(players);
+      const SolverLineupLattice sets(game.players);
+      std::vector<double> scores, row(game.players);
       for (size_t set = 0; set < sets.sets(); ++set) {
-        for (size_t player = 0; player < players; ++player)
-          row[player] = sets.Has(set, player) ? fly_leave[on] : fly_enter[off];
-        scores.push_back(0.0 - duration * LineupSum(row.data(), players));
+        // Everybody of the set is new at the period's first faceoff; everybody else has rested.
+        double value = 0.0, on = -steps[0].to_faceoff, off = settings.rest_at_period_start_s;
+        for (size_t j = 1; j < steps.size(); ++j) {
+          on += steps[j].t0 - steps[j - 1].t0;
+          off += steps[j].t0 - steps[j - 1].t0;
+          // An age is whole seconds, and none before the faceoff.
+          const size_t age_on = static_cast<size_t>(std::max(on, 0.0)), age_off = static_cast<size_t>(off);
+          if (steps[j].before == kFree) {
+            for (size_t player = 0; player < game.players; ++player)
+              row[player] = sets.Has(set, player) ? std::log1p(-stop_leave[age_on]) : std::log1p(-stop_enter[age_off]);
+            value = value + LineupSum(row.data(), game.players);
+          }
+          if (steps[j].play) {
+            for (size_t player = 0; player < game.players; ++player)
+              row[player] = sets.Has(set, player) ? fly_leave[age_on] : fly_enter[age_off];
+            value = value - (steps[j].t1 - steps[j].t0) * LineupSum(row.data(), game.players);
+          }
+        }
+        scores.push_back(value);
       }
       size_t best = 0;
       double total = 0.0;
@@ -2108,7 +2139,7 @@ void TheRows() {
       Expect(
           best != 0 && scores[best] > scores[0],
           name + ": by hand the first set scores under the best, which is set " + std::to_string(best));
-      if (players == 9)
+      if (game.players == 9)
         Expect(
             sets.Members(best) == (std::array<uint8_t, 5>{0, 1, 2, 3, 8}),
             name + ": by hand the first of the best is the first four of the roster and the ninth");
@@ -2124,8 +2155,8 @@ void TheRows() {
             decode + ": the sum of every set's score worked out by hand, to the bit" +
                 (traced.total.size() == 1 ? Told(traced.total[0], total) : std::string()));
         Expect(
-            traced.decoded == std::vector<uint32_t>(2, static_cast<uint32_t>(best)),
-            decode + ": the set of both steps is the first of those that score best by hand");
+            traced.decoded == std::vector<uint32_t>(steps.size(), static_cast<uint32_t>(best)),
+            decode + ": the set of every step is the first of those that score best by hand");
       }
     }
   }
