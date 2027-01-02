@@ -586,6 +586,15 @@ def control_help(root, specs):
             scoreboardEditTeamButton scoreboardDeleteTeamButton
             """,
         ),
+        (
+            qt_source(root / (UI + "ShiftVideosDialog.cpp")),
+            """
+            shiftRecordingCombo shiftArchiveCombo shiftListCombo
+            shiftRefreshButton shiftPlayersTable shiftsTable
+            shiftPlayerVideosList shiftChecksList shiftOpenFolderButton
+            shiftCloseButton
+            """,
+        ),
     ):
         for name in names.split():
             result[name] = source.help(name)
@@ -691,7 +700,7 @@ def control_labels(root):
             detectorPrecisionCombo blendModeCombo stitchFrameTimeEdit
             showCropDialogCheck showLevelingDialogCheck paintRinkMaskCheck
             cameraAutoFovCheck showRinkMiniMapCheck rinkMiniMapSizeCombo
-            rinkMiniMapPositionCombo
+            rinkMiniMapPositionCombo shiftVideosButton
             """,
         ),
         (
@@ -728,6 +737,14 @@ def control_labels(root):
             experimentRealtimePlayback experimentDrawPlayers
             experimentDrawPlayTracking experimentDrawRinkMask experimentFastBox
             experimentFollowerBox
+            """,
+        ),
+        (
+            "ShiftVideosDialog.cpp",
+            """
+            shiftRecordingCombo shiftArchiveCombo shiftListCombo
+            shiftRefreshButton shiftPlayersTable shiftChecksList shiftLog
+            shiftOpenFolderButton shiftCloseButton
             """,
         ),
     ):
@@ -775,6 +792,11 @@ def state_help(root):
             "highlightsButton",
             ("available", "unpublished"),
             r"highlights_button_->setToolTip\(\s*have_published_archives_" + choice,
+        ),
+        (
+            "shiftVideosButton",
+            ("available", "unpublished"),
+            r"shift_videos_button_->setToolTip\(\s*have_published_archives_" + choice,
         ),
         (
             "sourceCameraPlay",
@@ -978,6 +1000,61 @@ def camera_experiment_text(root):
     return result
 
 
+def shift_videos_text(root):
+    """The Shift videos dialog's own sentences, by the key each is said under.
+
+    The dialog and its model say every sentence that belongs to no control
+    through two functions, with the key and the sentence as literals in the
+    call: `Sentence("state.no_list", "…")` and, for a sentence that takes a
+    count, `CountedSentence("review.shifts", "{} shift …", "{} shifts …",
+    count, …)`, whose form for one and form for any other number are
+    carried as `<key>.one` and `<key>.many`. `{}` is the place of a value,
+    in the order the call gives them; the count is a value like the others
+    where the sentence shows it. The browser's dialog says the same
+    sentences from here and picks a counted sentence's form by the number.
+
+    Each sentence has one wording: a call whose key or sentence is no
+    literal, and a key that is said twice, stop the generator.
+    """
+    key = r'"([a-z0-9_]+(?:\.[a-z0-9_]+)*)"'
+    result = {}
+
+    def add(name, text):
+        if name in result or not text:
+            raise ValueError(
+                f"Qt shift videos sentence {name} changed; review the shared control"
+            )
+        result[name] = text
+
+    for file in ("ShiftVideosModel.cpp", "ShiftVideosDialog.cpp"):
+        code = code_of((root / (UI + file)).read_text())
+        plain = re.findall(rf"\bSentence\(\s*{key}\s*,\s*({LITERALS})[,)]", code)
+        counted = re.findall(
+            rf"\bCountedSentence\(\s*{key}\s*,\s*({LITERALS}),\s*({LITERALS}),", code
+        )
+        # Every call is read: one whose key or whose sentence is no literal
+        # would say words the contract does not carry. The two functions'
+        # own definition takes its key as `const char*`.
+        calls = re.findall(r"\b(Counted)?Sentence\(\s*(?!\s|const char\*)", code)
+        if len(calls) != len(plain) + len(counted) or calls.count("Counted") != len(counted):
+            raise ValueError(
+                f"Qt shift videos sentences of {file} changed; review the shared control"
+            )
+        for name, text in plain:
+            add(name, cpp_string(text))
+        for name, one, many in counted:
+            add(name + ".one", cpp_string(one))
+            add(name + ".many", cpp_string(many))
+    for name in result:
+        if name.endswith(".one") and name[: -len(".one")] in result:
+            raise ValueError(
+                f"Qt shift videos sentence {name} changed; review the shared control"
+            )
+    if not result:
+        raise ValueError("Qt shift videos sentences changed; review the shared control")
+    return result
+
+
 def accessible_names(root):
     """The name a control has for assistive technology where no label stands beside it."""
     names = {
@@ -994,6 +1071,20 @@ def accessible_names(root):
             "crop mode selector name",
         ),
     }
+    # The Shift videos dialog's two tables and the list of a player's videos.
+    # The heading over the shifts and over the videos names the selected
+    # player, so the fixed name of each is this one.
+    shift_videos = (root / (UI + "ShiftVideosDialog.cpp")).read_text()
+    for name, widget in (
+        ("shiftPlayersTable", "players_table_"),
+        ("shiftsTable", "shifts_table_"),
+        ("shiftPlayerVideosList", "videos_list_"),
+    ):
+        names[name] = qt_literal(
+            shift_videos,
+            rf'{widget}->setObjectName\("{name}"\);\s*{widget}->setAccessibleName\(({LITERAL})\);',
+            name + " name",
+        )
     # Stitching Experiments' Seam blend selector and its saved image, and
     # the buttons over each picture of the calibration frames window.
     return experiment_control_words(root, "accessible_names", names)
@@ -6907,6 +6998,7 @@ def generate(root, *, native_revision=None, include_revision=True):
         "control_help": shared_help,
         "state_help": state_help(root),
         "camera_experiment_text": camera_experiment_text(root),
+        "shift_videos_text": shift_videos_text(root),
         "calibration_editor_text": calibration_editor_text(root),
         "accessible_names": accessible_names(root),
         "control_placeholders": control_placeholders(root),
@@ -6980,6 +7072,8 @@ def generate(root, *, native_revision=None, include_revision=True):
                 "src/apps/hstream-ui/LogTextEdit.h",
                 "src/apps/hstream-ui/ElapsedText.h",
                 "src/apps/hstream-ui/Int8PreparationDialog.cpp",
+                "src/apps/hstream-ui/ShiftVideosDialog.cpp",
+                "src/apps/hstream-ui/ShiftVideosModel.cpp",
                 "src/apps/hstream-ui/BackendOptions.cpp",
                 "src/apps/hstream-ui/ActionIcons.cpp",
                 "src/apps/hstream-ui/ActionIcons.h",
