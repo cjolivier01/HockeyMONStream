@@ -303,6 +303,8 @@ bazelisk --batch --output_user_root="${bazel_user_root}" --output_base="${output
   //src/apps/hstream-prepared-model-validate:hstream-prepared-model-validate \
   //src/apps/hstream-model-prepare:hstream-model-prepare \
   //src/apps/hstream-model-infer:hstream-model-infer \
+  //src/apps/hstream-shifts:hstream-shifts \
+  //src/apps/hstream-shifts:hstream-shifts-scan \
   //src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo \
   //src/gst-plugins/gst-dsxvideoconvert:libgstdsxvideoconvert.so \
   //src/gst-plugins/gst-videoprep:libnvdsgst_videoprep.so \

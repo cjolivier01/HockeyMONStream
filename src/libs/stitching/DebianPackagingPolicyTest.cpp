@@ -167,6 +167,61 @@ int main(int argc, char** argv) {
           contains(jetson_builder, "HM_REQUIRE_CUDA_TESTS=1") &&
           contains(jetson_builder, "ONNX Runtime CUDA provider lacks native Orin kernels"),
       "Jetson packages must use Noble Hugin tools, L4T/OpenCV and tracker dependencies, and test Orin inference");
+  // The shift-video tool is two programs: hstream-shifts starts hstream-shifts-scan from the directory of its own
+  // file and looks for it nowhere else. A package that holds the tool without that program, or the two in two
+  // directories, has a `scan` and a `detect` that end with status 69 wherever it is installed. Every line is held
+  // whole, so one that is taken out or commented out is missed.
+  ok &= expect(
+      contains(builder, "\nmake HOST_CUDA_FLAGS=\"--config=${BAZEL_DEB_CONFIG}\" hstream-shifts\n") &&
+          contains(jetson_builder, "\n  //src/apps/hstream-shifts:hstream-shifts \\\n") &&
+          contains(jetson_builder, "\n  //src/apps/hstream-shifts:hstream-shifts-scan \\\n") &&
+          contains(packager, "\nHSTREAM_SHIFTS=\"${TOPDIR}/bazel-bin/src/apps/hstream-shifts/hstream-shifts\"\n") &&
+          contains(
+              packager,
+              "\nHSTREAM_SHIFTS_SCAN=\"${TOPDIR}/bazel-bin/src/apps/hstream-shifts/hstream-shifts-scan\"\n") &&
+          contains(packager, R"sh(
+if [[ ! -f "${HSTREAM_SHIFTS}" ]]; then
+  echo "ERROR: ${HSTREAM_SHIFTS} not found. Run make hstream-shifts first." >&2
+  exit 1
+fi
+if [[ ! -f "${HSTREAM_SHIFTS_SCAN}" ]]; then
+  echo "ERROR: ${HSTREAM_SHIFTS_SCAN} not found. Run make hstream-shifts first: it builds both programs." >&2
+  exit 1
+fi
+)sh") &&
+          contains(
+              packager, "\nvalidate_elf_arch \"${HSTREAM_SHIFTS}\"\nvalidate_elf_arch \"${HSTREAM_SHIFTS_SCAN}\"\n") &&
+          contains(packager, "\nall_elfs+=(\"${HSTREAM_SHIFTS}\" \"${HSTREAM_SHIFTS_SCAN}\")\n"),
+      "the desktop and the Jetson builder must build both programs of the shift-video tool, hstream-shifts and "
+      "hstream-shifts-scan, and the packager must refuse to go on without either");
+  ok &= expect(
+      contains(packager, R"sh(
+cp "${HSTREAM_SHIFTS}" "${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts"
+patchelf_rpath "${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts"
+package_elfs+=("${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts")
+cp "${HSTREAM_SHIFTS_SCAN}" "${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts-scan"
+patchelf_rpath "${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts-scan"
+package_elfs+=("${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts-scan")
+)sh") &&
+          // Two lines copy a program of the tool, and no third one copies either to another place.
+          lines_beginning(packager, "cp \"${HSTREAM_SHIFTS") == 2,
+      "the packager must stage both programs of the shift-video tool in one directory, ${INSTALL_PREFIX}/bin, give "
+      "each the package's library path and name each to the dependency analysis");
+  ok &= expect(
+      contains(packager, "\nln -s \"${INSTALL_PREFIX}/bin/hstream-shifts\" \"${STAGING}/usr/bin/hstream-shifts\"\n") &&
+          // One line links a program of the tool: hstream-shifts-scan has no name in /usr/bin.
+          lines_beginning(packager, "ln -s \"${INSTALL_PREFIX}/bin/hstream-shifts") == 1 && contains(packager, R"sh(
+shifts_directory="$(dirname "$(readlink "${STAGING}/usr/bin/hstream-shifts" || true)")"
+if [[ "${shifts_directory}" != "${INSTALL_PREFIX}/bin" ]] ||
+   [[ ! -x "${STAGING}${shifts_directory}/hstream-shifts" ]] ||
+   [[ ! -x "${STAGING}${shifts_directory}/hstream-shifts-scan" ]] ||
+   [[ -e "${STAGING}/usr/bin/hstream-shifts-scan" || -L "${STAGING}/usr/bin/hstream-shifts-scan" ]]; then
+  echo "ERROR: the shift-video tool was not staged as two programs in one directory behind one command." >&2
+  exit 1
+fi
+)sh"),
+      "the package must name the shift-video tool once in /usr/bin, as a link to hstream-shifts in the directory "
+      "that holds both programs, and the packager must refuse a staging tree of another shape");
   ok &= expect(
       contains(publisher, "X-HStream-Source-Commit") && contains(publisher, "--repo \"${repository}\"") &&
           contains(publisher, "git remote get-url --push --all origin") &&

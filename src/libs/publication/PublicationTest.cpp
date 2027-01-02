@@ -289,6 +289,43 @@ int main(int argc, char** argv) {
       require(fs::exists(game / "game-program_8k_output-with-audio-9.mp4"), "labels share numeric sequence");
     }
     {
+      // A game that holds shift documents and players' shift videos numbers its next run as before: the names
+      // under GAME/shifts and under _hockeymon/shifts are in other directories than the one the number is read
+      // from, and a player's video ends in -vK, which is no run's number.
+      const auto game = base / "shift-videos/game";
+      const auto root = base / "shift-videos/work";
+      fs::create_directories(game / "shifts");
+      fs::create_directories(game / "_hockeymon/shifts/work/export-abc123");
+      std::ofstream(game / "game-program_8k_output-with-audio-3.mp4") << "the run before";
+      for (const char* name :
+           {"shifts/game-shifts-home-17-program_4k-3-v99.mp4",
+            "shifts/game-shifts-home-17-program_4k-3-v99.mp4.hstream-shift-video.json",
+            "shifts/game-shifts-home-17-program_4k-3-review-v120.mp4",
+            // No shift command writes such a name: what somebody put there under a number is not read either.
+            "shifts/game-shifts-home-17-program_4k-99.mp4",
+            "_hockeymon/shifts/shifts-98.json",
+            "_hockeymon/shifts/shifts--trial-97.json",
+            "_hockeymon/shifts/imported-96.json",
+            "_hockeymon/shifts/corrections.json",
+            "_hockeymon/shifts/.lock",
+            "_hockeymon/shifts/work/export-abc123/video-95.mp4"})
+        std::ofstream(game / name) << "what a shift command keeps";
+      require(pub::RunJob(game, root, "after-shift-videos", command) == 0, "publish into a game with shift videos");
+      for (const auto& name :
+           {"game-program_8k_output-with-audio-4.mp4",
+            "game-program_4k_output-with-audio-4.mp4",
+            "game-stitched_output-with-audio-4.mp4",
+            "game_telemetry-4.db"})
+        require(
+            fs::is_regular_file(game / name),
+            std::string("shift videos and documents do not move a game's next run number: ") + name);
+      require(count(game, ".mp4") == 4, "the run after number 3 is number 4 and no other");
+      require(
+          fs::is_regular_file(game / "shifts/game-shifts-home-17-program_4k-3-v99.mp4") &&
+              fs::is_regular_file(game / "_hockeymon/shifts/shifts-98.json"),
+          "publication leaves the shift videos and documents where they are");
+    }
+    {
       // A run that planned its camera publishes under `lookahead`, ahead of its own label where it has one, and
       // under the game's next number whatever the runs before it were: a planned run, a run with a label and a
       // run with neither count on in one sequence.

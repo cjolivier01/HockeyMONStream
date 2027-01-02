@@ -16,9 +16,12 @@
 #include <set>
 #include <utility>
 
+#include "absl/strings/cord.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_split.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/shifts/ShiftGrammar.h"
+#include "hstream/src/libs/shifts/ShiftRules.h"
 
 // A look's colour is stored as its numbers' bytes, least significant first: what every host this builds
 // for has in memory.
@@ -494,6 +497,51 @@ absl::StatusOr<std::string> EvidenceText(const EvidenceMeta& meta, std::string_v
   if (row == meta.end())
     return absl::NotFoundError(absl::StrCat("The evidence has no ", key));
   return row->second;
+}
+
+absl::Status CheckEvidenceNames(const EvidenceMeta& meta) {
+  // The list's own rules for the members a solve takes from these rows, in the list's words (ShiftList.cpp).
+  rules::Rules rules;
+  const auto stated = [&meta](const char* key) -> const std::string* {
+    const auto row = meta.find(key);
+    return row == meta.end() ? nullptr : &row->second;
+  };
+  if (const std::string* id = stated(evidence_key::kGameId))
+    rules.Text(
+        !id->empty() && id->size() <= 255 && grammar::IsLine(*id, 255),
+        "game_id",
+        *id,
+        "must be the game's id: a line of at most 255 bytes");
+  if (const std::string* database = stated(evidence_key::kDatabaseName))
+    rules.File("source.database", *database);
+  if (const std::string* archive = stated(evidence_key::kArchiveName))
+    rules.File("source.archive.name", *archive);
+  // A camera's start is stated under its chapter's name, which becomes a member's name of the list's clock.
+  const std::string starts = evidence_key::kSourceStartPrefix;
+  for (const auto& [key, value] : meta)
+    if (key.size() > starts.size() && key.compare(0, starts.size(), starts) == 0) {
+      rules.Text(
+          grammar::IsFileName(key.substr(starts.size())),
+          "clock.input_start_times",
+          key,
+          "must name each start by its chapter's file name");
+      rules.Text(
+          grammar::IsLine(value, 64),
+          "clock.input_start_times",
+          value,
+          "must give each start as a number or as a time's text");
+    }
+  // The list has the two first chapters or neither.
+  const std::string* left = stated(evidence_key::kFirstChapterLeft);
+  const std::string* right = stated(evidence_key::kFirstChapterRight);
+  if (left != nullptr && right != nullptr && !left->empty() && !right->empty()) {
+    rules.File(rules::At("clock.first_chapters", 0), *left);
+    rules.File(rules::At("clock.first_chapters", 1), *right);
+  }
+  const absl::Status kept = rules.status();
+  if (kept.ok())
+    return kept;
+  return absl::InvalidArgumentError(absl::StrCat("a shift list cannot state this run: ", kept.message()));
 }
 
 absl::StatusOr<int64_t> EvidenceInteger(const EvidenceMeta& meta, std::string_view key) {
@@ -976,6 +1024,9 @@ absl::Status EvidenceWriter::Complete() {
 
 // ---- Publication and reading.
 
+// What marks the answer of a publication whose file is in its place: see PublishedUnflushed.
+constexpr char kPublishedUnflushed[] = "hstream-shifts/published-unflushed";
+
 absl::Status PublishEvidence(const fs::path& work_file, const fs::path& staging_file, const fs::path& destination) {
   // The staging file is made anew: it must not be the work file under another name.
   std::error_code none;
@@ -998,7 +1049,28 @@ absl::Status PublishEvidence(const fs::path& work_file, const fs::path& staging_
     fs::remove(staging_file, ignored);
     return status;
   }
-  return SyncDirectory(destination.parent_path().empty() ? fs::path(".") : destination.parent_path());
+  const fs::path directory = destination.parent_path().empty() ? fs::path(".") : destination.parent_path();
+  if (const absl::Status synced = SyncDirectory(directory); !synced.ok()) {
+    // The file has its name and every byte of it was synchronized before that: it is not this call's to take
+    // back. The sync of the directory is what makes the name itself last through a power cut.
+    std::string step(synced.message());
+    if (step.rfind("Cannot ", 0) == 0)
+      step[0] = 'c';
+    absl::Status unflushed(
+        synced.code(),
+        absl::StrCat(
+            Named(destination),
+            " holds the whole evidence and has its name, but a step after that failed: ",
+            step,
+            ". The file is left as it is"));
+    unflushed.SetPayload(kPublishedUnflushed, absl::Cord("1"));
+    return unflushed;
+  }
+  return absl::OkStatus();
+}
+
+bool PublishedUnflushed(const absl::Status& status) {
+  return status.GetPayload(kPublishedUnflushed).has_value();
 }
 
 absl::StatusOr<EvidenceMeta> ReadEvidenceMeta(const fs::path& file, const EvidenceLimits& limits) {
