@@ -22,6 +22,7 @@
 
 #include <arpa/inet.h>
 #include <opencv2/imgcodecs.hpp>
+#include <poll.h>
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/socket.h>
@@ -80,6 +81,41 @@ std::string file_identity(const std::filesystem::path& path) {
   return value.str();
 }
 
+// What tells this test's selector process, through the pipe its cancellation callback reads, to give each
+// client it accepts from then on five seconds. Any other byte stops the selector, as before.
+constexpr char kPatientClients = 'p';
+
+// A GET sent in two parts with a pause between them: the page's answer, or none of the page's where the
+// selector gave the client less time than the pause.
+std::string paused_get(unsigned port, const std::string& target, const std::string& authority_host, useconds_t pause) {
+  const int socket = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (socket < 0)
+    return {};
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
+  std::string response;
+  if (::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 &&
+      write_all(socket, "GET " + target + " HTTP/1.1\r\n")) {
+    ::usleep(pause);
+    if (write_all(socket, "Host: " + authority_host + ':' + std::to_string(port) + "\r\nConnection: close\r\n\r\n")) {
+      ::shutdown(socket, SHUT_WR);
+      std::array<char, 4096> buffer{};
+      while (true) {
+        const ssize_t count = ::read(socket, buffer.data(), buffer.size());
+        if (count < 0 && errno == EINTR)
+          continue;
+        if (count <= 0)
+          break;
+        response.append(buffer.data(), static_cast<size_t>(count));
+      }
+    }
+  }
+  ::close(socket);
+  return response;
+}
+
 bool exercise_http_selector(
     const std::filesystem::path& directory,
     bool remote = false,
@@ -99,14 +135,21 @@ bool exercise_http_selector(
   int output_pipe[2]{};
   if (::pipe(output_pipe) != 0)
     return false;
+  // Where the selector's process says that it has heard kPatientClients.
+  int heard_pipe[2]{};
+  if (::pipe(heard_pipe) != 0)
+    return false;
   const pid_t child = ::fork();
   if (child < 0) {
     ::close(output_pipe[0]);
     ::close(output_pipe[1]);
+    ::close(heard_pipe[0]);
+    ::close(heard_pipe[1]);
     return false;
   }
   if (child == 0) {
     ::close(output_pipe[0]);
+    ::close(heard_pipe[0]);
     ::close(cancellation_pipe[1]);
     ::dup2(output_pipe[1], STDERR_FILENO);
     ::close(output_pipe[1]);
@@ -123,6 +166,9 @@ bool exercise_http_selector(
       ::unsetenv("HM_SCOREBOARD_ALLOW_REMOTE");
       ::unsetenv("HM_SCOREBOARD_PUBLIC_HOST");
     }
+    // The quarter of a second is for the stalled client below, which the selector has to drop at that time.
+    // The requests behind that client are an operator's and get five seconds each (kPatientClients): the
+    // last of them is answered once the settings have reached the disk.
     ::setenv("HM_SCOREBOARD_CLIENT_TIMEOUT_MS", cancel_mode ? "60000" : expected_saved ? "5000" : "250", 1);
     if (accept_fit) {
       ::setenv("HOME", directory.c_str(), 1);
@@ -134,7 +180,15 @@ bool exercise_http_selector(
         directory,
         [&] {
           char value;
-          cancelled = cancelled || ::read(cancellation_pipe[0], &value, 1) == 1;
+          if (!cancelled && ::read(cancellation_pipe[0], &value, 1) == 1) {
+            if (value == kPatientClients) {
+              // The selector reads the variable for each client it accepts.
+              ::setenv("HM_SCOREBOARD_CLIENT_TIMEOUT_MS", "5000", 1);
+              cancelled = ::write(heard_pipe[1], &value, 1) != 1;
+            } else {
+              cancelled = true;
+            }
+          }
           return cancelled;
         },
         explicit_request,
@@ -143,6 +197,7 @@ bool exercise_http_selector(
     _exit((cancel_mode ? absl::IsCancelled(status) : status.ok()) && expected_calls ? 0 : 1);
   }
   ::close(output_pipe[1]);
+  ::close(heard_pipe[1]);
   ::close(cancellation_pipe[0]);
   std::string startup;
   std::array<char, 512> buffer{};
@@ -189,6 +244,7 @@ bool exercise_http_selector(
         ::close(client);
       ::close(cancellation_pipe[1]);
       ::close(output_pipe[0]);
+      ::close(heard_pipe[0]);
       return ok;
     }
     int ready_pipe[2]{};
@@ -237,6 +293,21 @@ bool exercise_http_selector(
           ::waitpid(slow_client, &slow_status, 0) == slow_client && WIFEXITED(slow_status) &&
               WEXITSTATUS(slow_status) == 0,
           "slow scoreboard test client must exit normally");
+      // The stalled client was dropped at its quarter of a second, which is all the short time is for. The
+      // requests from here on are an operator's, and the Save among them is answered once the settings
+      // have reached the disk, which takes longer than that on a loaded host. So the selector's process is
+      // told to give each client it accepts from now on five seconds, and has said that it heard before the
+      // next request is sent.
+      pollfd heard{heard_pipe[0], POLLIN, 0};
+      char answer = 0;
+      ok &= expect(
+          ::write(cancellation_pipe[1], &kPatientClients, 1) == 1 && ::poll(&heard, 1, 10000) == 1 &&
+              ::read(heard_pipe[0], &answer, 1) == 1 && answer == kPatientClients,
+          "the selector's test process must take the longer client time behind the stalled client");
+      // The longer time is in force: a client slower than the stalled client's time is answered.
+      ok &= expect(
+          paused_get(port, "/?token=wrong", authority_host, 400 * 1000).rfind("HTTP/1.1 403 ", 0) == 0,
+          "a client slower than the stalled client's time must be answered once that client is gone");
     } else if (pipe_created) {
       ::close(ready_pipe[0]);
       ::close(ready_pipe[1]);
@@ -312,6 +383,7 @@ bool exercise_http_selector(
   int status = 0;
   ok &= ::waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
   ::close(output_pipe[0]);
+  ::close(heard_pipe[0]);
   ::close(cancellation_pipe[1]);
   if (!ok)
     std::cerr << "FAIL: native scoreboard HTTP selector did not complete: " << startup << '\n';
