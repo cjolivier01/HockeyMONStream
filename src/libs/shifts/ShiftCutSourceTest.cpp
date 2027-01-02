@@ -1,8 +1,9 @@
 // A cut's source whose archive stands outside the game: `VideoSourceRequest::archive_file`, and the same file
 // handed to `VideoStates` by the archive's name. A caller that is staged a game's documents and holds the
 // archive as an open file, which a web job is, names the archive by the name it was published under and says
-// where its bytes are. Each case is held to the same game with the same file inside it, which is what a desk
-// has: the two have to answer alike. The archives are MP4s written by hand (SyntheticMp4.h). Every game, player
+// where its bytes are. The source, the plan, the cut and the video states from such a file are held to the same
+// game with the same file inside it, which is what a desk has: the two have to answer alike. What is refused of
+// a file is held by its sentence. The archives are MP4s written by hand (SyntheticMp4.h). Every game, player
 // and number is made up.
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -310,7 +311,7 @@ void Equal() {
     same(plan_outside->next_name, kVideo, "the video's name is made of the stored name");
     expect(
         Shape(plan_outside).find(held.filename().string()) == std::string::npos,
-        "nothing of a plan names the caller's file");
+        "the plan's names and its sidecar do not name the caller's file");
   }
 
   // The export: the same bytes under the same name, and the same sidecar.
@@ -361,7 +362,7 @@ void Equal() {
       Said(OpenVideoSource(Request(linked)).status()),
       "FAILED_PRECONDITION: " + (linked / kArchive).string() + " is not a file",
       "a link in the game under the name of the list's own archive, with no file given");
-  // With the file given the game's entry of that name is not asked at all.
+  // With the file given the game's entry of that name is not looked at.
   expect(
       OpenVideoSource(Request(linked, kArchive, held)).ok(),
       "the same game with the caller's file: " + Said(OpenVideoSource(Request(linked, kArchive, held)).status()));
@@ -611,8 +612,8 @@ void States() {
   if (of_desk.videos.size() != 2)
     return;
 
-  // The same game staged: the list, each video's sidecar, and for each video an empty file of its name, which
-  // is all a caller that holds the videos elsewhere leaves of them. No archive.
+  // The same game staged: the list, each video's sidecar, and for each video an empty file of its name, as a
+  // caller that holds the videos elsewhere leaves one in a video's place. No archive.
   const fs::path staged = NewGame();
   SaveList(staged, list);
   fs::create_directories(staged / kVideoDirectory);

@@ -2660,7 +2660,9 @@ name is no archive. `VideoStates` takes the same files, each by its
 archive's name, through its second constructor; an archive it is given no
 file for is looked for in the game directory, and where it is not there its
 videos are `not checked`. `//src/libs/shifts:shift_cut_source_test` holds
-each of these against the same game with the file inside it.
+the source, the plan, the cut and the video states from a caller's file to
+the same game with the file inside it, and what is refused of a file by its
+sentence.
 
 What the commands share with a second program is four more sources, each a
 public target of `src/libs/shifts/BUILD.bazel` that builds for both GPU
