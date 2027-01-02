@@ -15,10 +15,12 @@ selected game. A label of `lookahead` or `lookahead_…` marks the version
 **Lookahead** and excludes it from Latest, even when the operator entered the
 label by hand. Duplicate generations and merged databases also require an
 explicit choice. A version selection binds its exact database and native run
-UUID for the launch. Latest resolves again at
-launch, so a newer unplanned publication takes effect without another manual
-selection. An empty saved database selection keeps Latest dynamic; an explicitly
-saved version keeps that database and UUID. Play, Program submission and job
+UUID for the launch. Switching to either historical source refreshes Latest,
+so a recording made since opening the game is available immediately. An
+explicit selection stays in place. Latest resolves again at launch, so a
+newer unplanned publication takes effect without another manual selection.
+An empty saved database selection keeps Latest dynamic. An explicitly saved
+version keeps that database and UUID. Play, Program submission and job
 export each validate the final database/run pair while constructing arguments;
 a malformed, nil or unavailable candidate stops the launch or preset write.
 If that final Play check fails after calibration setup started, the calibration

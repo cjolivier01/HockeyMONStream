@@ -325,8 +325,26 @@ int main(int argc, char** argv) {
       };
       const QString ordinary_run = "11111111-1111-4111-8111-111111111111";
       const QString planned_run = "33333333-3333-4333-8333-333333333333";
+      // The game stays open while a model run publishes its first completed recording. The choice must
+      // already be visible before Play or Save gets a chance to validate the selection.
+      Check(file.remove(), "remove invalid database fixture");
+      controls->loadConfig(baseline->values, directory.path());
+      Check(!recording_version->isEnabled() && recording_version->count() == 1, "no completed recordings at load");
       publish(2, "", ordinary_run);
+      mode->setCurrentIndex(mode->findData("tracks"));
+      screenshot("qt-telemetry-after-publication");
+      Check(
+          recording_version->isEnabled() && recording_version->currentText() == "Latest unplanned (2)" &&
+              database->currentText() == "game_telemetry-2.db" && run->text() == ordinary_run,
+          "switching to historical tracks discovers the first publication before validation");
+      mode->setCurrentIndex(mode->findData("off"));
+      Check(!controls->isDirty(), "discovery alone leaves the saved automatic selection unchanged");
       publish(3, "--lookahead", planned_run);
+      mode->setCurrentIndex(mode->findData("detections"));
+      Check(
+          recording_version->currentText() == "Latest unplanned (2)" && recording_version->count() == 4 &&
+              database->count() == 2 && run->text() == ordinary_run,
+          "switching to historical detections lists a new planned generation without making it Latest");
       controls->loadConfig(baseline->values, directory.path());
       Check(
           recording_version->currentText() == "Latest unplanned (2)" &&
@@ -351,6 +369,8 @@ int main(int argc, char** argv) {
           planned_index = index;
       Check(planned_index >= 0, "a planned generation remains explicitly selectable");
       recording_version->setCurrentIndex(planned_index);
+      mode->setCurrentIndex(mode->findData("off"));
+      mode->setCurrentIndex(mode->findData("tracks"));
       Check(
           controls->isDirty() && database->currentText() == "game_telemetry--lookahead-3.db" &&
               run->text() == planned_run &&
@@ -379,6 +399,8 @@ int main(int argc, char** argv) {
       publish(3, "--lookahead", planned_run);
       controls->loadConfig(pinned, directory.path());
       database->setEditText("game_telemetry-2.db");
+      mode->setCurrentIndex(mode->findData("off"));
+      mode->setCurrentIndex(mode->findData("detections"));
       const auto manual_arguments = arguments();
       Check(
           run->text().isEmpty() && recording_version->currentText() == "Custom recording" &&
