@@ -35,11 +35,11 @@ using ShiftVideosReader = std::function<void(
 // Destroying the worker asks the read in hand to stop and waits for its thread, on the thread that destroys
 // it: the interface thread, when the dialog goes. Nothing is delivered after that. The wait lasts until the
 // read's next look for a stop. `ReadGame` looks five times while it reads the documents, before each of its
-// two deliveries, and before each video of the second. Before its first look, and then between two looks,
-// stands one of these: the baseline's settings and the game's id; the game's archives and every recording of
-// it, with a telemetry database opened for each; the names of the lists; the evidence and its meta rows; the
-// roster and the list with the game's corrections; every video's sidecar and size; one video's check, which
-// opens the video's archive where no video before it was cut from that one.
+// two deliveries, and before each video of the second. Before its first look, and then between two looks, it
+// reads at most one of these: the baseline's settings and the game's id; the game's archives and every
+// recording of it, with a telemetry database opened for each; the names of the lists; the evidence and its
+// meta rows; the roster and the list with the game's corrections; every video's sidecar and size; one video's
+// check, which opens the video's archive where no video before it was cut from that one.
 class ShiftVideosWorker : public QObject {
  public:
   using Delivered = std::function<void(std::shared_ptr<const shift_videos::Snapshot>)>;

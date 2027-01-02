@@ -2649,12 +2649,12 @@ thread; the main window's dialog is destroyed once it is closed
 (`WA_DeleteOnClose`). The wait lasts until the read's next look for a stop.
 A read looks five times while it reads the documents, before each of its
 two deliveries, and before each video of the second. Before its first look,
-and then between two looks, stands one of these: the baseline's settings and
-the game's id; the game's archives and every recording of it, with a
-telemetry database opened for each; the names of the lists; the evidence and
-its meta rows; the roster and the list with the game's corrections; every
-video's sidecar and size; one video's check, which opens the video's archive
-where no video before it was cut from that one.
+and then between two looks, it reads at most one of these: the baseline's
+settings and the game's id; the game's archives and every recording of it,
+with a telemetry database opened for each; the names of the lists; the
+evidence and its meta rows; the roster and the list with the game's
+corrections; every video's sidecar and size; one video's check, which opens
+the video's archive where no video before it was cut from that one.
 
 Everything the dialog draws comes from one snapshot of one read: the list
 with the game's corrections applied, the roster, the evidence's meta rows,
