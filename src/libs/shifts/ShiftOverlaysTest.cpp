@@ -1267,6 +1267,37 @@ void AmdLauncher(const YAML::Node& baseline, const YAML::Node& structural, const
         std::string(board.name) + ": a scan reads " + launch.read.overlay_keys);
     Bounds(board.name, launch);
   }
+  // A setting without a value is the structural defaults' for the launcher. Here the defaults are not what an
+  // unstated setting is read as: a scale of 1.5, and the upper right.
+  YAML::Node defaults = YAML::Clone(baseline);
+  defaults["rink"]["scoreboard"]["scoreboard_scale"] = "1.5";
+  defaults["rink"]["scoreboard"]["position"] = "upper-right";
+  const AmdLaunch reset = Launched(
+      defaults,
+      structural,
+      {canonical + "scoreboard_scale: 2, position: upper-center}}",
+       canonical + "scoreboard_scale: null, position: null}}",
+       {}});
+  Check(
+      reset.taken && std::stod(reset.board.at("scoreboard-scale")) == 1.5 &&
+          reset.board.at("scoreboard-position") == "upper-right",
+      "the launcher takes the defaults' scale and position for settings the game resets");
+  Check(
+      reset.read.scoreboard.scale == 1.5 && reset.read.scoreboard.position == "upper-right",
+      "and so does a scan: " + reset.read.overlay_keys);
+  Bounds("settings the game resets, with other defaults", reset);
+  // The launcher resolves its output's size from settings of its own. A size the cropper's section states is
+  // not the run's: a scan takes none from it, and its rectangles are shares of the picture's own size.
+  const AmdLaunch sized =
+      Launched(baseline, structural, {"", in_cropper("output-width: 1280, output-height: 720"), {}});
+  Check(
+      sized.taken && sized.width == 3840 && sized.height == 2160,
+      "the launcher's output has the size of its own settings, whatever the cropper's section states");
+  Check(
+      sized.read.output_width == 0 && sized.read.output_height == 0 &&
+          sized.read.overlay_keys.rfind("output=unstated ", 0) == 0,
+      "and a scan takes no size from that section: " + sized.read.overlay_keys);
+  Bounds("an output size in the cropper's section", sized);
   // A scoreboard the launch switches off is none for either.
   const AmdLaunch hidden = Launched(baseline, structural, {"", in_cropper("show-scoreboard: 0"), {}});
   Check(
