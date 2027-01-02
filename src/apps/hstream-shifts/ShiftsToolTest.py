@@ -6251,8 +6251,9 @@ LAUNCH = ("schema: hstream-run-configuration-v1\n"
           "      left-frame-offset-ns: 18227309\n"
           "      right-frame-offset-ns: 0\n")
 # A launch as the AMD launcher archives it: the settings as its layers were merged, and the layers, the
-# structural defaults among them. Its cropper's section states none of the keys above: that launcher resolves
-# them from the canonical switches when it starts. Nothing drawn, the Program picture cropped, no scoreboard.
+# structural defaults among them. Its cropper's section states one of the keys above, show-scoreboard, and none
+# of the switches: that launcher resolves those from the canonical switches when it starts. Nothing drawn, the
+# Program picture cropped, no scoreboard.
 AMD_LAUNCH = ("schema: hstream-run-configuration-v1\n"
               "launch:\n"
               "  start-time-ns: 171000000000\n"
@@ -7272,17 +7273,46 @@ def scan_launches(made):
     assert result.returncode == REFUSED and result.stdout == "", result
     assert said(result.stderr)[-1].startswith("hstream-shifts scan: the run was launched without the Program crop "
                                               "(no-crop): "), result.stderr
+    # A launch that handed the cropper its private settings as one text: the text stands in place of the
+    # section's keys, which here say that the run was cropped and showed no scoreboard, and a scan does not read
+    # it. Nothing says what that cropper was given, so the run is refused with a person's word and without it,
+    # and nothing is left.
+    assert LAUNCH.count("      no-crop: 0\n") == 1
+    game = made.game(database=write_run(
+        games.root / "run-one-text.db", games.schema, PICTURES,
+        launch=LAUNCH.replace("      no-crop: 0\n",
+                              "      no-crop: 0\n      properties:\n        plugin-private-config: "
+                              "show=0;no-crop=1;show-scoreboard=1;scoreboard-scale=4\n")))
+    for more in ((), ("--allow-drawn-picture",)):
+        refused(made.scan(game, *more),
+                "the run's cropper was handed its settings as one text (properties.plugin-private-config), which a "
+                "scan does not read: nothing says whether the Program picture was cropped, whether the players' boxes "
+                "were drawn into it or where its scoreboard stood")
+        assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+    # A launch whose play tracker was told to show: that element draws what each frame carries as drawing, its
+    # own marks among it, into the panorama the Program picture is cut from. Refused by the switch's name.
+    assert LAUNCH.count("    hmstitcher:\n") == 1
+    game = made.game(database=write_run(
+        games.root / "run-shown.db", games.schema, PICTURES,
+        launch=LAUNCH.replace("    hmstitcher:\n",
+                              "    ds-playtracker:\n      show: 1\n      draw: 1\n    hmstitcher:\n")))
+    refused(made.scan(game),
+            "the run drew into its own picture: whatever drawing the frames carried, which the play tracker's own "
+            "show puts into the panorama (ds-playtracker.show). Digits drawn there would be read as sweater numbers; "
+            "--allow-drawn-picture scans the run all the same")
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
     # A launch as the AMD launcher archives it says what the run drew, and whether it was cropped, by the
     # canonical switches: each is refused as the cropper's own key is, by the switch's name, and leaves nothing.
+    # The debug switch draws the players' boxes; the play tracker's marks, which it asks for too, reach no
+    # picture of that launcher's, and nothing is said of them.
     for name, switch, line in (
             ("boxes", "plot_individual_player_tracking: false\n    plot_moving_boxes",
              "the run drew into its own picture: boxes on the tracked players "
              "(plot.plot_individual_player_tracking). Digits drawn there would be read as sweater numbers; "
              "--allow-drawn-picture scans the run all the same"),
             ("debug", "debug_play_tracker: false",
-             "the run drew into its own picture: boxes on the tracked players (plot.debug_play_tracker); the play "
-             "tracker's marks (plot.debug_play_tracker). Digits drawn there would be read as sweater numbers; "
-             "--allow-drawn-picture scans the run all the same"),
+             "the run drew into its own picture: boxes on the tracked players (plot.debug_play_tracker). Digits "
+             "drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the same"),
             ("whole", "crop_output_image: true",
              "the run was launched without the Program crop (apply_camera.crop_output_image): its Program picture "
              "is the whole canvas, turned, and no picture has been read through that mapping yet")):

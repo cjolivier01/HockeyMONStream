@@ -133,10 +133,11 @@ absl::StatusOr<EvidenceMeta> ScanBinding(
 
 // Plans the scan of `run` from `archive`. `reader_sha256` is the hash of the recogniser's file, which the
 // evidence is bound to. Refused by name, with FailedPrecondition, before a picture is read: a pair CheckPair
-// refuses; a launch that drew on its players or burnt a rink map in, unless the sources allow it; a run
-// launched without the Program crop; a run none of whose instants has a Program camera and a rotation; a
-// model id the build lacks (NotFound); a run in which nothing moves, which has no play. `told` hears how far
-// the pass over the telemetry is; `cancelled` ends it with Cancelled.
+// refuses; a launch that drew into its picture (`RunLaunch::drew`), unless the sources allow it; a run whose
+// cropper was handed its private settings as one text and a run launched without the Program crop, whatever
+// the sources allow; a run none of whose instants has a Program camera and a rotation; a model id the build
+// lacks (NotFound); a run in which nothing moves, which has no play. `told` hears how far the pass over the
+// telemetry is; `cancelled` ends it with Cancelled.
 absl::StatusOr<ScanPlan> PlanScan(
     const ScanSources& sources,
     RunReader& run,

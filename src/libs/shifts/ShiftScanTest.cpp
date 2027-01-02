@@ -340,18 +340,20 @@ void Plans(const fs::path& root) {
         plain.ok() && plain->notes.count("allowed.drawn_picture") == 0,
         "the word alone, for a run that drew nothing, records nothing");
 
-    // Two things drawn are both named.
+    // Two things drawn are both named: the players' boxes, and what the play tracker's own show puts into the
+    // panorama the Program picture is cut from.
+    const std::string stitcher = "    hmstitcher:\n";
     MadeUpRun twice = run;
     twice.launch = Replaced(
         Replaced(MadeUpLaunch(), "plot-player-tracking: 0", "plot-player-tracking: 1"),
-        "plot-play-tracking: 0",
-        "plot-play-tracking: 1");
+        stitcher,
+        "    ds-playtracker:\n      show: 1\n      draw: 1\n" + stitcher);
     Game drawn_twice = MakeGame(root, "drew-twice", twice);
     PlanRefused(
         drawn_twice,
-        "the run drew into its own picture: boxes on the tracked players (plot-player-tracking); the play tracker's "
-        "marks (plot-play-tracking). Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans "
-        "the run all the same",
+        "the run drew into its own picture: boxes on the tracked players (plot-player-tracking); whatever drawing "
+        "the frames carried, which the play tracker's own show puts into the panorama (ds-playtracker.show). Digits "
+        "drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the same",
         "a launch that drew two things");
     drawn_twice.sources.allow_drawn_picture = true;
     const auto allowed_twice = Plan(drawn_twice);
@@ -359,9 +361,34 @@ void Plans(const fs::path& root) {
     for (const std::string& warning : allowed_twice.ok() ? allowed_twice->warnings : std::vector<std::string>())
       warned_twice = warned_twice ||
           warning ==
-              "the run drew into its own picture (boxes on the tracked players (plot-player-tracking); the play "
-              "tracker's marks (plot-play-tracking)) and is scanned on a person's word";
+              "the run drew into its own picture (boxes on the tracked players (plot-player-tracking); whatever "
+              "drawing the frames carried, which the play tracker's own show puts into the panorama "
+              "(ds-playtracker.show)) and is scanned on a person's word";
     Check(warned_twice, "and its warning names both");
+    // The play tracker's show alone is refused by its name.
+    MadeUpRun shown = run;
+    shown.launch = Replaced(MadeUpLaunch(), stitcher, "    ds-playtracker:\n      show: 1\n" + stitcher);
+    PlanRefused(
+        MakeGame(root, "shown", shown),
+        "the run drew into its own picture: whatever drawing the frames carried, which the play tracker's own show "
+        "puts into the panorama (ds-playtracker.show). Digits drawn there would be read as sweater numbers; "
+        "--allow-drawn-picture scans the run all the same",
+        "a launch whose play tracker drew into the panorama");
+    // The cropper's switch for the play tracker's marks is the switch of the cropper's own window, and the play
+    // tracker's draw attaches its drawing to the frames: with neither is anything in the Program picture, and
+    // such a run is planned as one that drew nothing.
+    MadeUpRun window = run;
+    window.launch = Replaced(
+        Replaced(MadeUpLaunch(), "plot-play-tracking: 0", "plot-play-tracking: 1"),
+        stitcher,
+        "    ds-playtracker:\n      show: 0\n      draw: 1\n" + stitcher);
+    const auto windowed = Plan(MakeGame(root, "window", window));
+    Check(
+        windowed.ok() && windowed->notes.count("allowed.drawn_picture") == 0,
+        "a launch with the marks in the cropper's own window alone is planned, and nothing is allowed: " +
+            std::string(windowed.status().message()));
+    for (const std::string& warning : windowed.ok() ? windowed->warnings : std::vector<std::string>())
+      Check(warning.find("drew") == std::string::npos, "and no warning says that it drew: " + warning);
 
     MadeUpRun map = run;
     map.launch = MadeUpLaunch("  output:\n    rink-map:\n      enable: true\n");
@@ -380,6 +407,22 @@ void Plans(const fs::path& root) {
         "the run was launched without the Program crop (no-crop): its Program picture is the whole canvas, turned, and "
         "no picture has been read through that mapping yet",
         "a run without the Program crop, whatever a person allows");
+    // A cropper that was handed its private settings as one text: the text stands in place of the section's
+    // keys, the crop's and the scoreboard's among them, and a scan does not read it. Such a run is refused with
+    // a person's word and without it, although the section's own keys say that it was cropped and drew nothing.
+    MadeUpRun one_text = run;
+    one_text.launch = Replaced(
+        MadeUpLaunch(),
+        "      no-crop: 0\n",
+        "      no-crop: 0\n      properties:\n        plugin-private-config: show=0;no-crop=1;show-scoreboard=1\n");
+    Game as_text = MakeGame(root, "one-text", one_text);
+    const std::string unread =
+        "the run's cropper was handed its settings as one text (properties.plugin-private-config), which a scan does "
+        "not read: nothing says whether the Program picture was cropped, whether the players' boxes were drawn into "
+        "it or where its scoreboard stood";
+    PlanRefused(as_text, unread, "a cropper whose settings are one text");
+    as_text.sources.allow_drawn_picture = true;
+    PlanRefused(as_text, unread, "a cropper whose settings are one text, whatever a person allows");
 
     // A launch as the AMD launcher archives it: the settings as its layers were merged, and the layers. What
     // its cropper was handed that launcher resolved when it started, so the canonical switches say what the
@@ -430,12 +473,26 @@ void Plans(const fs::path& root) {
             (undrawn_amd.ok() && undrawn_amd->binding.count("overlay.scoreboard")
                  ? undrawn_amd->binding.at("overlay.scoreboard")
                  : ""));
-    amd.launch = Replaced(merged, "plot_moving_boxes: false", "plot_moving_boxes: true");
+    amd.launch = Replaced(
+        merged,
+        "debug_play_tracker: false\n    plot_individual_player_tracking: false",
+        "debug_play_tracker: false\n    plot_individual_player_tracking: true");
     PlanRefused(
         MakeGame(root, "amd-drew", amd),
-        "the run drew into its own picture: the play tracker's marks (plot.plot_moving_boxes). Digits drawn there "
-        "would be read as sweater numbers; --allow-drawn-picture scans the run all the same",
+        "the run drew into its own picture: boxes on the tracked players (plot.plot_individual_player_tracking). "
+        "Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the same",
         "an AMD launcher's launch that drew by a canonical switch");
+    // The switch for the play tracker's marks, and a play tracker's show that the document states: that
+    // launcher gives neither element a show, so neither put anything into the picture.
+    amd.launch = Replaced(
+        Replaced(merged, "plot_moving_boxes: false", "plot_moving_boxes: true"),
+        "    hmstitcher:\n",
+        "    ds-playtracker:\n      show: 1\n    hmstitcher:\n");
+    const auto marked_amd = Plan(MakeGame(root, "amd-marks", amd));
+    Check(
+        marked_amd.ok() && marked_amd->notes.count("allowed.drawn_picture") == 0,
+        "an AMD launcher's launch with the moving boxes switch on is planned as one that drew nothing: " +
+            std::string(marked_amd.status().message()));
     amd.launch = Replaced(merged, "crop_output_image: true", "crop_output_image: false");
     Game amd_whole = MakeGame(root, "amd-whole", amd);
     amd_whole.sources.allow_drawn_picture = true;

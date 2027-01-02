@@ -135,6 +135,10 @@ hm::scoreboard::Observation Board(bool penalties) {
     observation.fields["home_penalty_2_clock"] = "0:30";
     observation.fields["home_penalty_3_player"] = "8";
     observation.fields["home_penalty_3_clock"] = "0:10";
+    // A fourth: one more than the rows the board shows and the line that counts the rest, whichever of the
+    // two the product changes.
+    observation.fields["home_penalty_4_player"] = "12";
+    observation.fields["home_penalty_4_clock"] = "0:05";
     observation.fields["away_penalty_1_player"] = "5";
     observation.fields["away_penalty_1_clock"] = "1:00";
   }
@@ -452,6 +456,9 @@ resolved:
       scoreboard-scale: 1.5
       output-width: 7678
       output-height: 4320
+    ds-playtracker:
+      show: 0
+      draw: 0
     hmstitcher:
       left-frame-offset-ns: 18227309
       right-frame-offset-ns: "0"
@@ -514,6 +521,7 @@ void Launches() {
   if (!launch.ok())
     return;
   Check(launch->archived && !launch->no_crop && launch->drew.empty(), "it drew nothing on its players");
+  Check(launch->cropper_text_key.empty(), "and its cropper's settings are the section's keys");
   Check(!launch->other_kind && !launch->amd_launcher, "and it is the configurator's document");
   Check(launch->scoreboard.shown && launch->scoreboard.display == "both", "it shows both scoreboards");
   Check(launch->scoreboard.position == "upper-right" && launch->scoreboard.scale == 1.5, "at the upper right, scaled");
@@ -601,9 +609,40 @@ void Launches() {
       drew("plot-player-tracking: 0", "plot-player-tracking: 1") ==
           "boxes on the tracked players (plot-player-tracking)|",
       "boxes");
+  // The cropper's switch for the play tracker's marks is the switch of the window its own show opens: nothing
+  // of it is in the Program picture, and it is not read.
+  Check(drew("plot-play-tracking: 0", "plot-play-tracking: true") == "", "the switch of the cropper's own window");
+  // The marks reach the picture by the play tracker's own show, which draws what each frame carries into the
+  // panorama: in whichever place of its section that switch is on, and whatever its draw says. Its draw alone
+  // puts nothing into the picture.
+  const std::string tracker = "      show: 0\n      draw: 0\n";
+  const std::string shown =
+      "whatever drawing the frames carried, which the play tracker's own show puts into the panorama (ds-playtracker.";
+  Check(drew(tracker, "      show: 1\n      draw: 1\n") == shown + "show)|", "the play tracker's show with its draw");
+  Check(drew(tracker, "      show: 1\n      draw: 0\n") == shown + "show)|", "its show without its draw");
+  Check(drew(tracker, "      show: 0\n      draw: 1\n") == "", "its draw without its show");
   Check(
-      drew("plot-play-tracking: 0", "plot-play-tracking: true") == "the play tracker's marks (plot-play-tracking)|",
-      "the play tracker's marks");
+      drew(tracker, tracker + "      private-properties:\n        show: 1\n") == shown + "private-properties.show)|",
+      "its show by a private property");
+  Check(
+      drew(tracker, tracker + "      properties:\n        show: true\n") == shown + "properties.show)|",
+      "its show by a typed property");
+  Check(drew(tracker, tracker + "      private-properties:\n        show: 0\n") == "", "a private show that is off");
+  Check(drew(tracker, "      show: [1]\n      draw: 0\n") != "", "a show nobody can read counts as on");
+  // A play tracker that is handed its private settings as one text may be told to show by it.
+  Check(
+      drew(tracker, tracker + "      properties:\n        plugin-private-config: draw=1;show=1\n") ==
+          "whatever the play tracker's settings say as one text, which a scan does not read "
+          "(ds-playtracker.properties.plugin-private-config)|",
+      "a play tracker whose settings are one text");
+  Check(
+      drew(tracker, tracker + "      properties:\n        plugin-private-config:\n") == "",
+      "a text of the play tracker's that is not there is none");
+  Check(drew("    ds-playtracker:\n" + tracker, "") == "", "a launch without the play tracker's section drew nothing");
+  Check(
+      Drew(Read(Edited({{"plot-player-tracking: 0", "plot-player-tracking: 1"}, {tracker, "      show: 1\n"}}))) ==
+          "boxes on the tracked players (plot-player-tracking)|" + shown + "show)|",
+      "the boxes and the play tracker's drawing, in that order");
   Check(
       drew("enable: false\n      draw-pose: true", "enable: true\n      draw-pose: true") ==
           "labels of the pose analytics (player-analytics.draw-pose)|",
@@ -646,9 +685,8 @@ void Launches() {
           "boxes on the tracked players (private-properties.plot-player-tracking)|",
       "boxes by the cropper's private properties");
   Check(
-      drew(after, after + "      private-properties:\n        plot_play_tracking: true\n") ==
-          "the play tracker's marks (private-properties.plot_play_tracking)|",
-      "the marks by a private property spelled with underscores");
+      drew(after, after + "      private-properties:\n        plot_play_tracking: true\n") == "",
+      "the switch of the cropper's own window among its private properties");
   Check(
       drew(after, after + "      plot_player_tracking: 1\n") == "boxes on the tracked players (plot_player_tracking)|",
       "boxes by the cropper's own key spelled with underscores, beside the one with dashes that is off");
@@ -669,21 +707,35 @@ void Launches() {
           "      show-scoreboard: 0\n      private-properties:\n        show_scoreboard: 1\n")
           .scoreboard.shown,
       "a scoreboard that a private property shows");
-  // The sample application's own drawing element, which the shipped structural file leaves off, and a cropper
-  // that is handed its private settings as one text, which stands in place of every key.
+  // The sample application's own drawing element, which the shipped structural file leaves off.
   const std::string stitcher = "    hmstitcher:\n";
   Check(
       drew(stitcher, "    osd:\n      enable: 1\n" + stitcher) ==
           "the boxes and labels of the application's drawing element (pipeline.osd.enable)|",
       "the application's drawing element");
   Check(drew(stitcher, "    osd:\n      enable: 0\n" + stitcher) == "", "and the same element switched off");
+  // A cropper that is handed its private settings as one text, which stands in place of every key of its
+  // section: nothing is read of it, and it is no drawing that a person could allow.
+  struct OneText {
+    const char* place;
+    const char* key;
+  };
+  for (const OneText& text :
+       {OneText{
+            "      properties:\n        plugin_private_config: show=0;no-crop=1;show-scoreboard=1\n",
+            "properties.plugin_private_config"},
+        OneText{
+            "      private-properties:\n        plugin-private-config: \"\"\n",
+            "private-properties.plugin-private-config"},
+        OneText{"      plugin-private-config: no-crop=1\n", "plugin-private-config"}}) {
+    const RunLaunch one_text = Changed(after, after + text.place);
+    Check(
+        one_text.cropper_text_key == text.key && one_text.drew.empty() && !one_text.no_crop,
+        std::string("a cropper whose settings are one text, as `") + text.key + "`: " + one_text.cropper_text_key +
+            Drew(one_text));
+  }
   Check(
-      drew(after, after + "      properties:\n        plugin_private_config: show=0;plot-player-tracking=1\n") ==
-          "whatever the cropper's settings say as one text, which a scan does not read "
-          "(properties.plugin_private_config)|",
-      "a cropper whose settings are one text");
-  Check(
-      drew(after, after + "      properties:\n        plugin-private-config:\n") == "",
+      Changed(after, after + "      properties:\n        plugin-private-config:\n").cropper_text_key.empty(),
       "a text that is not there is none");
 
   // The canonical switches. In the configurator's document the cropper's own key is the mapping's result, so
@@ -698,10 +750,9 @@ void Launches() {
   const std::string drawing_keys = "      plot-play-tracking: 0\n      plot-player-tracking: 0\n";
   const RunLaunch unmapped = Read(Edited({{output, canonical + output}, {drawing_keys, ""}, {after, ""}}));
   Check(
-      Drew(unmapped) ==
-          "boxes on the tracked players (plot.plot_individual_player_tracking)|the play tracker's marks "
-          "(plot.plot_moving_boxes)|",
-      "the canonical switches where the cropper states neither key: " + Drew(unmapped));
+      Drew(unmapped) == "boxes on the tracked players (plot.plot_individual_player_tracking)|",
+      "the players' canonical switch where the cropper states neither key, and nothing for the moving boxes: " +
+          Drew(unmapped));
   Check(
       unmapped.no_crop && unmapped.no_crop_key == "apply_camera.crop_output_image",
       "and the canonical crop, which is the other way round: " + unmapped.no_crop_key);
@@ -712,14 +763,14 @@ void Launches() {
             output},
        {drawing_keys, ""}}));
   Check(
-      Drew(debugged) ==
-          "boxes on the tracked players (plot.debug_play_tracker)|the play tracker's marks (plot.debug_play_tracker)|",
-      "the debug switch draws both: " + Drew(debugged));
+      Drew(debugged) == "boxes on the tracked players (plot.debug_play_tracker)|",
+      "the debug switch draws the boxes: " + Drew(debugged));
   const RunLaunch one_stated =
       Read(Edited({{output, canonical + output}, {drawing_keys, "      plot-player-tracking: 0\n"}}));
   Check(
-      Drew(one_stated) == "the play tracker's marks (plot.plot_moving_boxes)|",
-      "a key the cropper states stands, and the one it does not state is read: " + Drew(one_stated));
+      Drew(one_stated).empty(),
+      "the boxes' key the cropper states stands, and the moving boxes switch says nothing of the picture: " +
+          Drew(one_stated));
   // The crop is on where its canonical switch is plainly on; stated any other way, the picture counts as the
   // whole canvas.
   const auto canonical_crop = [&](const std::string& value) {
@@ -1007,21 +1058,25 @@ struct Layers {
 struct AmdLaunch {
   // The launcher takes the launch: its three resolvers resolve it.
   bool taken = false;
-  // What its cropper is handed: the players' boxes, the play tracking, no crop, and the scoreboard's entries.
-  bool boxes = false, marks = false, whole = false;
+  // What its cropper is handed: the players' boxes, no crop, and the scoreboard's entries.
+  bool boxes = false, whole = false;
   std::map<std::string, std::string> board;
+  // What it is handed of the play tracker's marks: the switch of the cropper's own window, and the drawing
+  // entries of its play tracker. And whether one of the texts the launcher's resolvers make for the two
+  // elements names a `show`.
+  bool window_marks = false, shows = false;
+  std::map<std::string, std::string> tracker;
   // The Program output's size.
   int width = 0, height = 0;
   // What a scan reads.
   RunLaunch read;
-  // The two as words: B for boxes, M for the marks, W for the whole canvas.
+  // The two as words: B for boxes, W for the whole canvas.
   std::string Handed() const {
-    return std::string(boxes ? "B" : "-") + (marks ? "M" : "-") + (whole ? "W" : "-");
+    return std::string(boxes ? "B" : "-") + (whole ? "W" : "-");
   }
   std::string Scanned() const {
-    const std::string drew = Drew(read);
-    return std::string(drew.find("boxes on the tracked players (") != std::string::npos ? "B" : "-") +
-        (drew.find("the play tracker's marks (") != std::string::npos ? "M" : "-") + (read.no_crop ? "W" : "-");
+    return std::string(Drew(read).find("boxes on the tracked players (") != std::string::npos ? "B" : "-") +
+        (read.no_crop ? "W" : "-");
   }
 };
 
@@ -1045,12 +1100,15 @@ AmdLaunch Launched(const YAML::Node& baseline, const YAML::Node& structural, con
         hm::program::ResolveScoreboardCropperProperties(*config, "/games/game-a", output->width, output->height);
     if (board.ok()) {
       launch.taken = true;
-      // As program/StreamingProgram.cpp hands them to the cropper.
-      const auto cropper = Entries(hm::program::DrawingProperties(*drawing).cropper);
+      // As program/StreamingProgram.cpp hands them to the cropper and to the play tracker.
+      const auto properties = hm::program::DrawingProperties(*drawing);
+      const auto cropper = Entries(properties.cropper);
+      launch.tracker = Entries(properties.play_tracker);
       launch.boxes = cropper.count("plot-player-tracking") != 0 && cropper.at("plot-player-tracking") == "1";
-      launch.marks = cropper.count("plot-play-tracking") != 0 && cropper.at("plot-play-tracking") == "1";
+      launch.window_marks = cropper.count("plot-play-tracking") != 0 && cropper.at("plot-play-tracking") == "1";
       launch.whole = output->render.no_crop;
       launch.board = Entries(board->text);
+      launch.shows = cropper.count("show") + launch.tracker.count("show") + launch.board.count("show") != 0;
       launch.width = output->width;
       launch.height = output->height;
     }
@@ -1068,9 +1126,11 @@ AmdLaunch Launched(const YAML::Node& baseline, const YAML::Node& structural, con
   return launch;
 }
 
-// What a scan reads of a launch is no less than what the launcher hands its cropper for it: a thing the
-// cropper is told to draw is read as drawn, a cropper without the crop as one, and the scoreboard the cropper
-// is given lies inside the rectangle a scan marks.
+// What a scan reads of a launch is no less than what the launcher hands its cropper for it: boxes the cropper
+// is told to draw into the Program picture are read as drawn, a cropper without the crop as one, and the
+// scoreboard the cropper is given lies inside the rectangle a scan marks. And the entries the launcher's
+// resolvers make for its cropper and its play tracker name no `show`: without its own the play tracker puts
+// no marks into a picture, which is why a scan reads nothing of them in this document.
 void Bounds(const std::string& name, const AmdLaunch& launch) {
   const RunLaunch& read = launch.read;
   Check(read.archived && read.amd_launcher && !read.other_kind, name + ": it is read as the AMD launcher's document");
@@ -1081,6 +1141,7 @@ void Bounds(const std::string& name, const AmdLaunch& launch) {
       name + ": the offsets, written as text, and the first chapters");
   if (!launch.taken)
     return;
+  Check(!launch.shows, name + ": the launcher's entries for its cropper and its play tracker name no show");
   const std::string handed = launch.Handed(), scanned = launch.Scanned();
   for (size_t i = 0; i < handed.size(); ++i)
     Check(
@@ -1115,7 +1176,7 @@ void Bounds(const std::string& name, const AmdLaunch& launch) {
 void AmdLauncher(const YAML::Node& baseline, const YAML::Node& structural, const YAML::Node& streaming) {
   const std::string cropper = "pipeline.hmplaycropper.";
   const auto in_cropper = [](const std::string& keys) { return "pipeline: {hmplaycropper: {" + keys + "}}"; };
-  // Each launch with what the launcher hands its cropper and what a scan reads: boxes, marks, whole canvas.
+  // Each launch with what the launcher hands its cropper and what a scan reads: boxes, whole canvas.
   struct Row {
     const char* name;
     Layers layers;
@@ -1123,59 +1184,56 @@ void AmdLauncher(const YAML::Node& baseline, const YAML::Node& structural, const
     const char* scanned;
   };
   const Row rows[] = {
-      {"the shipped settings", {}, "---", "---"},
+      {"the shipped settings", {}, "--", "--"},
       // The canonical switches, in each layer.
-      {"the players' switch as an option", {"", "", {"plot.plot_individual_player_tracking=true"}}, "B--", "B--"},
-      {"the debug switch in the user's settings", {"plot: {debug_play_tracker: true}", "", {}}, "BM-", "BM-"},
-      {"the moving boxes switch in the game", {"", "plot: {plot_moving_boxes: true}", {}}, "-M-", "-M-"},
+      {"the players' switch as an option", {"", "", {"plot.plot_individual_player_tracking=true"}}, "B-", "B-"},
+      {"the debug switch in the user's settings", {"plot: {debug_play_tracker: true}", "", {}}, "B-", "B-"},
+      {"the moving boxes switch in the game", {"", "plot: {plot_moving_boxes: true}", {}}, "--", "--"},
       {"a switch the game turns off again",
        {"plot: {plot_individual_player_tracking: true}", "plot: {plot_individual_player_tracking: false}", {}},
-       "---",
-       "---"},
+       "--",
+       "--"},
       // The cropper's own key, and the same name among its private properties.
-      {"the cropper's own key as an option", {"", "", {cropper + "plot-player-tracking=1"}}, "B--", "B--"},
-      {"the cropper's own key in the game", {"", in_cropper("plot-play-tracking: true"), {}}, "-M-", "-M-"},
+      {"the cropper's own key as an option", {"", "", {cropper + "plot-player-tracking=1"}}, "B-", "B-"},
+      {"the cropper's own key in the game", {"", in_cropper("plot-play-tracking: true"), {}}, "--", "--"},
       {"a private property in the game",
        {"", in_cropper("private-properties: {plot-player-tracking: 1}"), {}},
-       "B--",
-       "B--"},
+       "B-",
+       "B-"},
       // Two places that differ. The launcher takes one by the layers that wrote them; a scan does not
       // resolve the layers again and takes the one that is on.
       {"the own key off in the game, the switch on as an option",
        {"", in_cropper("plot-player-tracking: false"), {"plot.plot_individual_player_tracking=true"}},
-       "B--",
-       "B--"},
+       "B-",
+       "B-"},
       {"the switch on in the game, the own key off as an option",
        {"", "plot: {plot_individual_player_tracking: true}", {cropper + "plot-player-tracking=0"}},
-       "---",
-       "B--"},
+       "--",
+       "B-"},
       {"a private property that is off, the switch on as an option",
        {"", in_cropper("private-properties: {plot-player-tracking: 0}"), {"plot.plot_individual_player_tracking=true"}},
-       "---",
-       "B--"},
+       "--",
+       "B-"},
       // The Program crop.
-      {"no crop by the canonical switch as an option",
-       {"", "", {"apply_camera.crop_output_image=false"}},
-       "--W",
-       "--W"},
+      {"no crop by the canonical switch as an option", {"", "", {"apply_camera.crop_output_image=false"}}, "-W", "-W"},
       {"no crop by the canonical switch in the user's settings",
        {"apply_camera: {crop_output_image: false}", "", {}},
-       "--W",
-       "--W"},
-      {"no crop by the cropper's own key", {"", "", {cropper + "no-crop=1"}}, "--W", "--W"},
-      {"no crop by a typed property in the game", {"", in_cropper("properties: {no-crop: 1}"), {}}, "--W", "--W"},
+       "-W",
+       "-W"},
+      {"no crop by the cropper's own key", {"", "", {cropper + "no-crop=1"}}, "-W", "-W"},
+      {"no crop by a typed property in the game", {"", in_cropper("properties: {no-crop: 1}"), {}}, "-W", "-W"},
       {"no crop by a private property in the game",
        {"", in_cropper("private-properties: {no-crop: 1}"), {}},
-       "--W",
-       "--W"},
+       "-W",
+       "-W"},
       {"the own key for the crop in the game, the switch against it as an option",
        {"", in_cropper("no-crop: 0"), {"apply_camera.crop_output_image=false"}},
-       "--W",
-       "--W"},
+       "-W",
+       "-W"},
       {"the switch against the crop in the game, the own key for it as an option",
        {"", "apply_camera: {crop_output_image: false}", {cropper + "no-crop=0"}},
-       "---",
-       "--W"},
+       "--",
+       "-W"},
   };
   for (const Row& row : rows) {
     const AmdLaunch launch = Launched(baseline, structural, row.layers);
@@ -1189,11 +1247,53 @@ void AmdLauncher(const YAML::Node& baseline, const YAML::Node& structural, const
   // Which key a scan names for each.
   const AmdLaunch debugged = Launched(baseline, structural, {"plot: {debug_play_tracker: true}", "", {}});
   Check(
-      Drew(debugged.read) ==
-          "boxes on the tracked players (plot.debug_play_tracker)|the play tracker's marks (plot.debug_play_tracker)|",
+      Drew(debugged.read) == "boxes on the tracked players (plot.debug_play_tracker)|",
       "the debug switch, by its name: " + Drew(debugged.read));
   const AmdLaunch uncropped = Launched(baseline, structural, {"", "", {"apply_camera.crop_output_image=false"}});
   Check(uncropped.read.no_crop_key == "apply_camera.crop_output_image", "the crop's switch, by its name");
+
+  // The play tracker's marks. For the switches that ask for them the launcher hands its cropper
+  // `plot-play-tracking`, which that element reads for the window its own show opens, and its play tracker
+  // `draw`, with which it attaches its drawing to each frame. The entries it makes for the two elements name
+  // no `show`, also where the launch states the play tracker's; what else program/StreamingProgram.cpp hands
+  // them is written out there. So nothing puts the marks into a picture of that launcher's, and a scan reads
+  // nothing drawn, whatever the play tracker's section states.
+  struct TrackerRow {
+    const char* name;
+    Layers layers;
+    // What the launcher hands: the cropper's window switch, and the play tracker's draw.
+    bool window, draw;
+  };
+  const TrackerRow tracker_rows[] = {
+      {"the moving boxes switch in the game", {"", "plot: {plot_moving_boxes: true}", {}}, true, true},
+      {"the cropper's window switch in the game", {"", in_cropper("plot-play-tracking: true"), {}}, true, false},
+      {"the play tracker's draw as an option", {"", "", {"pipeline.ds-playtracker.draw=1"}}, false, true},
+      {"the play tracker's show as an option, with the moving boxes switch",
+       {"", "", {"pipeline.ds-playtracker.show=1", "plot.plot_moving_boxes=true"}},
+       true,
+       true},
+      {"the play tracker's show among its private properties in the game",
+       {"", "pipeline: {ds-playtracker: {private-properties: {show: 1}}}", {}},
+       false,
+       false},
+      {"the play tracker's settings as one text in the user's settings",
+       {"pipeline: {ds-playtracker: {properties: {plugin-private-config: draw=1;show=1}}}", "", {}},
+       false,
+       false},
+  };
+  for (const TrackerRow& row : tracker_rows) {
+    const AmdLaunch launch = Launched(baseline, structural, row.layers);
+    Check(launch.taken, std::string(row.name) + ": the launcher takes the launch");
+    Check(
+        launch.window_marks == row.window && (launch.tracker.count("draw") != 0) == row.draw && !launch.shows,
+        std::string(row.name) + ": the launcher hands its cropper the window switch " +
+            (launch.window_marks ? "on" : "off") + ", its play tracker " + std::to_string(launch.tracker.size()) +
+            " drawing entries, and a show: " + (launch.shows ? "yes" : "no"));
+    Check(
+        launch.read.drew.empty() && !launch.read.no_crop,
+        std::string(row.name) + ": a scan reads nothing drawn: " + Drew(launch.read));
+    Bounds(row.name, launch);
+  }
 
   // The scoreboard. The shipped settings: shown, a real board of a tenth by a fifth at the upper left, scale 1,
   // and the rectangle is the one of those values.

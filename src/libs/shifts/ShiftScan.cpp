@@ -473,6 +473,11 @@ absl::StatusOr<Checked> CheckSources(
   auto launch = ReadRunLaunch(header.launch);
   if (!launch.ok())
     return launch.status();
+  if (!launch->cropper_text_key.empty())
+    return absl::FailedPreconditionError(
+        "the run's cropper was handed its settings as one text (" + launch->cropper_text_key +
+        "), which a scan does not read: nothing says whether the Program picture was cropped, whether the players' "
+        "boxes were drawn into it or where its scoreboard stood");
   if (launch->no_crop)
     return absl::FailedPreconditionError(
         "the run was launched without the Program crop (" + launch->no_crop_key +

@@ -209,29 +209,44 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
     launch.no_crop = true;
     launch.no_crop_key = "apply_camera.crop_output_image";
   }
-  // The players' boxes and the play tracker's marks, each by the cropper's switch for it. Two canonical
-  // switches map onto each switch.
-  struct Drawing {
-    const char* what;
-    const char* name;
-    const char* canonical[2];
-  };
-  for (const Drawing& drawing :
-       {Drawing{
-            "boxes on the tracked players",
-            "plot-player-tracking",
-            {"debug_play_tracker", "plot_individual_player_tracking"}},
-        Drawing{"the play tracker's marks", "plot-play-tracking", {"debug_play_tracker", "plot_moving_boxes"}}}) {
-    const std::vector<Stated> places = Places(cropper, drawing.name);
+  // The players' boxes, by the cropper's switch for them, which two canonical switches map onto. The cropper
+  // draws them into the Program picture.
+  {
+    const std::vector<Stated> places = Places(cropper, "plot-player-tracking");
     std::string key;
     if (const Stated* on = FirstOn(places))
       key = on->key;
     else if (canonical_counts(places))
-      for (const char* canonical : drawing.canonical)
+      for (const char* canonical : {"debug_play_tracker", "plot_individual_player_tracking"})
         if (key.empty() && On(At(resolved, {"plot", canonical})))
           key = std::string("plot.") + canonical;
     if (!key.empty())
-      launch.drew.push_back(std::string(drawing.what) + " (" + key + ")");
+      launch.drew.push_back("boxes on the tracked players (" + key + ")");
+  }
+  // The play tracker's marks reach the picture by the play tracker's own `show`: with it on, that element
+  // draws what each frame carries as drawing into the panorama, in place, and the cropper cuts the Program
+  // picture out of that panorama. Its own marks are such a drawing where its `draw` is on; this reader does
+  // not ask what the frames carried. A play tracker that is handed its private settings as one text may be
+  // told to show by it. The AMD launcher gives its play tracker no `show`, whatever its document states, so
+  // the section is read in the configurator's document alone. The cropper's `plot-play-tracking` is not
+  // read, nor are the canonical switches that map onto it and onto the play tracker's `draw` read for the
+  // marks: the cropper reads that key for the window its own `show` opens, and nothing of it is in the
+  // Program picture.
+  if (!launch.amd_launcher) {
+    const YAML::Node tracker = At(resolved, {"pipeline", "ds-playtracker"});
+    const std::vector<Stated> shows = Places(tracker, "show");
+    if (const Stated* on = FirstOn(shows))
+      launch.drew.push_back(
+          "whatever drawing the frames carried, which the play tracker's own show puts into the panorama "
+          "(ds-playtracker." +
+          on->key + ")");
+    for (const Stated& text : Places(tracker, "plugin-private-config"))
+      if (!text.value.IsNull()) {
+        launch.drew.push_back(
+            "whatever the play tracker's settings say as one text, which a scan does not read (ds-playtracker." +
+            text.key + ")");
+        break;
+      }
   }
   // An analytics layer is drawn only where its feature runs.
   for (const auto& [feature, layer] :
@@ -248,12 +263,12 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
   if (On(At(resolved, {"pipeline", "osd", "enable"})))
     launch.drew.push_back("the boxes and labels of the application's drawing element (pipeline.osd.enable)");
   // A launch can hand the cropper its private settings as one text (`properties.plugin-private-config`, in
-  // the NVIDIA application), which then stands in place of every key above. This reader does not take such a
-  // text apart, wherever in the section it stands: what is not plainly off was drawn.
+  // the NVIDIA application), which then stands in place of every key of the section: the crop's, the boxes'
+  // and the scoreboard's. This reader does not take such a text apart, wherever in the section it stands, so
+  // nothing it reads says what that cropper was given.
   for (const Stated& text : Places(cropper, "plugin-private-config"))
     if (!text.value.IsNull()) {
-      launch.drew.push_back(
-          "whatever the cropper's settings say as one text, which a scan does not read (" + text.key + ")");
+      launch.cropper_text_key = text.key;
       break;
     }
 

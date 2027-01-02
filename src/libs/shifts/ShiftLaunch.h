@@ -36,6 +36,18 @@
 // was not. shift_overlays_test makes such documents with the launcher's own functions and holds what is read
 // of each to what the launcher hands its cropper for the same launch.
 //
+// The play tracker's marks are read by the play tracker's own `show`, in the configurator's document alone.
+// With `show` on, that element draws what each frame carries as drawing into the panorama, in place, and the
+// cropper cuts the Program picture out of that panorama; its own marks are such a drawing where its `draw` is
+// on. A launch whose play tracker's section (`resolved.pipeline.ds-playtracker`) turns `show` on in one of
+// its places counts as drawn, whatever the frames carried, and so does one that hands the play tracker its
+// private settings as one text, which can say the same. The AMD launcher gives its play tracker no `show`,
+// whatever its document states, so that section is not read in its document. The cropper's
+// `plot-play-tracking` is not read, and neither of the canonical switches that map onto it and onto the play
+// tracker's `draw` (`plot.debug_play_tracker`, which is read for the boxes, and `plot.plot_moving_boxes`) is
+// read for the marks: the cropper reads that key for the window its own `show` opens, and nothing of it is
+// in the Program picture.
+//
 // A document of any other kind is not read. A key the launch lacks is read as the product was before that
 // key existed.
 namespace hm::shifts {
@@ -54,9 +66,15 @@ struct RunLaunch {
   // canonical `apply_camera.crop_output_image`, which is the other way round.
   bool no_crop = false;
   std::string no_crop_key;
+  // The launch hands the cropper its private settings as one text (`plugin-private-config`), which stands in
+  // place of the section's keys and is not read: nothing says whether that run was cropped, whether its
+  // cropper drew the players' boxes or where its scoreboard stood. The key, as the document spells it and
+  // with the group it stands in; empty where the launch states no such text.
+  std::string cropper_text_key;
   // What the launch drew on its players or burnt into the picture, each as a few words with the key that
-  // says so: boxes, the play tracker's marks, an analytics layer whose feature ran, a rink map, the
-  // application's drawing element, and a cropper whose private settings are one text, which is not read.
+  // says so: the players' boxes, what the play tracker's own `show` puts into the panorama, a play tracker
+  // whose private settings are one text, an analytics layer whose feature ran, a rink map, and the
+  // application's drawing element.
   std::vector<std::string> drew;
   ScoreboardLaunch scoreboard;
   // The Program output's size (`output-width`, `output-height` of the cropper in the configurator's
