@@ -63,6 +63,14 @@ cc_library(
     deps = ["@com_google_absl//absl/status:status", "@com_google_absl//absl/status:statusor"],
 )
 
+# Hands a file that is written from its start to the file system a stride at a time, as a splice's
+# caller does on a network share.
+cc_library(
+    name = "writeback",
+    hdrs = ["Writeback.h"],
+    include_prefix = "hstream/src/libs/media",
+)
+
 # An MP4 a test writes by hand, sample tables and all, with samples no encoder made: for a host
 # whose ffmpeg cannot encode, and for tests that want to know every byte.
 cc_library(
