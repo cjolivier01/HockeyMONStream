@@ -1352,6 +1352,52 @@ void Archives() {
           "a grid's name for an archive of the older name");
     }
   }
+  // An archive whose name is no published archive's: the grid's name says `archive` where a route would stand.
+  {
+    const fs::path odd = NewGame();
+    fs::copy_file(odd / kArchive, odd / "clip.mp4");
+    ShiftList list = OnePlayer();
+    list.source.archive->name = "clip.mp4";
+    SaveList(odd, list);
+    const auto named = OpenGameStills(Request(odd));
+    expect(named.ok(), "A game whose archive has a name of its own: " + Said(named.status()));
+    if (named.ok())
+      same(StillsPrefix(odd, *named, kPlayer), "TO-SEE-C", "a grid's name for an archive that is named as no run's");
+  }
+  // A game named by a point, from inside it, and by two from a directory of it: the directory's own name.
+  {
+    const fs::path here = fs::current_path();
+    fs::current_path(game);
+    same(StillsPrefix(".", *stills, kPlayer), "game-a-shifts-home-17-program_4k-3-stills", "a game named `.`");
+    fs::create_directories(game / "shifts");
+    fs::current_path(game / "shifts");
+    same(StillsPrefix("..", *stills, kPlayer), "game-a-shifts-home-17-program_4k-3-stills", "a game named `..`");
+    fs::current_path(here);
+  }
+  // A list or corrections that cannot be read: said by the reader, and nothing is opened.
+  {
+    const fs::path torn = NewGame();
+    SaveList(torn, OnePlayer());
+    Spit(torn / "_hockeymon" / "shifts" / "corrections.json", "not a document");
+    const auto unread = OpenGameStills(Request(torn));
+    expect(!unread.ok(), "Corrections that are no document are refused");
+    Spit(torn / "_hockeymon" / "shifts" / "shifts-3.json", "not a list");
+    const auto unlisted = OpenGameStills(Request(torn));
+    expect(!unlisted.ok(), "A list that is no document is refused");
+  }
+  // An import's list that names an archive, and a detection's that names none: neither has an archive that was
+  // scanned, and that is said before a file is looked for.
+  {
+    const std::string none =
+        "NOT_FOUND: the list shifts-3 names no archive that was scanned: only a detection's list holds looks, and "
+        "a still is cut out of the archive its list was scanned from";
+    GameStills imported = *stills;
+    imported.list.source.kind = "imported";
+    same(Said(ReadGameStillArchive(imported).status()), none, "an import's list that names an archive");
+    GameStills nameless = *stills;
+    nameless.archive_name.clear();
+    same(Said(ReadGameStillArchive(nameless).status()), none, "a detection's list without an archive's name");
+  }
   // The index of the list's own archive, held to what the list knew.
   const auto index = ReadGameStillArchive(*stills);
   expect(
