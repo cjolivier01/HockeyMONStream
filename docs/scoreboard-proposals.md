@@ -118,6 +118,75 @@ three-view search directly, including when the game already has saved corners:
 bazel-bin/src/libs/stitching/scoreboard_proposal_test MODEL.onnx GAME/_hockeymon/s.png cuda selector
 ```
 
+## A Save under a changed game
+
+A page opens on one state of the game: its alignment, its stitched output, the
+snapshot the page shows and the saved scoreboard. Save compares each with the
+game under the game's locks before it writes anything, and refuses where one
+is no longer the page's, in a sentence that says which:
+
+- `Stitching artifacts changed while the scoreboard selector was open; reopen
+  it on the current canvas`
+- `The game scoreboard changed. Reopen the selector to review the current
+  layout and corners.`
+- `Stitched output changed while the scoreboard selector was open; reopen it
+  on the current canvas`
+- `Configured stitched output no longer matches the current rotation or canvas
+  dimensions`
+- `Stitched snapshot changed while the scoreboard selector was open; reopen it
+  on the current canvas`
+
+A rotation of the stitched output during Play is the plain way to one: its
+commit retires the corners a page opened on, and the turned output's rink mask
+publishes another output and another snapshot under a page that was asked for
+while the mask was being made.
+
+Such a refusal is the save's `ABORTED` status: it lost to a change of the game,
+and nothing was written. It ends the selection and not the run that asked for
+it. `ScoreboardSelector::Run` answers the page with the sentence (HTTP 500),
+writes one line to standard error, `Scoreboard selection not saved:` and the
+sentence, and returns `CANCELLED`. The play cropper takes that as it takes a
+Cancel: it says `Scoreboard selection cancelled; keeping previous selection`,
+keeps the corners it had, and the stream plays on. Every `ABORTED` of a save
+counts, also one that comes from a lock's own recovery or from the read of the
+alignment's identity, where a file of the game was replaced while the save
+looked at it: that is the same loss to a concurrent change, before any write.
+Before this, each of them was the cropper's error and ended the run, and an
+archive the run was writing was left unfinished.
+
+What an operator sees. The desktop's dialog shows "Could not save" with the
+sentence and closes when the run's line arrives; the footer reads "Selection
+cancelled. Previous scoreboard selection kept.", and the runtime log holds the
+selector's line with the sentence. In the browser the Save's action fails with
+the sentence, and the controls are ready again once the application reports
+that the selection has ended. **Select scoreboard** then opens a page on the
+game as it is.
+
+A selection that was not made is not asked for again by the cropper, at a
+first picture's page as little as after a Cancel there. A run whose operator
+has no button to ask with, such as a managed run or an exported job that waits
+at its first picture's page, therefore plays on without a board where it ended
+with an error before. The page's sentence and the line on standard error are
+what say so.
+
+A save that fails for another reason still ends the run with the cropper's
+error: the game no longer names a stitched output (`FAILED_PRECONDITION`, "Run
+stitching calibration for this game before selecting its scoreboard"), its
+snapshot is gone (`NOT_FOUND`), a lock cannot be taken, the settings cannot be
+rewritten or published. A rotation during Play reaches none of these: its
+authorization, commit and rollback rewrite the settings alone, and the turned
+output's mask is published under the locks a save takes, where the output's
+name and the snapshot are replaced and never absent. What takes them away is
+Clean Stitching or another launch: the desktop offers no Clean Stitching while
+its run plays, and another process is refused by the run's claim on the game.
+The page's thirty minutes (`DEADLINE_EXCEEDED`) end the run too, and so does a
+page that cannot be opened.
+
+`scoreboard_selector_test` holds each refusal through `Run` and its page, the
+lock's recovery among them, with four failures of a save that still end
+`Run`. `playcropper_refused_save_test` holds the cropper through a refused Save
+and the request after it.
+
 ## Reading the selected display
 
 Program can read scores, clocks, period, shots and penalty slots from the

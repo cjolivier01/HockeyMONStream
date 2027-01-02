@@ -4482,10 +4482,10 @@ runner's, which the scoreboard's cases do not launch.
 | A seek between an accepted request and its page | refused, as above | taken: it meets the page |
 | A setting of the cropper while the page is open (`@set-property`, `@set-player-drawing`, the Pipeline tab) | refused: `the scoreboard selector is open`; the players' drawing is held | the application's main thread waits in the cropper for the operator: no command and no Stop is read until the page is answered |
 | An output epoch while the corners are being chosen (a page open, a request whose page is not open yet, a first picture's page owed) | refused by name: `the stitched output is not turned while the scoreboard's corners are being chosen`; the page, the run and the game are as they were | taken. Under an open page nothing comes while the page stands, no mask and no pair; behind a Cancel the turned output's mask is made and the run plays on turned, without corners; a Save is the row below. Behind a request written just ahead of it, the page opened on the turned output, behind the mask, in each play of that case by the application; the case holds neither output. At the start of a game without corners the mask is made ahead of the first picture and no page opens: the run plays turned with its board off, and the footer's request then gets its page on the turned output, where corners chosen are kept. A row of unit 32's gate |
-| A Save at a page under which the output was turned (an epoch set while the page stood open) | cannot come about: the epoch is refused by name while the corners are being chosen, and the run plays on | the selector refuses the Save ("The game scoreboard changed. Reopen the selector to review the current layout and corners.": the rotation's commit retired the corners the page opened on), and the cropper's error ends the run with status 13 and no last record; on its way out the run makes and publishes the turned output's mask. The game is left turned, without corners, and the same line launched again makes that mask again and asks at its first picture. The way around: Cancel the page, or choose the corners before turning. The application's handler asks no side before it sets an epoch: a shared line, on the owner's list. A row of unit 32's gate |
+| A Save at a page under which the output was turned (an epoch set while the page stood open) | cannot come about: the epoch is refused by name while the corners are being chosen, and the run plays on | the selector refuses the Save ("The game scoreboard changed. Reopen the selector to review the current layout and corners.": the rotation's commit retired the corners the page opened on), which ends the selection and not the run ([a Save under a changed game](scoreboard-proposals.md#a-save-under-a-changed-game)): the run says `Scoreboard selection not saved:` with that sentence, then what it says behind a Cancel, makes the turned output's mask behind the page's answer and plays on, on the turned output, without corners. The same line launched again makes that mask again and asks at its first picture. The application's handler asks no side before it sets an epoch: a shared line, on the owner's list. A row of unit 32's gate |
 | Corners chosen on a turned output in the run that turned it, at the next launch | kept: the launcher plays the turned output's mask whatever the record says | dropped with the saved output: a rotation during Play writes no record of the rotation its mask was made for, the shared configurator goes by that record first (`invalidate_rotation_dependent_cache_if_needed`), makes the mask again and retires the corners. The way around: choose the corners again at the next Play's first picture, or Play once before choosing. On the owner's list. A row of unit 32's gate |
 | The run's two lines for corners it hands its stitcher (`hmstitcher: scoreboard corners to leave untoned: ...`, `... given as its output epoch's own: ...`) | the corners first, then the epoch | the epoch first, then the corners |
-| A request for the selector while the output is being turned | refused by name: `playcropper0 scoreboard-reselect: the stitched output is being turned` | taken: the selector begins at once, on the output the run is leaving, and the page it announces once the turned output's mask is published shows the snapshot of the output the run has left. A Save there is refused ("Stitched output changed while the scoreboard selector was open; reopen it on the current canvas") and ends the run with status 13 and no last record; an archive the run was writing is left unfinished and does not read. A Cancel there costs nothing, and a second request gets its page on the turned output. The way around: ask once the turned output plays. A shared line, on the owner's list. A row of unit 32's gate |
+| A request for the selector while the output is being turned | refused by name: `playcropper0 scoreboard-reselect: the stitched output is being turned` | taken: the selector begins at once, on the output the run is leaving, and the page it announces once the turned output's mask is published shows the snapshot of the output the run has left. A Save there is refused ("Stitched output changed while the scoreboard selector was open; reopen it on the current canvas"), which ends that selection alone: the run says so and plays on, and an archive it is writing is whole. A Cancel there costs nothing either, and a second request gets its page on the turned output. A shared line, on the owner's list. A row of unit 32's gate |
 | One command that holds a request for the selector and an epoch (`@set-properties`) | refused for the epoch, by name; nothing is applied | refused for the request, in the shared handler's sentence (`runtime command failed: property has no rollback snapshot: playcropper0.scoreboard-reselect`): a command of several assignments takes each property's value first, for its rollback, and the request is write-only. Nothing is applied |
 | A new alignment made in the launch's own graph (a rink mask of the first frame) over four real corners of the game's own file, of a game under a saved owner with none of its six mapping files left | removes what depends on the alignment first, solves, and asks at its page | refused before the claim by name: the configurator takes nothing out of its document there, and the cropper would be handed the corners of the output the launch replaces and ask nobody. With a mapping file left, on a forced line typed with no owner and for a calibration pending under its owner with its files not yet removed the configurator takes the saved output out first, and the application asks as the launcher does |
 | `playback-restart status=complete` behind a calibration, and the page | said when the page opens | said when the pipeline plays, which no sink of it waits a picture for: before the page |
@@ -6498,8 +6498,8 @@ name and changes nothing:
   of several assignments must be undoable; the refusal is the epoch's, by
   name, ahead of the admission's check of the game. The page shows one output, and
   `ScoreboardSelector::Save` refuses corners for another (`Stitched output
-  changed while the scoreboard selector was open`), which is an error of the
-  cropper and ends the run; behind an open page the frames an epoch's answer
+  changed while the scoreboard selector was open`), so that nothing could be
+  saved at that page any more; behind an open page the frames an epoch's answer
   waits for do not pass either. The refusal stands among the admission's
   others, ahead of its check of the game and of its wait. The desktop rolls
   its authorization back and puts the control back, as after any refusal, and
@@ -7612,11 +7612,14 @@ the run.
   needs the cancellation from the watching thread any more. It stays, for a
   wait nobody has found.
 - A run that fails while the graph stands still ends with the failure's own
-  status. A Save the selector refuses, because the snapshot or the canvas
-  changed under the page, and a page that expires are errors of the cropper,
-  as on NVIDIA. The run's loop reads the graph's status before it takes the
-  answer of anything the same failure interrupts: its wait for room, its push
-  and the reader's next pair.
+  status. A page that expires, and a Save that cannot be carried out, are
+  errors of the cropper, as on NVIDIA. The run's loop reads the graph's status
+  before it takes the answer of anything the same failure interrupts: its wait
+  for room, its push and the reader's next pair. A Save the selector refuses
+  because the snapshot or the canvas changed under the page is no failure: it
+  ends the selection, on both backends, and the run plays on as behind a Cancel
+  ([a Save under a changed game](scoreboard-proposals.md#a-save-under-a-changed-game)).
+  Until that change it was the cropper's error too, and ended the run.
 - A launch that follows a calibration says `HSTREAM_CALIBRATION
   stage=playback-restart status=complete` when the selector opens, and at its
   first completed pair when no selector opens before that; a launch that
@@ -7670,7 +7673,8 @@ the placement command moves the board. Both cases compare the committed
 record with the whole saved generation, which is several lines long.
 `scoreboard_faults`: an aborted run says that it was aborted, and a run whose
 Save the selector refuses, because the snapshot's time changed under the
-page, ends with the cropper's refusal as its one status line; neither says
+page, says that the selection was not saved, with the selector's sentence,
+and plays on without a scoreboard to its Stop; neither says
 `Camera source generation interrupted`. A cropper setting sent over and over
 from the launch of a game without corners or snapshot is refused by name
 every time until the page is open, and an abort then ends the run. With a
