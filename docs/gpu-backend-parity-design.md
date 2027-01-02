@@ -693,7 +693,9 @@ resumed, a Stop and an abort ended the run cleanly, and the operator took 32 s
 at the first picture, in the middle of an archive and at the end of a run. A
 cropper setting repeated from the launch of a game without corners was refused
 every time before the page opened, a Save the selector refused ended the run
-with the cropper's refusal, and an aborted run with its own status. A
+with the cropper's refusal, and an aborted run with its own status. (Since the
+selector's own change, such a Save ends the selection alone and the run plays
+on: [a Save under a changed game](scoreboard-proposals.md#a-save-under-a-changed-game).) A
 selection asked for by a command before the first picture of a game without
 corners, and declined, is followed by the first picture's own page; the
 cropper counts as held across both, so a setting sent between them is refused
@@ -1552,6 +1554,16 @@ application replaces both:
   "valid scoreboard selector POST must succeed". Seen while
   [https://github.com/cjolivier01/HockeyMONStream/pull/681](https://github.com/cjolivier01/HockeyMONStream/pull/681)
   was reviewed, whose build of that test for the Jetson is master's file.
+  That check is the one the test's helper left 250 ms for: the page's last
+  POST had the time the helper gives its stalled client, and a Save's answer
+  waits for the settings to reach the disk. Since
+  [https://github.com/cjolivier01/HockeyMONStream/pull/886](https://github.com/cjolivier01/HockeyMONStream/pull/886)
+  the helper gives an operator's requests five seconds. On a busy x86-64 host
+  master's test then failed 23 of 128 runs with that check, and the mended
+  one none of 88 run in turn with it. On the Jetson the mended test passed 30
+  of 30; master's own did not fail in the 20 runs made beside the last of
+  them, so the Jetson's failures are put to that cause by the check and were
+  not seen again.
 - **An NVIDIA run that builds its detector engine at its start can end without
   a frame.** With an empty TensorRT cache, a one-second Program run on the RTX
   4090 built the engine in 104 s and then stood 60 s without video progress,

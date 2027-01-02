@@ -2015,10 +2015,10 @@ StreamingProgramResult Render(const StreamingProgramRequest& r) {
             absl::StatusCode::kFailedPrecondition, "the stitched output is not turned while the run is paused");
       // The selector's page shows one stitched output, and the corners chosen
       // on it are that output's: the selector refuses to save them for
-      // another, and that refusal ends the run. While the page is open, or is
-      // to open at the cropper's next picture, the output is not turned under
-      // it. Behind an open page the frames this epoch would wait for do not
-      // pass either.
+      // another, so that nothing could be saved at that page any more. While
+      // the page is open, or is to open at the cropper's next picture, the
+      // output is not turned under it. Behind an open page the frames this
+      // epoch would wait for do not pass either.
       if (selecting || selection.pending())
         return refuse(
             absl::StatusCode::kUnavailable,

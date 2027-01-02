@@ -39,7 +39,7 @@
 // sink that waited it read no command until then, and an interrupt there was the preroll's. And while a page of the
 // scoreboard's selector is open the picture stands in the cropper for as long as the operator takes. At a
 // first picture's page into archives alone the application then had no main loop: a Stop was not read, and
-// a Save the selector refused, which ends the cropper's work, ended the launch as a start that failed. At
+// a Save the selector refused, which ended the cropper's work then, ended the launch as a start that failed. At
 // a page on request a pause of the process, which first asks the pipeline for PAUSED where the scoreboard's
 // layout is asked for, did not arrive, and the run that the page's answer set going again stayed paused.
 // So a pipeline of this bin, asked for PAUSED, has arrived in the call with no picture; a picture that
