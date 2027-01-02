@@ -98,7 +98,12 @@ TelemetryReplayControls::TelemetryReplayControls(const YAML::Node& baseline, QWi
     if (!loading_ && changed_)
       changed_();
   };
-  connect(mode_, qOverload<int>(&QComboBox::currentIndexChanged), this, changed);
+  connect(mode_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, changed] {
+    // A model run can publish the game's first recording while the game stays open.
+    if (!loading_ && active())
+      refreshRecordings();
+    changed();
+  });
   connect(recording_version_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, changed] {
     if (loading_)
       return;
