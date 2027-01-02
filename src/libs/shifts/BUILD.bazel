@@ -1,8 +1,9 @@
 load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 load("@rules_python//python:defs.bzl", "py_test")
 
-# Shift lists: which player was on the ice from when to when, the documents that say so and where a game keeps
-# them. No Qt and no GPU: every target builds for both GPU backends and in the plain Jetson build.
+# Shift lists: which player was on the ice from when to when, the documents that say so, where a game keeps
+# them, and the video a player gets of his shifts. No Qt and no GPU: every target builds for both GPU backends
+# and in the plain Jetson build.
 # docs/shift-videos.md describes the documents and the tool that reads and writes them.
 
 INCLUDE_PREFIX = "hstream/src/libs/shifts"
@@ -33,10 +34,21 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# The documents: a shift list, a game's corrections of it, and the game's roster.
 cc_library(
     name = "documents",
-    srcs = ["ShiftList.cpp"],
-    hdrs = ["ShiftList.h"],
+    srcs = [
+        "ShiftCorrections.cpp",
+        "ShiftList.cpp",
+        "ShiftRoster.cpp",
+    ],
+    hdrs = [
+        "ShiftCorrections.h",
+        "ShiftGrammar.h",
+        "ShiftList.h",
+        "ShiftRoster.h",
+        "ShiftRules.h",
+    ],
     include_prefix = INCLUDE_PREFIX,
     visibility = ["//visibility:public"],
     deps = [
@@ -78,6 +90,7 @@ cc_library(
         "//src/libs/recording:published_archives",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings:cord",
         "@yaml-cpp",
     ],
 )
@@ -92,6 +105,28 @@ cc_test(
         "//src/libs/common:game_storage",
         "//src/libs/recording",
         "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_roster_test",
+    size = "small",
+    srcs = ["ShiftRosterTest.cpp"],
+    deps = [
+        ":documents",
+        ":json",
+        ":storage",
+    ],
+)
+
+cc_test(
+    name = "shift_corrections_test",
+    size = "small",
+    srcs = ["ShiftCorrectionsTest.cpp"],
+    deps = [
+        ":documents",
+        ":json",
+        ":storage",
     ],
 )
 
@@ -121,20 +156,199 @@ cc_test(
     ],
 )
 
+# What the commands take from the baseline's `shifts` section: one resolver a block, and no value of its own.
+cc_library(
+    name = "settings",
+    srcs = ["ShiftSettings.cpp"],
+    hdrs = ["ShiftSettings.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_settings_test",
+    size = "small",
+    srcs = ["ShiftSettingsTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":settings",
+        "@yaml-cpp",
+    ],
+)
+
+# What a person's statements leave of a list's shifts, and what a player's video shows of them. Nothing here
+# reads a file.
+cc_library(
+    name = "effective",
+    srcs = [
+        "EffectiveShifts.cpp",
+        "ShiftClips.cpp",
+        "ShiftReview.cpp",
+    ],
+    hdrs = [
+        "EffectiveShifts.h",
+        "ShiftClips.h",
+        "ShiftReview.h",
+    ],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":json",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "effective_shifts_test",
+    size = "small",
+    srcs = ["EffectiveShiftsTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "shift_review_test",
+    size = "small",
+    srcs = ["ShiftReviewTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
+
+cc_test(
+    name = "shift_clips_test",
+    size = "small",
+    srcs = ["ShiftClipsTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+    ],
+)
+
+# A player's video: named, cut out of an archive of the game and published under GAME/shifts/ with its
+# sidecar.
+cc_library(
+    name = "videos",
+    srcs = ["ShiftVideos.cpp"],
+    hdrs = ["ShiftVideos.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":storage",
+        ":time",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/media:writeback",
+        "//src/libs/recording:published_archives",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# What a person's one command says of a game's shifts: a number resolved through a video's sidecar or the
+# list, and the statements a verb appends.
+cc_library(
+    name = "correct",
+    srcs = ["ShiftCorrect.cpp"],
+    hdrs = ["ShiftCorrect.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+        ":time",
+        ":videos",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_correct_test",
+    size = "small",
+    srcs = ["ShiftCorrectTest.cpp"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":videos",
+    ],
+)
+
+# What the Highlights export and a player's video name their files by, as cases two tests read: this
+# library's and the desktop's.
+cc_library(
+    name = "file_component_cases",
+    testonly = True,
+    textual_hdrs = ["testdata/file_component_cases.inc"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//src/apps/hstream-ui:__pkg__"],
+)
+
+cc_test(
+    name = "shift_videos_test",
+    size = "small",
+    srcs = ["ShiftVideosTest.cpp"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":file_component_cases",
+        ":json",
+        ":settings",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_storage",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/media:synthetic_mp4",
+        "//src/libs/recording:published_archives",
+    ],
+)
+
 # ---- The number reader: a band of a tracked box, resized as Pillow 13 resizes and read by a text recogniser on
 # the CPU. docs/shift-detection.md.
+
+# The reader's header by itself: a band, a box, a read. A library that names those and calls nothing of the
+# reader depends on this target, and what links it loads neither ONNX Runtime nor what fetches the model:
+# both come with `number_reader`, to every program that links it.
+cc_library(
+    name = "number_reader_header",
+    hdrs = ["NumberReader.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    deps = [
+        "@com_google_absl//absl/status:status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
 
 cc_library(
     name = "number_reader",
     srcs = ["NumberReader.cpp"],
-    hdrs = ["NumberReader.h"],
     # The band's edges and the resize's coefficients must come out as the Python that made the reference
     # results computes them: separate IEEE operations, never a fused multiply-add. number_reader_test has four
     # bands that land a pixel off when one is fused.
     copts = ["-ffp-contract=off"],
-    include_prefix = "hstream/src/libs/shifts",
     visibility = ["//visibility:public"],
     deps = [
+        ":number_reader_header",
         "//src/libs/assets:asset_manager",
         "//src/libs/onnx:session",
         "@com_google_absl//absl/status:status",
@@ -158,6 +372,13 @@ filegroup(
     name = "number_reader_tables",
     srcs = glob(["testdata/shift_reader_*.inc"]),
     visibility = ["//scripts:__pkg__"],
+)
+
+# The graphs that stand in for the reader's model, for the tool's test, which scans a made-up game with one.
+filegroup(
+    name = "number_reader_stand_ins",
+    srcs = ["testdata/shift_reader_stand_in.inc"],
+    visibility = ["//src/apps/hstream-shifts:__pkg__"],
 )
 
 cc_library(
@@ -246,10 +467,13 @@ cc_library(
     include_prefix = "hstream/src/libs/shifts",
     visibility = ["//visibility:public"],
     deps = [
+        # A list's rules for the names a solve takes from evidence (CheckEvidenceNames).
+        ":documents",
         "//src/libs/recording",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
         "@com_google_absl//absl/strings",
+        "@com_google_absl//absl/strings:cord",
     ],
 )
 
@@ -303,4 +527,1080 @@ py_test(
     ],
     data = ["testdata/play_stretches_cases.inc"],
     main = "testdata/play_stretches_cases.py",
+)
+
+# ---- The scan: a run's Program archive and its telemetry into an evidence file. docs/shift-detection.md.
+# No Qt and no GPU: every target here builds for both GPU backends and in the plain Jetson build. What is
+# a port of the scanner that was measured is compiled without fused multiply-adds, as the reader is, so
+# that a number comes out as that program's numpy computed it. shift_looks_test and shift_gate_test have
+# rows that come out otherwise where a product of ShiftLooks.cpp or of ShiftGate.cpp is fused into the sum
+# after it: testdata/shift_scan_cases.py looks for them.
+
+# Where a tracked box lies in the Program picture, how much of it the picture shows, how fast it moves.
+cc_library(
+    name = "looks",
+    srcs = ["ShiftLooks.cpp"],
+    hdrs = ["ShiftLooks.h"],
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":number_reader",
+        "//src/libs/recording:program_view",
+    ],
+)
+
+# The colour of a sweater as 69 numbers.
+cc_library(
+    name = "colour",
+    srcs = ["ShiftColour.cpp"],
+    hdrs = ["ShiftColour.h"],
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":looks",
+        ":number_reader",
+    ],
+)
+
+# The gate's model as a string a source can include, as the play model's is.
+genrule(
+    name = "gate_model_v1_header",
+    srcs = ["models/gate-v1.json"],
+    outs = ["GateModelV1.h"],
+    cmd = "(echo 'constexpr const char* kGateModelV1 = R\"json('; cat $(location models/gate-v1.json); echo ')json\";') > $@",
+)
+
+# Which looks are worth a read: ten numbers of telemetry, a fitted score and the threshold of a share.
+cc_library(
+    name = "gate",
+    srcs = [
+        "ShiftGate.cpp",
+        ":gate_model_v1_header",
+    ],
+    hdrs = ["ShiftGate.h"],
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":json",
+        ":looks",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# What the scanner that was measured computes for made-up looks and pictures: testdata/shift_scan_cases.py
+# runs that program's functions and writes the table, and the header makes the same pictures in C++.
+cc_library(
+    name = "scan_cases",
+    testonly = True,
+    hdrs = ["testdata/ShiftScanCases.h"],
+    textual_hdrs = ["testdata/shift_scan_cases.inc"],
+)
+
+cc_test(
+    name = "shift_looks_test",
+    size = "small",
+    srcs = ["ShiftLooksTest.cpp"],
+    # The test turns a box with the shared mapping itself, a product and a sum each, and holds the library
+    # to that to the bit.
+    copts = ["-ffp-contract=off"],
+    deps = [
+        ":looks",
+        ":scan_cases",
+        "//src/libs/recording:program_view",
+    ],
+)
+
+cc_test(
+    name = "shift_colour_test",
+    size = "small",
+    srcs = ["ShiftColourTest.cpp"],
+    deps = [
+        ":colour",
+        ":json",
+        ":scan_cases",
+    ],
+)
+
+cc_test(
+    name = "shift_gate_test",
+    size = "small",
+    srcs = ["ShiftGateTest.cpp"],
+    # The test makes the table's sequences again, a product and a sum each, as the script's Python did.
+    copts = ["-ffp-contract=off"],
+    deps = [
+        ":gate",
+        ":json",
+        ":scan_cases",
+    ],
+)
+
+# What a run drew into its own Program picture, as rectangles a band is held against.
+cc_library(
+    name = "overlays",
+    srcs = ["ShiftOverlays.cpp"],
+    hdrs = ["ShiftOverlays.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":number_reader",
+        "//src/libs/scoreboard:placement",
+    ],
+)
+
+# What a scan reads in the launch configuration a run archived.
+cc_library(
+    name = "launch",
+    srcs = ["ShiftLaunch.cpp"],
+    hdrs = ["ShiftLaunch.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":overlays",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# `shifts.scan` and `shifts.play` of the baseline, and how a scan's threads are split. It names a band's
+# fractions and runs no reader.
+cc_library(
+    name = "scan_settings",
+    srcs = ["ShiftScanSettings.cpp"],
+    hdrs = ["ShiftScanSettings.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":json",
+        ":number_reader_header",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# Where a scan builds its evidence: a local disk that stays.
+cc_library(
+    name = "work_directory",
+    srcs = ["ShiftWorkDirectory.cpp"],
+    hdrs = ["ShiftWorkDirectory.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":json",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# One pass over a run's telemetry database: its samples, the tracked boxes a scan looks at, their velocities.
+cc_library(
+    name = "run",
+    srcs = ["ShiftRun.cpp"],
+    hdrs = ["ShiftRun.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":evidence",
+        ":looks",
+        "//src/libs/recording",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# The numbers an evidence file's reads show, as a scan lists them when it ends. It reads an evidence file's
+# rows alone.
+cc_library(
+    name = "numbers_read",
+    srcs = ["ShiftNumbersRead.cpp"],
+    hdrs = ["ShiftNumbersRead.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [":evidence"],
+)
+
+# The scan: a run's telemetry and a Program archive of it into an evidence file.
+cc_library(
+    name = "scan",
+    srcs = ["ShiftScan.cpp"],
+    hdrs = ["ShiftScan.h"],
+    # The share of a band inside the picture is taken here as the measured scanner took it.
+    copts = ["-ffp-contract=off"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":colour",
+        ":evidence",
+        ":gate",
+        ":json",
+        ":launch",
+        ":looks",
+        ":number_reader",
+        ":overlays",
+        ":play",
+        ":run",
+        ":scan_settings",
+        ":storage",
+        "//src/libs/common:game_storage",
+        "//src/libs/media:keyframe_reader",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/recording",
+        "//src/libs/recording:published_archives",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings:cord",
+        "@yaml-cpp",
+    ],
+)
+
+# The rectangles are bounds stated from numbers; the test draws what they bound with draw_display, which the
+# library itself does not link, and reads a launch key by key.
+cc_test(
+    name = "shift_overlays_test",
+    size = "small",
+    srcs = ["ShiftOverlaysTest.cpp"],
+    deps = [
+        ":launch",
+        ":overlays",
+        "//src/libs/draw_display:analytics_overlay",
+        "//src/libs/draw_display:analytics_overlay_atlas",
+        "//src/libs/draw_display:scorebug",
+        "//src/libs/draw_display:watermark",
+        "//src/libs/scoreboard:placement",
+        "//src/libs/scoreboard:reading_fields",
+        "//src/libs/scoreboard:teams",
+    ],
+)
+
+cc_test(
+    name = "shift_scan_settings_test",
+    size = "small",
+    srcs = ["ShiftScanSettingsTest.cpp"],
+    deps = [
+        ":scan_settings",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_work_directory_test",
+    size = "small",
+    srcs = ["ShiftWorkDirectoryTest.cpp"],
+    deps = [
+        ":json",
+        ":work_directory",
+    ],
+)
+
+# A made-up run for the scan's tests: its telemetry database, an archive's index made by hand, pictures by
+# formula and a reader of their pattern.
+cc_library(
+    name = "scan_game",
+    testonly = True,
+    hdrs = ["testdata/ShiftScanGame.h"],
+    deps = [
+        ":number_reader",
+        ":scan",
+        "//src/libs/media:keyframe_reader",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/recording",
+    ],
+)
+
+cc_test(
+    name = "shift_run_test",
+    size = "small",
+    srcs = ["ShiftRunTest.cpp"],
+    deps = [
+        ":run",
+        ":scan_game",
+    ],
+)
+
+cc_test(
+    name = "shift_scan_test",
+    size = "small",
+    srcs = ["ShiftScanTest.cpp"],
+    deps = [
+        ":colour",
+        ":numbers_read",
+        ":scan",
+        ":scan_game",
+        "//src/libs/common:game_storage",
+        "//src/libs/media:synthetic_mp4",
+        "@yaml-cpp",
+    ],
+)
+
+# ---- The solver: from a run's evidence and a roster to each player's shifts. docs/shift-detection.md, "The
+# solver". Three decoders over one front end; what is here is the ground they share, the front end and the
+# first decoder. No Qt and no GPU: every target builds for both GPU backends and in the plain Jetson build.
+
+# The solver's model file as a string a source can include, as the play model is.
+genrule(
+    name = "solver_model_v1_header",
+    srcs = ["models/solver-v1.json"],
+    outs = ["SolverModelV1.h"],
+    cmd = "(echo 'constexpr const char* kSolverModelV1 = R\"json('; cat $(location models/solver-v1.json); echo ')json\";') > $@",
+)
+
+# The solver is a port of a program written with numpy and is held to that program's results: each product
+# and each sum is one IEEE operation, as there, never a fused multiply-add. The tests that work a case out
+# by hand to the bit hold it: they fail where a product of a library is fused into the sum after it.
+SOLVER_COPTS = ["-ffp-contract=off"]
+
+# The conventions of rounding and of time, the roster as numbers, the evidence as the decoders walk it.
+cc_library(
+    name = "solver_ground",
+    srcs = ["SolverGround.cpp"],
+    hdrs = ["SolverGround.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":evidence",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+# The numbers that were fitted on labelled games, for all three decoders and their vote.
+cc_library(
+    name = "solver_model",
+    srcs = [
+        "SolverModel.cpp",
+        ":solver_model_v1_header",
+    ],
+    hdrs = ["SolverModel.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@glib",
+        "@json_glib",
+    ],
+)
+
+# `shifts.solver` of the baseline, one resolver a block.
+cc_library(
+    name = "solver_settings",
+    srcs = ["SolverSettings.cpp"],
+    hdrs = ["SolverSettings.h"],
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@yaml-cpp",
+    ],
+)
+
+# What a read is, and which team a look's sweater is.
+cc_library(
+    name = "solver_front",
+    srcs = ["SolverFront.cpp"],
+    hdrs = ["SolverFront.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_ground",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+# Decoder T: bodies and stays, the numbers the roster lacks and the listed numbers they replace.
+cc_library(
+    name = "solver_paths",
+    srcs = ["SolverPaths.cpp"],
+    hdrs = ["SolverPaths.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "solver_ground_test",
+    size = "small",
+    srcs = ["SolverGroundTest.cpp"],
+    deps = [
+        ":evidence",
+        ":solver_ground",
+    ],
+)
+
+cc_test(
+    name = "solver_model_test",
+    size = "small",
+    srcs = ["SolverModelTest.cpp"],
+    args = ["$(location models/solver-v1.json)"],
+    data = ["models/solver-v1.json"],
+    # A call GLib refuses ends the test: the library reads a model with JSON-GLib and may not misuse it.
+    env = {"G_DEBUG": "fatal-criticals"},
+    deps = [":solver_model"],
+)
+
+cc_test(
+    name = "solver_settings_test",
+    size = "small",
+    srcs = ["SolverSettingsTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)
+
+# Made-up games and what the solver that was measured made of them: testdata/solver_cases.py makes the games
+# and writes the table from that program's answers, and the header makes the same games in C++.
+cc_library(
+    name = "solver_cases",
+    testonly = True,
+    hdrs = ["testdata/SolverCases.h"],
+    textual_hdrs = ["testdata/solver_cases.inc"],
+    deps = [
+        ":evidence",
+        ":solver_ground",
+    ],
+)
+
+cc_test(
+    name = "solver_front_test",
+    size = "small",
+    srcs = ["SolverFrontTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)
+
+# The table is of the games its script makes.
+py_test(
+    name = "solver_cases_test",
+    size = "small",
+    srcs = ["testdata/solver_cases.py"],
+    args = [
+        "check",
+        "$(location testdata/solver_cases.inc)",
+    ],
+    data = ["testdata/solver_cases.inc"],
+    main = "testdata/solver_cases.py",
+)
+
+cc_test(
+    name = "solver_paths_test",
+    size = "small",
+    srcs = ["SolverPathsTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)
+
+# ---- Decoder P of the solver, "presence": how probably each skater is on the ice, second by second.
+# docs/shift-detection.md, "Decoder P: presence".
+
+cc_library(
+    name = "solver_presence",
+    srcs = ["SolverPresence.cpp"],
+    hdrs = ["SolverPresence.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+# What the measured solver's decoder P made of the made-up games: testdata/solver_presence_cases.py names
+# the runs, which are testdata/solver_cases.py's and some that change the decoder's settings, and writes the
+# table from that program's answers.
+cc_library(
+    name = "solver_presence_cases",
+    testonly = True,
+    hdrs = ["testdata/SolverPresenceCases.h"],
+    textual_hdrs = ["testdata/solver_presence_cases.inc"],
+)
+
+# The table is of the runs its script names, with the settings it gives them.
+py_test(
+    name = "solver_presence_cases_test",
+    size = "small",
+    srcs = [
+        "testdata/solver_cases.py",
+        "testdata/solver_presence_cases.py",
+    ],
+    args = [
+        "check",
+        "$(location testdata/solver_presence_cases.inc)",
+    ],
+    data = ["testdata/solver_presence_cases.inc"],
+    main = "testdata/solver_presence_cases.py",
+)
+
+# Decoder P held to its description, to the table of the program it was ported from and to that program's own
+# test. It takes 2 s optimised on x86-64 and 4 s on the Jetson, 20 s on x86-64 in the debug configuration and
+# 35 to 37 s on the Jetson without optimisation, which is what `make jetson` builds. That is more than half of
+# a small test's 60 s, so its limit is the next one, 300 s.
+cc_test(
+    name = "solver_presence_test",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["SolverPresenceTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_presence",
+        ":solver_presence_cases",
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)
+
+# ---- Decoder L of the solver: which five skaters of a team are on the ice.
+
+cc_library(
+    name = "solver_lineup",
+    srcs = ["SolverLineup.cpp"],
+    hdrs = ["SolverLineup.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+    ],
+)
+
+# The decoder's rules on games made by hand; and what the measured program's decoder L made of the made-up
+# games of solver_cases.py, which testdata/solver_lineup_cases.inc holds: a tool beside that program wrote it.
+cc_test(
+    name = "solver_lineup_test",
+    size = "small",
+    srcs = [
+        "SolverLineupTest.cpp",
+        "testdata/solver_lineup_cases.inc",
+    ],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_lineup",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        "@yaml-cpp",
+    ],
+)
+
+# ---- The solver whole: the vote of the three decoders, a roster from the evidence alone, and the shift
+# list a solve makes of a run's evidence and a game's roster. docs/shift-detection.md, "The vote".
+
+cc_library(
+    name = "solver_vote",
+    srcs = ["SolverVote.cpp"],
+    hdrs = ["SolverVote.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_lineup",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_presence",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# A roster from the evidence alone: the numbers each of two sweater colours shows again and again.
+cc_library(
+    name = "solver_suggest",
+    srcs = ["SolverSuggest.cpp"],
+    hdrs = ["SolverSuggest.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":solver_front",
+        ":solver_ground",
+        ":solver_lineup",
+        ":solver_presence",
+        ":solver_settings",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# From a run's evidence and a game's roster to the run's shift list.
+cc_library(
+    name = "solver",
+    srcs = ["ShiftSolver.cpp"],
+    hdrs = ["ShiftSolver.h"],
+    copts = SOLVER_COPTS,
+    include_prefix = "hstream/src/libs/shifts",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":evidence",
+        ":json",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        ":solver_suggest",
+        ":solver_vote",
+        ":time",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings",
+        "@glib",
+    ],
+)
+
+# The vote's rules on masks made by hand.
+cc_test(
+    name = "solver_vote_test",
+    size = "small",
+    srcs = ["SolverVoteTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":solver_model",
+        ":solver_settings",
+        ":solver_vote",
+        "@yaml-cpp",
+    ],
+)
+
+# What the measured solver, whole, and its roster suggestion made of the made-up games:
+# testdata/solver_vote_cases.py names the runs, which are testdata/solver_cases.py's and some that change the
+# vote's settings or leave a decoder out, and the suggestion's cases, and writes the table from that program's
+# answers.
+cc_library(
+    name = "solver_vote_cases",
+    testonly = True,
+    hdrs = ["testdata/SolverVoteCases.h"],
+    textual_hdrs = ["testdata/solver_vote_cases.inc"],
+)
+
+# The table is of the runs and the cases its script names, with the settings it gives them.
+py_test(
+    name = "solver_vote_cases_test",
+    size = "small",
+    srcs = [
+        "testdata/solver_cases.py",
+        "testdata/solver_vote_cases.py",
+    ],
+    args = [
+        "check",
+        "$(location testdata/solver_vote_cases.inc)",
+    ],
+    data = ["testdata/solver_vote_cases.inc"],
+    main = "testdata/solver_vote_cases.py",
+)
+
+# The solver whole: the measured program's table, the claims of that program's own test, the roster
+# suggestion, and the list a solve writes. The made-up games' runs go through the whole solver, which takes
+# 12 s optimised on x86-64 and 21 s on the Jetson, 110 to 118 s on x86-64 in the debug configuration and with
+# no configuration, and 210 s on the Jetson without optimisation, which is what `make jetson` builds. A small
+# test's 60 s end it there, so its limit is the long one, 900 s: over four times its longest time, for a
+# loaded board.
+cc_test(
+    name = "shift_solver_test",
+    size = "medium",
+    timeout = "long",
+    srcs = ["ShiftSolverTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = SOLVER_COPTS,
+    data = ["//configs:baseline.yaml"],
+    # A call GLib refuses ends the test: the list's text is written and read with JSON-GLib.
+    env = {"G_DEBUG": "fatal-criticals"},
+    deps = [
+        ":documents",
+        ":evidence",
+        ":json",
+        ":solver",
+        ":solver_cases",
+        ":solver_front",
+        ":solver_ground",
+        ":solver_model",
+        ":solver_paths",
+        ":solver_settings",
+        ":solver_suggest",
+        ":solver_vote",
+        ":solver_vote_cases",
+        "//src/libs/recording:program_view",
+        "@yaml-cpp",
+    ],
+)
+
+# The made-up games' script, for the tool's test, which writes one of the games as an evidence file.
+filegroup(
+    name = "solver_cases_script",
+    testonly = True,
+    srcs = ["testdata/solver_cases.py"],
+    visibility = ["//src/apps/hstream-shifts:__pkg__"],
+)
+
+# ---- A sheet of a game's shifts for a spreadsheet program, and the league's rows as a source of shifts.
+# docs/shift-videos.md. No Qt and no GPU: every target here builds for both GPU backends and in the plain
+# Jetson build.
+
+# Comma-separated values as a spreadsheet program saves them.
+cc_library(
+    name = "csv",
+    srcs = ["ShiftCsv.cpp"],
+    hdrs = ["ShiftCsv.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_csv_test",
+    size = "small",
+    srcs = ["ShiftCsvTest.cpp"],
+    deps = [":csv"],
+)
+
+# A sheet: written from a list with the game's corrections applied, read back as a spreadsheet saved it, and
+# what differs turned into statements. Nothing here reads a file.
+cc_library(
+    name = "sheet",
+    srcs = ["ShiftSheet.cpp"],
+    hdrs = ["ShiftSheet.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":csv",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":time",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# Made-up lists, what a person changed in their sheets, and the time each player has to have afterwards:
+# testdata/shift_sheet_cases.py says it with rules of its own, and the test holds the library to it.
+cc_library(
+    name = "shift_sheet_cases",
+    testonly = True,
+    hdrs = ["testdata/ShiftSheetCases.h"],
+    textual_hdrs = ["testdata/shift_sheet_cases.inc"],
+)
+
+cc_test(
+    name = "shift_sheet_test",
+    size = "small",
+    srcs = ["ShiftSheetTest.cpp"],
+    deps = [
+        ":csv",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":sheet",
+        ":shift_sheet_cases",
+    ],
+)
+
+# The sheet the library writes, and what a spreadsheet program saved of it: testdata/sheets/README.md says
+# how each file was made. The test reads them as they are.
+cc_test(
+    name = "shift_sheet_saved_test",
+    size = "small",
+    srcs = ["ShiftSheetSavedTest.cpp"],
+    args = ["$(location testdata/sheets/written.csv)"],
+    data = glob(["testdata/sheets/*.csv"]),
+    deps = [
+        ":documents",
+        ":effective",
+        ":settings",
+        ":sheet",
+    ],
+)
+
+# The table is the one its script writes.
+py_test(
+    name = "shift_sheet_cases_test",
+    size = "small",
+    srcs = ["testdata/shift_sheet_cases.py"],
+    args = [
+        "check",
+        "$(location testdata/shift_sheet_cases.inc)",
+    ],
+    data = ["testdata/shift_sheet_cases.inc"],
+    main = "testdata/shift_sheet_cases.py",
+)
+
+# The league's shift rows, which another repository's tool writes, read as a table the import takes.
+cc_library(
+    name = "rows",
+    srcs = ["ShiftRows.cpp"],
+    hdrs = ["ShiftRows.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":csv",
+        ":documents",
+        ":import",
+        ":json",
+        ":time",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_rows_test",
+    size = "small",
+    srcs = ["ShiftRowsTest.cpp"],
+    deps = [
+        ":documents",
+        ":import",
+        ":json",
+        ":rows",
+    ],
+)
+
+# ---- What the commands share with a second program: the list as a person is shown it, a correction and a
+# roster edit as one step each, a run's evidence as a solve finds it, and the progress lines.
+# docs/shift-videos.md, "For developers". No Qt and no GPU: every target here builds for both GPU
+# backends and in the plain Jetson build. A window links these, so none of them may link the decoder or ONNX
+# Runtime: window_link_test fails when one does.
+
+# The progress lines: their grammar, a reader of one line, and the writer of a long copy.
+cc_library(
+    name = "progress",
+    srcs = ["ShiftProgress.cpp"],
+    hdrs = ["ShiftProgress.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":documents"],
+)
+
+# The writer's lines come from two threads and a second apart: the test waits for three of them.
+cc_test(
+    name = "shift_progress_test",
+    size = "small",
+    srcs = ["ShiftProgressTest.cpp"],
+    deps = [
+        ":documents",
+        ":progress",
+    ],
+)
+
+# A game's shifts as a person is shown them: the settings, the list with its corrections applied, whether a
+# video is current, who a team is, the time nobody was named for, and the sentences.
+cc_library(
+    name = "shown",
+    srcs = ["ShiftShown.cpp"],
+    hdrs = ["ShiftShown.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":storage",
+        ":time",
+        ":videos",
+        "//src/libs/common:baseline_config",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_shown_test",
+    size = "small",
+    srcs = ["ShiftShownTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":shown",
+        ":storage",
+        ":videos",
+        "//src/libs/common:baseline_config",
+        "//src/libs/media:synthetic_mp4",
+        "@yaml-cpp",
+    ],
+)
+
+# The evidence of a game's run as a solve finds it and reads it whole.
+cc_library(
+    name = "game_evidence",
+    srcs = ["ShiftGameEvidence.cpp"],
+    hdrs = ["ShiftGameEvidence.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":evidence",
+        ":solver",
+        ":storage",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_game_evidence_test",
+    size = "small",
+    srcs = ["ShiftGameEvidenceTest.cpp"],
+    deps = [
+        ":evidence",
+        ":game_evidence",
+        ":json",
+        ":storage",
+    ],
+)
+
+# A correction, its undo and redo, and a roster edit, each as one step under the game's shift lock.
+cc_library(
+    name = "steps",
+    srcs = ["ShiftSteps.cpp"],
+    hdrs = ["ShiftSteps.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":shown",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_storage",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# The test stands in for the system's `fsync`, so that the flush of a directory can fail after a save.
+cc_test(
+    name = "shift_steps_test",
+    size = "small",
+    srcs = ["ShiftStepsTest.cpp"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":shown",
+        ":steps",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
+    ],
+)
+
+# What a window links of this package. The test asks the system's loader what it mapped for a program that
+# links them and fails where a decoder's library or ONNX Runtime is among it; the second test is the same
+# program with the number reader and the key-frame reader linked as well and a function of each named, and
+# fails where neither shows: the names the first looks for are the ones this build's libraries have.
+# It holds what a program loads. Bazel links a test so that every shared library a target names is among what
+# the program needs, so a dependency gained here fails the first test before any code uses it. With the link
+# flags of the desktop package builds (.bazelrc, build:deb_ubuntu24), which let the linker leave out a
+# library nothing uses, only a use fails it.
+WINDOW_TARGETS = [
+    ":game_evidence",
+    ":progress",
+    ":shown",
+    ":steps",
+]
+
+cc_test(
+    name = "window_link_test",
+    size = "small",
+    srcs = ["ShiftWindowLinkTest.cpp"],
+    deps = WINDOW_TARGETS,
+)
+
+cc_test(
+    name = "window_link_control_test",
+    size = "small",
+    srcs = ["ShiftWindowLinkTest.cpp"],
+    local_defines = ["HSTREAM_SHIFTS_LINKS_THE_SCAN"],
+    deps = WINDOW_TARGETS + [
+        ":number_reader",
+        ":number_reader_header",
+        "//src/libs/media:keyframe_reader",
+    ],
 )

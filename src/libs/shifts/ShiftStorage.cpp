@@ -14,6 +14,7 @@
 #include <set>
 #include <thread>
 
+#include "absl/strings/cord.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/RewrittenTime.h"
@@ -36,9 +37,18 @@ constexpr char kTelemetry[] = "_telemetry";
 constexpr size_t kMaximumReceiptBytes = size_t{4} << 20;
 constexpr auto kLockPoll = std::chrono::milliseconds(50);
 constexpr auto kAdmissionPoll = std::chrono::milliseconds(20);
+// What marks the answer of a save whose document has its name: see SavedUnflushed.
+constexpr char kSavedUnflushed[] = "hstream-shifts/saved-unflushed";
 
 absl::Status Failure(const std::string& what) {
   return absl::UnknownError(what + ": " + std::strerror(errno));
+}
+
+// The answer of a save whose document has its name: see SavedUnflushed.
+absl::Status Unflushed(const std::string& said) {
+  absl::Status status = absl::UnknownError(said);
+  status.SetPayload(kSavedUnflushed, absl::Cord("1"));
+  return status;
 }
 
 struct Closing {
@@ -90,6 +100,7 @@ std::optional<Suffix> ParseSuffix(std::string_view text) {
 bool EndsWith(std::string_view text, std::string_view end) {
   return text.size() >= end.size() && text.substr(text.size() - end.size()) == end;
 }
+} // namespace
 
 // The lists of a game, by name.
 std::vector<ListName> Lists(const fs::path& game) {
@@ -113,6 +124,7 @@ std::vector<ListName> Lists(const fs::path& game) {
   return lists;
 }
 
+namespace {
 std::string Named(const std::vector<ListName>& lists) {
   std::string names;
   for (const ListName& list : lists)
@@ -316,6 +328,29 @@ absl::Status Agrees(const std::string& what, int64_t person_ms, const Origin& re
       Milliseconds(recorded.ns) + " (" + recorded.source + ")");
 }
 
+// Removes what a directory holds, directories and what they hold included, `depth` directories deep: an
+// export stages its files in a directory of its own. A directory that lies deeper stays, with those above it.
+void Empty(int directory, int depth) {
+  DIR* listing = ::fdopendir(::dup(directory));
+  if (!listing)
+    return;
+  std::vector<std::string> left;
+  while (const dirent* entry = ::readdir(listing))
+    if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0)
+      left.emplace_back(entry->d_name);
+  ::closedir(listing);
+  for (const std::string& name : left) {
+    if (::unlinkat(directory, name.c_str(), 0) == 0 || (errno != EISDIR && errno != EPERM) || depth <= 0)
+      continue;
+    const int inner = ::openat(directory, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (inner >= 0) {
+      Empty(inner, depth - 1);
+      ::close(inner);
+    }
+    ::unlinkat(directory, name.c_str(), AT_REMOVEDIR);
+  }
+}
+
 std::string Utc(int64_t unix_ms) {
   const std::time_t seconds = static_cast<std::time_t>(unix_ms / 1000);
   struct tm parts {};
@@ -413,11 +448,10 @@ std::filesystem::path ListPath(const std::filesystem::path& game, const std::str
   return ShiftDirectory(game) / (list_name + ".json");
 }
 
-absl::StatusOr<ListName> ChooseList(
-    const std::filesystem::path& game,
+absl::StatusOr<ListName> ChooseAmong(
+    const std::vector<ListName>& lists,
     const std::string& named,
     const std::optional<int64_t>& run) {
-  const std::vector<ListName> lists = Lists(game);
   if (!named.empty()) {
     const auto wanted = ParseListName(named);
     if (!wanted)
@@ -466,6 +500,13 @@ absl::StatusOr<ListName> ChooseList(
         "the game has " + std::to_string(imported.size()) + " imported lists and no detected one: name one of " +
         Named(imported));
   return imported[0];
+}
+
+absl::StatusOr<ListName> ChooseList(
+    const std::filesystem::path& game,
+    const std::string& named,
+    const std::optional<int64_t>& run) {
+  return ChooseAmong(Lists(game), named, run);
 }
 
 absl::StatusOr<std::unique_ptr<ShiftLock>> ShiftLock::Take(const std::filesystem::path& game, const Waiting& waiting) {
@@ -518,25 +559,26 @@ ShiftLock::~ShiftLock() {
   ::close(directory_);
 }
 
+absl::StatusOr<int> ShiftLock::OpenWork() {
+  if (::mkdirat(directory_, kWork, 0700) != 0 && errno != EEXIST)
+    return Failure("cannot make " + place_ + "/" + kWork);
+  const int work = ::openat(directory_, kWork, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (work < 0)
+    return absl::FailedPreconditionError(
+        place_ + "/" + kWork + " is not a directory of the game: " + std::strerror(errno));
+  // What stands here was written under this lock by a process that died before it gave it its name: files,
+  // and an export's directory with its files.
+  Empty(work, 1);
+  return work;
+}
+
 absl::Status ShiftLock::Save(const std::string& file_name, std::string_view bytes) {
   if (file_name.empty() || file_name.find('/') != std::string::npos || file_name[0] == '.' || file_name == kWork)
     return absl::InvalidArgumentError("a shift document has a plain file name");
-  if (::mkdirat(directory_, kWork, 0700) != 0 && errno != EEXIST)
-    return Failure("cannot make " + place_ + "/" + kWork);
-  const Closing work{::openat(directory_, kWork, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
-  if (work.fd < 0)
-    return absl::FailedPreconditionError(
-        place_ + "/" + kWork + " is not a directory of the game: " + std::strerror(errno));
-  // What stands here was written under this lock by a process that died before it renamed it into place.
-  if (DIR* listing = ::fdopendir(::dup(work.fd))) {
-    std::vector<std::string> left;
-    while (const dirent* entry = ::readdir(listing))
-      if (std::strcmp(entry->d_name, ".") != 0 && std::strcmp(entry->d_name, "..") != 0)
-        left.emplace_back(entry->d_name);
-    ::closedir(listing);
-    for (const std::string& name : left)
-      ::unlinkat(work.fd, name.c_str(), 0);
-  }
+  const auto opened = OpenWork();
+  if (!opened.ok())
+    return opened.status();
+  const Closing work{*opened};
   const std::string temporary = file_name + ".tmp";
   const std::string written = place_ + "/" + kWork + "/" + temporary;
   const int fd = ::openat(work.fd, temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -562,9 +604,68 @@ absl::Status ShiftLock::Save(const std::string& file_name, std::string_view byte
     ::unlinkat(work.fd, temporary.c_str(), 0);
     return status;
   }
-  if (::fsync(directory_) != 0)
-    return Failure("cannot synchronize " + place_);
+  if (::fsync(directory_) != 0) {
+    // The document has its name and every byte of it was synchronized before that: it is not this save's to
+    // take back. The flush of the directory is what makes the name itself last through a power cut.
+    const std::string why = std::strerror(errno);
+    return Unflushed(
+        place_ + "/" + file_name +
+        " holds the whole document and has its name, but a step after that failed: cannot synchronize " + place_ +
+        ": " + why + ". The file is left as it is");
+  }
   return absl::OkStatus();
+}
+
+bool SavedUnflushed(const absl::Status& status) {
+  return status.GetPayload(kSavedUnflushed).has_value();
+}
+
+std::filesystem::path CorrectionsPath(const std::filesystem::path& game) {
+  return ShiftDirectory(game) / kCorrectionsFileName;
+}
+
+absl::Status SaveCorrections(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedCorrections& loaded,
+    const json::Node& edited) {
+  // What the file holds now. The lock is held, so nobody writes it between this look and the save.
+  std::optional<std::string> now;
+  auto bytes = json::ReadFile(CorrectionsPath(game), kMaximumCorrectionsBytes, "a game's corrections");
+  if (bytes.ok())
+    now = std::move(*bytes);
+  else if (!absl::IsNotFound(bytes.status()))
+    return bytes.status();
+  if (const absl::Status unchanged = CheckNoCompetingSave(loaded, now); !unchanged.ok())
+    return unchanged;
+  const auto text = PrintCorrectionsForSave(loaded, edited);
+  if (!text.ok())
+    return text.status();
+  return lock->Save(kCorrectionsFileName, *text);
+}
+
+std::filesystem::path RosterPath(const std::filesystem::path& game) {
+  return ShiftDirectory(game) / kRosterFileName;
+}
+
+absl::Status SaveRoster(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedRoster& loaded,
+    const json::Node& edited) {
+  // What the file holds now. The lock is held, so nobody writes it between this look and the save.
+  std::optional<std::string> now;
+  auto bytes = json::ReadFile(RosterPath(game), kMaximumRosterBytes, "a game's roster");
+  if (bytes.ok())
+    now = std::move(*bytes);
+  else if (!absl::IsNotFound(bytes.status()))
+    return bytes.status();
+  if (const absl::Status unchanged = CheckNoCompetingRosterSave(loaded, now); !unchanged.ok())
+    return unchanged;
+  const auto text = PrintRosterForSave(loaded, edited);
+  if (!text.ok())
+    return text.status();
+  return lock->Save(kRosterFileName, *text);
 }
 
 absl::Status CheckGameIsFree(
@@ -604,20 +705,26 @@ absl::Status WriteDocument(
     const Waiting& waiting) {
   if (const absl::Status free = CheckGameIsFree(game, patience, waiting.cancelled); !free.ok())
     return free;
+  absl::Status saved;
   {
     auto lock = ShiftLock::Take(game, waiting);
     if (!lock.ok())
       return lock.status();
     if (waiting.cancelled && waiting.cancelled())
       return absl::CancelledError("stopped before anything was written");
-    if (const absl::Status saved = (*lock)->Save(file_name, bytes); !saved.ok())
+    saved = (*lock)->Save(file_name, bytes);
+    // A document that has its name is written, whatever failed after that: the inventory is to list it.
+    if (!saved.ok() && !SavedUnflushed(saved))
       return saved;
   }
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
-  if (const absl::Status refreshed = game_storage::RefreshManifest(game, kShifts); !refreshed.ok())
-    return absl::UnknownError(
-        file_name + " is saved, but the game's inventory could not be refreshed: " + std::string(refreshed.message()));
-  return absl::OkStatus();
+  if (const absl::Status refreshed = game_storage::RefreshManifest(game, kShifts); !refreshed.ok()) {
+    const std::string unlisted = "the game's inventory could not be refreshed: " + std::string(refreshed.message());
+    if (saved.ok())
+      return absl::UnknownError(file_name + " is saved, but " + unlisted);
+    return Unflushed(std::string(saved.message()) + ". And " + unlisted);
+  }
+  return saved;
 }
 
 absl::StatusOr<Origin> FindRunOrigin(const RunOriginRequest& request) {

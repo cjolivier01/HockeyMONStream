@@ -208,6 +208,11 @@ HSTREAM_PLAYER_MODEL_BUILDER="${TOPDIR}/bazel-bin/src/apps/player-model-builder/
 HSTREAM_UI="${TOPDIR}/bazel-bin/src/apps/hstream-ui/hstream-ui"
 HSTREAM_WEB_JOB="${TOPDIR}/bazel-bin/src/apps/hstream-ui/hstream-web-job"
 HSTREAM_EXPERIMENT_TASK="${TOPDIR}/bazel-bin/src/apps/hstream-ui/hstream-experiment-task"
+# The shift-video tool is two programs that stay in one directory: hstream-shifts
+# starts hstream-shifts-scan from beside its own file, for `scan` and for the scan
+# of `detect`, and looks for it nowhere else.
+HSTREAM_SHIFTS="${TOPDIR}/bazel-bin/src/apps/hstream-shifts/hstream-shifts"
+HSTREAM_SHIFTS_SCAN="${TOPDIR}/bazel-bin/src/apps/hstream-shifts/hstream-shifts-scan"
 HSTREAM_GST_PLUGINS=(
   "${TOPDIR}/bazel-bin/src/gst-plugins/gst-dsxvideoconvert/libgstdsxvideoconvert.so"
   "${TOPDIR}/bazel-bin/src/gst-plugins/gst-videoprep/libnvdsgst_videoprep.so"
@@ -271,6 +276,14 @@ if [[ ! -f "${HSTREAM_EXPERIMENT_TASK}" ]]; then
   echo "ERROR: ${HSTREAM_EXPERIMENT_TASK} not found. Build hstream-experiment-task for the target platform first." >&2
   exit 1
 fi
+if [[ ! -f "${HSTREAM_SHIFTS}" ]]; then
+  echo "ERROR: ${HSTREAM_SHIFTS} not found. Run make hstream-shifts first." >&2
+  exit 1
+fi
+if [[ ! -f "${HSTREAM_SHIFTS_SCAN}" ]]; then
+  echo "ERROR: ${HSTREAM_SHIFTS_SCAN} not found. Run make hstream-shifts first: it builds both programs." >&2
+  exit 1
+fi
 for plugin in "${HSTREAM_GST_PLUGINS[@]}"; do
   if [[ ! -f "${plugin}" ]]; then
     echo "ERROR: ${plugin} not found. Run 'make hstream-gst-plugins' first, or use 'make deb'." >&2
@@ -302,6 +315,8 @@ validate_elf_arch "${HSTREAM_CALIBRATION_EXPORT}"
 validate_elf_arch "${HSTREAM_ASSETS}"
 validate_elf_arch "${HSTREAM_PLAYER_MODEL_BUILDER}"
 validate_elf_arch "${HSTREAM_EXPERIMENT_TASK}"
+validate_elf_arch "${HSTREAM_SHIFTS}"
+validate_elf_arch "${HSTREAM_SHIFTS_SCAN}"
 if [[ "${PACKAGE_QT}" == 1 ]]; then
   validate_elf_arch "${HSTREAM_UI}"
   validate_elf_arch "${HSTREAM_WEB_JOB}"
@@ -460,6 +475,13 @@ package_elfs+=("${STAGING}${INSTALL_PREFIX}/bin/player-model-builder")
 cp "${HSTREAM_EXPERIMENT_TASK}" "${STAGING}${INSTALL_PREFIX}/bin/hstream-experiment-task"
 patchelf_rpath "${STAGING}${INSTALL_PREFIX}/bin/hstream-experiment-task"
 package_elfs+=("${STAGING}${INSTALL_PREFIX}/bin/hstream-experiment-task")
+# Both programs of the shift-video tool, into the one directory.
+cp "${HSTREAM_SHIFTS}" "${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts"
+patchelf_rpath "${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts"
+package_elfs+=("${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts")
+cp "${HSTREAM_SHIFTS_SCAN}" "${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts-scan"
+patchelf_rpath "${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts-scan"
+package_elfs+=("${STAGING}${INSTALL_PREFIX}/bin/hstream-shifts-scan")
 if [[ "${PACKAGE_QT}" == 1 ]]; then
   cp "${HSTREAM_UI}" "${STAGING}${INSTALL_PREFIX}/bin/hstream-ui"
   patchelf_rpath "${STAGING}${INSTALL_PREFIX}/bin/hstream-ui"
@@ -507,6 +529,10 @@ all_elfs=("${HSTREAM_CLI}" "${HSTREAM_CALIBRATION_EXPORT}" "${HSTREAM_ASSETS}" "
 if [[ "${PACKAGE_QT}" == 1 ]]; then
   all_elfs+=("${HSTREAM_UI}" "${HSTREAM_WEB_JOB}")
 fi
+# hstream-shifts-scan names a decoder and ONNX Runtime for itself, whatever the
+# programs above name: what it or the tool needs and no distribution package
+# owns is bundled as theirs is.
+all_elfs+=("${HSTREAM_SHIFTS}" "${HSTREAM_SHIFTS_SCAN}")
 
 for elf in "${all_elfs[@]}"; do
   while IFS= read -r lib_path; do
@@ -1201,6 +1227,11 @@ ln -s "${INSTALL_PREFIX}/bin/hstream-prepared-model-validate" "${STAGING}/usr/bi
 ln -s "${INSTALL_PREFIX}/bin/hstream-model-prepare" "${STAGING}/usr/bin/hstream-model-prepare"
 ln -s "${INSTALL_PREFIX}/bin/hstream-model-infer" "${STAGING}/usr/bin/hstream-model-infer"
 ln -s "${INSTALL_PREFIX}/bin/hstream-assets" "${STAGING}/usr/bin/hstream-assets"
+# One command for the shift-video tool. hstream-shifts-scan gets no name here:
+# the tool finds it beside its own file, which is ${INSTALL_PREFIX}/bin whichever
+# link started the tool, and never on PATH; a second name would be a second
+# command to keep, for what `hstream-shifts scan` is.
+ln -s "${INSTALL_PREFIX}/bin/hstream-shifts" "${STAGING}/usr/bin/hstream-shifts"
 ln -s "${INSTALL_PREFIX}/run.sh" "${STAGING}/usr/bin/hstream"
 ln -s \
   "${INSTALL_PREFIX}/scripts/hstream_instat_generate_team_only_reports.py" \
@@ -1583,6 +1614,18 @@ if [[ ! -x "${STAGING}${INSTALL_PREFIX}/scripts/hstream_instat_generate_team_onl
    [[ "$(readlink "${STAGING}/usr/bin/hstream-instat-generate-team-only-reports")" != \
       "${INSTALL_PREFIX}/scripts/hstream_instat_generate_team_only_reports.py" ]]; then
   echo "ERROR: the InStat team-only report command was not staged correctly." >&2
+  exit 1
+fi
+# An installed hstream-shifts starts hstream-shifts-scan from the directory of
+# its own file, which is where its one link in /usr/bin leads. Without the second
+# program there, `scan` and `detect` end with status 69 wherever this package is
+# installed.
+shifts_directory="$(dirname "$(readlink "${STAGING}/usr/bin/hstream-shifts" || true)")"
+if [[ "${shifts_directory}" != "${INSTALL_PREFIX}/bin" ]] ||
+   [[ ! -x "${STAGING}${shifts_directory}/hstream-shifts" ]] ||
+   [[ ! -x "${STAGING}${shifts_directory}/hstream-shifts-scan" ]] ||
+   [[ -e "${STAGING}/usr/bin/hstream-shifts-scan" || -L "${STAGING}/usr/bin/hstream-shifts-scan" ]]; then
+  echo "ERROR: the shift-video tool was not staged as two programs in one directory behind one command." >&2
   exit 1
 fi
 if grep -RIE '(python3|PYTHONPATH|HM_PYTHON|setup_pretrained_assets[.]py|hmlib[.]cli)' \

@@ -1,28 +1,108 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:defs.bzl", "py_test")
+
+# What the tool's two programs share: the words every command takes, the stop a command watches for, the run
+# of one command.
+cc_library(
+    name = "commands",
+    srcs = ["Commands.cpp"],
+    hdrs = ["Commands.h"],
+    deps = [
+        "//src/libs/common:baseline_config",
+        "//src/libs/shifts:shown",
+        "@com_google_absl//absl/status",
+        "@yaml-cpp",
+    ],
+)
 
 # The command-line tool for shift videos. It uses neither Qt nor a GPU, so it builds for both GPU
 # backends and in the plain Jetson build. One source a command; main.cpp names them.
+# It links neither libavcodec nor ONNX Runtime, so that it starts in milliseconds and in a process that may
+# start no thread: `scan`, which needs both, is the program below, and the tool starts it from beside its own
+# file (ScanProgram.cpp). The tool test reads the built tool's needed libraries for the two. What the tool
+# links of the scan's libraries, for `solve`, `detect` and `roster --suggest`, brings neither: the evidence
+# file, the scan's settings and the numbers a scan read.
 cc_binary(
     name = "hstream-shifts",
     srcs = [
-        "Commands.h",
+        "Correct.cpp",
         "Cut.cpp",
         "Import.cpp",
         "List.cpp",
+        "Progress.h",
+        "Roster.cpp",
+        "ScanProgram.cpp",
+        "Sheet.cpp",
+        "Sheet.h",
+        "Shown.cpp",
+        "Shown.h",
+        "Solve.cpp",
+        "Video.cpp",
         "main.cpp",
+    ],
+    # What the tool starts is built with it, into the same directory.
+    data = [":hstream-shifts-scan"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":commands",
+        "//src/libs/common:baseline_config",
+        "//src/libs/common:game_storage",
+        "//src/libs/media:mp4_splice",
+        "//src/libs/media:writeback",
+        "//src/libs/program:file_output",
+        "//src/libs/recording:published_archives",
+        "//src/libs/shifts:correct",
+        "//src/libs/shifts:documents",
+        "//src/libs/shifts:effective",
+        "//src/libs/shifts:evidence",
+        "//src/libs/shifts:game_evidence",
+        "//src/libs/shifts:import",
+        "//src/libs/shifts:json",
+        "//src/libs/shifts:numbers_read",
+        "//src/libs/shifts:progress",
+        "//src/libs/shifts:rows",
+        "//src/libs/shifts:scan_settings",
+        "//src/libs/shifts:settings",
+        "//src/libs/shifts:sheet",
+        "//src/libs/shifts:shown",
+        "//src/libs/shifts:solver",
+        "//src/libs/shifts:solver_model",
+        "//src/libs/shifts:solver_settings",
+        "//src/libs/shifts:steps",
+        "//src/libs/shifts:storage",
+        "//src/libs/shifts:time",
+        "//src/libs/shifts:videos",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# `hstream-shifts scan` as a program of its own: the scan, with the decoder and the number reader's runtime.
+# The tool finds it beside its own file, so the two are built and installed together; started by itself it
+# takes the command's words.
+cc_binary(
+    name = "hstream-shifts-scan",
+    srcs = [
+        "Scan.cpp",
+        "ScanMain.cpp",
     ],
     visibility = ["//visibility:public"],
     deps = [
+        ":commands",
         "//src/libs/common:baseline_config",
-        "//src/libs/media:mp4_splice",
-        "//src/libs/program:file_output",
-        "//src/libs/recording:published_archives",
-        "//src/libs/shifts:documents",
-        "//src/libs/shifts:import",
+        "//src/libs/shifts:evidence",
         "//src/libs/shifts:json",
+        "//src/libs/shifts:number_reader",
+        "//src/libs/shifts:numbers_read",
+        "//src/libs/shifts:progress",
+        "//src/libs/shifts:reader_cpus",
+        "//src/libs/shifts:run",
+        "//src/libs/shifts:scan",
+        "//src/libs/shifts:scan_settings",
         "//src/libs/shifts:storage",
         "//src/libs/shifts:time",
+        "//src/libs/shifts:work_directory",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
         "@yaml-cpp",
@@ -40,12 +120,88 @@ cc_binary(
 )
 
 # The built tool on MP4s written by hand and on made-up games, so on every host: a cut end to end, a list
-# imported and printed, each exit status the commands can give, what stops them and what they leave.
+# imported and printed, a roster typed and a list corrected, a made-up run scanned with a graph that stands in
+# for the reader's model, each exit status the commands can give, what stops them and what they leave. One
+# source, two tests: `shifts_tool_test` holds the cases of `cut`, `import`, the first of `list`, `video` and
+# `scan`; `shifts_correct_tool_test` those of `roster`, `correct`, what `list` shows of a corrected list and
+# of what is for review, and the review file. The scans that read pictures need this host's ffmpeg to encode
+# the pictures the test draws and this build to decode them; where either cannot, the test says SKIPPED and
+# holds what `scan` refuses. Every scan is started through the tool, which finds hstream-shifts-scan beside
+# its own file: the tool's `data` builds it there.
+[
+    py_test(
+        name = name,
+        # Seconds of it are waits the shim makes, and every cut synchronizes a file on the host's disk.
+        size = "medium",
+        srcs = ["ShiftsToolTest.py"],
+        args = [
+            "$(location :hstream-shifts)",
+            "$(location //src/libs/media:synthetic_mp4_file)",
+            "$(location //configs:baseline.yaml)",
+            "$(location //src/libs/recording:schema.sql)",
+            "$(location //src/libs/shifts:number_reader_stand_ins)",
+            part,
+        ],
+        data = [
+            ":hstream-shifts",
+            ":slow_file_shim.so",
+            "//configs:baseline.yaml",
+            "//src/libs/media:synthetic_mp4_file",
+            "//src/libs/recording:schema.sql",
+            "//src/libs/shifts:number_reader_stand_ins",
+        ],
+        main = "ShiftsToolTest.py",
+    )
+    for name, part in (
+        ("shifts_tool_test", "cut-import-video"),
+        ("shifts_correct_tool_test", "roster-correct-review"),
+    )
+]
+
+# The built tool where it finds shifts: `solve` on one of the solver's made-up games written as an evidence
+# file, so on every host, with what `list`, `correct` and `video` then make of the detected list; `detect`
+# as two processes, on every host too, with a copy of the tool that stands without hstream-shifts-scan and
+# then beside a script of that name; and `detect` and `roster --suggest` on the made-up run the scan's cases
+# use, where the host can scan it, with the program the tool's `data` builds beside it. The cases are a
+# source of their own that takes its games, its scans and its helpers from ShiftsToolTest.py.
 py_test(
-    name = "shifts_tool_test",
-    # Seconds of it are waits the shim makes, and every cut synchronizes a file on the host's disk.
+    name = "shifts_solve_tool_test",
     size = "medium",
-    srcs = ["ShiftsToolTest.py"],
+    srcs = [
+        "ShiftsSolveToolTest.py",
+        "ShiftsToolTest.py",
+    ],
+    args = [
+        "$(location :hstream-shifts)",
+        "$(location //src/libs/media:synthetic_mp4_file)",
+        "$(location //configs:baseline.yaml)",
+        "$(location //src/libs/recording:schema.sql)",
+        "$(location //src/libs/shifts:number_reader_stand_ins)",
+        "$(location //src/libs/shifts:solver_cases_script)",
+    ],
+    data = [
+        ":hstream-shifts",
+        ":slow_file_shim.so",
+        "//configs:baseline.yaml",
+        "//src/libs/media:synthetic_mp4_file",
+        "//src/libs/recording:schema.sql",
+        "//src/libs/shifts:number_reader_stand_ins",
+        "//src/libs/shifts:solver_cases_script",
+    ],
+    main = "ShiftsSolveToolTest.py",
+)
+
+# The built tool where a sheet and the league's rows are concerned: `sheet` and the file it writes under a
+# game's `shifts/`, `correct --sheet` with `--apply` and without and the one `--undo` that takes a sheet back,
+# `import --format rows` on a file typed from one its writer made, and `roster --known-as`. A source of its
+# own that takes its games and its helpers from ShiftsToolTest.py.
+py_test(
+    name = "shifts_sheet_tool_test",
+    size = "medium",
+    srcs = [
+        "ShiftsSheetToolTest.py",
+        "ShiftsToolTest.py",
+    ],
     args = [
         "$(location :hstream-shifts)",
         "$(location //src/libs/media:synthetic_mp4_file)",
@@ -59,5 +215,32 @@ py_test(
         "//src/libs/media:synthetic_mp4_file",
         "//src/libs/recording:schema.sql",
     ],
-    main = "ShiftsToolTest.py",
+    main = "ShiftsSheetToolTest.py",
+)
+
+# The built tool where a command asks the shift library for what it shares with other programs, in the places
+# the three tests above do not start: `video --own` past its words (the own team and what is refused of a
+# roster), and `roster` on a game whose admission is busy. A source of its own that takes its games and its
+# helpers from ShiftsToolTest.py.
+py_test(
+    name = "shifts_shared_tool_test",
+    size = "small",
+    srcs = [
+        "ShiftsSharedToolTest.py",
+        "ShiftsToolTest.py",
+    ],
+    args = [
+        "$(location :hstream-shifts)",
+        "$(location //src/libs/media:synthetic_mp4_file)",
+        "$(location //configs:baseline.yaml)",
+        "$(location //src/libs/recording:schema.sql)",
+    ],
+    data = [
+        ":hstream-shifts",
+        ":slow_file_shim.so",
+        "//configs:baseline.yaml",
+        "//src/libs/media:synthetic_mp4_file",
+        "//src/libs/recording:schema.sql",
+    ],
+    main = "ShiftsSharedToolTest.py",
 )
