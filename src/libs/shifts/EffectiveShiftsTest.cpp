@@ -693,6 +693,40 @@ void OverlappingShifts() {
        "0-60",
        "c"});
   Check({"an on inside both joins them", {{0, 60}, {50, 100}}, {On(52, 58)}, "1:0-100 edited", "none", "c"});
+  // A drop whose span stops short of what the two share drops the first whole, and all of it is off-time, also
+  // where the second lies over it.
+  Check(
+      {"a drop whose span stops short of the second leaves the second whole",
+       {{0, 60}, {50, 100}},
+       {Drop(0, 40)},
+       "1:0-60 dropped, 2:50-100 detected",
+       "0-60",
+       "c"});
+  // A later on elsewhere in the second is joined with it and takes back its own span. It speaks for none of
+  // the dropped shift, so nothing of that comes back, whichever of the two statements stands first.
+  Check(
+      {"an on elsewhere in the second takes nothing of the drop back",
+       {{0, 60}, {50, 100}},
+       {Drop(0, 40), On(90, 95)},
+       "1:0-60 dropped, 2:50-100 detected",
+       "0-60",
+       "cs"});
+  Check(
+      {"nor does it where it stands before the drop",
+       {{0, 60}, {50, 100}},
+       {On(90, 95), Drop(0, 40)},
+       "1:0-60 dropped, 2:50-100 detected",
+       "0-60",
+       "sc"});
+  // An on inside what the two share, too short to take the dropped shift back, takes back its span and no more
+  // of the second shift.
+  Check(
+      {"an on inside what the two share takes back its own span",
+       {{0, 60}, {50, 100}},
+       {Drop(0, 40), On(52, 58)},
+       "1:0-60 dropped, 2:50-100 detected",
+       "0-52, 58-60",
+       "cs"});
 }
 
 void Sets() {

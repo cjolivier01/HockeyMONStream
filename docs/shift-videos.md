@@ -1243,7 +1243,9 @@ prints at the end of its line:
 | `detected`, `imported` | no statement changed it | by the rule of "Which shifts a video holds" |
 
 The player's off-time is every moment an `off` covers, with the whole of each
-shift one dropped, less what a later `on` took back.
+shift one dropped, less what a later `on` took back: its own span and the
+whole of each dropped shift it took back, and nothing else of a shift it was
+joined with.
 
 Two shapes of these rules are worth knowing. A span-scoped `off` over a whole
 shift takes the shift out of the list, and the shifts after it move up by one;
