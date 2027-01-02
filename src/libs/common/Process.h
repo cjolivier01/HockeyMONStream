@@ -77,14 +77,28 @@ int run_command(
  *  - An executable named without a slash, or by a name that begins with a dash, is given to the
  *    shell as `./NAME`: still that file of the working directory and no PATH search, and the
  *    command sees that as its own name.
- *  - The command's environment is the shell's: each variable as it was given, but that `PWD` is
- *    the working directory, that bash adds `SHLVL`, and that dash leaves out a variable whose name
- *    is not a shell's, such as an exported bash function.
+ *  - The command's environment is the shell's. A shell sets the variables that are its own: dash
+ *    makes `PWD` the working directory and, where the environment names them, `IFS` its default,
+ *    `OPTIND` 1 and `PPID` the number of the shell's parent, and it leaves out a variable whose
+ *    name is not a shell's, such as an exported bash function. Every other variable arrives as it
+ *    was given. bash as `/bin/sh` was seen to do more to its own: it adds `SHLVL`, sets `LINENO`
+ *    as well, and drops `PPID`, `PS1`, `PS2`, `_` and an `OLDPWD` that is no directory.
  *  - A command that cannot be run is the shell's to report: its own line on standard error and
  *    status 126 or 127, with no "execve failed" line; and a text file that execve() refuses is
  *    run by the shell as a script.
  *  - Where `/bin/sh` itself cannot be started, nothing is started: the call reads as a child that
  *    wrote "execve failed: /bin/sh" and exited 127. The command is never started without the shell.
+ *  - A command that is itself a script may not be able to take the interrupt: a shell cannot trap
+ *    a signal that was ignored when it started, and Python, started so, raises no
+ *    KeyboardInterrupt (a script can still install a handler of its own). A script that relies on
+ *    either runs on to the SIGTERM. One that execs a program with a handler, or waits for one it
+ *    started, is stopped in order through that program.
+ *  - `is_cancelled` is first asked once the shell has been exec'ed, while the shell has still to
+ *    become the command, and not after the command's own exec. A cancellation that comes before
+ *    the shell has run its `trap` ends the shell by the interrupt, and no command is started. One
+ *    that comes while the shell's exec of the command blocks, as from storage that does not
+ *    answer, is answered by the SIGTERM, `interrupt_for` later: the interrupts before it are
+ *    ignored.
  * With `interrupt_for` zero, or with no `is_cancelled`, the command is started and cancelled
  * exactly as without it: no shell, and SIGTERM first.
  */

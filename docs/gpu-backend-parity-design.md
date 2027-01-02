@@ -535,8 +535,9 @@ the far-board line and the near-board arc from it. Nothing refused it at
 it had not been run. Two endings were wrong. The run claims the game for
 itself, and the editor killed it half a second after **Stop**, which left the
 game owned by a dead process from the mask stage on. A stopped run now gets
-`workflow.shutdown_timeout_seconds` to end by itself, and the AMD runner gives
-the game back within about three seconds. And on the RX 9060 XT host a mask
+`workflow.shutdown_timeout_seconds` to end an interrupt by itself, and that
+time again at a termination, and the AMD runner gives the game back within
+about three seconds. And on the RX 9060 XT host a mask
 pass that failed never ended: the videoprep element kept each input its failed
 stitcher turned down, the camera converters ran out of pool buffers, and the
 graph could not be stopped. The element now releases an input that is turned
@@ -549,8 +550,11 @@ both, the editor reported it, and the next attempt prepared the mask. Through
 the desktop window two of these ran on each GPU, a missing mask and a Stop,
 with the same results. On the RTX 4090 the editor prepared a missing mask and
 a stale one, reported the failing run and prepared the mask on the attempt
-after it. A stopped run leaves the game owned there, as it did before, and
-the attempt after it is refused; through the window, the same two checks ran.
+after it; through the window, the same two checks ran. A stopped run left
+the game owned there, and the attempt after it was refused, for as long as
+the editor asked by a termination. Asked by an interrupt first, a run stopped
+at the mask stage and one stopped as soon as it owned the game both gave the
+game back there ([Seen along the way](#seen-along-the-way)).
 [Mask run, checks and limits](amd-gpu.md#rink-map-editors-mask-run)
 
 Both AMD runners answer the desktop's `@capture-preview-frame` with the
@@ -1382,7 +1386,8 @@ application replaces both:
   stop.** "Stopped. Previous marks are retained." is what it shows after any
   Stop, for a run that ended in order and gave the game back and for one
   that was terminated or killed and may have left it owned. While the editor
-  asked by a termination that was every NVIDIA Stop after the claim; now it is
+  asked by a termination that was every NVIDIA Stop after the claim and
+  outside model preparation; now it is
   a run that outlives `workflow.shutdown_timeout_seconds` of interrupts, on
   either backend, and the two ends of the shared application that the AMD
   page lists. The operator learns that the game is owned from the next

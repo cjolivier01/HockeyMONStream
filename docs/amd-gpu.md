@@ -9644,10 +9644,15 @@ application on AMD, has no handler for a termination while it calibrates or
 plays: it dies of one with its claim. Every runner ends an interrupt in order
 once it has its handler for one. So the editor asks by an interrupt first.
 The run's process group gets SIGINT, again every second, for
-`workflow.shutdown_timeout_seconds`; only a group that is still there then
-gets SIGTERM, and SIGKILL that time later. That is the second
+`workflow.shutdown_timeout_seconds`; a run that is still there then gets
+SIGTERM, as does at once whatever a run that has ended left in its group,
+and SIGKILL that time later. That is the second
 `hm::run_command` in `common/Process.h`, which takes the two times; every
-other caller keeps a termination and half a second.
+other caller keeps a termination and half a second. The browser's rink map
+job (`hstream-web-job` with `use_mask`) starts the same run through the same
+preparer: "Saved rink-map editing" in `docs/web-workflows.md` says what a
+Stop of that job sends its run, and what its supervisor's ten seconds leave
+of it.
 
 The run is started with the interrupt ignored. The shared application claims
 the game before it installs its handler (`initializeInstances`, then
@@ -9660,20 +9665,30 @@ handler is there is taken. `hm::run_command` starts such a command by
 arguments as `"$@"`: the shell becomes the runner, in the same process and
 process group, and reads none of the arguments. Of the environment dash, which
 is `/bin/sh` on Ubuntu, leaves out a variable whose name is not a shell's,
-such as an exported bash function, and sets `PWD`; the runner reads neither.
+such as an exported bash function, sets `PWD` to the working directory and,
+where the environment names them, `IFS` to its default, `OPTIND` to 1 and
+`PPID` to the shell's parent; the runner's own code reads none of these.
 Where `/bin/sh` cannot be started no run is started, and the editor shows that
-as a failed run. The AMD launcher installs its handler just before it claims
+as a failed run. A runner that was itself a script could not take the
+interrupt, which a shell cannot trap once it was ignored at its start; the
+mask run's runner is the build's own program, never a script, unless an
+operator names one with `--backend-runner`. The AMD launcher installs its
+handler just before it claims
 (`ClaimPipelineGame`) and does not need the ignored start; started so, it
 takes the first repeat after that. The price is that a Stop in a run's first
 seconds is answered when the runner has its handler and not at once, and that
 a run which never installs one is ended by the termination, after the
-interrupt's whole time.
+interrupt's whole time. A runner can stand without its handler for longer
+than seconds before its claim, while it waits for the game's admission or
+fetches the rink model: a Stop there, which a termination ended at once, now
+waits out that time. Nothing is claimed then.
 
 Through the desktop window (`HSTREAM_UI_E2E_RINK_MAP_MASK=stop` and
 `=stop-at-claim`), on private copies of a calibrated two-camera game: on an
 RTX 4090 a Stop at the mask stage ended NVIDIA's runner in 1.9 s, and a Stop
-pressed as soon as the run owned the game in 4.9 s, about 3.5 s of them
-before the runner had its handler. On the Radeon 780M the launcher ended in
+pressed as soon as the run owned the game in 4.9 s, a little over 3 s of
+them before the runner had its handler (3.1 to 3.4 s by the runner's own
+breadcrumbs). On the Radeon 780M the launcher ended in
 2.8 s and in 0.3 s. The game had no owner after any of the four. Asked by a
 termination, at the same mask stage on the RTX 4090, the runner left
 `kind: pipeline` in `_hockeymon/game-operation.yaml`.
@@ -9690,7 +9705,8 @@ Program, and Hugin's tools, ExifTool and `ffmpeg` belong to a solve: a mask
 run makes neither, and a solve's tools are started from the stitcher's work,
 behind the handler. Whatever is started behind the handler has the default
 again, as after any exec. A repeated interrupt to a runner that is already
-ending is harmless: the shared application's handler only sets its flag, is
+ending is harmless: the shared application's handler prints its line, puts
+the terminal back under `--progress-ui` and sets its two flags again, is
 written for a supervisor that repeats the interrupt while the teardown
 drains, and stays installed without a target once the application is gone
 (`handle_intr`, `InterruptRoute.h`); the launcher's only stores the signal's
@@ -9748,7 +9764,10 @@ before); the editor reports it, and the next **Use rink mask** prepares the
 mask.
 
 Limits. The checks used one recording, on the shared NFS home, and the
-desktop window ran under Xvfb. After a Stop the editor says "Stopped.
+desktop window ran under Xvfb. The four stopped runs through the window,
+above, ran from a copy of the game's state on each host's own disk, with the
+recordings linked from the shared home, and the RTX 4090's two with Qt's
+offscreen platform. After a Stop the editor says "Stopped.
 Previous marks are retained." whether the run ended in order or had to be
 terminated or killed, so a run that left the game owned does so without the
 editor saying so; none did here. On NVIDIA every stopped run was of that kind

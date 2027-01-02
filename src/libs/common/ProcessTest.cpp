@@ -1127,9 +1127,10 @@ bool test_interrupt_first(const fs::path& scratch) {
       ok;
   ok = expect(direct.code == 0 && direct.out == expected, "as they do without: " + describe(direct)) && ok;
 
-  // Nor does the shell read the environment: a variable whose name is a shell's arrives with the value
-  // it was given, whatever its text. (A name that is none, as an exported bash function's, is left out
-  // by dash and kept by bash; no row holds either.)
+  // Nor does the shell read these four variables: each arrives with the value it was given, whatever
+  // its text, and one that was not given stays unset. (No row gives a variable that is the shell's
+  // own: dash sets PWD and, where the environment names them, IFS, OPTIND and PPID. Nor one whose name
+  // is no shell's, as an exported bash function's, which dash leaves out and bash keeps.)
   const Environment given{
       {"PATH", "/usr/bin:/bin"}, {"PLAIN", "1"}, {"EMPTY", ""}, {"ODD", "it's \"two\"\nlines $HOME `id` *; #"}};
   const auto variables = [&](milliseconds interrupt_for) {
