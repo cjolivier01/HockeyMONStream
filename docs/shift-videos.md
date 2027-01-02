@@ -877,7 +877,10 @@ with the lock, a `_hockeymon/shifts/work` that is a link or a file; at a list
 or corrections that change before the cut; or at whether `GAME/shifts` can be
 made where it is not there. In a game directory that may not be written, a
 dry run prints its plan and the cut ends with `cannot make GAME/shifts:
-Permission denied`.
+Permission denied`. A link in the place of `work`, or of the shift directory
+above it, is not followed: the cut would not stage where it leads. The dry run
+asks the directory above the link for its filesystem and says nothing of the
+link, which the cut refuses with the lock.
 
 What a dry run prints is its result, as what `list` prints is. It ends with
 status 0 only when all of it is written; where a write fails, on a full disk

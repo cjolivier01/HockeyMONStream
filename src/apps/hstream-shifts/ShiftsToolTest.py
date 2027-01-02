@@ -1366,6 +1366,19 @@ def tree(directory):
     return sorted(str(path.relative_to(directory)) for path in directory.rglob("*"))
 
 
+def other_filesystem(beside):
+    """A new directory on another filesystem than a path's, which the caller removes; None where this host gives
+    the test none it can write to."""
+    here = os.stat(beside).st_dev
+    for root in ("/dev/shm", "/tmp", "/var/tmp"):
+        try:
+            if os.stat(root).st_dev != here:
+                return Path(tempfile.mkdtemp(prefix="shifts-tool-", dir=root))
+        except OSError:
+            continue
+    return None
+
+
 def inventory(game):
     """The rows of a game's inventory for its shift directory: path, kind, role and producer."""
     listed = json.loads((game / "_hockeymon" / "manifest.json").read_text())
@@ -3128,8 +3141,8 @@ def video_dry_run_refusals(games, maker):
     Here a `shifts` that is no directory of the game, a name that has no version left, and an archive whose name
     is not UTF-8, which a video's sidecar cannot name; `shift_videos_test` has a video larger than the free space.
     The plan of such a video is not printed, and nothing is written. What only a write can tell, a dry run does
-    not ask: with a `work` directory that is a file, and in a game directory in which `shifts` cannot be made, it
-    prints its plan, and the cut says what it could not do.
+    not ask: with a `work` directory that is a file or a link, wherever the link leads, and in a game directory in
+    which `shifts` cannot be made, it prints its plan, and the cut says what it could not do.
     """
     game = video_game(games, maker)
     before = tree(game)
@@ -3199,6 +3212,35 @@ def video_dry_run_refusals(games, maker):
         REFUSED, f"hstream-shifts video: {work} is not a directory of the game: Not a directory\n"), result
     work.unlink()
     work.mkdir(mode=0o700)
+    # Nor does a dry run follow a link that stands in the place of `work`, wherever it leads: to a directory of
+    # the game's filesystem, to nothing, or to another filesystem. What is linked is not where the cut would
+    # stage, so such a link is no `shifts` on another filesystem than the game's private state: the dry run
+    # prints its plan, and the cut refuses the link when it has the shift lock.
+    no_work = f"hstream-shifts video: {work} is not a directory of the game: Not a directory\n"
+    other = other_filesystem(game)
+    if other is None:
+        print("SKIP: this host gives the test no second filesystem to link a work directory to")
+    try:
+        for target in (elsewhere, games.root / "no-such-directory", other):
+            if target is None:
+                continue
+            work.rmdir()
+            os.symlink(target, work)
+            result = games.run("video", game, "--player", "home:17", "--dry-run")
+            assert result.returncode == DONE and "home:17: would write " in result.stdout and result.stderr == "", (
+                target, result)
+            result = games.run("video", game, "--player", "home:17")
+            assert (result.returncode, result.stderr) == (REFUSED, no_work), (target, result)
+            work.unlink()
+            work.mkdir(mode=0o700)
+        assert os.listdir(elsewhere) == [], "nothing is written through a link"
+        assert other is None or os.listdir(other) == [], "nothing is written through a link to another filesystem"
+    finally:
+        # The directory on the other filesystem is outside the test's own: it goes whatever happened.
+        if other is not None:
+            for left in sorted(other.rglob("*"), reverse=True):
+                left.rmdir() if left.is_dir() and not left.is_symlink() else left.unlink()
+            other.rmdir()
     if os.geteuid() != 0:
         os.chmod(game, 0o555)
         dry = games.run("video", game, "--player", "home:17", "--dry-run")

@@ -248,7 +248,10 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
 // another filesystem than the game's private state; a name that has no version left; a video larger than the
 // free space. A plan that holds nothing is refused first, as the export refuses one. `how.created_utc` and
 // `how.free_bytes` are read as the export reads them. Where GAME/shifts or the private state is not there yet,
-// the directory the export would make it in is asked for its filesystem and its free space.
+// the directory the export would make it in is asked for its filesystem and its free space. The private state
+// is asked as the shift lock opens it: from the game's directory down to `_hockeymon/shifts/work`, each step
+// without following a link. A step that is a link or a file is the lock's to refuse: the look asks the
+// directory above it, and never what a link leads to.
 // It is not all an export can end on before that byte. Not asked: the game's owner and the shift lock, which
 // are about writing and make the files they look at; whether the documents changed since the plan was made;
 // what the shift lock refuses of `_hockeymon/shifts` itself, a `work/` there that is a link or a file among

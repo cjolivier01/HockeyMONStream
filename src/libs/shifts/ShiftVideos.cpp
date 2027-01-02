@@ -955,12 +955,23 @@ absl::Status CheckPlayerVideoExport(const VideoSource& source, const PlayerVideo
     return NoDirectoryOfTheGame(videos);
   const int published = directory.fd >= 0 ? directory.fd : root.fd;
   // Where the export stages: `work/` of the shift directory, or the deepest directory above it that is there,
-  // in which the export makes the rest.
+  // in which the export makes the rest. Each is opened from the one above it without following a link, as the
+  // shift lock opens them: a link or a file in the place of one is the lock's to refuse, and a link is not
+  // followed to where it leads, which is not where the export would stage.
+  const fs::path shifts = ShiftDirectory(game);
+  Closing staging;
+  int staged = root.fd;
+  for (const fs::path& name : {shifts.parent_path().filename(), shifts.filename(), fs::path("work")}) {
+    const int below = ::openat(staged, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (below < 0)
+      break;
+    if (staging.fd >= 0)
+      ::close(staging.fd);
+    staged = staging.fd = below;
+  }
   struct stat staged_on {
   }, published_on{};
-  const fs::path shifts = ShiftDirectory(game);
-  if (::stat((shifts / "work").c_str(), &staged_on) != 0 && ::stat(shifts.c_str(), &staged_on) != 0 &&
-      ::stat(shifts.parent_path().c_str(), &staged_on) != 0 && ::fstat(root.fd, &staged_on) != 0)
+  if (::fstat(staged, &staged_on) != 0)
     return Failure("cannot look at " + game.string());
   if (::fstat(published, &published_on) != 0)
     return Failure("cannot look at " + videos.string());

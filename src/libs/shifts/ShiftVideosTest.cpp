@@ -64,6 +64,20 @@ fs::path Scratch() {
     throw std::runtime_error("cannot make a scratch directory");
   return pattern;
 }
+// A new directory on another filesystem than a path's, which the caller removes; no path where this host gives
+// the test none it can write to.
+fs::path ScratchOnAnotherFilesystem(const fs::path& beside) {
+  struct stat here {
+  }, there{};
+  if (::stat(beside.c_str(), &here) != 0)
+    return {};
+  for (const char* root : {"/dev/shm", "/tmp", "/var/tmp"}) {
+    std::string pattern = std::string(root) + "/shift-videos-XXXXXX";
+    if (::stat(root, &there) == 0 && there.st_dev != here.st_dev && ::mkdtemp(pattern.data()))
+      return pattern;
+  }
+  return {};
+}
 std::string Slurp(const fs::path& path) {
   std::ifstream in(path, std::ios::binary);
   std::ostringstream text;
@@ -2502,7 +2516,8 @@ void Looks() {
   const size_t open = OpenDescriptors();
   const auto look = [&](const VideoExport& how) { return Said(CheckPlayerVideoExport(*source, *plan, how)); };
 
-  // A game that only has a list: neither GAME/shifts nor the work directory is there, and neither is made.
+  // A game that only has a list, and the empty work directory the list's save left: GAME/shifts is not there,
+  // and is not made.
   same(look(How()), "OK", "a look at a game that only has a list");
 
   // The free space: the video with its sidecar has to fit.
@@ -2556,6 +2571,45 @@ void Looks() {
   fs::create_directory(videos);
   same(look(How()), "OK", "a look at a shifts that is a directory");
   fs::remove(videos);
+
+  // The private state is asked as the shift lock opens it, each step without following a link. A `work/` that
+  // is a file or a link, wherever the link leads, is the lock's to refuse and not the look's: the look asks
+  // the shift directory above it, which is the game's.
+  const fs::path shifts = game / "_hockeymon" / "shifts", work = shifts / "work";
+  fs::remove(work);
+  Spit(work, "a file");
+  same(look(How()), "OK", "a look at a work that is a file");
+  fs::remove(work);
+  fs::create_directory_symlink(elsewhere, work);
+  same(look(How()), "OK", "a look at a work that is a link to a directory beside the game");
+  fs::remove(work);
+  fs::create_directory_symlink(game / "no-such-directory", work);
+  same(look(How()), "OK", "a look at a work that is a link to nothing");
+  fs::remove(work);
+  // A link that leads to another filesystem is not followed there: what is linked is not where the export
+  // stages, so it is no GAME/shifts on another filesystem than the game's private state. The same for the shift
+  // directory as such a link, also where what it leads to holds a `work` of its own.
+  const fs::path other = ScratchOnAnotherFilesystem(game);
+  if (other.empty()) {
+    std::cout << "SKIP: this host gives the test no second filesystem to link a work directory to\n";
+  } else {
+    fs::create_directory_symlink(other, work);
+    same(look(How()), "OK", "a look at a work that is a link to another filesystem");
+    fs::remove(work);
+    const fs::path aside = game / "_hockeymon" / "shifts-aside";
+    fs::rename(shifts, aside);
+    fs::create_directory_symlink(other, shifts);
+    same(look(How()), "OK", "a look at a shift directory that is a link to another filesystem");
+    fs::create_directory(other / "work");
+    same(look(How()), "OK", "a look at a shift directory that is a link to one that holds a work directory");
+    fs::remove(other / "work");
+    fs::remove(shifts);
+    fs::rename(aside, shifts);
+    expect(fs::is_empty(other), "Nothing is written through a link to another filesystem");
+    fs::remove_all(other);
+  }
+  fs::create_directory(work);
+  fs::permissions(work, fs::perms::owner_all);
 
   // A game that is not there.
   VideoSource gone = *source;
