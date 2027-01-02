@@ -7028,8 +7028,17 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
         format_stitch_frame_time(playback_start_time_edit_->time()));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::WindowModal);
-    connect(
-        dialog, &QObject::destroyed, this, [this] { QTimer::singleShot(0, this, [this] { updateRunControls(); }); });
+    // Claiming the game for a selection changes the watched directory. A scoreboard
+    // check triggered by that very click can lock the main calibration ahead of
+    // publication on every attempt. Stop any current check and defer new ones.
+    if (scoreboard_layout_probe_)
+      scoreboard_layout_probe_->requestInterruption();
+    connect(dialog, &QObject::destroyed, this, [this] {
+      QTimer::singleShot(0, this, [this] {
+        updateRunControls();
+        checkScoreboardLayoutAvailability(true);
+      });
+    });
     dialog->show();
     updateRunControls();
   });
@@ -18830,7 +18839,8 @@ void HStreamWindow::checkScoreboardLayoutAvailability(bool selectionChanged) {
     updateScoreboardControls();
   }
   if (game.isEmpty() || scoreboard_layout_probe_ || scoreboard_layout_game_busy_ || !operation_token_.empty() ||
-      deferred_play_requested_ || deferred_restart_requested_ || !scoreboard_layout_combo_->isEnabled())
+      deferred_play_requested_ || deferred_restart_requested_ || !scoreboard_layout_combo_->isEnabled() ||
+      findChild<QDialog*>("stitchingExperimentDialog", Qt::FindDirectChildrenOnly))
     return;
   // The game can live on network storage. Check its calibration off the UI thread
   // and discard the result if the operator switches games or changes the camera.

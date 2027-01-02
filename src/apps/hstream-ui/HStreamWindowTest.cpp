@@ -967,6 +967,16 @@ for line in sys.stdin:
     }
     return false;
   }
+  static bool scoreboardCheckDeferredDuringExperiments(HStreamWindow* window) {
+    if (!QTest::qWaitFor([window] { return !window->scoreboard_layout_probe_; }, 5000))
+      return false;
+    // The directory watcher reports the change made by the dialog's game claim.
+    window->checkScoreboardLayoutAvailability(true);
+    return window->scoreboard_layout_probe_due_ && !window->scoreboard_layout_probe_;
+  }
+  static bool scoreboardCheckResumed(HStreamWindow* window) {
+    return QTest::qWaitFor([window] { return !window->scoreboard_layout_probe_due_; }, 5000);
+  }
   static void advancePipelineGeneration(HStreamWindow* window) {
     ++window->pipeline_run_generation_;
   }
@@ -18472,6 +18482,10 @@ bool test_fresh_stitching_experiments() {
             "Initialization must save displayed settings and explain what was saved") ||
         !capture_widget_artifact(dialog, "fresh-experiments-after.png"))
       return false;
+    if (!expect(
+            HStreamWindowTestAccess::scoreboardCheckDeferredDuringExperiments(&window),
+            "A game claim in Stitching Experiments must not start a competing scoreboard check"))
+      return false;
     QPointer<QDialog> closed(dialog);
     if (!expect(
             !window.close() && window.isVisible(),
@@ -18480,6 +18494,10 @@ bool test_fresh_stitching_experiments() {
     if (!expect(
             QTest::qWaitFor([&] { return closed.isNull(); }, 5000),
             "Forwarded experiment Close must retire the child before the main window can exit"))
+      return false;
+    if (!expect(
+            HStreamWindowTestAccess::scoreboardCheckResumed(&window),
+            "The main window must resume checking the scoreboard after Stitching Experiments closes"))
       return false;
     cp->setValue(520);
     message.clear();
