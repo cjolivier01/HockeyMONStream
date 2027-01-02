@@ -8,7 +8,11 @@
 // What a scan knows of a look before it decodes a picture: where a tracked box of the run's stitched canvas
 // lies in the Program picture, how much of it the picture shows, and how fast the body moves. Every number
 // here is computed as the scanner that was measured computed it, operation for operation, so that the same
-// run gives the same boxes, shares and speeds. docs/shift-detection.md, "What it takes of a run".
+// run gives the same boxes, shares and speeds, with one exception: the place of a box in a picture that is
+// turned. Its centre is the one the shared mapping gives (`recording::ProgramFraction`, below), in that
+// mapping's order of operations, which is not the measured scanner's: shift_looks_test holds the sides of
+// such a box to the measured scanner's within 1e-8 of a pixel and its shares within 1e-6.
+// docs/shift-detection.md, "What it takes of a run".
 namespace hm::shifts {
 
 // A tracked box or a camera's box on the stitched canvas, in its pixels.

@@ -56,7 +56,7 @@ std::optional<int64_t> Millionths(const std::string& text) {
   return value;
 }
 
-// A name an evidence file can hold: letters, digits and underscores.
+// A name an evidence file can hold: letters, digits, underscores and hyphens.
 bool IsName(const std::string& text) {
   if (text.empty() || text.size() > kMaximumNameBytes)
     return false;

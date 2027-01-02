@@ -12,8 +12,9 @@
 // it. docs/shift-detection.md, "Digits the run drew".
 //
 // The numbers of the brand mark and of the generated scoreboard are stated here and not taken from the
-// headers that draw them (draw_display/Watermark.h, Scorebug.cpp): those reach a GPU runtime, which nothing
-// under src/libs/shifts links. shift_overlays_test draws both and holds every command inside these bounds.
+// headers that draw them (draw_display/Watermark.h, Scorebug.cpp): those reach a GPU runtime, which no
+// library under src/libs/shifts links. shift_overlays_test alone links it: it draws both and holds every
+// command inside these bounds.
 namespace hm::shifts {
 
 // A rectangle of the picture: each edge as a share of the picture's width or height, 0 to 1.
