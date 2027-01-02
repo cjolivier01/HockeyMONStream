@@ -19,6 +19,8 @@
 #include <QtCore/QDir>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QTemporaryDir>
 #include <QtGui/QMouseEvent>
@@ -509,8 +511,11 @@ int main(int argc, char** argv) {
   }
   {
     // The preparation the desktop gives the editor, with a stand-in for hstream-cli that writes
-    // down how it was started and then does what `mode` says. A run that is asked to stop takes
-    // a second and a half to give back what it holds, as a run that has claimed the game does.
+    // down how it was started and then does what `mode` says. A run that is stopped has claimed
+    // the game, which the stand-in notes in a file: it gives the claim back only where it ends an
+    // interrupt in order, and a termination ends it with its claim, as it ends NVIDIA's runner.
+    // The stand-in is a Python script: the editor starts its run with the interrupt ignored, and a
+    // shell cannot trap a signal that was ignored when it started.
     QTemporaryDir run;
     ok &= run.isValid();
     const auto recorded = [&](const char* name) {
@@ -520,26 +525,64 @@ int main(int argc, char** argv) {
     const QString runner = run.filePath("hstream-cli");
     ok &= write(
         runner,
-        "#!/bin/sh\n"
-        "here=${0%/*}\n"
-        "printf '%s\\n' \"$@\" > \"$here/arguments\"\n"
-        "pwd > \"$here/directory\"\n"
-        "env > \"$here/environment\"\n"
-        "case \"$(cat \"$here/mode\")\" in\n"
-        "  stop)\n"
-        "    trap 'sleep 1.5; echo released > \"$here/released\"; exit 143' TERM\n"
-        "    echo 'HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface'\n"
-        "    while :; do sleep 0.05; done ;;\n"
-        "  stop-slow)\n"
-        "    trap 'sleep 3; echo released > \"$here/released\"; exit 143' TERM\n"
-        "    echo 'HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface'\n"
-        "    while :; do sleep 0.05; done ;;\n"
-        "  fail)\n"
-        "    echo 'HSTREAM_CALIBRATION stage=calibration status=failed message=NOT_FOUND: no rink model'\n"
-        "    echo 'hstream-cli: NOT_FOUND: no rink model' >&2\n"
-        "    exit 1 ;;\n"
-        "  *) echo 'HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration complete' ;;\n"
-        "esac\n");
+        "#!/usr/bin/env python3\n"
+        "import json, os, signal, sys, time\n"
+        "here = os.path.dirname(os.path.abspath(sys.argv[0]))\n"
+        "def note(name, text):\n"
+        "    with open(os.path.join(here, name), 'w') as out:\n"
+        "        out.write(text)\n"
+        "def say(line):\n"
+        "    print(line, flush=True)\n"
+        "# How it was started, and what an interrupt did to it then.\n"
+        "at_start = 'ignored' if signal.getsignal(signal.SIGINT) == signal.SIG_IGN else 'default'\n"
+        "note('arguments', ''.join(argument + '\\n' for argument in sys.argv[1:]))\n"
+        "note('arguments.json', json.dumps(sys.argv[1:]))\n"
+        "note('directory', os.getcwd() + '\\n')\n"
+        "note('environment', ''.join('%s=%s\\n' % item for item in os.environ.items()))\n"
+        "note('process', '%d %d %d %s\\n' % (os.getpid(), os.getpgrp(), os.getppid(), at_start))\n"
+        "mode = open(os.path.join(here, 'mode')).read().strip()\n"
+        "if mode == 'fail':\n"
+        "    say('HSTREAM_CALIBRATION stage=calibration status=failed message=NOT_FOUND: no rink model')\n"
+        "    print('hstream-cli: NOT_FOUND: no rink model', file=sys.stderr, flush=True)\n"
+        "    sys.exit(1)\n"
+        "if mode == 'complete':\n"
+        "    say('HSTREAM_CALIBRATION stage=calibration status=complete message=Stitching calibration complete')\n"
+        "    sys.exit(0)\n"
+        "# A run that is stopped. How long each mode takes to end once it has taken an interrupt:\n"
+        "#   stop, stop-slow  take one from their start\n"
+        "#   not-ready        has no handler until 1.2 s after the Stop (the test notes the Stop in a\n"
+        "#                    file), as a run that has claimed and has not reached its loop\n"
+        "#   deaf             ignores the interrupt, and ends at a termination with its claim\n"
+        "#   stubborn         ignores both\n"
+        "takes = {'stop': 1.5, 'stop-slow': 3.0, 'not-ready': 0.2}.get(mode, 0.0)\n"
+        "interrupts = []\n"
+        "def interrupted(number, frame):\n"
+        "    interrupts.append(time.monotonic())\n"
+        "def terminated(number, frame):\n"
+        "    note('terminated', 'terminated\\n')\n"
+        "    os._exit(143)\n"
+        "def wait_until(moment):\n"
+        "    while time.monotonic() < moment:\n"
+        "        time.sleep(0.02)\n"
+        "note('claimed', 'claimed\\n')\n"
+        "if mode in ('deaf', 'stubborn'):\n"
+        "    signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN if mode == 'stubborn' else terminated)\n"
+        "elif mode != 'not-ready':\n"
+        "    signal.signal(signal.SIGINT, interrupted)\n"
+        "say('HSTREAM_CALIBRATION stage=rink-mask status=started message=Looking for the ice surface')\n"
+        "if mode == 'not-ready':\n"
+        "    while not os.path.exists(os.path.join(here, 'stopping')):\n"
+        "        time.sleep(0.02)\n"
+        "    wait_until(time.monotonic() + 1.2)\n"
+        "    signal.signal(signal.SIGINT, interrupted)\n"
+        "while not interrupts:\n"
+        "    time.sleep(0.02)\n"
+        "wait_until(interrupts[0] + takes)\n"
+        "os.remove(os.path.join(here, 'claimed'))\n"
+        "note('interrupts', '%d\\n' % len(interrupts))\n"
+        "note('released', 'released\\n')\n"
+        "sys.exit(130)\n");
     ok &= QFile::setPermissions(runner, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     auto environment = QProcessEnvironment::systemEnvironment();
     // What a desktop that is playing or calibrating has in its own environment.
@@ -576,6 +619,12 @@ int main(int argc, char** argv) {
     auto* status = mask.findChild<QLabel*>("rinkMapStatus");
     auto* table = mask.findChild<QTableWidget*>("rinkMapObservationsTable");
 
+    const auto forget = [&] {
+      for (const char* name :
+           {"released", "terminated", "claimed", "interrupts", "process", "arguments.json", "stopping"})
+        QFile::remove(run.filePath(name));
+    };
+    forget();
     ok &= write(run.filePath("mode"), "stop");
     suggest->click();
     QProgressDialog* progress = nullptr;
@@ -634,11 +683,26 @@ int main(int argc, char** argv) {
         stopped && status->text() == "Stopped. Previous marks are retained." && !mask.isWindowModified() &&
             table->rowCount() == 0,
         qPrintable("Stopping the mask run keeps the marks and leaves the editor usable: " + status->text()));
-    // Killed half a second after it was asked, the run could not have said so.
+    // The run is asked by an interrupt, which it ends in order: it gives back what it claimed and
+    // says so. Asked by a termination first, it would have died with its claim.
     ok &= expect(
-        recorded("released").trimmed() == "released" && stopping.elapsed() >= 1500 && stopping.elapsed() < 20000,
-        qPrintable(
-            QString("A stopped mask run ends by itself and gives back what it holds (%1 ms)").arg(stopping.elapsed())));
+        recorded("released").trimmed() == "released" && !QFile::exists(run.filePath("claimed")) &&
+            !QFile::exists(run.filePath("terminated")) && stopping.elapsed() >= 1500 && stopping.elapsed() < 20000,
+        qPrintable(QString("A stopped mask run ends in order at the interrupt and leaves no claim (%1 ms)")
+                       .arg(stopping.elapsed())));
+    // The run the editor started is the runner itself: the shell that ignored the interrupt became
+    // it, so it is this process's child and leads the group the Stop signals. It was started with
+    // the interrupt ignored.
+    {
+      const QStringList process = recorded("process").split(' ', Qt::SkipEmptyParts);
+      ok &= expect(
+          process.size() == 4 && process[0].toLongLong() > 0 && process[0] == process[1] &&
+              process[2].toLongLong() == QCoreApplication::applicationPid() && process[3].trimmed() == "ignored",
+          qPrintable(
+              "The mask run is the process the editor started, in a group of its own, with the interrupt "
+              "ignored (its number, its group, its parent, the interrupt): " +
+              recorded("process").trimmed()));
+    }
 
     ok &= write(run.filePath("mode"), "fail");
     suggest->click();
@@ -658,30 +722,33 @@ int main(int argc, char** argv) {
             table->rowCount() == 0 && !mask.isWindowModified(),
         qPrintable("A mask run that published no valid mask adds no suggestion: " + status->text()));
 
-    // One run of the stand-in that needs three seconds to stop, stopped at its first progress, and
-    // how it ended. Left alone it writes `released` three seconds after the Stop, so the file is
-    // looked for a second later than that.
+    // One run of the stand-in in a mode that is stopped, stopped at its first progress, and how it
+    // ended. The editor returns when the run and its output have ended, so what the run wrote is
+    // all there by then.
     struct Stopped {
-      bool started = false, ended = false, released = false;
+      bool started = false, ended = false, released = false, terminated = false, claimed = false;
       qint64 waited = 0;
-      QString status;
+      QString status, interrupts;
       QString text() const {
-        return QString("%1, the editor waited %2 ms and says: %3")
+        return QString("%1, %2, the editor waited %3 ms and says: %4")
             .arg(
-                !started       ? "the run never reported its mask stage"
-                    : released ? "the run ended by itself"
-                               : "the run was killed")
+                QString(
+                    !started         ? "the run never reported its mask stage"
+                        : released   ? "the run ended in order at an interrupt"
+                        : terminated ? "the run ended at the termination"
+                                     : "the run was ended by a signal it did not handle"),
+                QString(claimed ? "its claim is left" : "no claim is left"))
             .arg(waited)
             .arg(status);
       }
     };
-    const auto stop_slow_run = [&](const RinkMaskPreparation& preparation) {
+    const auto stopped_run = [&](const RinkMaskPreparation& preparation, const char* mode) {
       Stopped result;
       RinkMapDialog editor(game.path(), nullptr, preparation);
       editor.show();
       ok &= expect(idle(editor), "Mask run fixture opens under a baseline of its own");
-      ok &= write(run.filePath("mode"), "stop-slow");
-      QFile::remove(run.filePath("released"));
+      forget();
+      ok &= write(run.filePath("mode"), mode);
       editor.findChild<QPushButton*>("suggestRinkMaskButton")->click();
       QProgressDialog* running = nullptr;
       result.started = waitUntil([&] {
@@ -692,31 +759,95 @@ int main(int argc, char** argv) {
       stopping.start();
       if (result.started) {
         running->findChild<QPushButton*>()->click();
+        // For the stand-in that has to know when it was stopped.
+        ok &= write(run.filePath("stopping"), "stopping\n");
         result.ended = idle(editor);
         result.waited = stopping.elapsed();
-        if (const qint64 left = 4000 - stopping.elapsed(); left > 0)
-          QTest::qWait(int(left));
       }
       result.released = QFile::exists(run.filePath("released"));
+      result.terminated = QFile::exists(run.filePath("terminated"));
+      result.claimed = QFile::exists(run.filePath("claimed"));
+      result.interrupts = recorded("interrupts").trimmed();
       result.status = editor.findChild<QLabel*>("rinkMapStatus")->text();
       return result;
     };
-    // No one time passes both: the first needs the run gone in under three seconds, and the
-    // second needs it left alone for the three seconds it takes.
-    const Stopped impatient = stop_slow_run(one_second);
+    const QString stopped_text = "Stopped. Previous marks are retained.";
+    // A run that has no handler for an interrupt yet when it is stopped, as a runner that has claimed
+    // the game and has not reached its loop: the interrupt is lost on it, because the run was started
+    // with it ignored, and one of the repeats is taken once the handler is there. Started with the
+    // default, the run would have died of the first with its claim; asked once, it would have gone on
+    // to the termination and died of that with its claim.
+    const Stopped not_ready = stopped_run(ten_seconds, "not-ready");
+    ok &= expect(
+        not_ready.started && not_ready.ended && not_ready.released && !not_ready.claimed && !not_ready.terminated &&
+            not_ready.waited >= 1000 && not_ready.waited < 8000 && not_ready.status == stopped_text,
+        qPrintable(
+            "A mask run that is stopped before it can take an interrupt is asked again and ends in order (" +
+            not_ready.text() + ")"));
+    // A run that ignores the interrupt is asked by a termination when the interrupt's time is over, not
+    // before, and ends at that.
+    const Stopped deaf = stopped_run(one_second, "deaf");
+    ok &= expect(
+        deaf.started && deaf.ended && deaf.terminated && !deaf.released && deaf.waited >= 1000 && deaf.waited < 8000 &&
+            deaf.status == stopped_text,
+        qPrintable(
+            "A mask run that ignores the interrupt gets the baseline's time and then the termination (" + deaf.text() +
+            ")"));
+    // A run that ignores both is killed when the termination's time is over too.
+    const Stopped stubborn = stopped_run(one_second, "stubborn");
+    ok &= expect(
+        stubborn.started && stubborn.ended && !stubborn.terminated && !stubborn.released && stubborn.claimed &&
+            stubborn.waited >= 2000 && stubborn.waited < 8000 && stubborn.status == stopped_text,
+        qPrintable(
+            "A mask run that ignores the interrupt and the termination is killed after the baseline's time for "
+            "each (" +
+            stubborn.text() + ")"));
+    // The time is the baseline's. No one time passes both: the first needs the run, which takes three
+    // seconds to end at an interrupt, gone in under three, and the second needs it left the three.
+    const Stopped impatient = stopped_run(one_second, "stop-slow");
     ok &= expect(
         impatient.started && impatient.ended && impatient.waited >= 1000 && impatient.waited < 3000 &&
-            !impatient.released && impatient.status == "Stopped. Previous marks are retained.",
+            !impatient.released && impatient.claimed && impatient.status == stopped_text,
         qPrintable(
-            "A stopped mask run gets the baseline's time: with one second, a run that needs three is killed (" +
+            "A stopped mask run gets the baseline's time: with one second, a run that needs three is not left them (" +
             impatient.text() + ")"));
-    const Stopped patient = stop_slow_run(ten_seconds);
+    const Stopped patient = stopped_run(ten_seconds, "stop-slow");
     ok &= expect(
-        patient.started && patient.ended && patient.waited >= 3000 && patient.released &&
-            patient.status == "Stopped. Previous marks are retained.",
+        patient.started && patient.ended && patient.waited >= 3000 && patient.released && !patient.claimed &&
+            patient.status == stopped_text,
         qPrintable(
-            "A stopped mask run gets the baseline's time: with ten seconds, the same run ends by itself (" +
+            "A stopped mask run gets the baseline's time: with ten seconds, the same run ends in order (" +
             patient.text() + ")"));
+
+    // The runner gets the editor's command line as it is, whatever its text: the shell that starts it
+    // reads none of it. Here the structural file's path holds spaces, both quotes, a newline, a dollar
+    // sign and begins with a dash.
+    {
+      const QString odd = "-an odd\nplace/it's \"here\"/$HOME `id` *.yaml";
+      RinkMapDialog editor(game.path(), nullptr, RinkMaskPreparer(runner, run.path(), odd, game.path(), environment));
+      editor.show();
+      ok &= expect(idle(editor), "Mask run fixture opens for a command line of odd text");
+      forget();
+      ok &= write(run.filePath("mode"), "complete");
+      editor.findChild<QPushButton*>("suggestRinkMaskButton")->click();
+      const bool ended = idle(editor);
+      const QJsonArray expected{
+          "-g",
+          QFileInfo(game.path()).fileName(),
+          "-c",
+          odd,
+          "--enable-sources=URI-MULTIPLE",
+          "--enable-sinks=FAKE",
+          "--stitching-calibration-only",
+          "--stitching-calibration-with-ice-mask",
+          "--time-limit=1"};
+      const auto given = QJsonDocument::fromJson(recorded("arguments.json").toUtf8());
+      ok &= expect(
+          ended && given.isArray() && given.array() == expected,
+          qPrintable(
+              "The runner gets each argument of the editor's command line as it was given: " +
+              recorded("arguments.json")));
+    }
 
     // A baseline that names no time, or one a run cannot have, starts no mask run: there is no
     // time to fall back on.

@@ -22919,10 +22919,14 @@ bool run_real_calibration_completion_e2e(HStreamWindow* window, const QString& g
 // Opt-in: the Rink map editor's mask assistance through the real window and the matching
 // runner, on a private copy whose saved ice mask is missing or stale. The editor starts the
 // runner's mask run, shows what it reports and suggests the boards from the mask it published.
-// HSTREAM_UI_E2E_RINK_MAP_MASK=stop presses Stop when the runner reports its mask stage instead.
-// No map is saved: leaving the editor discards the suggestions.
+// HSTREAM_UI_E2E_RINK_MAP_MASK=stop presses Stop when the runner reports its mask stage instead, and
+// HSTREAM_UI_E2E_RINK_MAP_MASK=stop-at-claim as soon as the run owns the game, which is before
+// NVIDIA's runner has its handler for an interrupt. No map is saved: leaving the editor discards the
+// suggestions.
 bool run_rink_map_mask_e2e(HStreamWindow* window, const QString& game_id) {
-  const bool stop = qEnvironmentVariable("HSTREAM_UI_E2E_RINK_MAP_MASK") == "stop";
+  const QString mode = qEnvironmentVariable("HSTREAM_UI_E2E_RINK_MAP_MASK");
+  const bool stop_at_claim = mode == "stop-at-claim";
+  const bool stop = mode == "stop" || stop_at_claim;
   auto* game = require_child<QLineEdit>(window, "gameIdEdit");
   auto* create = require_child<QPushButton>(window, "createGameButton");
   auto* open = require_child<QPushButton>(window, "selectRinkMapButton");
@@ -22947,6 +22951,15 @@ bool run_rink_map_mask_e2e(HStreamWindow* window, const QString& game_id) {
     auto* dialog = window->findChild<QDialog*>("rinkMapDialog");
     if (opened || !dialog || !dialog->isVisible())
       return;
+    // The editor reads the calibration again as it opens and can meet the same readers the window's
+    // own check met: it then says so and edits nothing. An operator closes it and opens it again.
+    if (const auto* said = dialog->findChild<QLabel*>("rinkMapStatus");
+        said && said->text().contains("Calibration is changing")) {
+      refusal = said->text();
+      poll.stop();
+      dialog->reject();
+      return;
+    }
     opened = true;
     poll.stop();
     QTimer discard;
@@ -22962,29 +22975,55 @@ bool run_rink_map_mask_e2e(HStreamWindow* window, const QString& game_id) {
     auto* suggest = dialog->findChild<QPushButton*>("suggestRinkMaskButton");
     auto* status = dialog->findChild<QLabel*>("rinkMapStatus");
     auto* table = dialog->findChild<QTableWidget*>("rinkMapObservationsTable");
-    if (!running || !suggest || !status || !table ||
-        !expect(
-            QTest::qWaitFor([&] { return !running->isEnabled() && suggest->isEnabled(); }, 120000),
-            "The editor must load the saved calibration"))
+    if (!running || !suggest || !status || !table)
+      return;
+    // The editor has read the saved calibration when it is no longer busy: it can be edited, or it
+    // says why not.
+    const bool idle = QTest::qWaitFor([&] { return !running->isEnabled(); }, 120000);
+    if (!expect(
+            idle && suggest->isEnabled(),
+            "The editor must load the saved calibration: " + status->text().toStdString()))
       return;
     const int marks = table->rowCount();
-    suggest->click();
+    // The owner's record is there exactly while the game is owned. Its name is asked for, never its
+    // lock: a reader's lock taken every 20 ms could meet the run's own claim.
+    const QString claim = QDir(window->gameDirectoryText()).filePath("_hockeymon/game-operation.yaml");
+    if (!expect(!QFileInfo::exists(claim), "The game must have no owner before its mask run"))
+      return;
     QString shown;
     bool stopped = false;
-    QElapsedTimer waited;
-    waited.start();
-    while (running->isEnabled() && waited.elapsed() < 900000) {
-      QTest::qWait(20);
-      auto* progress = dialog->findChild<QProgressDialog*>("rinkMapMaskProgress");
-      if (!progress || progress->labelText() == shown)
-        continue;
-      shown = progress->labelText();
-      std::cerr << "rink map mask progress: " << shown.toStdString() << '\n';
-      if (stop && !stopped && shown.contains("Looking for the ice surface")) {
-        stopped = true;
-        progress->findChild<QPushButton*>()->click();
+    QElapsedTimer waited, stopping;
+    // The editor's own look at the saved mask can meet the window's readers as well. It then says
+    // "Calibration is changing; try the rink mask again after it finishes", and an operator does.
+    for (int attempt = 0; attempt < 20; ++attempt) {
+      suggest->click();
+      waited.start();
+      while (running->isEnabled() && waited.elapsed() < 900000) {
+        QTest::qWait(20);
+        auto* progress = dialog->findChild<QProgressDialog*>("rinkMapMaskProgress");
+        if (!progress)
+          continue;
+        const bool changed = progress->labelText() != shown;
+        if (changed) {
+          shown = progress->labelText();
+          std::cerr << "rink map mask progress: " << shown.toStdString() << '\n';
+        }
+        const bool due =
+            stop_at_claim ? QFileInfo::exists(claim) : changed && shown.contains("Looking for the ice surface");
+        if (stop && !stopped && due) {
+          stopped = true;
+          stopping.start();
+          std::cerr << "rink map mask stop pressed at: " << shown.toStdString() << '\n';
+          progress->findChild<QPushButton*>()->click();
+        }
       }
+      if (stopped || running->isEnabled() || !status->text().contains("Calibration is changing"))
+        break;
+      std::cerr << "rink map mask asked again after: " << status->text().toStdString() << '\n';
+      QTest::qWait(500);
     }
+    if (stopped)
+      std::cerr << "rink map mask stopped in: " << stopping.elapsed() << " ms\n";
     std::cerr << "rink map mask status: " << status->text().toStdString() << '\n';
     if (!expect(!running->isEnabled(), "The mask run must end"))
       return;
@@ -23009,18 +23048,16 @@ bool run_rink_map_mask_e2e(HStreamWindow* window, const QString& game_id) {
   }
   if (!expect(opened, "Rink map and goals must open the editor on the saved calibration: " + refusal.toStdString()))
     return false;
-  // The mask run claims the game for itself. A run that ends, or that is stopped and ends by
-  // itself, gives it back. The NVIDIA runner has no handler for the signal a Stop sends and
-  // leaves its claim; see "Seen along the way" in docs/gpu-backend-parity-design.md.
+  // The mask run claims the game for itself. A run that ends, or that is stopped and ends in
+  // order, gives it back. The editor asks the run it stops by an interrupt, which every runner
+  // ends in order once it has its handler for one, and starts the run with the interrupt ignored
+  // and repeats it, so that a Stop before that handler is there does not end the run with its
+  // claim (hm::run_command).
   const auto owner = hm::game_operation::Inspect(window->gameDirectoryText().toStdString());
   const std::string found = !owner.ok() ? owner.status().ToString()
       : owner->has_value()              ? (**owner).kind + " " + (**owner).id
                                         : "none";
   std::cerr << "rink map mask owner: " << found << '\n';
-#ifndef HSTREAM_USE_HIP
-  if (stop)
-    return passed;
-#endif
   return passed && expect(owner.ok() && !owner->has_value(), "The mask run must leave the game without an owner");
 }
 
