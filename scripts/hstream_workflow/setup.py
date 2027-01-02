@@ -389,18 +389,27 @@ def run_readonly(argv, timeout, *, env=None):
     return stdout
 
 
+# Protocol support, independent of the GPU runtime and package build number.
+SETUP_RECOVERY = "cluster-setup-recovery-v1"
+
+
 # Executed on the named submission host. It only runs fixed inspection commands.
 # Paths and server names are never interpolated into its source.
-PROBE = r"""
+HELPER_PROBE = r"""
 import json, os, re, shutil, socket, subprocess, sys, time
 from pathlib import Path
 deadline = time.monotonic() + int(sys.argv[1])
 def command(args):
     try:
         p = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=max(0, deadline-time.monotonic()))
-        return {"ok": p.returncode == 0, "text": (p.stdout if p.returncode == 0 else p.stderr)[:131072]}
+        return {"ok": p.returncode == 0, "code": p.returncode, "text": (p.stdout if p.returncode == 0 else p.stderr)[:131072]}
     except (OSError, subprocess.TimeoutExpired) as e:
         return {"ok": False, "text": str(e)}
+launcher = shutil.which("hstream-workflow")
+helper = command([launcher, "setup", "--capabilities"]) if launcher else None
+"""
+
+PROBE = HELPER_PROBE + r"""
 configuration = command(["scontrol", "show", "config"])
 cluster = re.search(r"^ClusterName\s*=\s*([A-Za-z0-9_.-]+)\s*$", configuration["text"], re.MULTILINE)
 cluster_args = ["--clusters=" + cluster.group(1)] if cluster else []
@@ -444,9 +453,42 @@ print(json.dumps({
     "accounting": command(["sacct", "--noheader", "--allocations", "--starttime=now", "--format=JobID", *cluster_args]),
     "controller": command(["systemctl", "show", "hstream-workflow-controller", "--property=ActiveState,ExecStart"]),
     "managed_controllers": managed,
-    "worker": worker, "task": task, "installed_runtime": installed_runtime
+    "worker": worker, "task": task, "installed_runtime": installed_runtime, "setup_helper": helper
 }))
 """
+
+
+def setup_helper_problem(helper, server, retry):
+    """Give both setup clients the same next step, even with an older server."""
+    if helper is None:
+        reason = f"The HStream setup helper is missing on {server}."
+    elif helper.get("ok"):
+        try:
+            capabilities = json.loads(helper["text"])
+        except (ValueError, KeyError, TypeError):
+            capabilities = None
+        if (
+            isinstance(capabilities, dict)
+            and capabilities.get("schema") == 1
+            and isinstance(capabilities.get("features"), list)
+            and SETUP_RECOVERY in capabilities["features"]
+        ):
+            return ""
+        reason = f"HStream on {server} does not report support for cluster recovery."
+    elif helper.get("code") == 2:
+        # Older launchers require --request and reject --capabilities in argparse.
+        reason = f"HStream on {server} needs an update to recover cluster settings."
+    else:
+        return (
+            f"Could not check the HStream setup helper on {server}. "
+            + " ".join(helper.get("text", "").split())[:300]
+            + f" Try {retry} again."
+        )
+    return (
+        reason + " From the updated HStream source folder on your computer, run\n"
+        + shlex.join(["make", "deploy-light", "NODES=" + server])
+        + "\nThen click " + retry + " again. Your saved choices and test results are kept."
+    )
 
 
 def automatic_registry(paths, server):
@@ -503,6 +545,14 @@ def discover(server, timeout):
         }
     ]
     installed_runtime = raw.get("installed_runtime")
+    problem = setup_helper_problem(raw.get("setup_helper"), server, "Find my computers")
+    if problem:
+        checks.append({
+            "name": "Cluster setup",
+            "ok": False,
+            "message": "Could not verify cluster recovery support on " + server + ".",
+            "next": problem,
+        })
     checks.append(
         {
             "name": "HStream on the main server",
@@ -580,7 +630,7 @@ def discover(server, timeout):
         "home": raw["home"],
         "uid": raw["uid"],
         "machines": machines,
-        "service_registry": automatic_registry(paths, server),
+        "service_registry": None if problem else automatic_registry(paths, server),
         "service_registries": paths,
         "controller_active": any(
             "ActiveState=active" in service["text"] for service in services

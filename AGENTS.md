@@ -244,7 +244,9 @@ Native preview widgets share `NativePreviewSurface`: while an external sink owns
   deploying helpers and recovers relocated drafts without moving active history.
   `setup_runtime.py` checks deployed packages and experiment-reader capabilities
   before a new test can claim its recording. It groups compatible computers
-  without multiplying pool limits. `setup_execution.py` records the
+  without multiplying pool limits. Both clients check the main server's
+  `hstream-workflow setup --capabilities` at discovery and before changes,
+  including when resuming at Enable. `setup_execution.py` records the
   main server in `setup-active.json` and scopes the managed user service to
   that host. `controller.py` holds the service lock and stops if the lock or
   configuration is replaced. A leftover heartbeat never selects the server.

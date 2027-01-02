@@ -31,6 +31,7 @@ from .files import (
 from .profiles import DEFAULT_FIELDS, controller_files, load_config, validate_config
 from .schema import WorkflowError, digest, positive, require, uuid_value, validate_plan
 from .setup import (
+    HELPER_PROBE,
     SetupStore,
     absolute,
     activation,
@@ -38,6 +39,7 @@ from .setup import (
     preserve,
     run_readonly,
     setup_document,
+    setup_helper_problem,
     validate_draft,
     web_profiles,
 )
@@ -76,6 +78,25 @@ def publish_file(path, data, mode, *, replace=None):
         Path(temporary).unlink(missing_ok=True)
 
 
+def server_command(server, timeout, command):
+    return [
+        "ssh",
+        "-oBatchMode=yes",
+        "-oStrictHostKeyChecking=yes",
+        "-oConnectTimeout=" + str(timeout),
+        "--",
+        server,
+        shlex.join(command),
+    ]
+
+
+def check_setup_helper(server, timeout, retry):
+    probe = ["python3", "-c", HELPER_PROBE + "\nprint(json.dumps(helper))", str(timeout)]
+    helper = json.loads(run_readonly(server_command(server, timeout, probe), timeout))
+    problem = setup_helper_problem(helper, server, retry)
+    require(not problem, problem)
+
+
 def remote(request):
     root = private_directory(
         absolute(request["registry"], "Settings folder"), create=True
@@ -90,12 +111,30 @@ def remote(request):
         )
     timeout = request["timeout_seconds"]
     positive(timeout, "Setup timeout", 300)
+    # A resumed wizard can jump straight to Enable. Check before preparing
+    # shared storage, admitting a new test or stopping a running service.
+    # Keep status and cancellation available across upgrades.
+    retry = {
+        "build": "Prepare computers",
+        "start-test": "Test my computers",
+        "activate": "Enable these computers",
+        "stop-service": "Enable these computers",
+        "start-service": "Finish setup",
+    }.get(request["action"])
+    if retry:
+        started = time.monotonic()
+        check_setup_helper(draft["server"], timeout, retry)
+        timeout -= int(time.monotonic() - started)
+        require(timeout > 0, "Checking the main server took too long. Try again.")
+        request = {**request, "timeout_seconds": timeout}
     storage_message = ""
     if request["action"] == "build":
         from .setup_storage import prepare
 
         started = time.monotonic()
         request, storage_message = prepare(request)
+        if request["draft"]["server"] != draft["server"]:
+            check_setup_helper(request["draft"]["server"], timeout, retry)
         timeout -= int(time.monotonic() - started)
         require(
             timeout > 0,
@@ -114,15 +153,7 @@ def remote(request):
         path, {**request, "on_server": True, "challenge": challenge}, exclusive=True
     )
     try:
-        argv = [
-            "ssh",
-            "-oBatchMode=yes",
-            "-oStrictHostKeyChecking=yes",
-            "-oConnectTimeout=" + str(timeout),
-            "--",
-            draft["server"],
-            shlex.join([str(launcher), "setup", "--request", str(path)]),
-        ]
+        argv = server_command(draft["server"], timeout, [launcher, "setup", "--request", str(path)])
         result = json.loads(run_readonly(argv, timeout))
         require(
             result.pop("challenge", None) == challenge,

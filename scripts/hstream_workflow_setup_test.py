@@ -2772,6 +2772,13 @@ int main(int argc, char** argv) {
         (units / unit).write_text(
             "# HStream registry: " + json.dumps(registry) + "\n[Unit]\n"
         )
+        launcher = binary / "hstream-workflow"
+        launcher.write_text(
+            "#!/usr/bin/python3\nimport sys\n"
+            "assert sys.argv[1:] == ['setup', '--capabilities']\n"
+            "print('{\"schema\":1,\"features\":[\"cluster-setup-recovery-v1\"]}')\n"
+        )
+        launcher.chmod(0o700)
         for name in ("systemctl", "scontrol", "sinfo", "squeue", "sacct"):
             path = binary / name
             path.write_text(
@@ -2792,6 +2799,15 @@ int main(int argc, char** argv) {
             result = setup.discover("ripper", 30)
         self.assertEqual(result["service_registry"], registry)
         self.assertFalse(result["ready"])
+        incompatible = json.loads(output)
+        incompatible["setup_helper"] = {"ok": False, "code": 2, "text": "usage: setup --request REQUEST"}
+        with patch.object(setup, "run_readonly", return_value=json.dumps(incompatible)):
+            outdated = setup.discover("ripper", 30)
+        self.assertIsNone(outdated["service_registry"])
+        check = next(row for row in outdated["checks"] if row["name"] == "Cluster setup")
+        self.assertFalse(check["ok"])
+        self.assertIn("make deploy-light NODES=ripper", check["next"])
+        self.assertIn("Find my computers", check["next"])
         # The browser auto-loads a single discovered setup. Returning an
         # unreadable draft or config there would trap Find my computers.
         Path(registry).mkdir(mode=0o700)
@@ -2804,6 +2820,96 @@ int main(int argc, char** argv) {
             self.assertEqual(result["service_registries"], [registry])
             self.assertEqual(path.read_bytes(), b"{")
             path.unlink()
+
+    def test_outdated_server_is_reported_before_any_setup_changes(self):
+        saved = self.save()
+        self.prepare_recovery(saved)
+        heartbeat = {"host": "stubby", "configuration_digest": "a" * 64}
+        write_json(self.registry / "heartbeat.json", heartbeat)
+        before = setup.progress(self.registry)
+        binary = self.root / "commands"
+        binary.mkdir()
+        launcher = binary / "hstream-workflow"
+        # The previous CLI rejected the capabilities query in argparse.
+        launcher.write_text(
+            "#!/usr/bin/python3\nimport argparse\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('command')\n"
+            "p.add_argument('--request', required=True)\n"
+            "p.parse_args()\n"
+        )
+        launcher.chmod(0o700)
+
+        def probe(argv, timeout):
+            self.assertEqual(argv[-2], "ripper")
+            command = shlex.split(argv[-1])
+            self.assertEqual(command[:2], ["python3", "-c"])
+            return subprocess.check_output(
+                [sys.executable, *command[1:]], timeout=timeout, text=True,
+                env={**os.environ, "PATH": str(binary)},
+            )
+
+        request = {**saved, "registry": str(self.registry), "timeout_seconds": 30}
+        for action, retry in (
+            ("build", "Prepare computers"),
+            ("start-test", "Test my computers"),
+            ("stop-service", "Enable these computers"),
+            ("activate", "Enable these computers"),
+            ("start-service", "Finish setup"),
+        ):
+            with self.subTest(action=action), patch.object(
+                execution, "run_readonly", side_effect=probe
+            ) as invoke, patch("hstream_workflow.setup_storage.prepare") as prepare:
+                with self.assertRaises(WorkflowError) as error:
+                    execution.remote({**request, "action": action})
+                self.assertIn("HStream on ripper needs an update", str(error.exception))
+                self.assertIn("make deploy-light NODES=ripper", str(error.exception))
+                self.assertIn(retry, str(error.exception))
+                self.assertNotIn("stubby", str(error.exception))
+                invoke.assert_called_once()
+                prepare.assert_not_called()
+        self.assertEqual(setup.progress(self.registry), before)
+        self.assertEqual(read_json(self.registry / "heartbeat.json"), heartbeat)
+        self.assertFalse((self.registry / "config.json").exists())
+
+    def test_setup_capabilities_allow_retry_without_a_registry_or_rebuild(self):
+        capabilities = subprocess.check_output(
+            [sys.executable, "-m", "hstream_workflow.cli", "setup", "--capabilities"],
+            text=True, timeout=10,
+        )
+        self.assertIn("cluster-setup-recovery-v1", json.loads(capabilities)["features"])
+        self.assertFalse(self.registry.exists())
+        self.save()
+
+        def invoke(argv, timeout):
+            command = shlex.split(argv[-1])
+            if command[:2] == ["python3", "-c"]:
+                return json.dumps({"ok": True, "text": capabilities})
+            self.assertEqual(command[:3], ["hstream-workflow", "setup", "--request"])
+            pending = read_json(command[3])
+            return json.dumps({"challenge": pending["challenge"], "message": "request received"})
+
+        for action in ("activate", "cancel-test", "test-status"):
+            with patch.object(execution, "run_readonly", side_effect=invoke) as run:
+                result = execution.remote({
+                    "registry": str(self.registry), "draft": self.draft,
+                    "action": action, "timeout_seconds": 30,
+                })
+                self.assertEqual(result["message"], "request received")
+                self.assertEqual(run.call_count, 2 if action == "activate" else 1)
+
+    def test_setup_check_distinguishes_an_old_helper_from_connection_failure(self):
+        self.save()
+        with patch.object(execution, "run_readonly", side_effect=WorkflowError("Permission denied")):
+            with self.assertRaisesRegex(WorkflowError, "^Permission denied$"):
+                execution.remote({
+                    "registry": str(self.registry), "draft": self.draft,
+                    "action": "activate", "timeout_seconds": 30,
+                })
+        for features in ([], ["other-feature"], "cluster-setup-recovery-v1"):
+            helper = {"ok": True, "text": json.dumps({"schema": 1, "features": features})}
+            problem = setup.setup_helper_problem(helper, "main.example", "Enable these computers")
+            self.assertIn("make deploy-light NODES=main.example", problem)
 
     def test_remote_rejects_unsaved_edits_before_ssh_or_code_deployment(self):
         self.save()

@@ -128,6 +128,21 @@ protect work in progress.
 
 The desktop and the Studio administrator use the same setup helper. Upgrade
 the helper on the main server as well as on the computer running setup.
+`Find my computers` checks `hstream-workflow setup --capabilities` on the
+selected main server. The helper must advertise `cluster-setup-recovery-v1`.
+Different package builds can work together when they support this feature.
+This check reads no registry and changes no service. It runs again before
+preparation, starting a new test, stopping the managed controller, applying
+settings or starting the service. A resumed setup can skip discovery. Status
+and cancellation remain available during an upgrade.
+
+When an update is needed, the wizard names the main server, the deployment
+command and the step to retry. For example, for `ripper` it shows
+`make deploy-light NODES=ripper` to run from the updated source folder.
+Deployment can restart running HStream controllers on that server. Setup
+does not run this command. Keep your saved choices and results and retry
+the indicated step after the update.
+
 Enabling writes a user service with `ConditionHost` set to the main server's
 hostname. This matters when several computers mount the same home directory
 and read the same enabled service at login. Setup can upgrade an earlier

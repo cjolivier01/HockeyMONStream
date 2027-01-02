@@ -69,7 +69,9 @@ def parser():
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("setup", help="Create, inspect or edit cluster setup")
-    setup.add_argument("--request", required=True, type=Path)
+    operation = setup.add_mutually_exclusive_group(required=True)
+    operation.add_argument("--request", type=Path)
+    operation.add_argument("--capabilities", action="store_true", help="Report supported setup features")
     for name in ("program-options", "program-submit", "program-status"):
         command = commands.add_parser(name)
         command.add_argument("--registry", required=True, type=Path)
@@ -123,8 +125,11 @@ def main(argv=None):
     checking_config = args.command == "program-options"
     try:
         if args.command == "setup":
-            from .setup import handle_request
+            from .setup import SETUP_RECOVERY, handle_request
 
+            if args.capabilities:
+                print(json.dumps({"schema": 1, "features": [SETUP_RECOVERY]}))
+                return 0
             try:
                 result = handle_request(read_json(args.request))
             except (KeyError, TypeError) as error:
