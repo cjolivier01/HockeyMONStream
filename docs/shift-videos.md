@@ -2502,10 +2502,9 @@ without the button, so the window's least width is what it was, and so is
 every other widget's place in the bar. The window opens at 1440 by 900,
 where the bar had no such room on the hosts measured: the button shows
 once the window is made wider, as when it is maximized on a wider screen.
-Until then Shift videos is its Tools entry,
-which is the button under another name like the menu's other entries, and
-says the button's help when the pointer rests on it, the reason it is off
-among it.
+Until then Shift videos is its Tools entry, which is the button under
+another name like the menu's other entries, and says the button's help
+when the pointer rests on it, the reason it is off among it.
 
 This is the dialog's first part, and it only shows. It reads the game and
 starts nothing that writes: it is what `list` prints of a game, in a window,

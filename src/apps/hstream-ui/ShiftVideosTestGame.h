@@ -109,17 +109,23 @@ inline void AddArchive(const fs::path& game, const std::string& name) {
   Spit(game / name, media::test::MakeSyntheticMp4(shape));
 }
 
-// The evidence of a run, published under the name a scan gives it, with what a scan noted.
-inline void AddEvidence(const fs::path& game, const std::string& name, const shifts::EvidenceMeta& notes = {}) {
+// The evidence of a run, published under the name a scan gives it, with what a scan noted. `archive` is the
+// archive the evidence says it was read from; empty for evidence that names none.
+inline void AddEvidence(
+    const fs::path& game,
+    const std::string& name,
+    const shifts::EvidenceMeta& notes = {},
+    const std::string& archive = kArchive4k) {
   const fs::path directory = shifts::ShiftDirectory(game);
   fs::create_directories(directory);
   const fs::path file = directory / name, work = directory / (name + ".work"), part = directory / (name + ".part");
-  const shifts::EvidenceMeta binding = {
+  shifts::EvidenceMeta binding = {
       {shifts::evidence_key::kRunId, "run-three"},
       {shifts::evidence_key::kGameId, kGameId},
       {shifts::evidence_key::kDatabaseName, kDatabase3},
-      {shifts::evidence_key::kArchiveName, kArchive4k},
   };
+  if (!archive.empty())
+    binding[shifts::evidence_key::kArchiveName] = archive;
   auto writer = shifts::EvidenceWriter::Open(work, binding);
   expect(writer.ok(), "an evidence work file opens: " + Said(writer.status()));
   if (!writer.ok())

@@ -137,6 +137,9 @@ void States(const fs::path& scratch) {
         TickedLine(*read.second, {}).empty() && TimesLine(*read.second).empty(),
         "and nothing is said of ticks or times");
     expect(read.second->recording == -1 && !read.second->run, "no recording is in view");
+    expect(
+        read.first->log.size() == 1 && read.first->log[0] == "Read game-a: no list is shown.",
+        "a game without a list says so in one line, and nothing of a list nobody looked for");
     NoPlaceLeft(*read.second, "an empty game");
   }
 
@@ -249,11 +252,29 @@ void States(const fs::path& scratch) {
   // nothing of what a list was made with.
   SaveList(game, DetectedList(""), "shifts-3");
   expect(StateOf(*ReadTwo(game).second).age == ListAge::kNotAsked, "a list that records no roster is not aged");
+  shifts::ShiftList ungenerated = DetectedList("");
+  ungenerated.source.generator.reset();
+  SaveList(game, ungenerated, "shifts-3");
+  expect(
+      StateOf(*ReadTwo(game).second).age == ListAge::kNotAsked,
+      "nor is a list that does not record what it was made with at all");
   SaveList(game, DetectedList(shifts::RosterSha256(shifts::LoadRoster(shifts::RosterPath(game))->roster)), "shifts-3");
   SetRoster(game, "4,17,22", "", "away");
   expect(
       StateOf(*ReadTwo(game).second).age == ListAge::kCurrent,
       "the owner's side is no part of what a list was made with");
+
+  // The roster is gone: a list that records the roster it was made with is not said to be of the roster as
+  // it is now, and not to be old.
+  fs::remove(shifts::RosterPath(game));
+  {
+    const StateLine line = StateOf(*ReadTwo(game).second);
+    expect(
+        line.state == GameState::kList && line.age == ListAge::kNotAsked && !Has(line.text, "as it is now") &&
+            !Has(line.text, "have changed since"),
+        "a list whose roster is gone is neither current nor old: " + line.text);
+  }
+  SetRoster(game, "4,17,22", "", "away");
 
   // A person's statements are counted in what is said of the list.
   Correct(game, {Say(shifts::StatementKind::kOn, "home:17", 30, 41)}, DetectedList("").clock);
@@ -278,6 +299,17 @@ void States(const fs::path& scratch) {
     expect(logged, "the log names the file");
     expect(PlayerRows(*read.second).empty(), "no player of a list that does not read");
   }
+
+  // Evidence that does not say which archive it was read from is said without one.
+  const fs::path unnamed_archive = NewGame(scratch, "evidence-without-archive");
+  AddRecording(unnamed_archive, 3, "run-three");
+  AddArchive(unnamed_archive, kArchive4k);
+  AddEvidence(unnamed_archive, "shifts-3.evidence", {}, "");
+  same(
+      StateOf(*ReadTwo(unnamed_archive).second).text,
+      "Sweater numbers were read from recording version 3. The game has no roster yet: shifts are worked out once "
+      "somebody says which numbers one side wore. The owner's own side is enough.",
+      "evidence that names no archive");
 }
 
 // ---- An imported list, and a game that leaves more than one list to choose from.
@@ -341,6 +373,10 @@ void Imports(const fs::path& scratch) {
     const Two read = ReadTwo(game);
     const StateLine line = StateOf(*read.second);
     expect(!read.second->shown && read.second->list_name.empty(), "no list is shown where the game leaves two");
+    expect(
+        read.first->log.size() == 2 &&
+            Has(read.first->log[0], "the game has 2 imported lists and no detected one: name one of"),
+        "the log has the chooser's own sentence: " + (read.first->log.empty() ? std::string() : read.first->log[0]));
     expect(line.state == GameState::kNoRun, "and the state is what its recordings give");
     expect(Has(line.text, "The game has 2 lists: choose one under Shifts from."), "with the way on: " + line.text);
     const auto items = ListItems(*read.second);
@@ -432,6 +468,19 @@ void Selectors(const fs::path& scratch) {
         Has(line.text, "The game has 2 lists: choose one under Shifts from."),
         "with the game's other lists: " + line.text);
 
+    // He picks recording 3, which has a detection: that list is shown, though he named none.
+    const Two of_three = ReadTwo(game, WithRecording({}, kDatabase3, "run-three"));
+    same(of_three.second->list_name, "shifts-3", "a chosen recording shows its own detection");
+    expect(
+        of_three.second->shown.has_value() &&
+            of_three.second->recordings[of_three.second->recording].database_name == kDatabase3,
+        "with that recording in view");
+    // He picks the lookahead run, which the game itself would never put in view: it is in view all the same.
+    const Two of_five = ReadTwo(game, WithRecording({}, read.second->recordings[0].database_name, "run-five"));
+    expect(
+        !of_five.second->shown && of_five.second->recordings[of_five.second->recording].published.generation == 5,
+        "a chosen recording is in view whatever the game would choose");
+
     // He picks the detected list: Recording moves to its run.
     const Choice back = WithList(*of_four.second, four, "shifts-3");
     expect(
@@ -470,10 +519,36 @@ void Selectors(const fs::path& scratch) {
   // Without a detection the recording in view is the newest that is not planned.
   fs::remove(shifts::ListPath(game, "shifts-3"));
   fs::remove(shifts::ListPath(game, "imported-first"));
+  std::string lookahead;
   {
     const Two read = ReadTwo(game);
     expect(read.second->recording == 1, "the newest unplanned recording is in view, not the lookahead run before it");
     same(read.second->recordings[1].database_name, "game-a_telemetry-4.db", "which is run 4");
+    lookahead = read.second->recordings[0].database_name;
+  }
+
+  // Where every recording is planned, the newest is in view.
+  fs::remove(game / "game-a_telemetry-4.db");
+  {
+    const Two read = ReadTwo(game);
+    expect(
+        read.second->recordings.size() == 1 && read.second->recording == 0 &&
+            read.second->recordings[0].published.planned_camera,
+        "the one recording, a planned one, is in view");
+  }
+
+  // No recording at all, an import, and the evidence of one run: the import names no run, and the evidence
+  // says which run it is of.
+  fs::remove(game / lookahead);
+  AddEvidence(game, "shifts-3.evidence");
+  SaveList(game, ImportedList(), "imported-first");
+  {
+    const Two read = ReadTwo(game);
+    same(read.second->list_name, "imported-first", "the import is the game's only list");
+    expect(
+        read.second->recording == -1 && read.second->run && read.second->run->name == "shifts-3" &&
+            read.second->evidence_name == "shifts-3.evidence",
+        "the evidence is found, and its run is the run in view");
   }
 }
 
@@ -756,6 +831,31 @@ void Shifts(const fs::path& game) {
   const std::vector<PlayerRow> unsure_rows = PlayerRows(*of_unsure.second);
   if (const PlayerRow* row = RowOf(unsure_rows, "home", "17"))
     same(row->cells[kPlayerLeftOut], "1 without a read, 1 unsure", "both reasons, each counted");
+
+  // A list that carries no play: no candidate is said to hold none.
+  const fs::path playless = NewGame(game.parent_path().parent_path(), "playless");
+  shifts::ShiftList without_play = DetectedList("");
+  without_play.play.reset();
+  without_play.play_source.clear();
+  without_play.periods.clear();
+  SaveList(playless, without_play, "shifts-3");
+  const auto no_play = ShiftRows(*ReadTwo(playless).second, {"home", "17"});
+  expect(no_play.size() == 5, "the same player in a list without play");
+  if (no_play.size() == 5) {
+    same(no_play[3].cells[kShiftState], "candidate, shown by lineup alone", "a candidate in a list without play");
+    same(no_play[4].cells[kShiftState], "candidate, shown by paths alone", "and the one that held no play");
+  }
+  const std::vector<PlayerRow> playless_rows = PlayerRows(*ReadTwo(playless).second);
+  if (const PlayerRow* row = RowOf(playless_rows, "home", "17"))
+    expect(
+        row->cells[kPlayerInPlay].empty() && !row->cells[kPlayerOnIce].empty(),
+        "a list without play has no time in play to show: " + row->cells[kPlayerInPlay]);
+  // A player whom only a person's statement names: his one shift, and no candidate of the list to look for.
+  Correct(playless, {Say(shifts::StatementKind::kOn, "home:9", 60, 70)}, without_play.clock);
+  const auto stated = ShiftRows(*ReadTwo(playless).second, {"home", "9"});
+  expect(stated.size() == 1 && !stated[0].candidate, "a player of the statements alone has his one shift");
+  if (stated.size() == 1)
+    same(stated[0].cells[kShiftState], "added", "which a person added");
 
   // His videos, the newest first: the review file, the video that holds everything, the first video.
   const std::vector<VideoRow> videos = VideosOf(snapshot, {"home", "17"});
