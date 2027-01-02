@@ -884,6 +884,39 @@ void TheTwoGroups() {
         "The first side is the one low in the direction's largest part: " + SuggestedSideText(sides.sides[0]) + " | " +
             SuggestedSideText(sides.sides[1]));
   }
+  // Where the direction is not found. The first colour number wobbles as above and says nothing of the
+  // sweater at all: 0.2 and 0.8 for everybody. It is the widest number as it stands and varies with no
+  // other, so the search, which begins at the widest number's column, never leaves that column
+  // (`WidestDirection` says so), although the looks vary twice as much along the second and the third
+  // number together, which say the sweater. The first guess splits the looks by the instant, each look is
+  // nearest its own instant's mean, every sighting has a look on either side, and no number is suggested.
+  {
+    const std::vector<Body> alone = {
+        {11, 0.5F, 0.50F, 0.3F, 0.45F},
+        {12, 0.5F, 0.50F, 0.3F, 0.45F},
+        {13, 0.5F, 0.50F, 0.3F, 0.45F},
+        {21, 0.5F, 0.52F, 0.3F, 0.55F},
+        {22, 0.5F, 0.52F, 0.3F, 0.55F},
+        {23, 0.5F, 0.52F, 0.3F, 0.55F}};
+    const SolverEvidence across = Take(MakeSolverEvidence(BodiesEvidence(alone)), "a widest number of its own");
+    const SolverSuggestion sides = Take(SuggestRoster(across, baseline.front, baseline.suggest), "a column across");
+    Expect(
+        sides.found && sides.sides[0].empty() && sides.sides[1].empty(),
+        "A widest number that varies with no other keeps the search from the sweaters' direction: " +
+            SuggestedSideText(sides.sides[0]) + " | " + SuggestedSideText(sides.sides[1]));
+    // The same bodies where the first number is a hundredth higher on the light sweaters, so that it varies
+    // with the sweater a little: the direction is found, and the two sides with it.
+    std::vector<Body> shared = alone;
+    for (Body& body : shared)
+      if (body.number > 20)
+        body.first = 0.51F;
+    const SolverEvidence found = Take(MakeSolverEvidence(BodiesEvidence(shared)), "a widest number that shares");
+    const SolverSuggestion told = Take(SuggestRoster(found, baseline.front, baseline.suggest), "a column that shares");
+    Expect(
+        told.found && SuggestedSideText(told.sides[0]) == "11,12,13" && SuggestedSideText(told.sides[1]) == "21,22,23",
+        "The least share of the widest number in the sweaters' direction finds it: " +
+            SuggestedSideText(told.sides[0]) + " | " + SuggestedSideText(told.sides[1]));
+  }
   // A sighting whose looks are divided between the two sides belongs to neither: a body that is dark at one
   // of a minute's two instants and light at the other is suggested for no side.
   {
@@ -1071,7 +1104,7 @@ void TheTwoGroups() {
             " | " + SuggestedSideText(sides.sides[1]));
   }
   // Numbers that are known and that neither side holds say nothing of which side is the known team's: the
-  // two sides stay in their order.
+  // two sides stay in their order, and the suggestion says that the known numbers did not tell them apart.
   {
     const std::vector<int> known = {98, 99};
     const SolverSuggestion sides =
@@ -1080,6 +1113,32 @@ void TheTwoGroups() {
         SuggestedSideText(sides.sides[0]) == "5,7,11,12" && SuggestedSideText(sides.sides[1]) == "6,8,21,22,23,24",
         "The sides keep their order where neither holds more of the known numbers: " +
             SuggestedSideText(sides.sides[0]) + " | " + SuggestedSideText(sides.sides[1]));
+    Expect(!sides.known_first, "Known numbers that neither side holds do not say which side is the known team's");
+    // Nor do known numbers of which each side holds as many: one of each here, and one nobody wears.
+    const std::vector<int> one_each = {11, 21, 99};
+    const SolverSuggestion level =
+        Take(SuggestRoster(view, baseline.front, settings, &one_each), "one known number a side");
+    Expect(
+        !level.known_first && SuggestedSideText(level.sides[0]) == "5,7,11,12" &&
+            SuggestedSideText(level.sides[1]) == "6,8,21,22,23,24",
+        "Known numbers of which each side holds as many say nothing, and the sides keep their order");
+    // The side that holds more of them is the known team's and stands first: the side that stood first, and
+    // the one that stood second.
+    const std::vector<int> more_dark = {11, 12, 21};
+    const SolverSuggestion dark = Take(SuggestRoster(view, baseline.front, settings, &more_dark), "more on the first");
+    Expect(
+        dark.known_first && SuggestedSideText(dark.sides[0]) == "5,7,11,12" &&
+            SuggestedSideText(dark.sides[1]) == "6,8,21,22,23,24",
+        "The first side holds more of the known numbers: it is the known team's, and stays first");
+    const std::vector<int> more_light = {11, 21, 22};
+    const SolverSuggestion light =
+        Take(SuggestRoster(view, baseline.front, settings, &more_light), "more on the second");
+    Expect(
+        light.known_first && SuggestedSideText(light.sides[0]) == "6,8,21,22,23,24" &&
+            SuggestedSideText(light.sides[1]) == "5,7,11,12",
+        "The second side holds more of the known numbers: it is the known team's, and stands first");
+    // Without known numbers nothing is said of a team.
+    Expect(!suggestion.known_first && !once.known_first, "A suggestion without known numbers names no known side");
   }
   // The first colour number is the same for everybody: the direction is found all the same, from the
   // numbers that vary.
@@ -1254,6 +1313,10 @@ bool Warns(const ShiftList& list, const std::string& words) {
     if (warning.find(words) != std::string::npos)
       return true;
   return false;
+}
+// Whether one of the list's warnings is this sentence and nothing more.
+bool WarnsWhole(const ShiftList& list, const std::string& sentence) {
+  return std::find(list.warnings.begin(), list.warnings.end(), sentence) != list.warnings.end();
 }
 constexpr char kHome[] = "11,12,13,14,15,16,17,18,19,21";
 constexpr char kAway[] = "31,32,33,34,35,36,37,38,39,41";
@@ -1642,6 +1705,38 @@ void TheListsOfOtherGames() {
         list.players.size() == 20 && list.players[9].side == "home" && list.players[9].number == "21" &&
             list.players[8].number == "19",
         "number_the_roster_lacks: a number found beyond the roster stands last of its side");
+    // The same game where the roster lists 21 and marks him as not dressed. The mark keeps him from the
+    // solver, which is given the roster without him and finds his number worn all the same: the list is
+    // the one above but for the hash of the roster, with 21 and his shifts, found beyond the roster, and 75
+    // taken off for him. A command that reads the roster says that he is marked (`list`, and the line
+    // `solve` says of a side).
+    const SolveResult marked = Take(
+        SolveToList(
+            Scanned("number_the_roster_lacks"),
+            RosterOf("11,12,13,14,15,16,17,18,19,75,x21", kAway),
+            baseline,
+            model,
+            Request()),
+        "number_the_roster_lacks with 21 marked as not dressed");
+    const Player* worn = PlayerOf(marked.list, "home", "21");
+    Expect(
+        worn && found && worn->shifts.size() == found->shifts.size() && worn->shifts.size() >= 3,
+        "number_the_roster_lacks: a number the roster marks as not dressed is listed where the solver finds it worn");
+    Expect(
+        marked.list.home && marked.list.home->discovered.size() == 1 &&
+            marked.list.home->discovered[0].number == "21" &&
+            marked.list.home->replaced == std::vector<std::string>({"75"}),
+        "number_the_roster_lacks: he is reported as found, and 75 as taken off for him");
+    ShiftList unmarked = list, as_marked = marked.list;
+    Expect(
+        unmarked.source.generator && as_marked.source.generator &&
+            unmarked.source.generator->roster_sha256 != as_marked.source.generator->roster_sha256,
+        "number_the_roster_lacks: the two rosters have two hashes");
+    if (unmarked.source.generator && as_marked.source.generator)
+      as_marked.source.generator->roster_sha256 = unmarked.source.generator->roster_sha256;
+    Expect(
+        Take(PrintShiftList(as_marked), "the marked list's text") == Take(PrintShiftList(unmarked), "the list's text"),
+        "number_the_roster_lacks: the mark changes nothing else of the list, and no warning is stored for it");
   }
   // A goalie, a sweater without a number, a player who is not dressed, a number spelled with a zero.
   {
@@ -1675,7 +1770,9 @@ void TheListsOfOtherGames() {
     Expect(
         bare && bare->role.empty() && bare->shifts.empty() && PlayerOf(list, "home", "u2"),
         "one_digit_number: a sweater without a number is listed without a shift");
-    Expect(PlayerOf(list, "home", "99") == nullptr, "one_digit_number: a player who is not dressed is not listed");
+    Expect(
+        PlayerOf(list, "home", "99") == nullptr,
+        "one_digit_number: a player who is not dressed, whose number nobody wears, is not listed");
     Expect(
         list.players[10].number == "1" && list.players[11].number == "u1" && list.players[12].number == "u2" &&
             list.players[13].side == "away",
@@ -1762,8 +1859,9 @@ void TheListsOfOtherGames() {
     Expect(
         result.shifts == 0 && result.list.play && result.list.play->empty() && result.list.periods.empty(),
         "no_play: no play, no period, no shift");
+    // The sentence whole: it names no command, as no warning does.
     Expect(
-        Warns(
+        WarnsWhole(
             result.list,
             "of the solver's three decoders only these had a say: lineup, presence: the evidence holds no play, no "
             "tracked box or no look"),
@@ -1786,7 +1884,7 @@ void TheListsOfOtherGames() {
         result.shifts == 0 && result.candidates == 0 && result.list.players.size() == 20,
         "No instant: the roster's players, and no shift");
     Expect(
-        Warns(
+        WarnsWhole(
             result.list,
             "of the solver's three decoders none had a say: the evidence holds no play, no tracked box or no look"),
         "No instant: the list says that no decoder had a say");
@@ -2001,10 +2099,104 @@ void ASideNobodyTyped() {
         "The list says so of one number");
     Expect(PlayerOf(one.list, "away", "21") != nullptr && one.shifts == 0, "He is listed; nothing tracks him here");
     Expect(
-        Warns(one.list, "of the solver's three decoders only these had a say: lineup, presence"),
+        WarnsWhole(
+            one.list,
+            "of the solver's three decoders only these had a say: lineup, presence: the evidence holds no play, no "
+            "tracked box or no look"),
         "And the list says which decoders had a say without tracks and play");
     // The run has no origin of its own to begin before: a list of this evidence is one a reader takes.
     Expect(ValidateShiftList(one.list).ok() && !one.list.source.archive, "A list without an archive's record");
+  }
+  // A typed side whose numbers do not say which sweaters are its. The sweaters that show more of the typed
+  // side's numbers again and again are taken for its own; where neither colour does, a number on either may
+  // be a team-mate's of the typed players, so the side nobody typed gets none, and the list says why. Once
+  // with a typed player of each team, 17 in the dark sweaters and 37 in the light ones, whose number is read
+  // in the run's first two minutes alone, which is too seldom for it to be suggested. The dark sweaters
+  // stand first where nothing is known: taken for the typed side's, they would give 37's own team-mates to
+  // the other side.
+  {
+    const auto untold = [](const std::string& typed, const std::string& open) {
+      return "the roster lists no player of " + open + ", and the evidence does not say which sweaters are " + typed +
+          "'s: as many of " + typed + "'s skaters' numbers show again and again on the one colour as on the other. " +
+          open + " has no player, and a number both sides wear cannot be placed";
+    };
+    const auto only = [](const ShiftList& list, const std::string& side, const std::string& number) {
+      return list.players.size() == 1 && list.players[0].side == side && list.players[0].number == number;
+    };
+    for (const int number : {17, 37}) {
+      const std::string text = std::to_string(number);
+      Evidence evidence = Scanned("number_the_roster_lacks");
+      std::vector<EvidenceRead> early;
+      for (const EvidenceRead& read : evidence.reads)
+        if (read.text != text || evidence.instants[static_cast<size_t>(read.k)].pts_ns < 120'000'000'000)
+          early.push_back(read);
+      const size_t taken_out = evidence.reads.size() - early.size();
+      evidence.reads = early;
+      const RosterSuggestion said = Take(SuggestGameRoster(evidence, RosterOf(text, ""), baseline), text + " typed");
+      const auto holds = [&](size_t side) {
+        for (const SolverSuggestedNumber& row : said.suggestion.sides[side])
+          if (row.number == number)
+            return true;
+        return false;
+      };
+      Expect(
+          taken_out > 20 && said.suggestion.found &&
+              said.suggestion.sides[0].size() + said.suggestion.sides[1].size() == 19 && !holds(0) && !holds(1),
+          text + ": read in two minutes alone, it is suggested for neither side, and every other number is");
+      Expect(
+          SuggestedSideText(said.suggestion.sides[0]).rfind("11,12,13", 0) == 0,
+          text + ": the dark sweaters stand first: " + SuggestedSideText(said.suggestion.sides[0]));
+      Expect(
+          said.first_is.empty() && !said.suggestion.known_first,
+          text + ": a typed number that neither side holds does not say which side is the typed one");
+      const SolveResult solved =
+          Take(SolveToList(evidence, RosterOf(text, ""), baseline, model, Request()), text + " typed as home");
+      Expect(
+          solved.suggested_side == "away" && solved.suggested.empty() && solved.colours_untold,
+          text + ": no number is taken for the side nobody typed: " + SuggestedSideText(solved.suggested));
+      Expect(
+          !solved.list.warnings.empty() && solved.list.warnings[0] == untold("home", "away"),
+          text + ": the list says that nothing told which sweaters are home's: " +
+              (solved.list.warnings.empty() ? std::string() : solved.list.warnings[0]));
+      Expect(
+          only(solved.list, "home", text) && ValidateShiftList(solved.list).ok(),
+          text + ": the typed player alone is listed: " + ValidateShiftList(solved.list).ToString());
+      const SolveResult other =
+          Take(SolveToList(evidence, RosterOf("", text), baseline, model, Request()), text + " typed as away");
+      Expect(
+          other.suggested_side == "home" && other.suggested.empty() && other.colours_untold &&
+              !other.list.warnings.empty() && other.list.warnings[0] == untold("away", "home") &&
+              only(other.list, "away", text) && ValidateShiftList(other.list).ok(),
+          text + ": and so where he is typed as away");
+    }
+    // A typed side with a number of each team, both suggested: each colour shows one of them, which says
+    // as little. A third number, of the dark team, tells: the light sweaters are the other side's.
+    const Evidence evidence = Scanned("number_the_roster_lacks");
+    const SolveResult level =
+        Take(SolveToList(evidence, RosterOf("17,37", ""), baseline, model, Request()), "one number of each team");
+    Expect(
+        level.suggested.empty() && level.colours_untold && !level.list.warnings.empty() &&
+            level.list.warnings[0] == untold("home", "away"),
+        "A typed side that holds one number of each colour does not say which sweaters are its");
+    Expect(
+        Take(SuggestGameRoster(evidence, RosterOf("17,37", ""), baseline), "one number of each team").first_is.empty(),
+        "And a suggestion names no side for it");
+    const SolveResult told =
+        Take(SolveToList(evidence, RosterOf("16,17,37", ""), baseline, model, Request()), "two numbers to one");
+    Expect(
+        !told.colours_untold && SuggestedSideText(told.suggested) == "31,32,33,34,35,36,37,38,39,41",
+        "Two typed numbers on one colour and one on the other: the other colour's numbers are the other side's: " +
+            SuggestedSideText(told.suggested));
+    Expect(
+        Take(SuggestGameRoster(evidence, RosterOf("16,17,37", ""), baseline), "two numbers to one").first_is == "home",
+        "And a suggestion names the typed side");
+    // Nothing is untold where the evidence shows no number on either colour, and where both sides are typed.
+    const SolveResult none =
+        Take(SolveToList(Scanned("same_twice"), RosterOf(kHome, ""), baseline, model, Request()), "nothing to suggest");
+    Expect(!none.colours_untold && none.suggested.empty(), "No number on either colour: nothing to tell");
+    Expect(
+        !Take(SolveToList(evidence, RosterOf(kHome, kAway), baseline, model, Request()), "both typed").colours_untold,
+        "Both sides typed: nothing to tell");
   }
   // What a suggestion cannot be made from: rows a table rules out, and an evidence the stock reader did not
   // read while the solver reads with another.
@@ -2105,7 +2297,12 @@ void WhatASolveRefuses() {
             steps == 0,
         "An evidence whose " + key + " no list can state: " + refused.status().ToString());
   }
-  // No sentence a solve stores in a list names a command or an option: a list is shown where nobody types.
+  // No sentence a solve stores in a list names a command or an option: a list is to be shown where nobody
+  // types, in a window and on a page. Five of the sentences are in this list and are looked through here: a
+  // side nobody typed without a number, the colours, a sweater without a number, a drawn picture and the two
+  // game times. Each of the others is compared whole where its case stands: the numbers a side nobody typed
+  // was solved with and the colours that told nothing of it (ASideNobodyTyped), the decoders that had a say
+  // and the scan's other two notes (TheListsOfOtherGames).
   {
     Evidence between = Scanned("same_twice");
     between.meta["allowed.drawn_picture"] = "1";
@@ -2114,7 +2311,9 @@ void WhatASolveRefuses() {
     const SolveResult warned = Take(
         SolveToList(between, RosterOf("11,12,13,14,15,16,17,18,19,21,u1", ""), baseline, model, window),
         "a list with many warnings");
-    Expect(warned.list.warnings.size() >= 3, "A list with several warnings");
+    Expect(
+        warned.list.warnings.size() == 5,
+        "A list with five warnings: it has " + std::to_string(warned.list.warnings.size()));
     for (const std::string& warning : warned.list.warnings)
       Expect(
           warning.find('`') == std::string::npos && warning.find("--") == std::string::npos &&
@@ -2347,6 +2546,78 @@ void BetweenTwoGameTimes() {
   request.to_ms = 300100;
   const auto instant = SolveToList(evidence, roster, baseline, model, request);
   Expect(instant.ok() && instant->shifts == 0, "Two game times that hold the run's first instant alone");
+
+  // A run whose origin is a frame's time, as a launch states the time of its first pair: no bound of the
+  // play is a whole millisecond of game time then, and the list states each to the nearest. A solve from a
+  // whistle as the list states it, or up to a puck drop as the list states it, cuts a piece shorter than a
+  // millisecond off the play beside it: the end of the stretch before a whistle where the origin lies above
+  // its millisecond, the start of the stretch after a puck drop where it lies below. The piece has no
+  // millisecond between its two ends and is in no list, and neither is the period it is all of. Two
+  // periods, the first two stretches of play and the rest; the whistle ends the first, the puck drop
+  // begins the second. The two origins are 10,250 and 10,270 frames of 1001/60000 s: a sixth of a
+  // millisecond above a millisecond, and a sixth below one.
+  {
+    const auto stretches = [](const std::vector<Span>& play, const std::vector<Span>& all, size_t first, size_t past) {
+      bool same = play.size() == past - first;
+      for (size_t i = 0; same && i < play.size(); ++i)
+        same = play[i].start_ms == all[first + i].start_ms && play[i].end_ms == all[first + i].end_ms;
+      return same;
+    };
+    const auto one_period = [](const std::vector<Period>& periods, const Period& period) {
+      return periods.size() == 1 && periods[0].number == period.number && periods[0].start_ms == period.start_ms &&
+          periods[0].end_ms == period.end_ms;
+    };
+    for (const int64_t origin : {int64_t{171'004'166'666}, int64_t{171'337'833'333}}) {
+      const std::string what = "A run that begins at " + std::to_string(origin) + " ns of the game";
+      Evidence framed = evidence;
+      framed.meta["origin.ns"] = std::to_string(origin);
+      framed.meta["origin.source"] = "launch.first-sample-time-ns";
+      Expect(framed.play.size() >= 4, what + ": four stretches of play");
+      if (framed.play.size() < 4)
+        continue;
+      framed.periods = {
+          {1, framed.play[0].start_ns, framed.play[1].end_ns}, {2, framed.play[2].start_ns, framed.play.back().end_ns}};
+      const ShiftList whole = Take(SolveToList(framed, roster, baseline, model, Request()), what).list;
+      Expect(
+          whole.play && whole.play->size() == framed.play.size() && whole.periods.size() == 2 &&
+              ValidateShiftList(whole).ok(),
+          what + ": the whole run's list");
+      if (!whole.play || whole.play->size() != framed.play.size() || whole.periods.size() != 2)
+        continue;
+      const std::vector<Span>& stated = *whole.play;
+      // No bound of the play is a whole millisecond: the first stretch's start is a sixth of one off.
+      const SolveClock clock = Take(SolveClockOf(framed, std::nullopt), what + ": the clock");
+      const int64_t off =
+          clock.origin_ns + framed.play[0].start_ns - clock.first_sample_ns - stated[0].start_ms * 1000000;
+      Expect(
+          off == 166'666 || off == -166'667,
+          what + ": a bound lies a sixth of a millisecond off: " + std::to_string(off));
+      SolveRequest from = Request();
+      from.from_ms = stated[1].end_ms;
+      const ShiftList after = Take(SolveToList(framed, roster, baseline, model, from), what + ", from a whistle").list;
+      Expect(
+          ValidateShiftList(after).ok(),
+          what + ": from a whistle as the list states it, a list: " + ValidateShiftList(after).ToString());
+      Expect(
+          after.play && stretches(*after.play, stated, 2, stated.size()) && one_period(after.periods, whole.periods[1]),
+          what + ": from the whistle that ends the first period on, the play after it and the second period");
+      SolveRequest to = Request();
+      to.to_ms = stated[2].start_ms;
+      const ShiftList before =
+          Take(SolveToList(framed, roster, baseline, model, to), what + ", up to a puck drop").list;
+      Expect(
+          ValidateShiftList(before).ok(),
+          what + ": up to a puck drop as the list states it, a list: " + ValidateShiftList(before).ToString());
+      Expect(
+          before.play && stretches(*before.play, stated, 0, 2) && one_period(before.periods, whole.periods[0]),
+          what + ": up to the puck drop that begins the second period, the play before it and the first period");
+      int64_t shifts = 0;
+      for (const ShiftList* list : {&after, &before})
+        for (const Player& player : list->players)
+          shifts += static_cast<int64_t>(player.shifts.size());
+      Expect(shifts > 20, what + ": and the shifts of both parts: " + std::to_string(shifts));
+    }
+  }
 }
 
 // ---- The list's pieces at their edges, each worked out here apart from the solver.

@@ -35,6 +35,10 @@ struct SolverSuggestion {
   // side is which team: with known numbers the first side is the one that holds more of them, and the
   // first of the two where both hold as many.
   std::array<std::vector<SolverSuggestedNumber>, 2> sides;
+  // Whether known numbers said which side is the known team's: one side holds more of them than the other,
+  // and it stands first. False where both hold as many of them, none among that, and without known
+  // numbers: the order of the two sides then says nothing of a team.
+  bool known_first = false;
 };
 
 // The steps, with the stock reader alone, from `confidence` on, whatever the solver's floor is:
@@ -45,7 +49,9 @@ struct SolverSuggestion {
 //      colour, each colour number standardised over them, are split in two: begun from the side of their
 //      mean each lies on along the direction they vary most in, then each look to the nearer of the two
 //      groups' means, until no look changes its group, for `rounds` rounds at most. With fewer such looks
-//      than `min_looks` nothing is suggested.
+//      than `min_looks` nothing is suggested. The direction is found by multiplying the looks' scatter into
+//      its widest column, which misses it where that column stands across it (SolverSuggest.cpp,
+//      `WidestDirection`): a made-up game can be so, and its first guess is then another.
 //   3. Every look with a whole colour goes to the nearer of the two means; a sighting belongs to a side when
 //      `side_share` of its looks that have one do.
 //   4. A side's numbers, by falling count of its counting sightings: a number is taken with `min_sightings`

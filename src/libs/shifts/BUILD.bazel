@@ -1296,7 +1296,7 @@ cc_test(
     ],
 )
 
-# The made-up games' script, for the tool's test, which writes one of the games as an evidence file.
+# The made-up games' script, for the tool's test, which writes games of it as evidence files.
 filegroup(
     name = "solver_cases_script",
     testonly = True,

@@ -226,8 +226,34 @@ absl::Status WriteWhole(const fs::path& file, const std::string& bytes) {
   return absl::OkStatus();
 }
 
+// Whether the roster lists a number on a side as not dressed. By the number's value, which is what the
+// solver knows of one: a roster's `x07` is the solver's 7.
+bool MarkedNotDressed(const shifts::Roster& roster, const char* side, const std::string& number) {
+  // One or two digits; -1 for anything else, as the `u1` of a sweater that shows no number.
+  const auto value = [](const std::string& text) {
+    if (text.empty() || text.size() > 2)
+      return -1;
+    int of = 0;
+    for (const char digit : text) {
+      if (digit < '0' || digit > '9')
+        return -1;
+      of = of * 10 + (digit - '0');
+    }
+    return of;
+  };
+  const int looked_for = value(number);
+  for (const shifts::RosterPlayer& player : roster.side(side))
+    if (!player.dressed && looked_for >= 0 && value(player.number) == looked_for)
+      return true;
+  return false;
+}
+
 // What a solve says of one side of its list.
-std::string SideLine(const shifts::ShiftList& list, const char* side, const shifts::SolveResult& result) {
+std::string SideLine(
+    const shifts::ShiftList& list,
+    const char* side,
+    const shifts::SolveResult& result,
+    const shifts::Roster& roster) {
   const std::optional<shifts::TeamReport>& report = std::string(side) == "home" ? list.home : list.away;
   int64_t skaters = 0, shifts = 0;
   for (const shifts::Player& player : list.players)
@@ -247,18 +273,23 @@ std::string SideLine(const shifts::ShiftList& list, const char* side, const shif
         OneDecimal(100.0 * static_cast<double>(shifts::CoveredMilliseconds(unnamed)) / static_cast<double>(play)) +
         "% of the play";
   if (result.suggested_side == side)
-    line += result.suggested.empty()
+    line += result.colours_untold ? "; nobody on the roster, and nothing says which of the two sweater colours is its"
+        : result.suggested.empty()
         ? "; nobody on the roster and no number to suggest"
         : "; nobody on the roster, its numbers taken from the evidence: " + shifts::SuggestedSideText(result.suggested);
   if (report) {
-    std::vector<std::string> discovered;
+    // The numbers the solver found worn beyond the roster it was given: those the roster does not list, and
+    // those it lists as not dressed, which the solver is not given.
+    std::vector<std::string> discovered, marked;
     for (const shifts::DiscoveredNumber& number : report->discovered)
-      discovered.push_back(number.number);
+      (MarkedNotDressed(roster, side, number.number) ? marked : discovered).push_back(number.number);
     if (!discovered.empty())
       line += "; worn and not on the roster: " + Joined(discovered);
+    if (!marked.empty())
+      line += "; worn, and on the roster as not dressed: " + Joined(marked);
     if (!report->replaced.empty())
-      line += "; on the roster, hardly seen and taken off for " + std::string(discovered.size() == 1 ? "it" : "them") +
-          ": " + Joined(report->replaced);
+      line += "; on the roster, hardly seen and taken off for " +
+          std::string(report->discovered.size() == 1 ? "it" : "them") + ": " + Joined(report->replaced);
     if (!report->never_read.empty())
       line += "; never read: " + Joined(report->never_read);
   }
@@ -402,11 +433,11 @@ int Solve(const std::vector<std::string>& words) {
       std::to_string(roster->roster.revision) + ": " + Plural(solved->skaters, "skater", "skaters") + ", " +
       Plural(solved->shifts, "shift", "shifts") + " of which " + std::to_string(solved->inferred) +
       " without a read, " + Plural(solved->candidates, "candidate", "candidates") + ": " + list_file.string() + "\n";
-  said += SideLine(list, "home", *solved) + SideLine(list, "away", *solved);
+  said += SideLine(list, "home", *solved, roster->roster) + SideLine(list, "away", *solved, roster->roster);
   for (const std::string& warning : list.warnings)
     said += "warning: " + warning + "\n";
-  // How a command answers two of those warnings. The list itself names no command: it is shown in a window
-  // and on a page as well.
+  // How a command answers two of those warnings. The list itself names no command: it is to be shown in a
+  // window and on a page as well, and none shows it yet.
   const std::string of_game = by_files ? std::string("GAME") : game.string();
   if (!solved->suggested_side.empty())
     said += "`hstream-shifts roster " + of_game + " --set " + solved->suggested_side + "=LIST` says who played for " +
@@ -493,7 +524,8 @@ int PrintRosterSuggestion(
     said += typed.empty() ? "no number shows often enough for a side to be typed from it\n"
                           : "  hstream-shifts roster " + place + typed + "\n";
   }
-  // Every number the scan read, most read first: what the two sides were taken from, and what they left out.
+  // The numbers the scan read at `shifts.scan.summary_confidence` or above, the 40 read most with their looks,
+  // most read first: what the two sides were taken from, and what they left out.
   if (numbers_read) {
     const auto numbers = shifts::NumbersRead(*evidence, scan->summary_confidence);
     said += numbers.empty()

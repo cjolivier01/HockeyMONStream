@@ -92,6 +92,9 @@ struct SolveResult {
   // sides were typed.
   std::string suggested_side;
   std::vector<SolverSuggestedNumber> suggested;
+  // True where the evidence shows numbers on two sweater colours and the typed side's numbers do not say
+  // which of the two is its: no number was taken for the side nobody typed.
+  bool colours_untold = false;
   // Counts for the line a command says.
   int64_t skaters = 0, shifts = 0, candidates = 0, inferred = 0, unnamed = 0;
   int64_t seconds = 0;
@@ -99,14 +102,21 @@ struct SolveResult {
 
 // Solves a run. The roster's home side is the solver's team A and its away side team B. A side the roster
 // lists nobody of is solved with the numbers the evidence suggests for it (SuggestRoster, the other side's
-// numbers known), and the list says so in a warning. Every dressed player of the roster is in the list: a
-// skater the solver took with his shifts and candidates, a goalie and a player whose sweater shows no number
-// without any, a number the solver found beyond the roster last; a listed number the solver took off for a
-// discovered one is in the side's report alone.
+// numbers known), and the list says so in a warning. Those are the numbers of the sweater colour that is not
+// the typed side's, and the typed side's colour is the one on which more of its skaters' numbers are
+// suggested. Where neither colour is, nothing says which is which and no number is taken: the warning says
+// that where either colour has a suggested number, and that no number shows often enough where neither has. Every
+// dressed player of the roster is in the list: a skater the solver took with his shifts and candidates, a
+// goalie and a player whose sweater shows no number without any, a number the solver found beyond the roster
+// last; a listed number the solver took off for a discovered one is in the side's report alone. A player the
+// roster marks as not dressed is not given to the solver, which lists his number as one found beyond the
+// roster where the reads show it worn all the same.
 //   Times: a shift from second a up to second b of the solver's grid is from the game time of the run's
 //   second a to that of second b, in whole milliseconds; a shift does not begin before the run's first
 //   sample, and none reaches outside the two game times a request gives. Two game times between which the
-//   evidence holds no instant are refused with the game times the run lies between.
+//   evidence holds no instant are refused with the game times the run lies between. The play and the periods
+//   are the evidence's, each end to the nearest millisecond; a stretch and a period whose two ends are one
+//   millisecond then, as a game time can cut one, are in no list.
 //   Numbers: a confidence, the mean votes and the mean posterior are kept to three decimals, rounded as
 //   the measured program rounds them.
 //   `best_look`: of the looks that count for the shift's reads, the one the reader is surest of, the
@@ -131,8 +141,10 @@ absl::StatusOr<SolveResult> SolveToList(
 // and, where the roster lists one side's players and not the other's, which of the two is the listed one.
 struct RosterSuggestion {
   SolverSuggestion suggestion;
-  // home | away where the suggestion's first side is that side of the roster; empty where the roster says
-  // nothing of either side, or of both.
+  // home | away where the suggestion's first side is that side of the roster: the roster lists that side
+  // alone, and the first side holds more of its skaters' numbers than the second. Empty where the roster
+  // says nothing of either side, or of both, and where the listed side's numbers do not tell the two apart:
+  // neither holds more of them than the other.
   std::string first_is;
 };
 absl::StatusOr<RosterSuggestion> SuggestGameRoster(

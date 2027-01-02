@@ -33,9 +33,16 @@ double WholeTimes(double value, double by) {
   return times - whole > 0.5 ? whole + 1.0 : whole;
 }
 
-// The direction in which rows of `kColours` numbers, each column with a mean of 0, vary most: the vector
-// their scatter stretches most, of length 1, turned so that its largest part is above 0. All zeros for
-// rows that do not vary.
+// The direction in which rows of `kColours` numbers, each column with a mean of 0, vary most, as far as
+// multiplying finds it: a vector of length 1 that begins as the scatter's widest column and is multiplied
+// by the scatter again and again, until no part of it moves or its turns are through, and is then turned
+// so that its largest part is above 0. Such a vector turns to the direction the scatter stretches most
+// among those its start has a part in. That is the direction the rows vary most in unless the widest
+// column stands across that one, or so nearly that the multiplying ends before the vector has turned. It
+// takes a coincidence in the scatter, which is not to be expected of colours measured from pictures; a
+// made-up game can have one. The plainest is a widest number that varies with no other: every other part
+// of its column is 0, the multiplying never leaves the column, and the column's own direction is returned
+// whether or not the rows vary more in another. All zeros for rows that do not vary.
 std::vector<double> WidestDirection(const std::vector<double>& centred, size_t rows) {
   std::vector<double> scatter(kColours * kColours, 0.0);
   for (size_t row = 0; row < rows; ++row) {
@@ -51,7 +58,8 @@ std::vector<double> WidestDirection(const std::vector<double>& centred, size_t r
     if (scatter[a * kColours + a] > scatter[widest * kColours + widest])
       widest = a;
   }
-  // Begun from the scatter's widest column, which never stands across the direction that is looked for.
+  // Begun from the scatter's widest column. Where that column stands across the direction that is looked
+  // for, the multiplying does not find it: the function's head says when.
   std::vector<double> direction(
       scatter.begin() + static_cast<int64_t>(widest * kColours),
       scatter.begin() + static_cast<int64_t>((widest + 1) * kColours));
@@ -127,8 +135,8 @@ double SquaredDistance(const double* row, const std::vector<double>& mean) {
 }
 
 // Rows split in two groups by their colour: begun from the side of their mean each lies on along the
-// direction they vary most in, then each to the nearer of the two groups' means, until nothing changes or
-// a group is empty, for `rounds` rounds at most. True is the second group.
+// direction they vary most in, as `WidestDirection` finds it, then each to the nearer of the two groups'
+// means, until nothing changes or a group is empty, for `rounds` rounds at most. True is the second group.
 std::vector<bool> TwoGroups(const std::vector<double>& rows, size_t count, int64_t rounds) {
   std::vector<double> mean(kColours, 0.0);
   for (size_t row = 0; row < count; ++row)
@@ -315,15 +323,18 @@ absl::StatusOr<SolverSuggestion> SuggestRoster(
     }
   }
   if (known) {
-    // The side that holds more of the known numbers is the known team's, and stands first.
+    // The side that holds more of the known numbers is the known team's, and stands first. Where both hold
+    // as many, the known numbers say nothing of the two, which stay in their order.
     const auto held = [&](size_t which) {
       int64_t hits = 0;
       for (const SolverSuggestedNumber& row : suggestion.sides[which])
         hits += std::find(known->begin(), known->end(), row.number) != known->end();
       return hits;
     };
-    if (held(1) > held(0))
+    const int64_t first = held(0), second = held(1);
+    if (second > first)
       std::swap(suggestion.sides[0], suggestion.sides[1]);
+    suggestion.known_first = first != second;
   }
   return suggestion;
 }

@@ -391,16 +391,17 @@ absl::StatusOr<RosterSuggestion> SuggestGameRoster(
   if (!view.ok())
     return view.status();
   RosterSuggestion made;
-  // One side typed and the other not: its numbers are known, and the first side found is that side.
+  // One side typed and the other not: its numbers are known, and the side that holds more of them is that
+  // side and stands first. Where neither holds more of them, nothing says which of the two it is.
   const std::vector<int>* known = nullptr;
-  if (sides->home.empty != sides->away.empty) {
-    made.first_is = sides->home.empty ? "away" : "home";
+  if (sides->home.empty != sides->away.empty)
     known = sides->home.empty ? &sides->away.team.skaters : &sides->home.team.skaters;
-  }
   auto suggestion = SuggestRoster(*view, settings.front, settings.suggest, known);
   if (!suggestion.ok())
     return suggestion.status();
   made.suggestion = std::move(*suggestion);
+  if (made.suggestion.known_first)
+    made.first_is = sides->home.empty ? "away" : "home";
   return made;
 }
 
@@ -464,26 +465,41 @@ absl::StatusOr<SolveResult> SolveToList(
   if (sides->home.empty != sides->away.empty) {
     SolverSide& open = sides->home.empty ? sides->home : sides->away;
     const SolverSide& typed = sides->home.empty ? sides->away : sides->home;
+    const std::string typed_side = sides->home.empty ? "away" : "home";
     result.suggested_side = sides->home.empty ? "home" : "away";
     const auto suggestion = SuggestRoster(*view, settings.front, settings.suggest, &typed.team.skaters);
     if (!suggestion.ok())
       return suggestion.status();
-    result.suggested = suggestion->sides[1];
+    // Which colour is the other one is what the typed side's numbers say: the side that holds more of them
+    // is the typed team's. Where neither does, a number on either colour may be one of the typed team's
+    // own, and none is taken.
+    if (suggestion->known_first)
+      result.suggested = suggestion->sides[1];
+    else
+      result.colours_untold = !suggestion->sides[0].empty() || !suggestion->sides[1].empty();
     std::sort(
         result.suggested.begin(),
         result.suggested.end(),
         [](const SolverSuggestedNumber& a, const SolverSuggestedNumber& b) { return a.number < b.number; });
     for (const SolverSuggestedNumber& number : result.suggested)
       open.team.skaters.push_back(number.number);
-    list.warnings.push_back(
-        result.suggested.empty() ? "the roster lists no player of " + result.suggested_side +
-                ", and the evidence shows no number often enough on the other sweaters to suggest one: " +
-                result.suggested_side + " has no player, and a number both sides wear cannot be placed"
-                                 : "the roster lists no player of " + result.suggested_side + ": its " +
-                Counted(static_cast<int64_t>(result.suggested.size()), "number is", "numbers are") +
-                " what the evidence shows on the other sweaters, a goalie's among them as a skater's. A solve "
-                "with " +
-                result.suggested_side + " on the roster takes the roster's numbers instead");
+    // A warning is 256 characters at most, and this one is 249.
+    if (result.colours_untold)
+      list.warnings.push_back(
+          "the roster lists no player of " + result.suggested_side +
+          ", and the evidence does not say which sweaters are " + typed_side + "'s: as many of " + typed_side +
+          "'s skaters' numbers show again and again on the one colour as on the other. " + result.suggested_side +
+          " has no player, and a number both sides wear cannot be placed");
+    else
+      list.warnings.push_back(
+          result.suggested.empty() ? "the roster lists no player of " + result.suggested_side +
+                  ", and the evidence shows no number often enough on the other sweaters to suggest one: " +
+                  result.suggested_side + " has no player, and a number both sides wear cannot be placed"
+                                   : "the roster lists no player of " + result.suggested_side + ": its " +
+                  Counted(static_cast<int64_t>(result.suggested.size()), "number is", "numbers are") +
+                  " what the evidence shows on the other sweaters, a goalie's among them as a skater's. A solve "
+                  "with " +
+                  result.suggested_side + " on the roster takes the roster's numbers instead");
   }
   SolverRoster teams;
   teams.a = sides->home.team;
@@ -556,12 +572,22 @@ absl::StatusOr<SolveResult> SolveToList(
   generator.roster_sha256 = RosterSha256(roster);
   list.source.generator = generator;
 
+  // The periods and the play, each end to the nearest millisecond of game time. One whose two ends are one
+  // millisecond then is in no list, as a shift of which nothing is left is in none: where the run's origin
+  // is no whole millisecond, a solve from the game time the list states for a whistle, or up to the one it
+  // states for a puck drop, can cut a piece shorter than a millisecond off the play beside it.
   list.play_source = "telemetry";
-  for (const EvidencePeriod& period : evidence->periods)
-    list.periods.push_back({period.number, clock->Ms(period.start_ns), clock->Ms(period.end_ns)});
+  for (const EvidencePeriod& period : evidence->periods) {
+    const int64_t start_ms = clock->Ms(period.start_ns), end_ms = clock->Ms(period.end_ns);
+    if (end_ms > start_ms)
+      list.periods.push_back({period.number, start_ms, end_ms});
+  }
   list.play.emplace();
-  for (const EvidenceStretch& stretch : evidence->play)
-    list.play->push_back({clock->Ms(stretch.start_ns), clock->Ms(stretch.end_ns)});
+  for (const EvidenceStretch& stretch : evidence->play) {
+    const int64_t start_ms = clock->Ms(stretch.start_ns), end_ms = clock->Ms(stretch.end_ns);
+    if (end_ms > start_ms)
+      list.play->push_back({start_ms, end_ms});
+  }
 
   // The players. A shift does not begin before the run does, and where a solve was given two game times,
   // none reaches outside them: a decoder lets a stay begin in the stoppage before the first play it sees.
@@ -671,9 +697,9 @@ absl::StatusOr<SolveResult> SolveToList(
   }
   result.unnamed = static_cast<int64_t>(list.unnamed.size());
 
-  // What a person has to know of this list, each one line. A list is a document, and a window and a page show
-  // its warnings to a person who has no terminal: a warning says what is so and names no command and no
-  // option. How a command answers one is the tool's to say (Solve.cpp).
+  // What a person has to know of this list, each one line. A list is a document, and a window and a page are
+  // to show its warnings to a person who has no terminal; none does yet. So a warning says what is so and
+  // names no command and no option. How a command answers one is the tool's to say (Solve.cpp).
   if (!front.fitted())
     list.warnings.push_back(
         "the two sides' sweaters could not be told apart by colour: too few looks read a number only one side's "

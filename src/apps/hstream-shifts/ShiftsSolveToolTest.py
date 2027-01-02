@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Runs the built hstream-shifts where it finds shifts: `solve`, `detect` and `roster --suggest`.
 
-On evidence written here, so on every host: one of the solver's made-up games
-(//src/libs/shifts:solver_cases_script: two teams of ten skaters, two lines each, four minutes) as an evidence
-file, an archive written by hand under the name the evidence states, and a roster typed with `roster`. What
-`solve` takes and refuses with each exit status it can give, the list it writes with explicit files and into a
-game, what the inventory then names, a solve stopped before it writes, a side nobody typed, and then the way a
-person goes on: `list`, `list --review`, `correct`, `video`. A list's warnings name no command, and the tool says
-under them how a command answers two; what `roster --suggest` prints is a result, which fails where it cannot
-be written; evidence whose names no list can state is refused where it is opened; and a solve whose list has
-its name where the flush of the shift directory fails says so, lists it and fails.
+On evidence written here, so on every host: the solver's made-up games (//src/libs/shifts:solver_cases_script)
+as evidence files, of which the cases share one, `same_twice`: two teams of ten skaters, two lines each, four
+minutes. With it an archive written by hand under the name its evidence states, and a roster typed with
+`roster`. What `solve` takes and refuses with each exit status it can give, the list it writes with explicit
+files and into a game, what the inventory then names, a solve stopped before it writes, a side nobody typed,
+and then the way a person goes on: `list`, `list --review`, `correct`, `video`. A list's warnings name no
+command, and the tool says under them how a command answers two; what `roster --suggest` prints is a result,
+which fails where it cannot be written; evidence whose names no list can state is refused where it is opened;
+and a solve whose list has its name where the flush of the shift directory fails says so, lists it and fails.
 
 `detect` scans in the program the tool starts for a scan, hstream-shifts-scan, and solves in the tool's own
 process. On every host, with a copy of the tool in a directory of its own: without the program `detect` ends
@@ -566,6 +566,34 @@ def solve_by_files(made):
     assert all(370000 <= shift["start_ms"] < shift["end_ms"] <= 465000
                for player in cut["players"] for shift in player["shifts"]), base.shifts_of(cut)
     assert any(shift["start_ms"] == 370000 for player in cut["players"] for shift in player["shifts"])
+
+    # A run whose origin is a frame's time, as a launch states the time of its first pair: no bound of the play
+    # is a whole millisecond of game time then, and the list states each to the nearest. A solve from a whistle
+    # as the list states it, and one up to a puck drop, is a solve like another: the piece of play shorter than
+    # a millisecond that such a game time cuts off is left out of the list. The origins are 10,250 and 10,270
+    # frames of 1001/60000 s, a sixth of a millisecond above a millisecond and a sixth below one.
+    def game_time(ms):
+        return "%d:%02d:%02d.%03d" % (ms // 3600000, ms // 60000 % 60, ms // 1000 % 60, ms % 1000)
+
+    for origin in (171004166666, 171337833333):
+        framed = write_evidence(made.root / f"framed-{origin}.evidence", made.game, made.archive, **{
+            "origin.ns": str(origin), "origin.source": "launch.first-sample-time-ns"})
+        out = made.root / f"framed-{origin}.json"
+        result = made.games.run("solve", "--evidence", framed, "--roster", roster, "--out", out)
+        assert result.returncode == DONE and result.stderr == "", result
+        whole = json.loads(out.read_text())
+        assert len(whole["play"]) == 3 and whole["clock"]["origin_ns"] == origin, whole["play"]
+        first_whistle, second_drop = whole["play"][0][1], whole["play"][1][0]
+        for option, at, play in (("--from", first_whistle, whole["play"][1:]),
+                                 ("--to", second_drop, whole["play"][:1])):
+            result = made.games.run("solve", "--evidence", framed, "--roster", roster, "--out", out,
+                                    option, game_time(at))
+            assert (result.returncode, result.stderr) == (DONE, ""), (origin, option, result)
+            listed = json.loads(out.read_text())
+            assert listed["play"] == play and 0 < shifts_in(listed) < 30, (origin, option, listed["play"])
+            # The period is cut at the game time, where it goes on beyond it.
+            period = dict(whole["periods"][0], **({"start_ms": at} if option == "--from" else {"end_ms": at}))
+            assert listed["periods"] == [period], (origin, option, listed["periods"])
     return document
 
 
@@ -928,6 +956,30 @@ def what_a_side_line_says(made):
     lines = solved_lines(result, "lacks.evidence", out, shifts=None, inferred=None, candidates=None)
     assert re.search(r"; worn and not on the roster: (19, 21|21, 19); on the roster, hardly seen and taken off for "
                      r"them: (75, 76|76, 75)$", lines[0]), lines
+    # A number the roster lists as not dressed is not given to the solver, which finds it worn all the same: the
+    # line does not say of it that it is not on the roster, and the list is the one of the roster without it.
+    listed = HOME.replace("21", "75")
+    result = made.games.run("solve", "--evidence", lacks, "--roster", made.roster(home=listed + ",x21"), "--out", out)
+    lines = solved_lines(result, "lacks.evidence", out, shifts=None, inferred=None, candidates=None)
+    assert lines[0].startswith("home: 10 skaters, ") and lines[0].endswith(
+        "; worn, and on the roster as not dressed: 21; on the roster, hardly seen and taken off for it: 75"), lines
+    assert "roster" not in lines[1] and lines[1].startswith("away: 10 skaters, "), lines
+    marked = json.loads(out.read_text())
+    assert numbers(marked, "home") == [n for n in listed.split(",") if n != "75"] + ["21"], numbers(marked, "home")
+    assert base.shifts_of(marked) == base.shifts_of(document) and marked["teams"] == document["teams"], "the mark"
+    # One of each: a number the roster lacks, and a number it marks.
+    listed = HOME.replace("21", "75").replace("19", "76")
+    result = made.games.run("solve", "--evidence", lacks, "--roster", made.roster(home=listed + ",x21"), "--out", out)
+    lines = solved_lines(result, "lacks.evidence", out, shifts=None, inferred=None, candidates=None)
+    assert re.search(r"; worn and not on the roster: 19; worn, and on the roster as not dressed: 21; on the roster, "
+                     r"hardly seen and taken off for them: (75, 76|76, 75)$", lines[0]), lines
+    # In a game, `list` asks about him: the roster marks him, and the list gives him shifts.
+    game = made.new_game(home=HOME.replace("21", "75") + ",x21", evidence=lacks, archive=False)
+    result = made.games.run("solve", game)
+    assert result.returncode == DONE and "; worn, and on the roster as not dressed: 21; " in result.stdout, result
+    result = made.games.run("list", game)
+    assert result.returncode == DONE and result.stderr == "", result
+    assert "home:21 is on the roster as not dressed and has a shift\n" in result.stdout, result.stdout
     # A side of four skaters is short of five in all of the play, and the other side's line does not say so
     # of itself.
     short = write_evidence(made.root / "short.evidence", cases.make_game(**cases.GAMES["short_bench"]))
@@ -956,7 +1008,8 @@ def a_side_nobody_typed(made):
     game = made.new_game(away=None, evidence=made.long, archive=False)
     shifts = game / "_hockeymon" / "shifts"
     home, away = HOME.split(","), AWAY.split(",")
-    # `roster --suggest` prints the two sides, the typed one first, and every number that was read.
+    # `roster --suggest` prints the two sides, the typed one first, and the numbers that were read at the
+    # summary's confidence or above, the most read first: no more than forty here, so all of them.
     result = made.games.run("roster", game, "--suggest")
     assert result.returncode == DONE and result.stderr == "", result
     lines = result.stdout.splitlines()
@@ -988,8 +1041,8 @@ def a_side_nobody_typed(made):
     warning = ("warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other "
                "sweaters, a goalie's among them as a skater's. A solve with away on the roster takes the roster's "
                "numbers instead")
-    # The list's warning says what is so and names no command: a window and a page show it. The tool, which
-    # is at a terminal, adds how a command answers it.
+    # The list's warning says what is so and names no command: a window and a page are to show it. The tool,
+    # which is at a terminal, adds how a command answers it.
     answer = f"`hstream-shifts roster {game} --set away=LIST` says who played for away"
     assert lines[3:5] == [warning, answer] and len(lines) == 6, lines
     document = json.loads((shifts / "shifts-3.json").read_text())
@@ -1043,12 +1096,13 @@ def a_side_nobody_typed(made):
                         f"--set away={AWAY if one == HOME else HOME}"), lines[4]
     assert base.tree(game / "_hockeymon" / "shifts") == ["shifts-3.evidence"], "a suggestion writes nothing"
     # Four minutes of the game show no number often enough: the sides without one are said, and nothing to type.
+    # Neither side holds one of home's numbers, so nothing says which of the two is home's.
     short = made.new_game(away=None)
     result = made.games.run("roster", short, "--suggest")
     assert result.returncode == DONE and result.stdout.splitlines()[:4] == [
         "the numbers shifts-3.evidence shows again and again, on each of two sweater colours:",
-        "  on the sweaters of home, which the roster lists: no number",
-        "  on the other sweaters: no number",
+        "  one side:  no number",
+        "  the other: no number",
         "no number shows often enough for a side to be typed from it"], result
     result = made.games.run("solve", short)
     assert result.returncode == DONE, result
@@ -1075,6 +1129,16 @@ def a_side_nobody_typed(made):
     result = made.games.run("roster", made.root / "no-game", "--suggest")
     assert (result.returncode, result.stderr) == (
         MISSING, f"hstream-shifts roster: {made.root / 'no-game'} is not a game directory\n"), result
+    # The evidence of two runs: a suggestion is of one, and a number says which.
+    twice = made.new_game(away=None, evidence=made.long, archive=False)
+    shutil.copyfile(made.long, twice / "_hockeymon" / "shifts" / "shifts-5.evidence")
+    result = made.games.run("roster", twice, "--suggest")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        REFUSED, "", f"hstream-shifts roster: {twice} has the evidence of more than one run: shifts-3.evidence, "
+        "shifts-5.evidence. Say which with --run N\n"), result
+    result = made.games.run("roster", twice, "--suggest", "--run", "5")
+    assert result.returncode == DONE and result.stdout.startswith(
+        "the numbers shifts-5.evidence shows again and again, on each of two sweater colours:\n"), result
     # A baseline without a key of the suggestion.
     config = made.baseline((("shifts", "solver", "suggest", "side_share"), None))
     result = made.games.run("roster", game, "--suggest", config=config)
@@ -1103,6 +1167,47 @@ def a_side_nobody_typed(made):
         "  on the other sweaters: " + HOME,
         "a goalie's number is among them as a skater's: type it as g and the number. As they stand:",
         f"  hstream-shifts roster {other} --set home={HOME}"], result.stdout
+    # A typed side whose numbers do not say which sweaters are its: home typed with one number, which is read in
+    # the run's first two minutes alone and so is suggested for neither side. Once with a number of each team.
+    # Neither side holds more of home's numbers than the other, so nothing says which of the two is home's:
+    # `roster --suggest` prints them as it does for a game without a roster, and a solve takes no number for
+    # away, because the numbers of either side may be those of the typed player's own team.
+    untold = ("the roster lists no player of away, and the evidence does not say which sweaters are home's: as many "
+              "of home's skaters' numbers show again and again on the one colour as on the other. away has no player, "
+              "and a number both sides wear cannot be placed")
+    assert len(untold) <= 256, len(untold)
+    for number in ("17", "37"):
+        seldom = made.cases.make_game(seed=6, minutes=10)
+        late = 120 * 10 ** 9
+        seldom["looks"] = [
+            (k, ordinal, track, left, top, colour,
+             ("", 0) if band[0] == number and seldom["instants"][k] >= late else band,
+             ("", 0) if torso[0] == number and seldom["instants"][k] >= late else torso, last)
+            for k, ordinal, track, left, top, colour, band, torso, last in seldom["looks"]]
+        typed = made.new_game(home=number, away=None, archive=False,
+                              evidence=write_evidence(made.root / f"seldom-{number}.evidence", seldom))
+        result = made.games.run("roster", typed, "--suggest")
+        assert result.returncode == DONE and result.stderr == "", result
+        lines = result.stdout.splitlines()
+        one, two = lines[1][len("  one side:  "):], lines[2][len("  the other: "):]
+        own, others = (HOME, AWAY) if number == "17" else (AWAY, HOME)
+        assert lines[1].startswith("  one side:  ") and lines[2].startswith("  the other: "), lines[:3]
+        assert {one, two} == {",".join(n for n in own.split(",") if n != number), others}, lines[:3]
+        assert lines[3:5] == [
+            "nothing says which of the two is home. A goalie's number is among them as a skater's: type it as g and "
+            "the number. As they stand:",
+            f"  hstream-shifts roster {typed} --set home={one} --set away={two}"], lines[3:5]
+        result = made.games.run("solve", typed)
+        assert result.returncode == DONE and result.stderr == "", result
+        _, lines = progress(result.stdout)
+        assert lines[1].startswith("home: 1 skater, "), lines[1]
+        assert lines[2].startswith("away: 0 skaters, 0 shifts") and lines[2].endswith(
+            "; nobody on the roster, and nothing says which of the two sweater colours is its"), lines[2]
+        assert lines[3] == "warning: " + untold, lines[3]
+        assert f"`hstream-shifts roster {typed} --set away=LIST` says who played for away" in lines, lines
+        solved = json.loads((typed / "_hockeymon" / "shifts" / "shifts-3.json").read_text())
+        assert numbers(solved, "home") == [number] and numbers(solved, "away") == [], solved["players"]
+        assert solved["warnings"][0] == untold, solved["warnings"]
     # Evidence in which no number is read surely enough to be named.
     faint = made.cases.make_game(seed=6, minutes=10)
     faint["looks"] = [(k, ordinal, track, left, top, colour, (band[0], min(band[1], 500)),

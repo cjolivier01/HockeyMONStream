@@ -148,8 +148,8 @@ cc_binary(
     )
 ]
 
-# The built tool where it finds shifts: `solve` on one of the solver's made-up games written as an evidence
-# file, so on every host, with what `list`, `correct` and `video` then make of the detected list; `detect`
+# The built tool where it finds shifts: `solve` on the solver's made-up games written as evidence files, so
+# on every host, with what `list`, `correct` and `video` then make of the detected list; `detect`
 # as two processes, on every host too, with a copy of the tool that stands without hstream-shifts-scan and
 # then beside a script of that name; and `detect` and `roster --suggest` on the made-up run the scan's cases
 # use, where the host can scan it, with the program the tool's `data` builds beside it. The cases are a
