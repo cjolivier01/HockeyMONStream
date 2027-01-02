@@ -468,6 +468,17 @@ rink-mask/output state. Artifact and config publication share their locks and a 
 interruption before the selected config is durable restores the prior artifact generation, while an interruption after
 it is durable retains the matching promoted generation.
 
+The main window stops its scoreboard frame check before the dialog reads the game settings. While Stitching
+Experiments is open, the main window defers further checks and leaves the still preview to the dialog. Claiming
+the game changes the watched directory, so without that pause each click can start a check that locks the main
+calibration just before the selection needs it. The window checks the current calibration when the dialog closes.
+
+The desktop and Stream Studio retry a busy main-game lock for one polling interval
+(`workflow.poll_interval_ms` in the bundled baseline). This lets a background check finish after the click.
+The worker releases the candidate between attempts and checks it again before copying anything.
+A busy candidate, a pending candidate transaction or a main game that stays locked still blocks selection.
+Once copying starts, the worker never repeats publication automatically.
+
 Validation and durable publication run on a worker so the desktop remains responsive; conflicting experiment actions
 and dialog closure wait for that transaction to finish. Successful selection closes the dialog automatically and
 returns to the main Program without opening a setup dialog. The next Play reviews optional rink leveling and then
@@ -994,8 +1005,10 @@ This is the saved calibration frame, so live color and seam-blend choices may
 look different during playback. No new frame is captured. `StitchingStillPreview`
 checks publication state on a worker and reads a display image bounded to 2048
 pixels per side, using the shared `CalibrationImage` PNG row decoder and a TIFF
-row decoder. Resizing preserves its aspect ratio. A completed reframe can show
-its panorama while its downstream rink-mask/PNG snapshot still needs rebuilding.
+row decoder. The image fits the preview as soon as it appears and stays
+centered at its original aspect ratio as the dialog resizes. A completed
+reframe can show its panorama while its downstream rink-mask/PNG snapshot
+still needs rebuilding.
 
 Clearing the source cancels queued reads and drains only the still reader's
 metadata section, preventing that reader from rejecting an immediate Play as

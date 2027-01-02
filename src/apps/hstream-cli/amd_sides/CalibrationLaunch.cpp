@@ -90,6 +90,19 @@ bool Begins(std::string_view text, std::string_view with) {
   return text.substr(0, with.size()) == with;
 }
 
+// Whether one of the game's mapping files is there, by the stitching library's own list of a generation's
+// files: the six whose names begin with `mapping_`. The configurator's canvas check asks for a new
+// generation, and drops the saved output for it, only while one of them exists.
+bool AMappingFileIsLeft(const std::filesystem::path& game) {
+  const std::filesystem::path state = hm::game_storage::StateDirectory(game);
+  for (const std::string& name : hm::stitching::required_stitch_artifact_names()) {
+    std::error_code failed;
+    if (Begins(name, "mapping_") && std::filesystem::exists(state / name, failed) && !failed)
+      return true;
+  }
+  return false;
+}
+
 // Whether `path` is the key `root` or a key below it.
 bool IsOrBelow(std::string_view path, std::string_view root) {
   return Begins(path, root) && (path.size() == root.size() || path[root.size()] == '.');
@@ -1065,6 +1078,10 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
     seen.another_reference = another_reference;
     if (line.forced) {
       solve("--force-reconfigure");
+      // The configurator cleans for a forced line unless the files are marked as removed already, which it
+      // reads of a calibration that is pending under the owner the line names: a desktop's launch behind its
+      // own cleanup. Without that clean its document keeps what the game's file holds.
+      seen.retires_the_saved_output_first = !(line.owner && !line.owner->empty() && *status == "pending" && cleaned);
     } else {
       const auto inputs = hm::program::InspectSavedProgramCalibrationInputs(launch.game, launch.saved);
       if (!inputs.ok())
@@ -1099,6 +1116,14 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
         solve("no saved cameras");
       } else if (!inputs->has_alignment) {
         solve("a file of the alignment is missing");
+        // The configurator's canvas check drops the saved output for a generation it cannot use while a
+        // mapping file is left, and asks nothing of a game that has none.
+        seen.retires_the_saved_output_first = AMappingFileIsLeft(launch.game);
+        // With none left, of a calibration saved as complete under an owner, at the game's own reference and
+        // the saved maps' own canvas width: the form a launch has shown to keep the saved output in the
+        // configurator's document. A turn takes that back, below.
+        seen.shown_to_keep_the_saved_output = !seen.retires_the_saved_output_first && *status == "complete" &&
+            !owner->empty() && !another_reference && !seen.other_canvas;
       } else if (another_reference) {
         solve("the line's reference is another time than the calibration's (--stitch-frame-time)");
       } else if (*status == "pending" && !owner->empty() && !cleaned) {
@@ -1107,6 +1132,8 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
         solve(
             "the calibration is pending under its owner and its files are not yet removed (stage " +
             (from->empty() ? std::string("input") : *from) + ")");
+        // That cleanup takes the saved output out of the configurator's document.
+        seen.retires_the_saved_output_first = true;
       } else if (*status == "pending" && *from != "rink-mask") {
         solve("the calibration is pending from the stage " + (from->empty() ? std::string("input") : *from));
       } else if (stated && *status != "pending" && *status != "complete") {
@@ -1148,6 +1175,13 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
       return turn.status();
     seen.turn = *turn;
     seen.turns = turn->Drops();
+    // A new alignment on a launch that also turns is none a launch has shown. By the code it is a fourth place
+    // where the configurator takes the saved output out of its document first: its rotation rule, which it
+    // asks of every launch that may calibrate, drops the output's name and the corners. No launch has played
+    // one, so nothing is opened for it: what the start-up says the configurator retires first is left as it
+    // was, and such a launch stays refused over four real corners, as one no launch has played.
+    if (seen.turns)
+      seen.shown_to_keep_the_saved_output = false;
     if (seen.turns) {
       const std::string why = WhyItTurns(*turn);
       if (makes_mask && !seen.solves && !seen.masks)
@@ -1198,13 +1232,8 @@ std::optional<std::string> SolveCannotReplaceTheSavedOutput(
     const auto output = get_node(launch.saved, "rink.stitched_output_generation");
     if (!output || output->IsNull())
       return std::nullopt;
-    // The mapping files, by the library's own list of a generation's files.
-    const std::filesystem::path state = hm::game_storage::StateDirectory(launch.game);
-    for (const std::string& name : hm::stitching::required_stitch_artifact_names()) {
-      std::error_code failed;
-      if (Begins(name, "mapping_") && std::filesystem::exists(state / name, failed) && !failed)
-        return std::nullopt;
-    }
+    if (AMappingFileIsLeft(launch.game))
+      return std::nullopt;
     return "calibrating a game whose saved output the solve could not replace: " + launch.game.filename().string() +
         " has none of its mapping files left and its settings still name a stitched output "
         "(rink.stitched_output_generation) under no owner: the application's configurator would make the alignment "
@@ -1737,16 +1766,13 @@ std::optional<std::string> CalibrationOfALaterPart(
       if (use.ok() && !use->camera && use->unselected) {
         if (const auto key = CornersTheLaunchNames(launch))
           return DrawnAtCornersOfTheOutputLeft("a view edit", *key, "the view framed again", name, seen.why);
-        if (seen.in_its_own_graph) {
-          const auto as_launched = ReadScoreboardUse(launch);
-          if (as_launched.ok() && as_launched->handed)
-            return "selecting the scoreboard's corners behind a view framed again in the launch's own graph: " + name +
-                " would be framed again in the graph the launch asks for (" + seen.why +
-                "), and the cropper of that graph is handed, at the launch, the corners the launch's settings "
-                "hold for the view it replaces: it would ask nobody, and draw or read the scoreboard at them; "
-                "frame the view with a rink mask of a selected time, which is made in passes, or from settings "
-                "that hold no corners";
-        }
+        if (seen.in_its_own_graph && ResolvesRealCorners(launch))
+          return "selecting the scoreboard's corners behind a view framed again in the launch's own graph: " + name +
+              " would be framed again in the graph the launch asks for (" + seen.why +
+              "), and the cropper of that graph is handed, at the launch, the corners the launch's settings "
+              "hold for the view it replaces: it would ask nobody, and draw or read the scoreboard at them; "
+              "frame the view with a rink mask of a selected time, which is made in passes, or from settings "
+              "that hold no corners";
         const FirstPicture at_the_picture = AtTheFirstPicture(use->read, ReadSelectorEnvironment()).does;
         if (at_the_picture == FirstPicture::kSavesTheZeros || at_the_picture == FirstPicture::kAsksNobody)
           return "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or "

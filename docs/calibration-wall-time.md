@@ -371,8 +371,9 @@ what their processes take: see "Starting a tool".
   reads them from the server again: a load of 7.2 s was recorded that way. In
   that load and in one of 5.4 s the copy itself also took 2.3 and 2.8 s where
   it usually takes 1.5 s, while the host reclaimed; what waited there was not
-  traced. And the copy waits when the scratch disk stops taking writes. A managed run on shared
-  storage keeps its copy in the game and takes 5.2 to 7.4 s. These are the figures of a generation
+  traced. And the copy waits when the scratch disk stops taking writes. The managed runs measured
+  here had no local scratch. They kept the copy in the game on shared storage
+  and took 5.2 to 7.4 s. These are the figures of a generation
   `nona` and `enblend` rendered, or one in the classic form. An in-process
   render's generation is 25 MB, its first load takes the renderer's images in
   0.2 to 0.3 s and a later one reads the files in 0.6 s

@@ -2345,9 +2345,27 @@ bool test_readonly_source_promotion(const std::filesystem::path& root) {
   const auto seam_bytes = read_binary_file(seam_path);
   const auto seam_time = fs::last_write_time(seam_path);
   const auto config_bytes = read_binary_file(saved_state(source) / "config.yaml");
-  auto promoted = HuginProject::PromoteArtifactsAndConfig(source, destination, [&]() -> absl::StatusOr<std::string> {
+  // Hold a real main-game snapshot until the first refusal. The candidate
+  // must be free while waiting, even for a selection in the reverse direction.
+  auto reader = hm::stitching::try_lock_canvas_constraint_snapshot(destination);
+  if (!expect(reader.ok() && *reader, "main game reader must acquire its snapshot"))
+    return false;
+  bool source_free = false;
+  const auto release_reader = [&] {
+    auto snapshot = hm::stitching::try_lock_canvas_constraint_snapshot(source);
+    source_free = snapshot.ok() && *snapshot;
+    reader->reset();
+    return false;
+  };
+  operation::Asking retry{std::chrono::seconds(5), release_reader};
+  int builds = 0;
+  const auto build = [&]() -> absl::StatusOr<std::string> {
+    ++builds;
     return read_text_file(saved_state(source) / "config.yaml");
-  });
+  };
+  const auto promoted = HuginProject::PromoteArtifactsAndConfig(source, destination, build, &retry);
+  if (!expect(source_free && builds == 1, "promotion must release the candidate between tries and publish once"))
+    return false;
   if (!expect(
           promoted.ok() && cv::imread((saved_state(destination) / "seam_file.png").string()).size() == seam.size() &&
               read_binary_file(seam_path) == seam_bytes && fs::last_write_time(seam_path) == seam_time &&
@@ -2372,8 +2390,16 @@ bool test_readonly_source_promotion(const std::filesystem::path& root) {
     if (!expect(writer >= 0 && ::flock(writer, LOCK_EX | LOCK_NB) == 0, "writer fixture must lock artifacts"))
       return false;
     const auto busy = HuginProject::PromoteArtifacts(source, destination);
+    operation::Asking bounded{std::chrono::milliseconds(25), {}};
+    const auto refused = HuginProject::PromoteArtifactsAndConfig(source, destination, build, &bounded);
     ::close(writer);
     if (!expect(absl::IsUnavailable(busy), "an active publication must reject promotion without waiting"))
+      return false;
+    const bool waited = bounded.refused >= bounded.patience;
+    if (!expect(
+            absl::IsUnavailable(refused) && builds == 1 && waited == (game == destination) &&
+                read_binary_file(saved_state(destination) / "stitching_generation_id") == destination_generation,
+            "only a busy destination may be retried and it must still block publication at the limit"))
       return false;
   }
   {
@@ -3099,6 +3125,77 @@ int main(int argc, char** argv) {
             input.find("v=0") == std::string::npos && input.find("a=0") == std::string::npos &&
             input.find("v97 ") != std::string::npos,
         "pairwise alignment must retain distinct source optics and each Fixed/Refine/Auto variable selection");
+  }
+  {
+    // A broad overlap contaminated by one gross mismatch, as in an 8K
+    // MegaView recording whose factory coefficients predate dewarping.
+    std::vector<hm::stitching::FeatureMatch> points;
+    for (float x : {36, 43, 50, 57})
+      for (float y : {6, 18, 30, 42})
+        points.push_back({{x, y}, {x - 32, y}, 1});
+    points.push_back({{37, 10}, {59, 40}, 1});
+    auto automatic = options;
+    std::array<hm::stitching::StitchCameraOptics, 2> cameras{{{108, 90, {}}, {108, 90, {}}}};
+    for (auto& camera : cameras) {
+      camera.auto_fov = camera.auto_lens = true;
+      camera.configuration = "auto";
+    }
+    const auto try_fit = [&](const std::string& name) {
+      const auto game = root / name;
+      fs::create_directory(game);
+      automatic.input_cameras = {{"left.png", cameras[0]}, {"right.png", cameras[1]}};
+      automatic.ordered_input_cameras = cameras;
+      return hm::stitching::HuginProject::Configure(
+          game, root / "private-inputs" / "left.png", root / "private-inputs" / "right.png", points, automatic);
+    };
+    const auto optimizer = root / "pinhole-autooptimiser";
+    ok &= expect(
+        write_tool(
+            optimizer,
+            "test \"$*\" = '-p -l -s -q -o autooptimiser_out.pto hm_project.pto'\n"
+            "if grep -qx 'v r0 p0 r1 p1 y1 v0 v1' hm_project.pto; then\n"
+            "  test ! -e autooptimiser_out.pto\n"
+            "  test $(grep -c '^c ' hm_project.pto) = 16\n"
+            "  cp hm_project.pto autooptimiser_out.pto\n"
+            "else\n"
+            "  test $(grep -c '^c ' hm_project.pto) = 17\n"
+            "  sed 's/ d0 / d-111478 /' hm_project.pto > autooptimiser_out.pto\n"
+            "fi\n"
+            "printf '%s\\n' 'after 3 iteration(s): 1.25 units'\n"),
+        "collapsed optimizer fixture must exist");
+    ::setenv("HM_AUTOOPTIMISER", optimizer.c_str(), 1);
+    const auto recovered = try_fit("pinhole");
+    if (!recovered.ok())
+      std::cerr << recovered << '\n';
+    ok &= expect(
+        recovered.ok() &&
+            read_text_file(saved_state(root / "pinhole") / "hm_project.pto").find("v r0 p0 r1 p1 y1 v0 v1\nv\n") !=
+                std::string::npos,
+        "a collapsed automatic lens can recover both focal lengths without publishing its bad project");
+    const auto refused = [&](const std::string& name) {
+      const auto failure = try_fit(name);
+      return absl::IsFailedPrecondition(failure) && failure.message().find("lens center") != std::string::npos;
+    };
+    cameras[0].auto_lens = false;
+    ok &= expect(refused("manual-lens"), "even a neutral manual lens must preclude the automatic retry");
+    cameras[0].auto_lens = true;
+    cameras[0].auto_fov = false;
+    ok &= expect(refused("manual-fov"), "manual FOV must preclude the automatic retry");
+    cameras[0].auto_fov = true;
+    cameras[1].input_lens.optimization = "fixed";
+    ok &= expect(refused("fixed-lens"), "a fixed lens must preclude the automatic retry");
+    cameras[1].input_lens.optimization = "auto";
+    automatic.manual_control_point_fingerprint = std::string(64, 'a');
+    ok &= expect(refused("manual-points"), "never discard an edited point in a retry");
+    automatic.manual_control_point_fingerprint.clear();
+    ok &= expect(
+        write_tool(
+            optimizer,
+            "sed 's/ d0 / d-111478 /' hm_project.pto > autooptimiser_out.pto\n"
+            "printf '%s\\n' 'after 3 iteration(s): 1.25 units'\n") &&
+            refused("collapsed-retry") && !fs::exists(saved_state(root / "collapsed-retry") / "autooptimiser_out.pto"),
+        "a bad second solution must still fail validation before publication");
+    ::setenv("HM_AUTOOPTIMISER", pairwise_optimizer.c_str(), 1);
   }
   for (const std::string policy : {"fixed", "refine"}) {
     auto explicit_options = options;

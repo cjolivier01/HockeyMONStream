@@ -4395,10 +4395,13 @@ py_test(
 # epoch while its mask is made; what is refused; a superseding rotation; a Stop during the mask; the stitched
 # panorama; an abandoned rotation; the Rink layer; a recording; a seek's recorded camera; dropped pairs, and
 # a seek behind them; the angle the output has; a rotation as the run starts; the drain's deadline; both
-# archives; a capture of the preview; an automatic mask; a rotation in a run that replays a recording. And
-# a launch at the saved rotation, at another, what such a launch is refused for, one stopped in its mask's
-# pass, a saved preset, the panorama, a forced calibration, an angle of more than six digits, the stitcher's
-# own keys, and a game without an owner. About twenty minutes; a case can be named alone.
+# archives; the scoreboard's selector in a run that is turned (a rotation under an open page, beside a
+# request and at the start of a game without corners; corners chosen on a turned output; a run that reads
+# the board through a layout, turned, its board's levels in the pictures a pause keeps, and corners saved
+# just ahead of a turn); a capture of the preview; an automatic mask; a rotation in a run that replays a
+# recording. And a launch at the saved rotation, at another, what such a launch is refused for, one stopped
+# in its mask's pass, a saved preset, the panorama, a forced calibration, an angle of more than six digits,
+# the stitcher's own keys, and a game without an owner. A case can be named alone.
 HSTREAM_AMD_ROTATION_SRCS = [
     "AmdRotationCases.py",
     "AmdLiveRotationTest.py",
@@ -4497,12 +4500,13 @@ py_test(
 
 # Those cases themselves, played against a stand-in program that plays and turns as each of the two programs
 # does, with a stand-in for the desk, and against the same program doing one thing wrong: no GPU, no
-# recording and no backend.
+# recording and no backend. The stand-in's selector is the scoreboard stand-in's page.
 py_test(
     name = "amd_rotation_case_test",
     srcs = HSTREAM_AMD_ROTATION_SRCS + [
         "AmdRotationCaseTest.py",
         "AmdRotationStandIn.py",
+        "AmdScoreboardStandIn.py",
     ],
     main = "AmdRotationCaseTest.py",
     imports = ["."],
@@ -5379,11 +5383,13 @@ cc_test(
     args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES] + [
         "$(location //src/libs/stitching:ScoreboardSelector.cpp)",
         "$(location configurator.cpp)",
+        "$(location configurator.h)",
     ],
     copts = HSTREAM_CLI_COPTS,
-    # The two sources are read for the statements the start-up writes a second time.
+    # The three sources are read for the statements the start-up writes a second time.
     data = HSTREAM_AMD_LAUNCH_TEST_FILES + [
         "configurator.cpp",
+        "configurator.h",
         "//src/libs/stitching:ScoreboardSelector.cpp",
     ],
     tags = ["amd-only"],
@@ -5406,22 +5412,38 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The sources of the scoreboard's cases. The one case that is a managed run (`turn_page_managed`) starts its
+# line through the finalizer, which the two rules of a device name (`--finalizer=PATH`), by the wrapper the
+# prompts' cases make a managed run one process with.
+HSTREAM_AMD_SCOREBOARD_CASES_SRCS = [
+    "AmdCalibrationCases.py",
+    "AmdOnePassCalibrationTest.py",
+    "AmdProgramLifecycleTest.py",
+    "AmdPromptCases.py",
+    "AmdScoreboardCases.py",
+]
+
 # The scoreboard's cases (AmdScoreboardCases.py) by the AMD launcher asked for the shared graph, each on a
 # game of its own: a board drawn at saved corners and read with a layout, into an archive, into the sink
 # that discards and beside a preview; the generated graphic; the panorama's line with a layout in use; the
 # selector at the first picture and on request, with the operator's Save, Cancel and long look, a capture, a
 # seek, a setting, the board's place, a pause and a Stop while its page is open, a Save it refuses, a
 # detached run and one with nobody to ask; the page behind a calibration, into the sink that discards, under
-# a preview and into archives; the picture a paused run keeps for the layout's editor on each set of sinks,
+# a preview and into archives, and behind a turn of the saved output on the same sets of sinks, and in a
+# managed run under a preview beside the Program archive, through the finalizer; the picture a
+# paused run keeps for the layout's editor on each set of sinks,
 # behind a calibration and on a launch that turns the saved output; and the board's own camera's eight. The
 # page is answered by HTTP: no display and no browser. A case can be named alone.
 py_test(
     name = "amd_scoreboard_cases_test",
-    srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],
+    srcs = HSTREAM_AMD_SCOREBOARD_CASES_SRCS,
     main = "AmdScoreboardCases.py",
     imports = ["."],
-    args = ["$(location :hstream-cli)"],
-    data = [":hstream-cli"],
+    args = [
+        "$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    ],
+    data = [":hstream-cli", "//src/apps/hstream-finalize:hstream-finalize"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
                    "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
                    "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR", "HM_SCOREBOARD_ONNX_MODEL"],
@@ -5436,11 +5458,16 @@ py_test(
 # board's own camera's eight cases are the application's too (unit 31i).
 py_test(
     name = "amd_scoreboard_cases_one_test",
-    srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],
+    srcs = HSTREAM_AMD_SCOREBOARD_CASES_SRCS,
     main = "AmdScoreboardCases.py",
     imports = ["."],
-    args = ["$(location :hstream-cli-one)", "--one", "--launcher=$(location :hstream-cli)"],
-    data = [":hstream-cli", ":hstream-cli-one"],
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one", "//src/apps/hstream-finalize:hstream-finalize"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
                    "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
                    "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR", "HM_SCOREBOARD_ONNX_MODEL"],
@@ -5454,16 +5481,18 @@ py_test(
 # recording and no backend.
 py_test(
     name = "amd_scoreboard_case_test",
-    srcs = [
-        "AmdOnePassCalibrationTest.py",
-        "AmdProgramLifecycleTest.py",
+    # The finalizer's stand-in is the prompts' cases' (AmdPromptStandIn.py --finalize).
+    srcs = HSTREAM_AMD_SCOREBOARD_CASES_SRCS + [
+        "AmdCalibrationStandIn.py",
+        "AmdPromptStandIn.py",
         "AmdScoreboardCaseTest.py",
-        "AmdScoreboardCases.py",
         "AmdScoreboardStandIn.py",
     ],
     main = "AmdScoreboardCaseTest.py",
     imports = ["."],
-    timeout = "long",
+    # Every case in both roles and each fault's play, some four hundred plays: seven to ten minutes on a
+    # desktop and thirteen to fifteen on a Jetson, which is past what a long test is given with any margin.
+    timeout = "eternal",
 )
 
 # ---- The exported job by the one application on AMD (unit 31g) ----

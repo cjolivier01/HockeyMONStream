@@ -907,6 +907,10 @@ print('{"ready":true}')
         self.assertFalse(list(self.registry.glob("setup-storage-*.json")))
 
     def storage_request(self):
+        # Storage-only tests use simulated nodes. Never probe the local SSH config.
+        helper = patch.object(execution, "check_setup_helper")
+        self.addCleanup(helper.stop)
+        helper.start()
         saved = self.save()
         target = self.root / "shared-registry"
         target.mkdir(mode=0o700)
@@ -971,6 +975,26 @@ print('{"ready":true}')
         changed["profiles"]["gpu"]["label"] = "New original choices"
         setup.SetupStore(self.registry).save(changed, request["revision"])
         self.assertEqual(storage.recovered(self.registry)["draft"], changed)
+
+    def test_truncated_relocated_draft_recovers_from_the_source(self):
+        from hstream_workflow import setup_storage as storage
+
+        request = self.storage_request()
+        target = Path(request["shared_registry"])
+        with patch.object(
+            storage, "check", side_effect=lambda root, *args: ["mini"] if root == self.registry else []
+        ):
+            moved, _ = storage.prepare(request)
+            (target / "setup.json").write_bytes(b"{")
+            loaded = setup.handle_request({"action": "load", "registry": str(self.registry)})
+            self.assertEqual(loaded["revision"], request["revision"])
+            self.assertEqual(loaded["draft"], self.draft)
+            self.assertEqual((target / "setup.json").read_bytes(), b"{")
+            repaired, _ = storage.prepare(request)
+        self.assertEqual(repaired["registry"], moved["registry"])
+        self.assertEqual(storage.recovered(self.registry)["revision"], moved["revision"])
+        (backup,) = target.glob("setup-before-*.json")
+        self.assertEqual(backup.read_bytes(), b"{")
 
     def test_relocation_preserves_existing_destination_and_concurrent_edits(self):
         from hstream_workflow import setup_storage as storage
@@ -1887,14 +1911,18 @@ int main(int argc, char** argv) {
         write_json(self.registry / "config.json", config)
         write_json(self.registry / "setup-build.json", {})
         write_json(self.registry / "setup-active.json", {
+            "controller_host": os.uname().nodename,
             "revision": saved["revision"], "configuration_revision": digest(config)})
+        write_json(self.registry / "web-profiles.json", setup.web_profiles(config))
         with patch.object(execution, "generation", return_value=(self.registry, built)):
             self.assertTrue(setup.progress(self.registry)["applied"])
             for profile in config["profiles"].values():
                 profile["runtime"]["root"] = str(self.registry / "setup-runtimes" / "old")
             write_json(self.registry / "config.json", config)
             write_json(self.registry / "setup-active.json", {
+                "controller_host": os.uname().nodename,
                 "revision": saved["revision"], "configuration_revision": digest(config)})
+            write_json(self.registry / "web-profiles.json", setup.web_profiles(config))
             progress = setup.progress(self.registry)
             self.assertTrue(progress["installed"])
             self.assertFalse(progress["build_current"])
@@ -2012,13 +2040,373 @@ int main(int argc, char** argv) {
         self.assertEqual(result["message"], "installed controller")
         self.assertFalse((self.registry / "setup-releases").exists())
 
+    def prepare_recovery(self, saved):
+        with patch.object(
+            execution, "compile_configuration", return_value=self.compile()
+        ):
+            execution.build(
+                self.registry,
+                {
+                    "revision": saved["revision"],
+                    "defaults": self.defaults,
+                    "metadata_resources": self.cpu,
+                },
+                prepared=self.verified,
+            )
+
+    def apply_recovery(self):
+        with patch.object(
+            execution, "qualification_status", return_value={"tested": True}
+        ), patch("hstream_workflow.profiles.preflight_runtime"):
+            execution.activate(self.registry)
+
+    def test_rebuild_same_folder_after_only_a_foreign_heartbeat_and_lock_survive(self):
+        from hstream_workflow.controller import serve
+
+        self.registry.mkdir(mode=0o700)
+        heartbeat = self.registry / "heartbeat.json"
+        foreign = {
+            "schema": 1,
+            "host": "stubby",
+            "boot_id": "other",
+            "pid": 42,
+            "start_time": 100,
+            "time_ns": time.time_ns(),
+            "configuration_digest": "a" * 64,
+        }
+        write_json(heartbeat, foreign)
+        with locked(self.registry / "registry.lock"):
+            pass
+        saved = setup.handle_request(
+            {
+                "action": "save",
+                "registry": str(self.registry),
+                "draft": self.draft,
+                "revision": None,
+            }
+        )
+        self.assertFalse(saved["progress"]["installed"])
+        self.prepare_recovery(saved)
+        with self.assertRaisesRegex(WorkflowError, "Every computer"):
+            execution.activate(self.registry)
+        with locked(self.registry / "controller-service.lock"):
+            with self.assertRaisesRegex(ValueError, "Stop the HStream controller"):
+                self.apply_recovery()
+        self.assertEqual(read_json(heartbeat), foreign)
+        self.apply_recovery()
+        self.assertFalse(heartbeat.exists())
+        self.assertTrue(setup.progress(self.registry)["applied"])
+        with patch(
+            "hstream_workflow.controller.host_identity", return_value={"host": "stubby"}
+        ):
+            with self.assertRaisesRegex(WorkflowError, "Start this controller"):
+                serve(self.registry, once=True)
+        self.assertFalse(heartbeat.exists())
+        serve(self.registry, once=True)
+        self.assertTrue(setup.inspect_registry(self.registry, 30)["ready"])
+        # An old manager can have cached the unrestricted unit even after a
+        # successful activation. Its heartbeat must not count as readiness.
+        write_json(heartbeat, {**read_json(heartbeat), "host": "stubby"})
+        self.assertFalse(setup.inspect_registry(self.registry, 30)["ready"])
+        self.assertEqual(
+            setup.import_configuration(self.registry, "")["draft"]["server"],
+            os.uname().nodename,
+        )
+        self.apply_recovery()
+        self.assertFalse(heartbeat.exists())
+
+    def test_recreate_damaged_settings_only_after_explicit_save_and_qualification(self):
+        self.registry.mkdir(mode=0o700)
+        for name in (
+            "setup",
+            "config",
+            "setup-active",
+            "setup-location",
+            "setup-build",
+            "heartbeat",
+        ):
+            (self.registry / (name + ".json")).write_bytes(b'{"truncated":')
+        with self.assertRaisesRegex(WorkflowError, "Find my computers"):
+            setup.handle_request({"action": "load", "registry": str(self.registry)})
+        saved = self.save()
+        self.assertFalse(setup.progress(self.registry)["has_build"])
+        self.assertEqual((self.registry / "config.json").read_bytes(), b'{"truncated":')
+        self.prepare_recovery(saved)
+        self.assertTrue(setup.progress(self.registry)["build_current"])
+        with self.assertRaisesRegex(WorkflowError, "Every computer"):
+            execution.activate(self.registry)
+        (self.registry / "config.json").write_bytes(b'{"changed":')
+        with self.assertRaisesRegex(WorkflowError, "installed settings changed"):
+            self.apply_recovery()
+        self.assertFalse(setup.progress(self.registry)["build_current"])
+        self.prepare_recovery(saved)
+        self.apply_recovery()
+        self.assertEqual(load_config(self.registry), self.compile())
+        for key, old in (("setup", b'{"truncated":'), ("config", b'{"changed":')):
+            (backup,) = self.registry.glob(key + "-before-*.json")
+            self.assertEqual(backup.read_bytes(), old)
+
+    def test_old_controller_stops_when_its_locked_folder_is_replaced(self):
+        from hstream_workflow.controller import Controller, serve
+
+        self.save()
+        config = self.compile()
+        config["defaults"]["poll_interval_ms"] = 20
+        write_json(self.registry / "config.json", config)
+
+        def replace():
+            self.registry.rename(self.root / "removed")
+            self.registry.mkdir(mode=0o700)
+            write_json(self.registry / "config.json", config)
+            with locked(self.registry / "controller-service.lock"):
+                pass
+
+        with patch.object(Controller, "tick_all", side_effect=replace) as tick:
+            with self.assertRaises((WorkflowError, FileNotFoundError)):
+                serve(self.registry)
+        tick.assert_called_once()
+        self.assertFalse((self.registry / "heartbeat.json").exists())
+
+    def test_import_never_chooses_the_host_of_a_stray_heartbeat(self):
+        self.registry.mkdir(mode=0o700)
+        write_json(self.registry / "config.json", self.compile())
+        write_json(self.registry / "heartbeat.json", {"host": "stubby"})
+        request = {"action": "import", "registry": str(self.registry), "server": ""}
+        with self.assertRaisesRegex(WorkflowError, "Enter the main server"):
+            setup.handle_request(request)
+        imported = setup.handle_request({**request, "server": "ripper"})
+        self.assertEqual(imported["draft"]["server"], "ripper")
+        revision = imported["configuration_revision"]
+        write_json(self.registry / "heartbeat.json", {
+            "host": "stubby", "configuration_digest": revision, "time_ns": time.time_ns()
+        })
+        draft = imported["draft"]
+        self.assertFalse(setup.inspect_registry(self.registry, 30, draft)["ready"])
+        write_json(self.registry / "setup-active.json", {
+            "configuration_revision": revision, "controller_host": "stubby",
+            "revision": digest({**draft, "server": "stubby"}),
+        })
+        self.assertFalse(setup.inspect_registry(self.registry, 30, draft)["ready"])
+
+    def test_complete_legacy_controller_identity_requires_retirement_even_after_deletion(self):
+        self.prepare_recovery(self.save())
+        write_json(self.registry / "heartbeat.json", {
+            "host": "old-controller", "boot_id": "old", "pid": 42, "start_time": 16,
+        })
+        with self.assertRaisesRegex(WorkflowError, "previous controller"):
+            self.apply_recovery()
+        self.assertFalse((self.registry / "config.json").exists())
+
+    def test_recovery_does_not_treat_an_unsafe_path_as_damage(self):
+        self.registry.mkdir(mode=0o700)
+        other = self.root / "other"
+        other.write_bytes(b"other")
+        (self.registry / "setup.json").symlink_to(other)
+        with self.assertRaises(OSError):
+            self.save()
+        self.assertEqual(other.read_bytes(), b"other")
+        self.assertTrue((self.registry / "setup.json").is_symlink())
+
+    def test_import_without_a_saved_draft_can_prepare_before_checking_progress(self):
+        self.prepare_recovery(self.save())
+        self.apply_recovery()
+        (self.registry / "setup.json").unlink()
+        request = {"registry": str(self.registry), "server": "ripper"}
+        self.assertTrue(setup.handle_request({**request, "action": "load"})["progress"]["installed"])
+        imported = setup.handle_request({**request, "action": "import"})
+        self.assertFalse(imported["progress"]["has_build"])
+        self.assertIsNone(imported["progress"]["revision"])
+        self.assertTrue(imported["draft"]["profiles"])
+        self.assertTrue(setup.handle_request({
+            **request, "action": "save", "revision": None, "draft": imported["draft"]
+        })["progress"]["has_build"])
+
+    def test_enable_repairs_an_older_activation_and_lost_website_profiles(self):
+        from hstream_workflow.controller import serve
+
+        self.prepare_recovery(self.save())
+        self.apply_recovery()
+        marker = self.registry / "setup-active.json"
+        active = read_json(marker)
+        host = active.pop("controller_host")
+        write_json(marker, active)
+        self.assertFalse(setup.progress(self.registry)["applied"])
+        with self.assertRaisesRegex(WorkflowError, "Apply the tested settings"):
+            execution.start_service(self.registry, 30)
+        self.apply_recovery()
+        self.assertEqual(read_json(marker)["controller_host"], host)
+        profiles = self.registry / "web-profiles.json"
+        for damage in (None, b'{"profiles":{}}', b"{"):
+            if damage is None:
+                profiles.unlink()
+            else:
+                profiles.write_bytes(damage)
+            self.assertFalse(setup.progress(self.registry)["applied"])
+            self.apply_recovery()
+            self.assertTrue(setup.progress(self.registry)["applied"])
+        # A damaged activation receipt cannot strand a controller that needs
+        # to drain outstanding work before the next activation.
+        marker.write_bytes(b"{")
+        self.assertFalse(setup.progress(self.registry)["applied"])
+        serve(self.registry, once=True)
+        self.assertTrue((self.registry / "heartbeat.json").is_file())
+
+    def test_partial_generation_cannot_strand_prepare_or_hide_untracked_checks(self):
+        saved = self.save()
+        self.prepare_recovery(saved)
+        directory, journal = execution.generation(self.registry)
+        for damage in ("nodes", "runtime", "profile", "test"):
+            broken = copy.deepcopy(journal)
+            profile = broken["configuration"]["profiles"]["gpu"]
+            if damage == "nodes":
+                del profile["resources"]["nodes"]
+            elif damage == "runtime":
+                profile["runtime"] = None
+            elif damage == "profile":
+                del broken["configuration"]["profiles"]["gpu"]
+            else:
+                broken["tests"]["gpu/mini"] = {"profile": "gpu"}
+            write_json(directory / "build.json", broken)
+            self.assertFalse(setup.progress(self.registry)["has_build"])
+            self.prepare_recovery(saved)
+            self.assertEqual(execution.generation(self.registry)[1], journal)
+        # A restored journal may predate an actual test. Known tests must
+        # remain readable, but new work cannot ignore that orphaned attempt.
+        test = directory / "tests" / str(uuid4())
+        test.mkdir(mode=0o700, parents=True)
+        self.assertTrue(setup.progress(self.registry)["has_build"])
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.prepare_recovery(saved)
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.apply_recovery()
+        # A restored pointer to an older, intact generation must not hide a
+        # newer attempt that has already reserved resources.
+        orphan = directory.parent / ("b" * 64) / "tests" / test.name
+        orphan.parent.mkdir(parents=True)
+        test.rename(orphan)
+        write_json(orphan / "registry.json", {
+            "schema": 1, "workflows": {}, "reservations": {"gpu": {}}
+        })
+        self.assertTrue(setup.progress(self.registry)["build_current"])
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.prepare_recovery(saved)
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.apply_recovery()
+
+    def test_an_old_sample_can_disappear_without_blocking_the_current_setup(self):
+        from hstream_workflow.state import Registry
+
+        saved = self.save()
+        self.prepare_recovery(saved)
+        current, _ = execution.generation(self.registry)
+        old = current.parent / ("c" * 64) / "tests" / str(uuid4())
+        old.mkdir(mode=0o700, parents=True)
+        game = self.root / "old-sample"
+        plan = {"workflow_id": old.name, "source_identity": {"game_directory": str(game)}}
+        entry = {
+            "game": str(game),
+            "directory": str(game / "_hockeymon/workflows" / old.name),
+            "plan_digest": digest(plan),
+        }
+        registry = Registry(old)
+        write_json(old / "plan.json", plan)
+        ledger = {"schema": 1, "workflows": {old.name: entry}, "reservations": {}}
+        registry.write(ledger)
+        with registry.admission_lock(old.name, shared=True):
+            with self.assertRaisesRegex(ValueError, "ownership change"):
+                self.prepare_recovery(saved)
+        self.assertEqual(registry.read(), ledger)
+        self.prepare_recovery(saved)
+        self.assertEqual(read_json(registry.history_path(old.name)), entry)
+        self.assertEqual(registry.read()["workflows"], {})
+        self.apply_recovery()
+        self.assertFalse(game.exists())
+        with self.assertRaisesRegex(WorkflowError, "archived"):
+            registry.require_available(old.name)
+        write_json(registry.history_path(old.name), {**entry, "plan_digest": "wrong"})
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.apply_recovery()
+
+    def test_missing_generation_can_be_prepared_again_without_losing_pending_checks(
+        self,
+    ):
+        saved = self.save()
+        self.prepare_recovery(saved)
+        directory, _ = execution.generation(self.registry)
+        shutil.rmtree(directory)
+        self.assertFalse(setup.progress(self.registry)["has_build"])
+        self.prepare_recovery(saved)
+        (directory / "build.json").write_bytes(b"{")
+        self.assertFalse(setup.progress(self.registry)["has_build"])
+        self.prepare_recovery(saved)
+        self.assertTrue(setup.progress(self.registry)["build_current"])
+        partial = read_json(directory / "build.json")
+        del partial["configuration_revision"]
+        write_json(directory / "build.json", partial)
+        self.assertFalse(setup.progress(self.registry)["has_build"])
+        self.prepare_recovery(saved)
+        self.assertIsNone(execution.generation(self.registry)[1]["configuration_revision"])
+        write_json(directory / "build.json", {**partial, "configuration_revision": "a" * 64})
+        self.prepare_recovery(saved)
+        self.assertIsNone(execution.generation(self.registry)[1]["configuration_revision"])
+        test = directory / "tests" / str(uuid4())
+        test.mkdir(mode=0o700, parents=True)
+        (directory / "build.json").unlink()
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.prepare_recovery(saved)
+        ledger = {
+            "schema": 1,
+            "reservations": {},
+            "workflows": {
+                test.name: {"directory": str(test), "game": str(self.root / "sample")}
+            },
+        }
+        write_json(test / "registry.json", ledger)
+        for name in ("plan.json", "state.json"):
+            write_json(test / name, {})
+        write_json(test / "owner.json", {"workflow_id": test.name, "released": True})
+        self.prepare_recovery(saved)
+        self.assertTrue(setup.progress(self.registry)["build_current"])
+        self.assertEqual(read_json(test / "registry.json"), ledger)
+
+    def test_managed_service_upgrades_only_the_generated_unit_on_the_selected_host(
+        self,
+    ):
+        from hstream_workflow.dispatch import installed_launcher
+
+        self.prepare_recovery(self.save())
+        self.apply_recovery()
+        home = self.root / "shared-home"
+        with patch.object(Path, "home", return_value=home), patch.object(
+            execution, "run_readonly"
+        ):
+            result = execution.start_service(self.registry, 30)
+            unit = home / ".config/systemd/user" / result["service"]
+            bound = unit.read_bytes()
+            self.assertIn(
+                b"\nConditionHost=" + os.uname().nodename.encode() + b"\n", bound
+            )
+            launcher = installed_launcher(load_config(self.registry))
+            for old in (None, "old-host"):
+                unit.write_bytes(
+                    execution.service_content(self.registry, launcher, old)
+                )
+                execution.start_service(self.registry, 30)
+                self.assertEqual(unit.read_bytes(), bound)
+            unit.write_bytes(b"# custom service")
+            with self.assertRaisesRegex(WorkflowError, "local changes"):
+                execution.start_service(self.registry, 30)
+            with self.assertRaisesRegex(WorkflowError, "local changes"):
+                execution.stop_service(self.registry, 30)
+            self.assertEqual(unit.read_bytes(), b"# custom service")
+
     def test_interrupted_service_creation_can_retry_without_manual_removal(self):
         self.save()
         config = self.compile()
         write_json(self.registry / "config.json", config)
         write_json(
             self.registry / "setup-active.json",
-            {"configuration_revision": digest(config)},
+            {"configuration_revision": digest(config), "controller_host": os.uname().nodename},
         )
         home = self.root / "service-home"
         with patch.object(Path, "home", return_value=home), patch.object(
@@ -2087,6 +2475,14 @@ int main(int argc, char** argv) {
         self.draft["profiles"]["gpu"]["time_seconds"] = 1800
         saved = setup.SetupStore(self.registry).save(self.draft, saved["revision"])
         request["revision"] = saved["revision"]
+        (self.registry / "setup-build.json").unlink()
+        (rejection,) = self.registry.rglob("rejected.json")
+        record = read_json(rejection)
+        write_json(rejection, {**record, "plan_digest": "a" * 64})
+        with self.assertRaisesRegex(WorkflowError, "another plan"):
+            execution.previous_build(self.registry)
+        write_json(rejection, record)
+        self.assertIsNone(execution.previous_build(self.registry))
         with patch.object(
             execution, "compile_configuration", return_value=self.compile()
         ):
@@ -2380,6 +2776,13 @@ int main(int argc, char** argv) {
         (units / unit).write_text(
             "# HStream registry: " + json.dumps(registry) + "\n[Unit]\n"
         )
+        launcher = binary / "hstream-workflow"
+        launcher.write_text(
+            "#!/usr/bin/python3\nimport sys\n"
+            "assert sys.argv[1:] == ['setup', '--capabilities']\n"
+            "print('{\"schema\":1,\"features\":[\"cluster-setup-recovery-v1\"]}')\n"
+        )
+        launcher.chmod(0o700)
         for name in ("systemctl", "scontrol", "sinfo", "squeue", "sacct"):
             path = binary / name
             path.write_text(
@@ -2400,6 +2803,137 @@ int main(int argc, char** argv) {
             result = setup.discover("ripper", 30)
         self.assertEqual(result["service_registry"], registry)
         self.assertFalse(result["ready"])
+        incompatible = json.loads(output)
+        incompatible["setup_helper"] = {"ok": False, "code": 2, "text": "usage: setup --request REQUEST"}
+        with patch.object(setup, "run_readonly", return_value=json.dumps(incompatible)):
+            outdated = setup.discover("ripper", 30)
+        self.assertIsNone(outdated["service_registry"])
+        check = next(row for row in outdated["checks"] if row["name"] == "Cluster setup")
+        self.assertFalse(check["ok"])
+        self.assertIn("make deploy-light NODES=ripper", check["next"])
+        self.assertIn("Find my computers", check["next"])
+        # The browser auto-loads a single discovered setup. Returning an
+        # unreadable draft or config there would trap Find my computers.
+        Path(registry).mkdir(mode=0o700)
+        for name in ("setup.json", "config.json"):
+            path = Path(registry) / name
+            path.write_bytes(b"{")
+            with patch.object(setup, "run_readonly", return_value=output):
+                result = setup.discover("ripper", 30)
+            self.assertIsNone(result["service_registry"])
+            self.assertEqual(result["service_registries"], [registry])
+            self.assertEqual(path.read_bytes(), b"{")
+            path.unlink()
+
+    def test_helper_check_follows_relocated_server_before_probing_storage(self):
+        saved = self.save()
+        target = self.root / "relocated"
+        setup.SetupStore(target).save({**self.draft, "registry": str(target), "server": "new-main"}, None)
+        write_json(self.registry / "setup-location.json", {
+            "source_revision": saved["revision"], "registry": str(target)
+        })
+        with patch.object(
+            execution, "run_readonly", return_value=json.dumps({"ok": False, "code": 2})
+        ) as probe, patch("hstream_workflow.setup_storage.check") as storage_check:
+            with self.assertRaisesRegex(WorkflowError, "make deploy-light NODES=new-main"):
+                execution.remote({
+                    **saved, "action": "build", "registry": str(self.registry), "timeout_seconds": 30
+                })
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0][-2], "new-main")
+        storage_check.assert_not_called()
+
+    def test_outdated_server_is_reported_before_any_setup_changes(self):
+        saved = self.save()
+        self.prepare_recovery(saved)
+        heartbeat = {"host": "stubby", "configuration_digest": "a" * 64}
+        write_json(self.registry / "heartbeat.json", heartbeat)
+        before = setup.progress(self.registry)
+        binary = self.root / "commands"
+        binary.mkdir()
+        launcher = binary / "hstream-workflow"
+        # The previous CLI rejected the capabilities query in argparse.
+        launcher.write_text(
+            "#!/usr/bin/python3\nimport argparse\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('command')\n"
+            "p.add_argument('--request', required=True)\n"
+            "p.parse_args()\n"
+        )
+        launcher.chmod(0o700)
+
+        def probe(argv, timeout):
+            self.assertEqual(argv[-2], "ripper")
+            command = shlex.split(argv[-1])
+            self.assertEqual(command[:2], ["python3", "-c"])
+            return subprocess.check_output(
+                [sys.executable, *command[1:]], timeout=timeout, text=True,
+                env={**os.environ, "PATH": str(binary)},
+            )
+
+        request = {**saved, "registry": str(self.registry), "timeout_seconds": 30}
+        for action, retry in (
+            ("build", "Prepare computers"),
+            ("start-test", "Continue the test"),
+            ("stop-service", "Enable these computers"),
+            ("activate", "Enable these computers"),
+            ("start-service", "Finish setup"),
+        ):
+            with self.subTest(action=action), patch.object(
+                execution, "run_readonly", side_effect=probe
+            ) as invoke, patch("hstream_workflow.setup_storage.check") as storage_check:
+                with self.assertRaises(WorkflowError) as error:
+                    execution.remote({**request, "action": action})
+                self.assertIn("HStream on ripper needs an update", str(error.exception))
+                self.assertIn("make deploy-light NODES=ripper", str(error.exception))
+                self.assertIn(retry, str(error.exception))
+                if action == "build":
+                    self.assertIn("Check saved progress if shown", str(error.exception))
+                self.assertNotIn("stubby", str(error.exception))
+                invoke.assert_called_once()
+                storage_check.assert_not_called()
+        self.assertEqual(setup.progress(self.registry), before)
+        self.assertEqual(read_json(self.registry / "heartbeat.json"), heartbeat)
+        self.assertFalse((self.registry / "config.json").exists())
+
+    def test_setup_capabilities_allow_retry_without_a_registry_or_rebuild(self):
+        capabilities = subprocess.check_output(
+            [sys.executable, "-m", "hstream_workflow.cli", "setup", "--capabilities"],
+            text=True, timeout=10,
+        )
+        self.assertIn("cluster-setup-recovery-v1", json.loads(capabilities)["features"])
+        self.assertFalse(self.registry.exists())
+        self.save()
+
+        def invoke(argv, timeout):
+            command = shlex.split(argv[-1])
+            if command[:2] == ["python3", "-c"]:
+                return json.dumps({"ok": True, "text": capabilities})
+            self.assertEqual(command[:3], ["hstream-workflow", "setup", "--request"])
+            pending = read_json(command[3])
+            return json.dumps({"challenge": pending["challenge"], "message": "request received"})
+
+        for action in ("activate", "cancel-test", "test-status"):
+            with patch.object(execution, "run_readonly", side_effect=invoke) as run:
+                result = execution.remote({
+                    "registry": str(self.registry), "draft": self.draft,
+                    "action": action, "timeout_seconds": 30,
+                })
+                self.assertEqual(result["message"], "request received")
+                self.assertEqual(run.call_count, 2 if action == "activate" else 1)
+
+    def test_setup_check_distinguishes_an_old_helper_from_connection_failure(self):
+        self.save()
+        with patch.object(execution, "run_readonly", side_effect=WorkflowError("Permission denied")):
+            with self.assertRaisesRegex(WorkflowError, "^Permission denied$"):
+                execution.remote({
+                    "registry": str(self.registry), "draft": self.draft,
+                    "action": "activate", "timeout_seconds": 30,
+                })
+        for features in ([], ["other-feature"], "cluster-setup-recovery-v1"):
+            helper = {"ok": True, "text": json.dumps({"schema": 1, "features": features})}
+            problem = setup.setup_helper_problem(helper, "main.example", "Enable these computers")
+            self.assertIn("make deploy-light NODES=main.example", problem)
 
     def test_remote_rejects_unsaved_edits_before_ssh_or_code_deployment(self):
         self.save()
@@ -2520,7 +3054,7 @@ int main(int argc, char** argv) {
         write_json(
             self.registry / "heartbeat.json",
             {
-                "host": "another-host",
+                "host": self.draft["server"],
                 "time_ns": time.time_ns(),
                 "configuration_digest": digest(config),
             },
@@ -2535,8 +3069,13 @@ int main(int argc, char** argv) {
                 )
             write_json(
                 self.registry / "setup-active.json",
-                {"revision": digest(draft), "configuration_revision": digest(config)},
+                {"revision": digest(draft), "configuration_revision": digest(config),
+                 "controller_host": "ripper.example"},
             )
+            write_json(self.registry / "heartbeat.json", {
+                "host": "ripper.example", "time_ns": time.time_ns(),
+                "configuration_digest": digest(config),
+            })
             self.assertTrue(setup.inspect_registry(self.registry, 30, draft)["ready"])
             draft["profiles"]["gpu"]["cpus"] += 1
             self.assertFalse(setup.inspect_registry(self.registry, 30, draft)["ready"])

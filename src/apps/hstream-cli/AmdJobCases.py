@@ -97,6 +97,12 @@ The cases:
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
                 variable that asks for the review of a saved ice mask that is not marked reviewed: a job of a
                 game the application would calibrate first, with no operator to answer its prompt
+  corners_behind  a job of a game that is short of its rink mask and whose scoreboard's corners nobody has
+                chosen, run detached: behind the mask's passes it would come to its first picture without
+                corners with nobody to ask, which no launch with the job's flag has played
+  board_turned  a job at a rotation that is not the saved output's (TURN), its board drawn: the turn retires
+                the corners, and the page behind the turned output's mask would open in a managed run, which
+                a job's is
   desktop_mask_passes  `mask_passes` with THE DESKTOP'S OWN RECIPE: the one the main window saves for its job
                 into the 4K copy, word for word and in the window's order (`desktop_recipe`, from the list of the
                 window's words), with the DriveGPT database on. The job's line then names the window's
@@ -117,8 +123,9 @@ The cases:
                 and no corners. The launcher takes no archive on the panorama's line, and refuses its control
                 as it refuses the flag
 
-The last three the one application refuses at its start-up, before the game is claimed, each with status 78
-and one line that names what it is; the launcher refuses the flag in each.
+`direct`, `watch`, `prompts`, `corners_behind` and `board_turned` the one application refuses at its start-up,
+before the game is claimed, each with status 78 and one line that names what it is; the launcher refuses the
+flag in each.
 
 The exported script neither sets nor unsets the two variables the shared cropper reads at a first picture
 without corners: a job runs with its caller's. In each of the three `corners_` cases both programs are run
@@ -188,7 +195,7 @@ window.module = None
 CASES = ["bare", "archives", "capture_off", "label", "second_run", "moved", "interrupted", "terminated",
          "stitched_only", "stitched_map", "board_drawn", "board_read", "desktop_recipe", "corners_detached",
          "corners_unasked", "corners_page", "mask_passes", "turned_program", "turned_stitched", "direct", "watch",
-         "prompts", "desktop_mask_passes", "desktop_turned"]
+         "prompts", "corners_behind", "board_turned", "desktop_mask_passes", "desktop_turned"]
 
 # The job's flag, and the one line the exporter writes it on: the control is the script without that line.
 FLAG = "--encode-job"
@@ -234,7 +241,19 @@ REFUSED = dict(
           "without --watch-program",
     prompts="an encode job of a game that would be calibrated first: {} (the saved rink mask is not marked reviewed "
             "and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review (rink.mask_frame.manually_reviewed)): a job has "
-            "no operator to answer a calibration's prompt (HSTREAM_RINK_MASK_PAINT_FLOW)")
+            "no operator to answer a calibration's prompt (HSTREAM_RINK_MASK_PAINT_FLOW)",
+    # The scoreboard's question of a job whose board would have no corners behind a calibration
+    # (amd_sides/ScoreboardLaunch.h): with nobody to ask the job's own refusal, and with an operator the
+    # refusal of the page in a managed run, which says a turn's words of a launch that turns and ends with
+    # what the launch lacks: a job has no preview.
+    corners_behind="an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
+                   "(--encode-job with HSTREAM_PROGRAM_BATCH=1): the launch draws or reads a scoreboard, and "
+                   "Program of {} would come to its first picture without corners once the game is calibrated; no "
+                   "launch has played a job there",
+    board_turned="selecting the scoreboard's corners behind a turn of the saved output in a managed run: the "
+                 "launch draws or reads a scoreboard, and Program of {} would ask for its corners at its first "
+                 "picture once the turned output's rink mask is made; the launch has no preview, and no launch of "
+                 "the one application has played that page under a manifest without one")
 REFUSED_STATUS = 78
 
 # The archives a job writes, by the kind a receipt names each: the sink, the name its published file has and
@@ -1415,9 +1434,13 @@ def refused_case(context, name):
     exporters = dict(
         watch=["--run-id", "watched-" + name, "--watch-program"],
         prompts=["--calibration-prompts"],
-        direct=[])[name]
-    env = {"HSTREAM_RINK_MASK_PAINT_FLOW": "1"} if name == "prompts" else None
-    case = Case(context, name, recipe(context))
+        direct=[], corners_behind=[], board_turned=[])[name]
+    env = dict(prompts={"HSTREAM_RINK_MASK_PAINT_FLOW": "1"}, corners_behind={"HSTREAM_PROGRAM_BATCH": "1"}).get(name)
+    case = Case(context, name, recipe(context, *([TURN] if name == "board_turned" else [])))
+    if name == "corners_behind":
+        # Corners nobody has chosen, on a game whose rink mask is still to be made in passes.
+        case.unselected()
+        case.unmasked()
     words = REFUSED[name].format(context.game)
     before = lifecycle().saved_state(case.root, context.game)
     told = dict(case=name, role=context.role)
@@ -1769,7 +1792,7 @@ def play_case(context, name):
         corners_case(context, name)
     elif name == "mask_passes":
         mask_passes_case(context, name)
-    elif name in ("direct", "watch", "prompts"):
+    elif name in ("direct", "watch", "prompts", "corners_behind", "board_turned"):
         refused_case(context, name)
     else:
         raise AssertionError(("the exported job", "no such case", name))

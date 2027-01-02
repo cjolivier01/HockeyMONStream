@@ -187,12 +187,13 @@ that qualifies:
 2. `TMPDIR`, which a batch system points at storage on the node.
 3. `/var/tmp`.
 
-A managed run, one with `HSTREAM_JOB_MANAGED_RUNTIME=1`, is offered the first
-alone. Every job script that `hstream-job` exports and every task the workflow
-executor starts is one. Its supervisor owns that directory and removes it with
-the run, so a run that is killed leaves nothing elsewhere on the host. Such a
-run usually has that directory on the shared storage that holds the game,
-where it does not qualify, and then keeps the copy in the game. A run the
+A managed run with `HSTREAM_JOB_MANAGED_RUNTIME=1` tries its runtime cache
+and then `HSTREAM_WORKER_SCRATCH_DIR` when the native worker supplies one.
+Every job script that `hstream-job` exports and every task the workflow
+executor starts is managed. The cache often shares the game's network mount.
+For interactive Play the controller can request a private directory on the
+allocated computer for the snapshot. The worker accounts for that directory
+and removes it after retirement (`docs/runtime-worker.md`). A run the
 desktop starts itself is not managed in this sense, with or without an
 archive.
 
@@ -245,8 +246,8 @@ taken: those are snapshots of processes that died. Before a load chooses a
 candidate it does the same in the per-user directory of every candidate it is
 offered, so that a copy a killed process left under `/var/tmp` does not stay
 there because later loads all find room under `TMPDIR`. Under a candidate it
-only looks at, a load creates nothing and waits for no lock. A managed run is
-offered its runtime directory alone and looks nowhere else. A load whose
+only looks at, a load creates nothing and waits for no lock. A managed run
+looks only in the directories its supervisors offer. A load whose
 snapshot is on scratch refreshes the inventory only when it removed a snapshot
 that a killed load had left in the game. The per-user directory's own lock is
 taken under the artifact lock, and nothing is waited for while it is held: the

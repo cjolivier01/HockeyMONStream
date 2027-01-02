@@ -228,9 +228,13 @@ int main(int argc, char** argv) {
         std::cout << result.status() << '\n';
       else {
         std::cout.precision(17);
-        std::cout << result->model << " " << result->unavailable_reason << " H=" << result->camera.horizontal_fov
-                  << " V=" << result->camera.vertical_fov << ' ' << SerializeStitchInputLens(result->camera.input_lens)
-                  << '\n';
+        std::cout << result->model << ' ' << result->mode << ' ' << result->stabilization;
+        if (result->unavailable_reason.empty())
+          std::cout << " H=" << result->camera.horizontal_fov << " V=" << result->camera.vertical_fov << ' '
+                    << SerializeStitchInputLens(result->camera.input_lens);
+        else
+          std::cout << ' ' << result->unavailable_reason;
+        std::cout << '\n';
       }
     }
     return 0;
@@ -688,6 +692,42 @@ int main(int argc, char** argv) {
             recognized.fov_message.find("FlowState") != std::string::npos &&
             recognized.lens_message.find("FlowState") != std::string::npos,
         "Recognizing a camera must remain distinct from being able to use its stabilized optics");
+    // Ace Pro 2 MegaView carries both a raw lens and a nominal FOV.
+    // Neither is a calibrated axis of the dewarped video.
+    const auto mega = [&](const char* name, double fov, unsigned level) {
+      Bytes metadata = stabilized;
+      append(metadata, scalar(43, 1));
+      append(metadata, scalar(47, 15));
+      append(metadata, varint((49 << 3) | 1));
+      uint64_t bits;
+      std::memcpy(&bits, &fov, sizeof(bits));
+      auto encoded = be(bits, 8);
+      std::reverse(encoded.begin(), encoded.end());
+      append(metadata, encoded);
+      append(metadata, scalar(86, level));
+      auto video = movie({}, 4000, 3000);
+      append(video, make_trailer(metadata));
+      write(dir / name, video);
+      return dir / name;
+    };
+    const auto standard = mega("standard.mp4", 107, 1);
+    const auto low = mega("low.mp4", 107, 3);
+    const auto off = ReadVideoLensMetadata(mega("off.mp4", 107, 4));
+    expect(
+        off.ok() && off->stabilization == "FlowState (level Off)" && !off->unavailable_reason.empty(),
+        "An Off level must not override the camera's baked processing flags");
+    const auto pair_mega = ResolveAutoInputLensForCameras({standard}, {low}, *selected);
+    expect(
+        !pair_mega.mismatch && !pair_mega.horizontal_fov_from_mp4 && !pair_mega.lens_from_mp4 &&
+            pair_mega.camera.input_cameras.at(standard.string()).horizontal_fov == selected->horizontal_fov &&
+            pair_mega.camera_details.find("MegaView (nominal FOV 107°) / dewarped") != std::string::npos &&
+            pair_mega.camera_details.find("FlowState Standard") != std::string::npos &&
+            pair_mega.camera_details.find("FlowState Low") != std::string::npos,
+        "MP4 mode and stabilization stay camera-specific without importing the raw lens or nominal FOV");
+    expect(
+        ResolveAutoInputLens({standard, low}, *selected).mismatch &&
+            ResolveAutoInputLens({standard, mega("different.mp4", 118, 1)}, *selected).mismatch,
+        "Different stabilization levels or nominal FOVs within one camera must flag a mode change");
     for (bool boxed : {false, true}) {
       auto original = movie({}, 4000, 3000);
       append(original, boxed ? atom("inst", trailer) : trailer);
