@@ -1,6 +1,6 @@
-// The progress lines of the shift commands: what the grammar's writer writes, that its reader reads every such
-// line back as what was written and takes nothing else for one, and what a long copy's writer says from its
-// two threads and when. Every player and number is made up.
+// The progress lines of the shift commands: what the grammar's writer writes, that its reader reads a grid of
+// such lines back as what was written and takes none of a table of other texts for one, and what a long copy's
+// writer says from its two threads and when. Every player and number is made up.
 #include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -483,6 +483,10 @@ int main() {
   WhatIsWritten();
   ReadBack();
   WhatIsNoProgressLine();
+  // The writer's cases take seconds and read its lines with the reader: they are not asked of a grammar that
+  // is wrong.
+  if (!ok)
+    return 1;
   ACut();
   ToAStream();
   WithoutASecondThread();

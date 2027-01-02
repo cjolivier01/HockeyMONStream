@@ -217,3 +217,30 @@ py_test(
     ],
     main = "ShiftsSheetToolTest.py",
 )
+
+# The built tool where a command asks the shift library for what it shares with other programs, in the places
+# the three tests above do not start: `video --own` past its words (the own team and what is refused of a
+# roster), and `roster` on a game whose admission is busy. A source of its own that takes its games and its
+# helpers from ShiftsToolTest.py.
+py_test(
+    name = "shifts_shared_tool_test",
+    size = "small",
+    srcs = [
+        "ShiftsSharedToolTest.py",
+        "ShiftsToolTest.py",
+    ],
+    args = [
+        "$(location :hstream-shifts)",
+        "$(location //src/libs/media:synthetic_mp4_file)",
+        "$(location //configs:baseline.yaml)",
+        "$(location //src/libs/recording:schema.sql)",
+    ],
+    data = [
+        ":hstream-shifts",
+        ":slow_file_shim.so",
+        "//configs:baseline.yaml",
+        "//src/libs/media:synthetic_mp4_file",
+        "//src/libs/recording:schema.sql",
+    ],
+    main = "ShiftsSharedToolTest.py",
+)

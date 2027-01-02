@@ -545,6 +545,15 @@ void Shown(const fs::path& scratch) {
   expect(
       !words.ok() && words.status().message().rfind(ListPath(game, "imported-words").string() + ": ", 0) == 0,
       "a file that is no JSON too: " + Said(words.status()));
+  // A list larger than a list may be is refused by its size, in the read's words.
+  const fs::path huge = ListPath(game, "imported-huge");
+  Spit(huge, std::string(kMaximumShiftListBytes + 1, ' '));
+  same(
+      Said(OpenShownList(game, "imported-huge", std::nullopt, kCorrect).status()),
+      "INVALID_ARGUMENT: " + huge.string() + " is larger than a shift list (" + std::to_string(kMaximumShiftListBytes) +
+          " bytes at most)",
+      "a list that is too large");
+  fs::remove(huge);
   Spit(CorrectionsPath(game), "no JSON");
   const auto spoiled = OpenShownList(game, "imported-first", std::nullopt, kCorrect);
   expect(
@@ -741,6 +750,69 @@ void Videos(const fs::path& scratch) {
   expect(
       with_longer_tail.Current(video, as_cut) == std::optional<bool>(false),
       "a video cut with other settings is out of date");
+
+  // A video cut from another archive of the list's run is held to that archive, which begins where the list's
+  // clock does: the game's id is what says that the two archives are of one run.
+  const std::string other_route = "game-a-program_mobile_output-with-audio-3.mp4";
+  fs::copy_file(game / kArchive, game / other_route);
+  VideoSourceRequest of_route = request;
+  of_route.archive = other_route;
+  const auto route_source = OpenVideoSource(of_route);
+  expect(route_source.ok(), "the run's other archive opens: " + Said(route_source.status()));
+  if (route_source.ok()) {
+    const auto route_plan = PlanPlayerVideo(*route_source, kPlayer, Video(), Inclusion::kCertain);
+    expect(route_plan.ok(), "a video of it is planned: " + Said(route_plan.status()));
+    if (route_plan.ok()) {
+      const auto cut = ExportPlayerVideo(*route_source, *route_plan, how);
+      expect(cut.ok() && cut->outcome == VideoOutcome::kWritten, "and cut: " + Said(cut.status()));
+    }
+    const PublishedVideos both = ListVideos(game);
+    const PublishedVideo* of_the_route = nullptr;
+    for (const PublishedVideo& one : both.videos)
+      if (one.sidecar.archive_name == other_route)
+        of_the_route = &one;
+    expect(of_the_route != nullptr, "the game has a video of the other archive");
+    VideoStates of_both(game, "imported-first", settings);
+    if (of_the_route)
+      expect(
+          of_both.Current(*of_the_route, as_cut) == std::optional<bool>(true),
+          "a video cut from the run's other archive is current");
+    expect(of_both.unchecked().empty(), "and nothing went unchecked");
+  }
+  // The cases below have a game with the one archive again.
+  fs::remove(game / other_route);
+
+  // A review file is held to its own plan, which the review settings are part of: the shifts a person is
+  // shown to look at.
+  const fs::path unsure_game = NewGame(scratch, true);
+  SaveList(unsure_game, Imported({Of("home", "17", {{8, 20, 0.7}, {30, 41}})}, true));
+  VideoSourceRequest for_review = request;
+  for_review.game = unsure_game;
+  for_review.review = kReview;
+  const auto review_source = OpenVideoSource(for_review);
+  expect(review_source.ok(), "the game of an unsure shift opens: " + Said(review_source.status()));
+  if (review_source.ok()) {
+    const auto review_plan = PlanPlayerVideo(*review_source, kPlayer, Video(), Inclusion::kUncertain);
+    expect(review_plan.ok(), "a review file is planned: " + Said(review_plan.status()));
+    if (review_plan.ok()) {
+      const auto cut = ExportPlayerVideo(*review_source, *review_plan, how);
+      expect(cut.ok() && cut->outcome == VideoOutcome::kWritten, "and cut: " + Said(cut.status()));
+    }
+    const PublishedVideos reviewed = ListVideos(unsure_game);
+    expect(reviewed.videos.size() == 1 && reviewed.videos[0].sidecar.form == "review", "the game has one review file");
+    if (reviewed.videos.size() == 1) {
+      VideoStates of_review(unsure_game, "imported-first", settings);
+      expect(
+          of_review.Current(reviewed.videos[0], review_source->effective) == std::optional<bool>(true),
+          "a review file of the list as it stands is current");
+      ShiftSettings stricter = settings;
+      stricter.review.below = 0.6;
+      VideoStates of_stricter(unsure_game, "imported-first", stricter);
+      expect(
+          of_stricter.Current(reviewed.videos[0], review_source->effective) == std::optional<bool>(false),
+          "with other review settings a cut would hold other shifts: it is out of date");
+    }
+  }
 
   // The archive is gone: who asks anew cannot tell, and says why in one line however many videos of that
   // archive are asked for.
@@ -964,6 +1036,9 @@ void Unnamed() {
   expect(!UnnamedPercentOfPlay(list, home).has_value(), "a list whose play is no stretch has no share");
   list.play = std::vector<Span>{{5000, 5000}};
   expect(!UnnamedPercentOfPlay(list, home).has_value(), "nor one whose play has no length");
+  list.play = std::vector<Span>{{5000, 5001}};
+  share = UnnamedPercentOfPlay(list, home);
+  expect(share.has_value() && *share == 100.0 * 70000.0, "a play of one millisecond is a play");
   // A side only, in a list that has rows of the other.
   list.unnamed = {row("away", 0, 30)};
   expect(UnnamedTimes(list).size() == 1 && UnnamedTimes(list)[0].side == "away", "a side without a row is not listed");
@@ -1037,12 +1112,23 @@ void Sentences() {
       PlayerWords(summary, stays, false),
       "14 shifts, on ice 00:12:34.000, video holds 10: 3 uncertain, 1 dropped",
       "and why");
+  summary.uncertain = 1;
+  summary.in_video = 12;
+  same(
+      PlayerWords(summary, stays, false),
+      "14 shifts, on ice 00:12:34.000, video holds 12: 1 uncertain, 1 dropped",
+      "one uncertain shift is said");
   summary.uncertain = 0;
   summary.in_video = 13;
   same(
       PlayerWords(summary, stays, false),
       "14 shifts, on ice 00:12:34.000, video holds 13: 1 dropped",
       "a dropped shift alone");
+  summary.to_review = 1;
+  same(
+      PlayerWords(summary, stays, false),
+      "14 shifts, on ice 00:12:34.000, video holds 13: 1 dropped, 1 to review",
+      "one shift to review is said");
   summary.to_review = 4;
   summary.candidates = 2;
   same(
@@ -1098,10 +1184,11 @@ void Sentences() {
   checks = ListChecks{};
   crowded.stretches = 1;
   checks.crowded = {crowded};
-  checks.back_soon = {{{"away", "u2"}, 11, 12, 29'999}, {{"home", "5"}, 1, 2, 0}};
+  checks.back_soon = {{{"away", "u2"}, 11, 12, 29'999}, {{"home", "5"}, 1, 2, 0}, {{"home", "6"}, 2, 3, 2000}};
   const auto in_archive = CheckSentences(checks, played, ShownTimes{754'000, "times are positions in an archive"});
-  expect(in_archive.size() == 3, "three sentences");
-  if (in_archive.size() == 3) {
+  expect(in_archive.size() == 4, "four sentences");
+  if (in_archive.size() == 4) {
+    same(in_archive[3], "home:6: shifts 2 and 3 are 2.000 s apart", "a gap of whole seconds");
     same(
         in_archive[0],
         "home: more than 5 skaters named in 1 stretch of play, 00:00:12.500 in all; the longest from 00:00:07.000 to "
