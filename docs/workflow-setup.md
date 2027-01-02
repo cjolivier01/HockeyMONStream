@@ -171,6 +171,9 @@ workflow can no longer run because its history is unavailable, applying settings
 saves the reference as
 `unavailable-<workflow-id>.json` in the same registry and takes it off the
 controller's schedule. Restoring the old folder later cannot restart the job.
+The same rule covers old qualification tests whose sample recording has gone
+away. Setup checks their private registries for reservations and archives the
+missing references there before reusing the settings folder.
 The recording, its ownership claim and any outputs stay in place. If that
 recording itself is locked, use **Review ownership** on it. Normal Program
 submission also handles unavailable older jobs for the selected recording.

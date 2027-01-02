@@ -2289,6 +2289,40 @@ int main(int argc, char** argv) {
         with self.assertRaisesRegex(WorkflowError, "test history"):
             self.apply_recovery()
 
+    def test_an_old_sample_can_disappear_without_blocking_the_current_setup(self):
+        from hstream_workflow.state import Registry
+
+        saved = self.save()
+        self.prepare_recovery(saved)
+        current, _ = execution.generation(self.registry)
+        old = current.parent / ("c" * 64) / "tests" / str(uuid4())
+        old.mkdir(mode=0o700, parents=True)
+        game = self.root / "old-sample"
+        plan = {"workflow_id": old.name, "source_identity": {"game_directory": str(game)}}
+        entry = {
+            "game": str(game),
+            "directory": str(game / "_hockeymon/workflows" / old.name),
+            "plan_digest": digest(plan),
+        }
+        registry = Registry(old)
+        write_json(old / "plan.json", plan)
+        ledger = {"schema": 1, "workflows": {old.name: entry}, "reservations": {}}
+        registry.write(ledger)
+        with registry.admission_lock(old.name, shared=True):
+            with self.assertRaisesRegex(ValueError, "ownership change"):
+                self.prepare_recovery(saved)
+        self.assertEqual(registry.read(), ledger)
+        self.prepare_recovery(saved)
+        self.assertEqual(read_json(registry.history_path(old.name)), entry)
+        self.assertEqual(registry.read()["workflows"], {})
+        self.apply_recovery()
+        self.assertFalse(game.exists())
+        with self.assertRaisesRegex(WorkflowError, "archived"):
+            registry.require_available(old.name)
+        write_json(registry.history_path(old.name), {**entry, "plan_digest": "wrong"})
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.apply_recovery()
+
     def test_missing_generation_can_be_prepared_again_without_losing_pending_checks(
         self,
     ):

@@ -535,8 +535,10 @@ def usable_build(directory, saved):
         config = validate_config(saved["configuration"])
         for key, test in saved["tests"].items():
             workflow = uuid_value(test["workflow"], "test workflow")
+            private = directory / "tests" / workflow
             if (
-                test["registry"] != str(directory / "tests" / workflow)
+                test["registry"] != str(private)
+                or (private / ("unavailable-" + workflow + ".json")).exists()
                 or key != test["profile"] + "/" + test["node"]
                 or test["node"] not in config["profiles"][test["profile"]]["resources"]["nodes"]
             ):
@@ -583,14 +585,37 @@ def check_saved_tests(directory, saved=None):
     for test in tests.iterdir():
         if test.name in tracked:
             continue
-        ledger = Registry(test).read()
-        if not ledger["workflows"] and not ledger["reservations"] and (test / "rejected.json").exists():
-            rejection_reason(test, test.name, read_json(test / "plan.json"))
-            continue
-        require(
-            set(ledger["workflows"]) == {test.name} and not idle(test),
-            "Check the saved test history before rebuilding: " + str(test),
-        )
+        registry = Registry(test)
+        problem = "Check the saved test history before rebuilding: " + str(test)
+        with registry.lock():
+            ledger = registry.read()
+            require(not ledger["reservations"], problem)
+            if not ledger["workflows"]:
+                if (test / "rejected.json").exists():
+                    rejection_reason(test, test.name, read_json(test / "plan.json"))
+                    continue
+                archived = registry.history_path(test.name)
+                require(archived.exists(), problem)
+                entry = read_json(archived)
+            else:
+                require(set(ledger["workflows"]) == {test.name}, problem)
+                if not idle(test):
+                    continue
+                entry = ledger["workflows"][test.name]
+            # The sample recording may have moved since this check finished.
+            # Fence future admissions as for missing experiment history, and
+            # recognize only an archive for this exact test on later scans.
+            plan = read_json(test / "plan.json")
+            game = entry.get("game")
+            require(
+                isinstance(game, str) and Path(game).is_absolute()
+                and entry.get("directory") == str(Path(game) / "_hockeymon/workflows" / test.name)
+                and plan.get("workflow_id") == test.name
+                and entry.get("plan_digest") == digest(plan),
+                problem,
+            )
+            if ledger["workflows"]:
+                registry.archive_missing([test.name], ledger)
 
 
 def check_untracked_tests(root, current, saved):
