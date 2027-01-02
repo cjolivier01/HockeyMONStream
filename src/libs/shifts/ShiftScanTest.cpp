@@ -380,6 +380,70 @@ void Plans(const fs::path& root) {
         "the run was launched without the Program crop (no-crop): its Program picture is the whole canvas, turned, and "
         "no picture has been read through that mapping yet",
         "a run without the Program crop, whatever a person allows");
+
+    // A launch as the AMD launcher archives it: the settings as its layers were merged, and the layers. What
+    // its cropper was handed that launcher resolved when it started, so the canonical switches say what the
+    // run drew and whether it was cropped, and the canonical keys where its scoreboard stood.
+    const std::string merged =
+        "schema: hstream-run-configuration-v1\n"
+        "launch:\n"
+        "  start-time-ns: 171000000000\n"
+        "input-layers:\n"
+        "  defaults:\n"
+        "    plot:\n"
+        "      plot_individual_player_tracking: false\n"
+        "resolved:\n"
+        "  plot:\n"
+        "    debug_play_tracker: false\n"
+        "    plot_individual_player_tracking: false\n"
+        "    plot_moving_boxes: false\n"
+        "  apply_camera:\n"
+        "    crop_output_image: true\n"
+        "  rink:\n"
+        "    scoreboard:\n"
+        "      position: upper-right\n"
+        "      projected_height: \"%20\"\n"
+        "      projected_width: \"%10\"\n"
+        "      scoreboard_scale: 2.0\n"
+        "  pipeline:\n"
+        "    hmplaycropper:\n"
+        "      show-scoreboard: 1\n"
+        "    hmstitcher:\n"
+        "      left-frame-offset-ns: \"18227309\"\n"
+        "      right-frame-offset-ns: \"0\"\n";
+    MadeUpRun amd = run;
+    amd.launch = merged;
+    const auto undrawn_amd = Plan(MakeGame(root, "amd", amd));
+    Check(
+        undrawn_amd.ok(),
+        "an AMD launcher's launch that drew nothing is planned: " + std::string(undrawn_amd.status().message()));
+    // The scoreboard of a fifth by two fifths of the picture, at the upper right, and a pixel more on each
+    // side; the output's size is the picture's own.
+    const std::string board = NumberText((640 - 128 - 1.0) / 640) + " 0 1 " + NumberText((144 + 1.0) / 360) +
+        "; output=unstated show-scoreboard=1 display=real position=upper-right scoreboard-scale=2.0 "
+        "scoreboard-projected-width=%10 scoreboard-projected-height=%20 team-name-bytes=24 team-icon=1";
+    Check(
+        undrawn_amd.ok() && undrawn_amd->binding.count("overlay.scoreboard") == 1 &&
+            undrawn_amd->binding.at("overlay.scoreboard") == board &&
+            undrawn_amd->binding.at("offset.left_ns") == "18227309",
+        "with its scoreboard from the canonical keys: " +
+            (undrawn_amd.ok() && undrawn_amd->binding.count("overlay.scoreboard")
+                 ? undrawn_amd->binding.at("overlay.scoreboard")
+                 : ""));
+    amd.launch = Replaced(merged, "plot_moving_boxes: false", "plot_moving_boxes: true");
+    PlanRefused(
+        MakeGame(root, "amd-drew", amd),
+        "the run drew into its own picture: the play tracker's marks (plot.plot_moving_boxes). Digits drawn there "
+        "would be read as sweater numbers; --allow-drawn-picture scans the run all the same",
+        "an AMD launcher's launch that drew by a canonical switch");
+    amd.launch = Replaced(merged, "crop_output_image: true", "crop_output_image: false");
+    Game amd_whole = MakeGame(root, "amd-whole", amd);
+    amd_whole.sources.allow_drawn_picture = true;
+    PlanRefused(
+        amd_whole,
+        "the run was launched without the Program crop (apply_camera.crop_output_image): its Program picture is the "
+        "whole canvas, turned, and no picture has been read through that mapping yet",
+        "an AMD launcher's launch without the Program crop, whatever a person allows");
   }
   {
     // A run in which nobody moves has no play to find.
@@ -700,6 +764,43 @@ void Plans(const fs::path& root) {
               "the digits of a scoreboard or of a drawing would be read as sweater numbers";
     }
     Check(warned && said, "and says so twice over: what is missing and what is assumed");
+  }
+  {
+    // A run that archived a document of another kind, here settings written out without the envelope: it is
+    // not read, whatever it says, and the scan says so and what it assumes.
+    MadeUpRun other = run;
+    other.launch =
+        "launch:\n"
+        "  start-time-ns: 171000000000\n"
+        "plot:\n"
+        "  plot_individual_player_tracking: true\n"
+        "pipeline:\n"
+        "  hmplaycropper:\n"
+        "    show-scoreboard: 1\n"
+        "    no-crop: 1\n"
+        "    plot-player-tracking: 1\n";
+    const auto plan_other = Plan(MakeGame(root, "other-kind", other));
+    Check(
+        plan_other.ok() && plan_other->overlays.size() == 1 && plan_other->binding.count("offset.left_ns") == 0 &&
+            plan_other->notes.count("allowed.drawn_picture") == 0,
+        "a launch of another kind is not read: " + std::string(plan_other.status().message()));
+    Check(
+        plan_other.ok() && plan_other->binding.count("overlay.brand") == 1 &&
+            plan_other->binding.at("overlay.brand").find("; a launch configuration of another kind") !=
+                std::string::npos,
+        "and the evidence says which it was");
+    bool warned = false, said = false;
+    for (const std::string& warning : plan_other.ok() ? plan_other->warnings : std::vector<std::string>()) {
+      warned = warned ||
+          warning ==
+              "the run archived a launch configuration of a kind a scan does not read: it is no "
+              "hstream-run-configuration-v1 with the launch's settings under `resolved`";
+      said = said ||
+          warning ==
+              "nothing says what the run drew into its picture: the brand mark's place is marked and no other, so "
+              "the digits of a scoreboard or of a drawing would be read as sweater numbers";
+    }
+    Check(warned && said, "with both warnings: what was archived and what is assumed");
   }
 }
 

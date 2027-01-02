@@ -11,21 +11,56 @@
 
 // What a scan reads in the launch configuration a run archived in its telemetry database: what the run drew
 // into its own picture, whether its Program picture is the cropped one, and what binds the run to its
-// recordings. A key the launch lacks is read as the product was before that key existed.
-// docs/shift-detection.md, "Digits the run drew".
+// recordings. docs/shift-detection.md, "Digits the run drew".
+//
+// The product's two launchers archive a document each. Both are `hstream-run-configuration-v1` with the
+// launch's settings under `resolved`, and they differ in what the cropper's section,
+// `resolved.pipeline.hmplaycropper`, says. A setting of the cropper has up to six places in that section: its
+// own key, and the same name among the section's `properties` and `private-properties`, each spelled with
+// dashes or with underscores.
+//
+// The configurator's, which the NVIDIA application archives, holds the cropper's keys as the run used them:
+// the configurator maps the canonical settings (`plot`, `apply_camera`, `rink.scoreboard`) onto that section
+// before it archives. The application reads a key of the section under either spelling and hands the cropper
+// the section's `private-properties` after its own keys, where the last entry wins. So there a switch is on
+// where a place of the section turns it on, and a canonical setting is read only for a setting that no place
+// of the section states.
+//
+// The AMD launcher's (`program/ProgramRunConfiguration`, which this reader tells by its
+// `input-layers.defaults`, as the other readers of an archived launch do) holds the settings as the layers
+// were merged. That launcher resolves what its cropper is given when it starts: for each setting it takes the
+// canonical key or one of the section's places, by rules of its own that go by the layer that wrote each. A
+// scan does not repeat that resolution. Every place counts there: a switch is on where the canonical setting
+// or a place of the section turns it on, and the scoreboard's scale, size and position are the ones that mark
+// more. So a launch whose layers contradict each other can be read as drawn, or as uncropped, where its run
+// was not. shift_overlays_test makes such documents with the launcher's own functions and holds what is read
+// of each to what the launcher hands its cropper for the same launch.
+//
+// A document of any other kind is not read. A key the launch lacks is read as the product was before that
+// key existed.
 namespace hm::shifts {
 
 struct RunLaunch {
-  // False where the run archived no configuration: every member below is then what an absent key gives.
+  // False where nothing says what the run drew: it archived no configuration, or a document of another kind
+  // (`other_kind`). Every member below is then what an absent key gives.
   bool archived = false;
-  // The Program picture is the whole canvas, turned: the run was launched without the Program crop
-  // (`resolved.pipeline.hmplaycropper.no-crop`).
+  // The run archived a document, and it is no `hstream-run-configuration-v1` with its settings under
+  // `resolved`.
+  bool other_kind = false;
+  // The document is the AMD launcher's: its cropper's section is not what the run used.
+  bool amd_launcher = false;
+  // The Program picture is the whole canvas, turned: the run was launched without the Program crop. The key
+  // that says so: the cropper's `no-crop`, as the document spells it and with the group it stands in, or the
+  // canonical `apply_camera.crop_output_image`, which is the other way round.
   bool no_crop = false;
+  std::string no_crop_key;
   // What the launch drew on its players or burnt into the picture, each as a few words with the key that
   // says so: boxes, the play tracker's marks, an analytics layer whose feature ran, a rink map.
   std::vector<std::string> drew;
   ScoreboardLaunch scoreboard;
-  // The Program output's size (`output-width`, `output-height` of the cropper); 0 where the launch states none.
+  // The Program output's size (`output-width`, `output-height` of the cropper in the configurator's
+  // document); 0 where the launch states none, and for the AMD launcher's document, which does not hold the
+  // size its run resolved.
   int output_width = 0, output_height = 0;
   // The launch keys the rectangles are made from, as one line for the evidence. It holds no team's name.
   std::string overlay_keys;

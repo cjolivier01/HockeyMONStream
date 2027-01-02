@@ -475,8 +475,8 @@ absl::StatusOr<Checked> CheckSources(
     return launch.status();
   if (launch->no_crop)
     return absl::FailedPreconditionError(
-        "the run was launched without the Program crop (no-crop): its Program picture is the whole canvas, turned, "
-        "and no picture has been read through that mapping yet");
+        "the run was launched without the Program crop (" + launch->no_crop_key +
+        "): its Program picture is the whole canvas, turned, and no picture has been read through that mapping yet");
   if (!launch->drew.empty() && !sources.allow_drawn_picture)
     return absl::FailedPreconditionError(
         "the run drew into its own picture: " + Join(launch->drew, "; ") +
@@ -749,6 +749,10 @@ absl::StatusOr<ScanPlan> PlanScan(
   }
   for (const std::string& note : header.notes)
     plan.warnings.push_back(note);
+  if (launch->other_kind)
+    plan.warnings.push_back(
+        "the run archived a launch configuration of a kind a scan does not read: it is no "
+        "hstream-run-configuration-v1 with the launch's settings under `resolved`");
   if (!launch->archived)
     plan.warnings.push_back(
         "nothing says what the run drew into its picture: the brand mark's place is marked and no other, so the "

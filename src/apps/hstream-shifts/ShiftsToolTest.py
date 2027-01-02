@@ -6250,6 +6250,30 @@ LAUNCH = ("schema: hstream-run-configuration-v1\n"
           "    hmstitcher:\n"
           "      left-frame-offset-ns: 18227309\n"
           "      right-frame-offset-ns: 0\n")
+# A launch as the AMD launcher archives it: the settings as its layers were merged, and the layers, the
+# structural defaults among them. Its cropper's section states none of the keys above: that launcher resolves
+# them from the canonical switches when it starts. Nothing drawn, the Program picture cropped, no scoreboard.
+AMD_LAUNCH = ("schema: hstream-run-configuration-v1\n"
+              "launch:\n"
+              "  start-time-ns: 171000000000\n"
+              "  first-sample-time-ns: 171000000000\n"
+              "input-layers:\n"
+              "  defaults:\n"
+              "    plot:\n"
+              "      plot_individual_player_tracking: false\n"
+              "resolved:\n"
+              "  plot:\n"
+              "    debug_play_tracker: false\n"
+              "    plot_individual_player_tracking: false\n"
+              "    plot_moving_boxes: false\n"
+              "  apply_camera:\n"
+              "    crop_output_image: true\n"
+              "  pipeline:\n"
+              "    hmplaycropper:\n"
+              "      show-scoreboard: 0\n"
+              "    hmstitcher:\n"
+              "      left-frame-offset-ns: \"18227309\"\n"
+              "      right-frame-offset-ns: \"0\"\n")
 # The Program camera of every sample, on a canvas of 2560 by 720: the picture shows it at half its size.
 CAMERA = (0.0, 0.0, 1280.0, 720.0)
 # The player whose number the pictures show, 17: he stands still. His box is placed so that the torso band,
@@ -7248,6 +7272,40 @@ def scan_launches(made):
     assert result.returncode == REFUSED and result.stdout == "", result
     assert said(result.stderr)[-1].startswith("hstream-shifts scan: the run was launched without the Program crop "
                                               "(no-crop): "), result.stderr
+    # A launch as the AMD launcher archives it says what the run drew, and whether it was cropped, by the
+    # canonical switches: each is refused as the cropper's own key is, by the switch's name, and leaves nothing.
+    for name, switch, line in (
+            ("boxes", "plot_individual_player_tracking: false\n    plot_moving_boxes",
+             "the run drew into its own picture: boxes on the tracked players "
+             "(plot.plot_individual_player_tracking). Digits drawn there would be read as sweater numbers; "
+             "--allow-drawn-picture scans the run all the same"),
+            ("debug", "debug_play_tracker: false",
+             "the run drew into its own picture: boxes on the tracked players (plot.debug_play_tracker); the play "
+             "tracker's marks (plot.debug_play_tracker). Digits drawn there would be read as sweater numbers; "
+             "--allow-drawn-picture scans the run all the same"),
+            ("whole", "crop_output_image: true",
+             "the run was launched without the Program crop (apply_camera.crop_output_image): its Program picture "
+             "is the whole canvas, turned, and no picture has been read through that mapping yet")):
+        assert AMD_LAUNCH.count(switch) == 1, switch
+        launch = AMD_LAUNCH.replace(switch, switch.replace("false", "true", 1) if name != "whole"
+                                    else "crop_output_image: false")
+        game = made.game(database=write_run(games.root / f"run-amd-{name}.db", games.schema, PICTURES, launch=launch))
+        refused(made.scan(game), line)
+        assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+    # The same launch with every switch off is scanned. It states no output size, so the brand mark is as large
+    # as it is in a picture of this size, and the run's start is its first sample's own time.
+    game = made.game(database=write_run(games.root / "run-amd.db", games.schema, PICTURES, launch=AMD_LAUNCH))
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 60, flagged=106)
+    said_only(result, scanning())
+    meta = dict(tables(evidence)["meta"])
+    assert meta["origin.source"] == "launch.first-sample-time-ns" and meta["offset.left_ns"] == "18227309", meta
+    assert [key for key in meta if key.startswith("overlay.")] == ["overlay.brand"], sorted(meta)
+    assert meta["overlay.brand"].endswith(
+        "; output=unstated show-scoreboard=0 display=real position=upper-left scoreboard-scale=unstated "
+        "scoreboard-projected-width=unstated scoreboard-projected-height=unstated team-name-bytes=24 "
+        "team-icon=1"), meta["overlay.brand"]
     # A run whose Program camera shows a part of the canvas where nobody is: its looks are stored, no picture
     # is decoded, nothing is read, and the scan says that it read no number.
     game = made.game(database=write_run(games.root / "run-away.db", games.schema, PICTURES,
@@ -7279,6 +7337,36 @@ def scan_launches(made):
     assert [key for key in meta if key.startswith("overlay.")] == ["overlay.brand"], sorted(meta)
     marked = [row[:2] for row in rows["reads"] if row[5]]
     assert len(marked) == 106 and {rows["looks"][6 * k + place][2] for k, place in marked} == {35}, marked[:4]
+    # A run that archived a document of another kind, here settings written out without the envelope: a scan
+    # does not read it, whatever it says of the cropper, and says so and what it assumes. Its start is read.
+    game = made.game(database=write_run(
+        games.root / "run-other-kind.db", games.schema, PICTURES,
+        launch=("launch:\n  start-time-ns: 171000000000\nplot:\n  plot_individual_player_tracking: true\n"
+                "pipeline:\n  hmplaycropper:\n    show-scoreboard: 1\n    no-crop: 1\n"
+                "    plot-player-tracking: 1\n")))
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 60, flagged=106)
+    assert said(result.stderr)[-2:] == [
+        "hstream-shifts scan: warning: the run archived a launch configuration of a kind a scan does not read: it "
+        "is no hstream-run-configuration-v1 with the launch's settings under `resolved`",
+        "hstream-shifts scan: warning: nothing says what the run drew into its picture: the brand mark's place is "
+        "marked and no other, so the digits of a scoreboard or of a drawing would be read as sweater numbers"], (
+            result.stderr)
+    meta = dict(tables(evidence)["meta"])
+    assert [key for key in meta if key.startswith("overlay.")] == ["overlay.brand"], sorted(meta)
+    assert meta["overlay.brand"].endswith("; a launch configuration of another kind"), meta["overlay.brand"]
+    assert "allowed.drawn_picture" not in meta and meta["origin.source"] == "launch.start-time-ns", meta
+    # A run whose list could not be written for what its launch states: a solve copies each camera's start
+    # into the list's clock under its chapter's name, and a start is a number or a time's text on one line.
+    # The scan asks the list's rules of everything it is bound to once it knows its binding, before it says
+    # that it scans: it refuses by the rule and leaves nothing.
+    game = made.game(database=write_run(
+        games.root / "run-start.db", games.schema, PICTURES,
+        launch=LAUNCH + "  stitching:\n    input_start_times:\n      GX010001.MP4: \"a\\tb\"\n"))
+    refused(made.scan(game), "a shift list cannot state this run: clock.input_start_times must give each start as "
+                             "a number or as a time's text")
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
 
 
 def stop_half_way(made, game, config, *more):

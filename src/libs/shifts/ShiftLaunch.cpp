@@ -70,8 +70,7 @@ std::string FileName(const std::string& path) {
 }
 
 // A number as a launch writes a scale: digits with a point. 0 for anything else.
-double Scale(const YAML::Node& node) {
-  const std::string text = Text(node);
+double Scale(const std::string& text) {
   double value = 0, place = 0;
   for (const char c : text) {
     if (c == '.' && place == 0) {
@@ -85,6 +84,79 @@ double Scale(const YAML::Node& node) {
   }
   return text.empty() ? 0 : place > 1 ? value / place : value;
 }
+
+// Whether a switch is plainly on: one of the words a launch writes for that. The Program crop is such a
+// switch, and a launch that states it any other way counts as one without the crop.
+bool PlainlyOn(const YAML::Node& node) {
+  if (!node.IsScalar())
+    return false;
+  const std::string text = Lower(node.Scalar());
+  return text == "1" || text == "true" || text == "yes" || text == "on" || text == "y";
+}
+
+// One place where a section of the pipeline states a setting: the key as the document spells it, with the
+// group it stands in, and its value.
+struct Stated {
+  std::string key;
+  YAML::Node value;
+};
+
+// Every place where a section states the setting `name`, which is spelled with dashes: the section's own
+// key, and the same name among its `properties` and its `private-properties`, each with dashes or with
+// underscores.
+std::vector<Stated> Places(const YAML::Node& section, const std::string& name) {
+  std::vector<Stated> places;
+  const auto among = [&](const YAML::Node& map, const char* group) {
+    if (!map.IsMap())
+      return;
+    for (const auto& entry : map) {
+      if (!entry.first.IsScalar())
+        continue;
+      std::string dashed = entry.first.Scalar();
+      std::replace(dashed.begin(), dashed.end(), '_', '-');
+      if (dashed == name)
+        places.push_back({group + entry.first.Scalar(), entry.second});
+    }
+  };
+  among(section, "");
+  among(At(section, {"properties"}), "properties.");
+  among(At(section, {"private-properties"}), "private-properties.");
+  return places;
+}
+
+// The first of the places that turns a switch on; null where none does.
+const Stated* FirstOn(const std::vector<Stated>& places) {
+  for (const Stated& place : places)
+    if (On(place.value))
+      return &place;
+  return nullptr;
+}
+
+// The texts a launch gives one setting of the scoreboard, each once, in the order of the places. A place
+// without a value is none. One whose value is no text is stated and says nothing: the empty text.
+struct Texts {
+  std::vector<std::string> values;
+  bool without_value = false;
+  void Add(const YAML::Node& node) {
+    if (!node.IsDefined())
+      return;
+    if (node.IsNull()) {
+      without_value = true;
+      return;
+    }
+    const std::string text = Text(node);
+    if (std::find(values.begin(), values.end(), text) == values.end())
+      values.push_back(text);
+  }
+  // The one text, none where the launch states none, and the texts joined where they differ: a joined text
+  // is no size and no position, and such a one is read as the widest.
+  std::string Joined() const {
+    std::string joined;
+    for (const std::string& value : values)
+      joined += (&value == &values.front() ? "" : "|") + value;
+    return joined;
+  }
+};
 
 } // namespace
 
@@ -107,15 +179,58 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
   if (!root.IsMap())
     return absl::FailedPreconditionError(
         "the run's archived launch configuration is no document, so nothing says what the run drew into its picture");
+  // The two documents this reader knows have this schema and the launch's settings under `resolved`.
+  const YAML::Node resolved = At(root, {"resolved"});
+  if (Text(At(root, {"schema"})) != "hstream-run-configuration-v1" || !resolved.IsMap()) {
+    launch.other_kind = true;
+    launch.overlay_keys = "a launch configuration of another kind";
+    return launch;
+  }
   launch.archived = true;
-  const YAML::Node cropper = At(root, {"resolved", "pipeline", "hmplaycropper"});
-  const YAML::Node analytics = At(root, {"resolved", "pipeline", "player-analytics"});
+  // The AMD launcher archives its lowest layer, the baseline with the structural file's settings, as
+  // `input-layers.defaults`. The configurator archives a `baseline` there and no `defaults`.
+  launch.amd_launcher = At(root, {"input-layers", "defaults"}).IsMap();
+  const YAML::Node cropper = At(resolved, {"pipeline", "hmplaycropper"});
+  const YAML::Node analytics = At(resolved, {"pipeline", "player-analytics"});
+  // A canonical setting counts beside the cropper's places in the AMD launcher's document, where that launcher
+  // chooses between them when it starts, and in either document for a setting that no place states.
+  const auto canonical_counts = [&](const std::vector<Stated>& places) {
+    return launch.amd_launcher || places.empty();
+  };
 
-  launch.no_crop = On(At(cropper, {"no-crop"}));
-  if (On(At(cropper, {"plot-player-tracking"})))
-    launch.drew.push_back("boxes on the tracked players (plot-player-tracking)");
-  if (On(At(cropper, {"plot-play-tracking"})))
-    launch.drew.push_back("the play tracker's marks (plot-play-tracking)");
+  const std::vector<Stated> crop = Places(cropper, "no-crop");
+  if (const Stated* on = FirstOn(crop)) {
+    launch.no_crop = true;
+    launch.no_crop_key = on->key;
+  } else if (const YAML::Node cropped = At(resolved, {"apply_camera", "crop_output_image"});
+             canonical_counts(crop) && cropped.IsDefined() && !PlainlyOn(cropped)) {
+    launch.no_crop = true;
+    launch.no_crop_key = "apply_camera.crop_output_image";
+  }
+  // The players' boxes and the play tracker's marks, each by the cropper's switch for it. Two canonical
+  // switches map onto each switch.
+  struct Drawing {
+    const char* what;
+    const char* name;
+    const char* canonical[2];
+  };
+  for (const Drawing& drawing :
+       {Drawing{
+            "boxes on the tracked players",
+            "plot-player-tracking",
+            {"debug_play_tracker", "plot_individual_player_tracking"}},
+        Drawing{"the play tracker's marks", "plot-play-tracking", {"debug_play_tracker", "plot_moving_boxes"}}}) {
+    const std::vector<Stated> places = Places(cropper, drawing.name);
+    std::string key;
+    if (const Stated* on = FirstOn(places))
+      key = on->key;
+    else if (canonical_counts(places))
+      for (const char* canonical : drawing.canonical)
+        if (key.empty() && On(At(resolved, {"plot", canonical})))
+          key = std::string("plot.") + canonical;
+    if (!key.empty())
+      launch.drew.push_back(std::string(drawing.what) + " (" + key + ")");
+  }
   // An analytics layer is drawn only where its feature runs.
   for (const auto& [feature, layer] :
        {std::pair{"pose", "draw-pose"},
@@ -124,18 +239,52 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
         std::pair{"team", "draw-teams"}})
     if (On(At(analytics, {feature, "enable"})) && On(At(analytics, {layer})))
       launch.drew.push_back(std::string("labels of the ") + feature + " analytics (player-analytics." + layer + ")");
-  if (On(At(root, {"resolved", "output", "rink-map", "enable"})))
+  if (On(At(resolved, {"output", "rink-map", "enable"})))
     launch.drew.push_back("a rink map burnt into the picture (output.rink-map.enable)");
+  // The sample application's own drawing element stands before the sinks and draws every object's box and
+  // label.
+  if (On(At(resolved, {"pipeline", "osd", "enable"})))
+    launch.drew.push_back("the boxes and labels of the application's drawing element (pipeline.osd.enable)");
+  // A launch can hand the cropper its private settings as one text (`properties.plugin-private-config`, in
+  // the NVIDIA application), which then stands in place of every key above. This reader does not take such a
+  // text apart, wherever in the section it stands: what is not plainly off was drawn.
+  for (const Stated& text : Places(cropper, "plugin-private-config"))
+    if (!text.value.IsNull()) {
+      launch.drew.push_back(
+          "whatever the cropper's settings say as one text, which a scan does not read (" + text.key + ")");
+      break;
+    }
 
   ScoreboardLaunch& board = launch.scoreboard;
-  board.shown = On(At(cropper, {"show-scoreboard"}));
-  board.projected_width = Text(At(cropper, {"scoreboard-projected-width"}));
-  board.projected_height = Text(At(cropper, {"scoreboard-projected-height"}));
-  const YAML::Node scale = At(cropper, {"scoreboard-scale"});
-  board.scale = scale.IsDefined() ? Scale(scale) : 1.0;
-  const YAML::Node settings = At(root, {"resolved", "rink", "scoreboard"});
-  if (const YAML::Node position = At(settings, {"position"}); position.IsDefined())
-    board.position = Text(position);
+  board.shown = FirstOn(Places(cropper, "show-scoreboard")) != nullptr;
+  const YAML::Node settings = At(resolved, {"rink", "scoreboard"});
+  // What the launch gives one of the scoreboard's settings: the cropper's places, the canonical key where it
+  // counts, and, where one of them has no value in the AMD launcher's document, the structural defaults'
+  // canonical key, which is what that launcher takes for a setting without a value.
+  const auto stated = [&](const char* name, const char* canonical) {
+    Texts texts;
+    const std::vector<Stated> places = Places(cropper, name);
+    for (const Stated& place : places)
+      texts.Add(place.value);
+    if (canonical_counts(places))
+      texts.Add(At(settings, {canonical}));
+    if (launch.amd_launcher && texts.without_value)
+      texts.Add(At(root, {"input-layers", "defaults", "rink", "scoreboard", canonical}));
+    return texts;
+  };
+  board.projected_width = stated("scoreboard-projected-width", "projected_width").Joined();
+  board.projected_height = stated("scoreboard-projected-height", "projected_height").Joined();
+  // The largest scale the launch states: 1 where it states none.
+  const Texts scales = stated("scoreboard-scale", "scoreboard_scale");
+  std::string scale_text = "unstated";
+  board.scale = 1.0;
+  for (const std::string& value : scales.values)
+    if (&value == &scales.values.front() || Scale(value) > board.scale) {
+      board.scale = Scale(value);
+      scale_text = value;
+    }
+  if (const Texts positions = stated("scoreboard-position", "position"); !positions.values.empty())
+    board.position = positions.Joined();
   if (const YAML::Node display = At(settings, {"display"}); display.IsDefined())
     board.display = Text(display);
   // The names widen a generated scoreboard. Without them it is taken at its widest.
@@ -145,8 +294,9 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
     board.team_icon = !Text(At(settings, {"teams", "home", "icon"})).empty() ||
         !Text(At(settings, {"teams", "away", "icon"})).empty();
   }
+  // The AMD launcher resolves its output's size when it starts, and its document does not hold it.
   const auto width = Whole(At(cropper, {"output-width"})), height = Whole(At(cropper, {"output-height"}));
-  if (width && height && *width > 0 && *height > 0 && *width <= 65536 && *height <= 65536) {
+  if (!launch.amd_launcher && width && height && *width > 0 && *height > 0 && *width <= 65536 && *height <= 65536) {
     launch.output_width = static_cast<int>(*width);
     launch.output_height = static_cast<int>(*height);
   }
@@ -154,13 +304,13 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
       (launch.output_width ? std::to_string(launch.output_width) + "x" + std::to_string(launch.output_height)
                            : std::string("unstated")) +
       " show-scoreboard=" + (board.shown ? "1" : "0") + " display=" + board.display + " position=" + board.position +
-      " scoreboard-scale=" + (scale.IsDefined() ? Text(scale) : std::string("unstated")) +
+      " scoreboard-scale=" + scale_text +
       " scoreboard-projected-width=" + (board.projected_width.empty() ? "unstated" : board.projected_width) +
       " scoreboard-projected-height=" + (board.projected_height.empty() ? "unstated" : board.projected_height) +
       " team-name-bytes=" + std::to_string(board.longest_team_name) + " team-icon=" + (board.team_icon ? "1" : "0");
 
   // The detector: the inference file the launch names, and that file as the launch archived it.
-  const YAML::Node detector = At(root, {"resolved", "pipeline", "primary-gie"});
+  const YAML::Node detector = At(resolved, {"pipeline", "primary-gie"});
   const std::string inference = Text(At(detector, {"config-file"}));
   const std::string engine = Text(At(detector, {"model-engine-file"}));
   launch.bf16_detector = Lower(FileName(inference)).find("bf16") != std::string::npos ||
@@ -183,16 +333,16 @@ absl::StatusOr<RunLaunch> ReadRunLaunch(const std::string& text) {
     }
   }
 
-  const YAML::Node stitcher = At(root, {"resolved", "pipeline", "hmstitcher"});
+  const YAML::Node stitcher = At(resolved, {"pipeline", "hmstitcher"});
   launch.offset_left_ns = Whole(At(stitcher, {"left-frame-offset-ns"}));
   launch.offset_right_ns = Whole(At(stitcher, {"right-frame-offset-ns"}));
-  const YAML::Node starts = At(root, {"resolved", "stitching", "input_start_times"});
+  const YAML::Node starts = At(resolved, {"stitching", "input_start_times"});
   if (starts.IsMap())
     for (const auto& entry : starts)
       if (entry.first.IsScalar() && entry.second.IsScalar())
         launch.source_starts.emplace_back(FileName(entry.first.Scalar()), entry.second.Scalar());
   const auto first = [&](const char* side) {
-    const YAML::Node chapters = At(root, {"resolved", "game", "videos", side});
+    const YAML::Node chapters = At(resolved, {"game", "videos", side});
     return chapters.IsSequence() && chapters.size() > 0 ? FileName(Text(chapters[0])) : std::string();
   };
   launch.first_chapter_left = first("left");

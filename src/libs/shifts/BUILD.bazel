@@ -759,21 +759,40 @@ cc_library(
 )
 
 # The rectangles are bounds stated from numbers; the test draws what they bound with draw_display, which the
-# library itself does not link, and reads a launch key by key.
+# library itself does not link, and reads a launch key by key. The AMD launcher's document is made here by that
+# launcher's own functions, from the shipped baseline and the two structural files an AMD run starts from, and
+# what the scan reads of it is held to what the launcher's resolvers hand the cropper: the libraries of
+# //src/libs/program are the test's alone too.
 cc_test(
     name = "shift_overlays_test",
     size = "small",
     srcs = ["ShiftOverlaysTest.cpp"],
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:amd_streaming_archive.yaml)",
+    ],
+    data = [
+        "//configs:amd_streaming_archive.yaml",
+        "//configs:baseline.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+    ],
     deps = [
         ":launch",
         ":overlays",
+        "//src/libs/common:config_layers",
         "//src/libs/draw_display:analytics_overlay",
         "//src/libs/draw_display:analytics_overlay_atlas",
         "//src/libs/draw_display:scorebug",
         "//src/libs/draw_display:watermark",
+        "//src/libs/program:diagnostic_drawing",
+        "//src/libs/program:output_config",
+        "//src/libs/program:run_configuration",
+        "//src/libs/program:scoreboard_cropper_properties",
         "//src/libs/scoreboard:placement",
         "//src/libs/scoreboard:reading_fields",
         "//src/libs/scoreboard:teams",
+        "@yaml-cpp",
     ],
 )
 

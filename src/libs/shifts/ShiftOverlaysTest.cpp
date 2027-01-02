@@ -1,18 +1,26 @@
 // What a run drew into its own picture. The rectangles are bounds stated from numbers, so the test draws
 // what they bound: the brand mark and the generated scoreboard as draw_display draws them, alone and beside a
 // real board, over a table of sizes, scales, names and positions, and holds every command inside. And what a
-// launch says, key by key, with each key that is absent.
+// launch says, key by key, with each key that is absent, in each of the two documents a run archives: the
+// configurator's, as text, and the AMD launcher's, which that launcher's own functions make here and whose
+// reading is held to what the same launcher hands its cropper for the launch.
 #include "hstream/src/libs/shifts/ShiftOverlays.h"
 
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/draw_display/Scorebug.h"
 #include "hstream/src/libs/draw_display/Watermark.h"
+#include "hstream/src/libs/program/ProgramDiagnosticDrawing.h"
+#include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramRunConfiguration.h"
+#include "hstream/src/libs/program/ScoreboardCropperProperties.h"
 #include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/shifts/ShiftLaunch.h"
 
@@ -466,19 +474,38 @@ referenced-files:
         num-detected-classes: 3
 )yaml";
 
-// The launch with one piece replaced.
-RunLaunch Changed(const std::string& from, const std::string& to) {
+// The launch with pieces replaced, each where it first stands.
+std::string Edited(const std::vector<std::pair<std::string, std::string>>& edits) {
   std::string text = kLaunch;
-  const size_t at = text.find(from);
-  if (at == std::string::npos) {
-    ++failures;
-    std::cerr << "FAIL: the test's launch has no `" << from << "`\n";
-    return {};
+  for (const auto& [from, to] : edits) {
+    const size_t at = text.find(from);
+    if (at == std::string::npos) {
+      ++failures;
+      std::cerr << "FAIL: the test's launch has no `" << from << "`\n";
+      continue;
+    }
+    text.replace(at, from.size(), to);
   }
-  text.replace(at, from.size(), to);
+  return text;
+}
+
+RunLaunch Read(const std::string& text) {
   const auto launch = ReadRunLaunch(text);
   Check(launch.ok(), "the changed launch is read: " + std::string(launch.status().message()));
   return launch.ok() ? *launch : RunLaunch{};
+}
+
+// The launch with one piece replaced.
+RunLaunch Changed(const std::string& from, const std::string& to) {
+  return Read(Edited({{from, to}}));
+}
+
+// What a launch drew, each thing with a bar after it.
+std::string Drew(const RunLaunch& launch) {
+  std::string all;
+  for (const std::string& what : launch.drew)
+    all += what + "|";
+  return all;
 }
 
 void Launches() {
@@ -487,6 +514,7 @@ void Launches() {
   if (!launch.ok())
     return;
   Check(launch->archived && !launch->no_crop && launch->drew.empty(), "it drew nothing on its players");
+  Check(!launch->other_kind && !launch->amd_launcher, "and it is the configurator's document");
   Check(launch->scoreboard.shown && launch->scoreboard.display == "both", "it shows both scoreboards");
   Check(launch->scoreboard.position == "upper-right" && launch->scoreboard.scale == 1.5, "at the upper right, scaled");
   Check(
@@ -552,13 +580,7 @@ void Launches() {
   Check(largest.output_width == 65536 && largest.output_height == 65536, "the largest output a launch states");
 
   // What a launch drew, each by its key.
-  const auto drew = [](const std::string& from, const std::string& to) {
-    const RunLaunch changed = Changed(from, to);
-    std::string all;
-    for (const std::string& what : changed.drew)
-      all += what + "|";
-    return all;
-  };
+  const auto drew = [](const std::string& from, const std::string& to) { return Drew(Changed(from, to)); };
   Check(
       drew("plot-player-tracking: 0", "plot-player-tracking: 1") ==
           "boxes on the tracked players (plot-player-tracking)|",
@@ -594,8 +616,104 @@ void Launches() {
   Check(drew("plot-player-tracking: 0", "plot-player-tracking: False") == "", "and so is False");
   Check(drew("plot-player-tracking: 0", "plot-player-tracking:") == "", "a key without a value is off");
   Check(drew("plot-player-tracking: 0", "plot-player-tracking: \"\"") == "", "and so is one whose value is no text");
-  Check(Changed("no-crop: 0", "no-crop: 1").no_crop, "a launch without the Program crop");
-  Check(!Changed("no-crop: 0", "no-crop: false").no_crop, "and one with it");
+  const RunLaunch uncropped = Changed("no-crop: 0", "no-crop: 1");
+  Check(uncropped.no_crop && uncropped.no_crop_key == "no-crop", "a launch without the Program crop, by its key");
+  const RunLaunch cropped = Changed("no-crop: 0", "no-crop: false");
+  Check(!cropped.no_crop && cropped.no_crop_key.empty(), "and one with it");
+
+  // The cropper's other places. The application reads a key of the section under either spelling and hands
+  // the cropper the section's private properties after its own keys, where the last entry wins: a switch that
+  // one of those places turns on is on, and the place is named as the launch spells it.
+  const std::string after = "      no-crop: 0\n";
+  Check(
+      drew(after, after + "      private-properties:\n        plot-player-tracking: 1\n") ==
+          "boxes on the tracked players (private-properties.plot-player-tracking)|",
+      "boxes by the cropper's private properties");
+  Check(
+      drew(after, after + "      private-properties:\n        plot_play_tracking: true\n") ==
+          "the play tracker's marks (private-properties.plot_play_tracking)|",
+      "the marks by a private property spelled with underscores");
+  Check(
+      drew(after, after + "      plot_player_tracking: 1\n") == "boxes on the tracked players (plot_player_tracking)|",
+      "boxes by the cropper's own key spelled with underscores, beside the one with dashes that is off");
+  Check(
+      drew(after, after + "      properties:\n        plot-player-tracking: 1\n") ==
+          "boxes on the tracked players (properties.plot-player-tracking)|",
+      "boxes by the cropper's typed properties");
+  Check(
+      drew(after, after + "      private-properties:\n        plot-player-tracking: 0\n        no_crop: 0\n") == "",
+      "private properties that are off");
+  const RunLaunch private_crop = Changed(after, after + "      private-properties:\n        no_crop: 1\n");
+  Check(
+      private_crop.no_crop && private_crop.no_crop_key == "private-properties.no_crop",
+      "no crop by a private property: " + private_crop.no_crop_key);
+  Check(
+      Changed(
+          "      show-scoreboard: 1\n",
+          "      show-scoreboard: 0\n      private-properties:\n        show_scoreboard: 1\n")
+          .scoreboard.shown,
+      "a scoreboard that a private property shows");
+  // The sample application's own drawing element, which the shipped structural file leaves off, and a cropper
+  // that is handed its private settings as one text, which stands in place of every key.
+  const std::string stitcher = "    hmstitcher:\n";
+  Check(
+      drew(stitcher, "    osd:\n      enable: 1\n" + stitcher) ==
+          "the boxes and labels of the application's drawing element (pipeline.osd.enable)|",
+      "the application's drawing element");
+  Check(drew(stitcher, "    osd:\n      enable: 0\n" + stitcher) == "", "and the same element switched off");
+  Check(
+      drew(after, after + "      properties:\n        plugin_private_config: show=0;plot-player-tracking=1\n") ==
+          "whatever the cropper's settings say as one text, which a scan does not read "
+          "(properties.plugin_private_config)|",
+      "a cropper whose settings are one text");
+  Check(
+      drew(after, after + "      properties:\n        plugin-private-config:\n") == "",
+      "a text that is not there is none");
+
+  // The canonical switches. In the configurator's document the cropper's own key is the mapping's result, so
+  // a canonical switch beside it says nothing more.
+  const std::string output = "  output:\n";
+  const std::string canonical =
+      "  plot:\n    debug_play_tracker: false\n    plot_individual_player_tracking: true\n"
+      "    plot_moving_boxes: true\n  apply_camera:\n    crop_output_image: false\n";
+  const RunLaunch beside = Changed(output, canonical + output);
+  Check(beside.drew.empty() && !beside.no_crop, "canonical switches beside the cropper's own keys: " + Drew(beside));
+  // A key that no place of the cropper states is read from them.
+  const std::string drawing_keys = "      plot-play-tracking: 0\n      plot-player-tracking: 0\n";
+  const RunLaunch unmapped = Read(Edited({{output, canonical + output}, {drawing_keys, ""}, {after, ""}}));
+  Check(
+      Drew(unmapped) ==
+          "boxes on the tracked players (plot.plot_individual_player_tracking)|the play tracker's marks "
+          "(plot.plot_moving_boxes)|",
+      "the canonical switches where the cropper states neither key: " + Drew(unmapped));
+  Check(
+      unmapped.no_crop && unmapped.no_crop_key == "apply_camera.crop_output_image",
+      "and the canonical crop, which is the other way round: " + unmapped.no_crop_key);
+  const RunLaunch debugged = Read(Edited(
+      {{output,
+        "  plot:\n    debug_play_tracker: true\n    plot_individual_player_tracking: false\n"
+        "    plot_moving_boxes: false\n" +
+            output},
+       {drawing_keys, ""}}));
+  Check(
+      Drew(debugged) ==
+          "boxes on the tracked players (plot.debug_play_tracker)|the play tracker's marks (plot.debug_play_tracker)|",
+      "the debug switch draws both: " + Drew(debugged));
+  const RunLaunch one_stated =
+      Read(Edited({{output, canonical + output}, {drawing_keys, "      plot-player-tracking: 0\n"}}));
+  Check(
+      Drew(one_stated) == "the play tracker's marks (plot.plot_moving_boxes)|",
+      "a key the cropper states stands, and the one it does not state is read: " + Drew(one_stated));
+  // The crop is on where its canonical switch is plainly on; stated any other way, the picture counts as the
+  // whole canvas.
+  const auto canonical_crop = [&](const std::string& value) {
+    return Read(Edited({{output, "  apply_camera:\n    crop_output_image: " + value + "\n" + output}, {after, ""}}));
+  };
+  for (const char* on : {"true", "True", "yes", "on", "1", "y"})
+    Check(!canonical_crop(on).no_crop, std::string("a canonical crop of `") + on + "` crops");
+  for (const char* off : {"false", "False", "no", "off", "0", "n", "maybe", "[true]", ""})
+    Check(canonical_crop(off).no_crop, std::string("a canonical crop of `") + off + "` does not");
+  Check(!Changed(after, "").no_crop, "a launch that states the crop nowhere is cropped");
 
   // The detector.
   Check(Changed("detector_fp16.engine", "detector_BF16.engine").bf16_detector, "a BF16 engine by its name");
@@ -636,6 +754,55 @@ void Launches() {
       Changed("      scoreboard-projected-width: \"%10\"\n", "")
               .overlay_keys.find(" scoreboard-projected-width=unstated ") != std::string::npos,
       "a projected width that is not stated");
+  // The scoreboard's settings in the cropper's other places. Where two places differ, the one that marks
+  // more is taken: the larger scale, and for a size or a position a text that is neither, which is read as
+  // the whole width or height and the whole top.
+  const std::string scale = "      scoreboard-scale: 1.5\n";
+  const RunLaunch two_scales = Changed(scale, scale + "      private-properties:\n        scoreboard_scale: 2.5\n");
+  Check(
+      two_scales.scoreboard.scale == 2.5 && two_scales.overlay_keys.find(" scoreboard-scale=2.5 ") != std::string::npos,
+      "the larger of two scales: " + two_scales.overlay_keys);
+  const RunLaunch smaller = Changed(scale, scale + "      private-properties:\n        scoreboard-scale: 0.5\n");
+  Check(
+      smaller.scoreboard.scale == 1.5 && smaller.overlay_keys.find(" scoreboard-scale=1.5 ") != std::string::npos,
+      "and not the smaller: " + smaller.overlay_keys);
+  const std::string width = "      scoreboard-projected-width: \"%10\"\n";
+  const RunLaunch two_widths =
+      Changed(width, width + "      private-properties:\n        scoreboard-projected-width: 400\n");
+  const auto widest = LaunchRectangles(two_widths, 3840, 2160);
+  Check(
+      two_widths.scoreboard.projected_width == "%10|400" && widest.size() == 2 && widest[1].left == 0.0 &&
+          widest[1].right == 1.0,
+      "two widths that differ are the whole width: " + two_widths.overlay_keys);
+  const RunLaunch same_width =
+      Changed(width, width + "      private-properties:\n        scoreboard_projected_width: \"%10\"\n");
+  Check(same_width.scoreboard.projected_width == "%10", "two places that state one width state it");
+  // The cropper's own position is what the run used; the canonical one is read where the cropper states none.
+  const RunLaunch placed = Changed(scale, scale + "      scoreboard-position: upper-center\n");
+  Check(placed.scoreboard.position == "upper-center", "the cropper's own position: " + placed.scoreboard.position);
+  const RunLaunch two_places = Changed(
+      scale,
+      scale +
+          "      scoreboard-position: upper-center\n      private-properties:\n"
+          "        scoreboard_position: upper-left\n");
+  const auto top = LaunchRectangles(two_places, 3840, 2160);
+  Check(
+      two_places.scoreboard.position == "upper-center|upper-left" && top.size() == 2 && top[1].left == 0.0 &&
+          top[1].right == 1.0,
+      "two positions that differ are the whole top: " + two_places.overlay_keys);
+  // The canonical scale and sizes are read where the cropper states none, and not beside its own.
+  const std::string canonical_board =
+      "      position: upper-right\n      scoreboard_scale: 0.75\n      projected_width: \"%30\"\n";
+  const RunLaunch board_beside = Changed("      position: upper-right\n", canonical_board);
+  Check(
+      board_beside.scoreboard.scale == 1.5 && board_beside.scoreboard.projected_width == "%10",
+      "canonical scoreboard settings beside the cropper's own");
+  const RunLaunch board_alone =
+      Read(Edited({{"      position: upper-right\n", canonical_board}, {scale, ""}, {width, ""}}));
+  Check(
+      board_alone.scoreboard.scale == 0.75 && board_alone.scoreboard.projected_width == "%30" &&
+          board_alone.scoreboard.projected_height == "%20",
+      "canonical scoreboard settings where the cropper states none: " + board_alone.overlay_keys);
   const RunLaunch no_offsets =
       Changed("      left-frame-offset-ns: 18227309\n      right-frame-offset-ns: \"0\"\n", "      x: 1\n");
   Check(!no_offsets.offset_left_ns && !no_offsets.offset_right_ns, "without offsets: none");
@@ -752,13 +919,34 @@ void Launches() {
           nothing->overlay_keys == "no launch archived",
       "a run that archived no launch: every key absent");
   Check(nothing.ok() && LaunchRectangles(*nothing, 3840, 2160).size() == 1, "which leaves the brand mark");
+  Check(nothing.ok() && !nothing->other_kind && !nothing->amd_launcher, "and is no document of any kind");
   // A launch whose keys stand under what is no map states none of them.
-  for (const char* text : {"resolved: 7\n", "resolved:\n  pipeline: none\n", "resolved:\n  pipeline: [a, b]\n"}) {
-    const auto stated = ReadRunLaunch(text);
+  for (const char* settings : {"resolved:\n  pipeline: none\n", "resolved:\n  pipeline: [a, b]\n", "resolved: {}\n"}) {
+    const auto stated = ReadRunLaunch(std::string("schema: hstream-run-configuration-v1\n") + settings);
     Check(
-        stated.ok() && stated->archived && !stated->scoreboard.shown && stated->drew.empty() && !stated->no_crop &&
-            stated->output_width == 0 && !stated->offset_left_ns,
-        std::string("a launch that is `") + text + "` states nothing: " + std::string(stated.status().message()));
+        stated.ok() && stated->archived && !stated->other_kind && !stated->scoreboard.shown && stated->drew.empty() &&
+            !stated->no_crop && stated->output_width == 0 && !stated->offset_left_ns,
+        std::string("a launch whose settings are `") + settings +
+            "` states nothing: " + std::string(stated.status().message()));
+  }
+  // A document of another kind is not read, whatever it says: one without the schema, one of another schema,
+  // one whose settings are no map, and settings written out without the envelope.
+  for (const char* text :
+       {"resolved:\n  pipeline:\n    hmplaycropper:\n      plot-player-tracking: 1\n      no-crop: 1\n"
+        "      show-scoreboard: 1\n    hmstitcher:\n      left-frame-offset-ns: 5\n",
+        "schema: hstream-run-configuration-v2\nresolved:\n  pipeline:\n    hmplaycropper:\n      no-crop: 1\n",
+        "schema: [hstream-run-configuration-v1]\nresolved:\n  plot:\n    debug_play_tracker: true\n",
+        "schema: hstream-run-configuration-v1\nresolved: 7\n",
+        "schema: hstream-run-configuration-v1\n",
+        "game:\n  videos:\n    left: [a.mp4]\nplot:\n  plot_individual_player_tracking: true\n"
+        "apply_camera:\n  crop_output_image: false\n"}) {
+    const auto other = ReadRunLaunch(text);
+    Check(
+        other.ok() && other->other_kind && !other->archived && !other->amd_launcher && other->drew.empty() &&
+            !other->no_crop && !other->scoreboard.shown && !other->offset_left_ns &&
+            other->overlay_keys == "a launch configuration of another kind" &&
+            LaunchRectangles(*other, 3840, 2160).size() == 1,
+        std::string("a document of another kind is not read: `") + text + "`");
   }
   const auto broken = ReadRunLaunch("a: [1,");
   Check(
@@ -776,15 +964,330 @@ void Launches() {
       "and so is one that is no document: " + std::string(list.status().message()));
 }
 
+// ---- The AMD launcher's document.
+
+// The entries of an element's private settings as a launcher writes them, `;key=value`: a key's last entry.
+std::map<std::string, std::string> Entries(const std::string& text) {
+  std::map<std::string, std::string> entries;
+  size_t at = 0;
+  while (at < text.size()) {
+    const size_t end = std::min(text.find(';', at), text.size());
+    const std::string entry = text.substr(at, end - at);
+    if (const size_t equals = entry.find('='); equals != std::string::npos)
+      entries[entry.substr(0, equals)] = entry.substr(equals + 1);
+    at = end + 1;
+  }
+  return entries;
+}
+
+// The settings of one launch: the user's, the game's beside its videos, and the launch's options.
+struct Layers {
+  std::string user, game;
+  std::vector<std::string> options;
+};
+
+// One launch as the AMD launcher resolves it, by that launcher's own functions, and as a scan reads the
+// document the launcher archives for it.
+struct AmdLaunch {
+  // The launcher takes the launch: its three resolvers resolve it.
+  bool taken = false;
+  // What its cropper is handed: the players' boxes, the play tracking, no crop, and the scoreboard's entries.
+  bool boxes = false, marks = false, whole = false;
+  std::map<std::string, std::string> board;
+  // The Program output's size.
+  int width = 0, height = 0;
+  // What a scan reads.
+  RunLaunch read;
+  // The two as words: B for boxes, M for the marks, W for the whole canvas.
+  std::string Handed() const {
+    return std::string(boxes ? "B" : "-") + (marks ? "M" : "-") + (whole ? "W" : "-");
+  }
+  std::string Scanned() const {
+    const std::string drew = Drew(read);
+    return std::string(drew.find("boxes on the tracked players (") != std::string::npos ? "B" : "-") +
+        (drew.find("the play tracker's marks (") != std::string::npos ? "M" : "-") + (read.no_crop ? "W" : "-");
+  }
+};
+
+AmdLaunch Launched(const YAML::Node& baseline, const YAML::Node& structural, const Layers& layers) {
+  AmdLaunch launch;
+  const std::string game = "{game: {videos: {left: [/recordings/game-a/LEFT0001.MP4], right: [RIGHT0001.MP4]}}" +
+      (layers.game.empty() ? "" : ", " + layers.game) + "}";
+  const auto config = hm::config::ResolveProgramConfiguration(
+      baseline,
+      YAML::Load(layers.user.empty() ? "{}" : "{" + layers.user + "}"),
+      YAML::Load(game),
+      structural,
+      layers.options);
+  Check(config.ok(), "the launch's settings resolve: " + config.status().ToString());
+  if (!config.ok())
+    return launch;
+  const auto drawing = hm::program::ResolveProgramDiagnosticDrawing(*config);
+  const auto output = hm::program::ResolveProgramOutputConfig(*config);
+  if (drawing.ok() && output.ok()) {
+    const auto board =
+        hm::program::ResolveScoreboardCropperProperties(*config, "/games/game-a", output->width, output->height);
+    if (board.ok()) {
+      launch.taken = true;
+      // As program/StreamingProgram.cpp hands them to the cropper.
+      const auto cropper = Entries(hm::program::DrawingProperties(*drawing).cropper);
+      launch.boxes = cropper.count("plot-player-tracking") != 0 && cropper.at("plot-player-tracking") == "1";
+      launch.marks = cropper.count("plot-play-tracking") != 0 && cropper.at("plot-play-tracking") == "1";
+      launch.whole = output->render.no_crop;
+      launch.board = Entries(board->text);
+      launch.width = output->width;
+      launch.height = output->height;
+    }
+  }
+  // The archive, as src/apps/hstream-cli/AmdPipelineApp.cpp makes it, and its text, which is what a run stores.
+  hm::program::ProgramRunRecord record;
+  record.start_ns = 171000000000;
+  record.camera_start_ns = {18227309, 0};
+  record.telemetry_directory = "/telemetry";
+  record.application_file = "/configs/structural.yaml";
+  record.camera_file = "/configs/camera.yaml";
+  record.inference_file = "/configs/detector.yaml";
+  const YAML::Node archive = hm::program::ProgramRunConfiguration(*config, YAML::Load(game), record);
+  launch.read = Read(YAML::Dump(archive) + "\n");
+  return launch;
+}
+
+// What a scan reads of a launch is no less than what the launcher hands its cropper for it: a thing the
+// cropper is told to draw is read as drawn, a cropper without the crop as one, and the scoreboard the cropper
+// is given lies inside the rectangle a scan marks.
+void Bounds(const std::string& name, const AmdLaunch& launch) {
+  const RunLaunch& read = launch.read;
+  Check(read.archived && read.amd_launcher && !read.other_kind, name + ": it is read as the AMD launcher's document");
+  Check(read.output_width == 0 && read.output_height == 0, name + ": the output's size is not taken from it");
+  Check(
+      read.offset_left_ns == 18227309 && read.offset_right_ns == 0 && read.first_chapter_left == "LEFT0001.MP4" &&
+          read.first_chapter_right == "RIGHT0001.MP4",
+      name + ": the offsets, written as text, and the first chapters");
+  if (!launch.taken)
+    return;
+  const std::string handed = launch.Handed(), scanned = launch.Scanned();
+  for (size_t i = 0; i < handed.size(); ++i)
+    Check(
+        handed[i] == '-' || scanned[i] == handed[i],
+        name + ": the cropper is handed " + handed + " and a scan reads " + scanned);
+  const auto shown = launch.board.find("show-scoreboard");
+  if (shown == launch.board.end() || shown->second != "1")
+    return;
+  Check(read.scoreboard.shown, name + ": the cropper shows a scoreboard, and a scan reads one");
+  // The rectangle of what the cropper is handed lies inside the one a scan marks. The display and the team
+  // names are read from the same keys by both.
+  ScoreboardLaunch given = read.scoreboard;
+  given.position = launch.board.at("scoreboard-position");
+  given.scale = std::stod(launch.board.at("scoreboard-scale"));
+  given.projected_width = launch.board.at("scoreboard-projected-width");
+  given.projected_height = launch.board.at("scoreboard-projected-height");
+  const auto marked = LaunchRectangles(read, launch.width, launch.height);
+  for (const OverlayRectangle& drawn : ScoreboardRectangles(given, launch.width, launch.height)) {
+    bool inside = false;
+    for (const OverlayRectangle& rectangle : marked)
+      inside = inside ||
+          (rectangle.name == drawn.name && rectangle.left <= drawn.left && rectangle.right >= drawn.right &&
+           rectangle.top <= drawn.top && rectangle.bottom >= drawn.bottom);
+    Check(
+        inside,
+        name + ": the scoreboard the cropper is handed (" + given.position + ", scale " +
+            launch.board.at("scoreboard-scale") + ", " + given.projected_width + " by " + given.projected_height +
+            ") lies inside what a scan marks: " + read.overlay_keys);
+  }
+}
+
+void AmdLauncher(const YAML::Node& baseline, const YAML::Node& structural, const YAML::Node& streaming) {
+  const std::string cropper = "pipeline.hmplaycropper.";
+  const auto in_cropper = [](const std::string& keys) { return "pipeline: {hmplaycropper: {" + keys + "}}"; };
+  // Each launch with what the launcher hands its cropper and what a scan reads: boxes, marks, whole canvas.
+  struct Row {
+    const char* name;
+    Layers layers;
+    const char* handed;
+    const char* scanned;
+  };
+  const Row rows[] = {
+      {"the shipped settings", {}, "---", "---"},
+      // The canonical switches, in each layer.
+      {"the players' switch as an option", {"", "", {"plot.plot_individual_player_tracking=true"}}, "B--", "B--"},
+      {"the debug switch in the user's settings", {"plot: {debug_play_tracker: true}", "", {}}, "BM-", "BM-"},
+      {"the moving boxes switch in the game", {"", "plot: {plot_moving_boxes: true}", {}}, "-M-", "-M-"},
+      {"a switch the game turns off again",
+       {"plot: {plot_individual_player_tracking: true}", "plot: {plot_individual_player_tracking: false}", {}},
+       "---",
+       "---"},
+      // The cropper's own key, and the same name among its private properties.
+      {"the cropper's own key as an option", {"", "", {cropper + "plot-player-tracking=1"}}, "B--", "B--"},
+      {"the cropper's own key in the game", {"", in_cropper("plot-play-tracking: true"), {}}, "-M-", "-M-"},
+      {"a private property in the game",
+       {"", in_cropper("private-properties: {plot-player-tracking: 1}"), {}},
+       "B--",
+       "B--"},
+      // Two places that differ. The launcher takes one by the layers that wrote them; a scan does not
+      // resolve the layers again and takes the one that is on.
+      {"the own key off in the game, the switch on as an option",
+       {"", in_cropper("plot-player-tracking: false"), {"plot.plot_individual_player_tracking=true"}},
+       "B--",
+       "B--"},
+      {"the switch on in the game, the own key off as an option",
+       {"", "plot: {plot_individual_player_tracking: true}", {cropper + "plot-player-tracking=0"}},
+       "---",
+       "B--"},
+      {"a private property that is off, the switch on as an option",
+       {"", in_cropper("private-properties: {plot-player-tracking: 0}"), {"plot.plot_individual_player_tracking=true"}},
+       "---",
+       "B--"},
+      // The Program crop.
+      {"no crop by the canonical switch as an option",
+       {"", "", {"apply_camera.crop_output_image=false"}},
+       "--W",
+       "--W"},
+      {"no crop by the canonical switch in the user's settings",
+       {"apply_camera: {crop_output_image: false}", "", {}},
+       "--W",
+       "--W"},
+      {"no crop by the cropper's own key", {"", "", {cropper + "no-crop=1"}}, "--W", "--W"},
+      {"no crop by a typed property in the game", {"", in_cropper("properties: {no-crop: 1}"), {}}, "--W", "--W"},
+      {"no crop by a private property in the game",
+       {"", in_cropper("private-properties: {no-crop: 1}"), {}},
+       "--W",
+       "--W"},
+      {"the own key for the crop in the game, the switch against it as an option",
+       {"", in_cropper("no-crop: 0"), {"apply_camera.crop_output_image=false"}},
+       "--W",
+       "--W"},
+      {"the switch against the crop in the game, the own key for it as an option",
+       {"", "apply_camera: {crop_output_image: false}", {cropper + "no-crop=0"}},
+       "---",
+       "--W"},
+  };
+  for (const Row& row : rows) {
+    const AmdLaunch launch = Launched(baseline, structural, row.layers);
+    Check(launch.taken, std::string(row.name) + ": the launcher takes the launch");
+    Check(
+        launch.Handed() == row.handed && launch.Scanned() == row.scanned,
+        std::string(row.name) + ": the cropper is handed " + launch.Handed() + " and a scan reads " + launch.Scanned() +
+            " (" + Drew(launch.read) + launch.read.no_crop_key + ")");
+    Bounds(row.name, launch);
+  }
+  // Which key a scan names for each.
+  const AmdLaunch debugged = Launched(baseline, structural, {"plot: {debug_play_tracker: true}", "", {}});
+  Check(
+      Drew(debugged.read) ==
+          "boxes on the tracked players (plot.debug_play_tracker)|the play tracker's marks (plot.debug_play_tracker)|",
+      "the debug switch, by its name: " + Drew(debugged.read));
+  const AmdLaunch uncropped = Launched(baseline, structural, {"", "", {"apply_camera.crop_output_image=false"}});
+  Check(uncropped.read.no_crop_key == "apply_camera.crop_output_image", "the crop's switch, by its name");
+
+  // The scoreboard. The shipped settings: shown, a real board of a tenth by a fifth at the upper left, scale 1,
+  // and the rectangle is the one of those values.
+  const AmdLaunch shipped = Launched(baseline, structural, {});
+  Check(
+      shipped.read.overlay_keys ==
+          "output=unstated show-scoreboard=1 display=real position=upper-left scoreboard-scale=1.0 "
+          "scoreboard-projected-width=%10 scoreboard-projected-height=%20 team-name-bytes=4 team-icon=0",
+      "the shipped scoreboard, from the canonical keys: " + shipped.read.overlay_keys);
+  Check(
+      shipped.taken && shipped.width == 3840 && shipped.height == 2160 &&
+          shipped.board.at("scoreboard-projected-width") == "%10" &&
+          shipped.board.at("scoreboard-projected-height") == "%20" &&
+          std::stod(shipped.board.at("scoreboard-scale")) == 1.0 &&
+          shipped.board.at("scoreboard-position") == "upper-left",
+      "which is what the launcher hands its cropper");
+  const auto of_shipped = LaunchRectangles(shipped.read, 3840, 2160);
+  Check(
+      of_shipped.size() == 2 && of_shipped[1].name == "scoreboard" && of_shipped[1].left == 0.0 &&
+          std::fabs(of_shipped[1].right * 3840 - 385) < 1e-9 && std::fabs(of_shipped[1].bottom * 2160 - 433) < 1e-9,
+      "384 by 432 pixels of 3840 by 2160, and a pixel more on each side");
+  struct Board {
+    const char* name;
+    Layers layers;
+    // What a scan reads: the scale, the width and the position.
+    double scale;
+    const char* width;
+    const char* position;
+  };
+  const std::string canonical = "rink: {scoreboard: {";
+  const Board boards[] = {
+      {"a canonical scale in the game", {"", canonical + "scoreboard_scale: 2}}", {}}, 2.0, "%10", "upper-left"},
+      {"the cropper's own scale as an option", {"", "", {cropper + "scoreboard-scale=3"}}, 3.0, "%10", "upper-left"},
+      // The launcher takes the canonical 2, of the higher layer, and the scan the larger of the two.
+      {"the own scale in the user's settings, a canonical one as an option",
+       {in_cropper("scoreboard-scale: 0.5"), "", {"rink.scoreboard.scoreboard_scale=2"}},
+       2.0,
+       "%10",
+       "upper-left"},
+      // The launcher takes the cropper's own 0.5, and the scan the canonical 1.0, which marks more.
+      {"the own scale in the game, below the shipped one",
+       {"", in_cropper("scoreboard-scale: 0.5"), {}},
+       1.0,
+       "%10",
+       "upper-left"},
+      // A scale without a value is the structural defaults' for the launcher, whatever a lower layer said.
+      {"a scale the game resets",
+       {canonical + "scoreboard_scale: 2}}", canonical + "scoreboard_scale: null}}", {}},
+       1.0,
+       "%10",
+       "upper-left"},
+      {"a canonical width in the game", {"", canonical + "projected_width: \"%15\"}}", {}}, 1.0, "%15", "upper-left"},
+      {"the cropper's own width as an option, beside the canonical one",
+       {"", "", {cropper + "scoreboard-projected-width=400"}},
+       1.0,
+       "400|%10",
+       "upper-left"},
+      {"a canonical position in the game", {"", canonical + "position: upper-right}}", {}}, 1.0, "%10", "upper-right"},
+      {"a private position in the game, beside the canonical one",
+       {"", in_cropper("private-properties: {scoreboard-position: upper-center}"), {}},
+       1.0,
+       "%10",
+       "upper-center|upper-left"},
+  };
+  for (const Board& board : boards) {
+    const AmdLaunch launch = Launched(baseline, structural, board.layers);
+    Check(launch.taken, std::string(board.name) + ": the launcher takes the launch");
+    Check(
+        launch.read.scoreboard.scale == board.scale && launch.read.scoreboard.projected_width == board.width &&
+            launch.read.scoreboard.position == board.position,
+        std::string(board.name) + ": a scan reads " + launch.read.overlay_keys);
+    Bounds(board.name, launch);
+  }
+  // A scoreboard the launch switches off is none for either.
+  const AmdLaunch hidden = Launched(baseline, structural, {"", in_cropper("show-scoreboard: 0"), {}});
+  Check(
+      hidden.taken && hidden.board.at("show-scoreboard") == "0" && !hidden.read.scoreboard.shown &&
+          LaunchRectangles(hidden.read, 3840, 2160).size() == 1,
+      "a scoreboard the launch switches off");
+
+  // The streaming runner's own structural file gives the same document for what a scan reads.
+  for (const Layers& layers :
+       {Layers{},
+        Layers{"", "", {"plot.debug_play_tracker=true"}},
+        Layers{"", "", {"apply_camera.crop_output_image=false"}},
+        Layers{"", "rink: {scoreboard: {scoreboard_scale: 2}}", {}}}) {
+    const AmdLaunch one = Launched(baseline, structural, layers), other = Launched(baseline, streaming, layers);
+    Check(
+        other.taken && other.Handed() == one.Handed() && other.Scanned() == one.Scanned() &&
+            other.read.overlay_keys == one.read.overlay_keys,
+        "the streaming runner's structural file: " + other.Handed() + " " + other.Scanned() + " " +
+            other.read.overlay_keys);
+    Bounds("with the streaming runner's structural file", other);
+  }
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc != 4) {
+    std::cerr << "usage: shift_overlays_test BASELINE STRUCTURAL STREAMING_STRUCTURAL\n";
+    return 2;
+  }
   BrandMark();
   GeneratedScoreboard();
   BothScoreboards();
   RealScoreboard();
   Meeting();
   Launches();
+  AmdLauncher(YAML::LoadFile(argv[1]), YAML::LoadFile(argv[2]), YAML::LoadFile(argv[3]));
   if (failures != 0) {
     std::cerr << failures << " checks failed\n";
     return 1;
