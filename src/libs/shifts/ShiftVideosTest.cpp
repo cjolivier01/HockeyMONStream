@@ -2864,6 +2864,50 @@ void ReviewFiles() {
       PlanPlayerVideo(*OpenVideoSource(Request(barred)), kPlayer, Video(), Inclusion::kUncertain)->nothing,
       "home:17 has no shift to cut: of 2 shifts, 2 not for review, which a review file leaves out",
       "why a review file holds nothing");
+
+  // A review file's clips stand by where each begins behind the fit too. A stay of 10 to 52 s over play that
+  // ends at 11.5 s and begins again at 40 s is cut in two pieces, and the range of the first cannot be cut:
+  // the player's off-time ends where it begins, and it holds no IDR picture from there on. The stay's clip
+  // then begins with its second piece, at 40 s, which is after the clip of a second stay of 28 to 30 s that
+  // lies in the stoppage. The plan had the first stay's clip first, by where it began then.
+  const fs::path moved = NewGame(Sparse());
+  ShiftList overlapping = Imported({{10000, 52000, 0.4}, {28000, 30000, 0.4}});
+  overlapping.play = std::vector<Span>{{0, 11500}, {40000, 60000}};
+  overlapping.play_source = "made-up";
+  SaveList(moved, overlapping);
+  WriteCorrections(moved, {{"span", 9000, 10000}});
+  VideoSettings pieces = Video(0, 0);
+  pieces.maximum_stoppage_ms = 10000;
+  const auto later = PlanOf(moved, pieces, Inclusion::kUncertain);
+  expect(later.ok() && later->nothing.empty(), "A review file of two stays that overlap: " + Said(later.status()));
+  if (later.ok() && later->nothing.empty()) {
+    same(
+        Ranges(later->sidecar),
+        "27000-30000@0 39000-52000@3000",
+        "the range of the first stay's first piece is left out");
+    expect(later->unstartable == 0, "The first stay keeps its second piece, so it is not counted as left out");
+    same(Clips(later->sidecar), "2@1000/0 1@4000/1", "the clips by where each begins now");
+    expect(
+        later->clips.clips.size() == 2 && later->clips.clips[0].shift == 2 && later->clips.clips[1].shift == 1 &&
+            later->clips.clips[1].start_ms == 40000,
+        "The plan's clips stand in that order, the first stay's from 40 s");
+    same(
+        later->sidecar.clips[1].title,
+        "Shift 1 of 2 \xC2\xB7 00:00:40 \xC2\xB7 0.40",
+        "its title says where it begins");
+    expect(
+        later->splice.chapters.size() == 2 && later->splice.chapters[0].title == later->sidecar.clips[0].title,
+        "The chapters are in the order of the clips");
+    expect(
+        later->sha256 == PlanSha256(kArchive, later->sidecar.archive_size, 0, later->asked, later->clips.clips),
+        "The plan's hash is over the clips in that order");
+  }
+  // A video with the uncertain shifts holds the same two clips as his shifts stand, the first stay's first.
+  const auto as_shifts = PlanOf(moved, pieces, Inclusion::kAll);
+  expect(
+      as_shifts.ok() && as_shifts->nothing.empty() && Clips(as_shifts->sidecar) == "1@4000/1 2@1000/0",
+      "A video of the same two stays keeps the order of his shifts: " +
+          (as_shifts.ok() ? Clips(as_shifts->sidecar) : Said(as_shifts.status())));
 }
 
 void GameVideos() {

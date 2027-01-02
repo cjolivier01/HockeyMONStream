@@ -201,6 +201,10 @@ absl::StatusOr<std::optional<Start>> FirstStartFrom(const VideoSource& source, i
 // pieces can lose one piece and keep another: the clip begins with the first piece of which something is
 // left, in that piece's range. A shift of which nothing is left is counted in `unstartable` and has no clip,
 // and a range that is left with nothing of a shift is not cut.
+//
+// A review file's candidates are clips as its shifts are, and all of this holds for them. Its clips stand by
+// where each begins, and a clip that begins with a later piece than it was planned to can begin after one
+// that stood behind it: a review file's clips are put by where each begins again.
 absl::Status Fit(const VideoSource& source, Inclusion inclusion, ClipPlan* plan, size_t* unstartable) {
   const media::Mp4SampleTable& video = source.index.video;
   const int64_t origin = source.times.start_ms;
@@ -288,6 +292,11 @@ absl::Status Fit(const VideoSource& source, Inclusion inclusion, ClipPlan* plan,
     clip.title = ClipTitle(clip, plan->shifts, inclusion, source.times);
     clips.push_back(std::move(clip));
   }
+  // The order `PlanClips` gave a review file's clips, by where each begins, with the starts they have now. Two
+  // that begin together keep the order they had. A player's video keeps its clips as his shifts stand.
+  if (inclusion == Inclusion::kUncertain)
+    std::stable_sort(
+        clips.begin(), clips.end(), [](const Clip& left, const Clip& right) { return left.start_ms < right.start_ms; });
   // A range that is left with nothing of a shift is not cut: what it would show is time that joins two
   // shifts, and no picture of either. The clips name their ranges by the numbers the others then have.
   std::vector<ClipRange> kept;
