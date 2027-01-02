@@ -1351,7 +1351,7 @@ separates the two runners item by item.
 | Desktop, jobs and publication | Saved Program playback and managed Program, 4K and mobile archives | Additional live controls, which the streaming CLI takes; exported job launch and highlight export |
 
 `make perf-rocm` builds the optimized AMD `hstream-cli`, `hstream-ui`,
-`hstream-experiment-task` and `hstream-shifts` after preparing the private
+`hstream-experiment-task`, `hstream-shifts` and `hstream-shifts-scan` after preparing the private
 patched GStreamer VA runtime and the private MIGraphX core. Run the AMD
 qualification Make targets in the Build and test section
 to exercise the kernels, video, inference, and tracking paths.
@@ -7366,8 +7366,9 @@ See `docs/look-ahead-camera.md`.
 ### Shift videos on AMD
 
 `hstream-shifts` uses no GPU and is the same program in a ROCm build. No
-package is made for ROCm, so `make perf-rocm` builds it and an AMD host runs
-`bazel-bin/src/apps/hstream-shifts/hstream-shifts` of that build. One thing
+package is made for ROCm, so `make perf-rocm` builds it, with
+`hstream-shifts-scan`, the program it starts for `scan`, beside it, and an AMD
+host runs `bazel-bin/src/apps/hstream-shifts/hstream-shifts` of that build. One thing
 differs for an archive an AMD run wrote. A range begins on an IDR picture.
 The AMD encoder (`vah265enc`) makes every key picture one: set as a run sets
 it (`b-frames=0`, `key-int-max` from `runtime.amd.output.keyframe_interval`,
@@ -7394,8 +7395,27 @@ asked for, and the list counts from the run's first pair, up to one frame
 later. An NVIDIA run records the start that was asked for alone. See
 `docs/shift-videos.md`.
 
-The number reader of shift detection (`shifts/NumberReader.*`), which no
-command runs yet, has no GPU in it either. A ROCm build compiles the same
+The scan of shift detection (`hstream-shifts scan`, `docs/shift-detection.md`)
+reads published files on the CPU and is the same program in a ROCm build. An
+AMD run's archive has a key picture once a second, where an NVIDIA run's HEVC
+archive has 2.1: a scan of it has half the instants and says so in a warning,
+and what that costs a solver was measured on NVIDIA archives taken at every
+second key picture, not on an AMD run's. What a run drew into its picture,
+whether it was cropped and where its scoreboard stood, a scan reads in the
+launch the run archived. The AMD launcher archives its settings as the layers
+were merged (`program/ProgramRunConfiguration`) and resolves what the cropper
+is given when it starts, where the NVIDIA configurator archives the cropper's
+keys as the run used them. So of an AMD run's launch the scan reads the
+canonical settings (`plot`, `apply_camera.crop_output_image`,
+`rink.scoreboard`) and every place of the cropper's section, and takes a
+switch for on where any of them turns it on: a launch whose layers contradict
+each other can be refused where its run drew nothing or was cropped. The
+document has the rule under "Digits the run drew". No AMD run's archive was
+scanned: `shift_overlays_test` holds the reading to the launcher's own
+resolvers.
+
+Its number reader (`shifts/NumberReader.*`) has no GPU in it either. A ROCm
+build compiles the same
 sources and runs the recogniser on ONNX Runtime's CPU provider, as an NVIDIA
 build does. On the Radeon 780M host its tests pass with the released model,
 and the first 4,096 stored bands of the reader's comparison came out as on

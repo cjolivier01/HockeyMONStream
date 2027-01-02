@@ -1546,3 +1546,127 @@ camera_experiments:
   # rink.camera / rink.tracking key it maps to, scaled into the units its
   # slider shows. The control list itself comes from CameraControlSpecs.h,
   # so there is nothing to restate here.
+
+# Per-player shift videos: what hstream-shifts reads. A shift is one player's
+# stay on the ice. A shift list says who was on from when to when, and a
+# player's video is the clips of his shifts, copied out of one archive without
+# decoding. The tool reads this section from the baseline alone: no user
+# overlay and no game setting changes it. docs/shift-videos.md has what each
+# value was measured against.
+shifts:
+  # What a player's video shows of a shift, and which shifts it holds.
+  video:
+    # An edge of a stay that lies in a stoppage moves to the play: the start to
+    # the first puck drop inside the stay, the end to the last whistle inside
+    # it. Hand-kept sheets put a stoppage change at the faceoff, and nothing
+    # scores a boundary inside a stoppage. On three games the trim lost 0.55%
+    # of the play the players were on for by hand-kept stays, 2.4% for the
+    # worst of 85 players; by a detector's stays 0.67%, and 5.1% for the worst.
+    trim_to_play: true
+    # The video runs from this long before a clip's start: a detected puck
+    # drop is within 1.3 to 1.6 s nine times in ten, and a change on the fly
+    # is known to about three seconds. The cut itself then begins on the IDR
+    # picture before that, up to 256 frames earlier in an NVIDIA run's archive.
+    lead_in_seconds: 3
+    # And to this long after its end: a detected whistle is within 3.7 to
+    # 5.2 s nine times in ten, and late after goals.
+    tail_seconds: 5
+    # A stoppage inside a clip that is longer than this, an injury or a
+    # time-out with the player on the ice, is cut down to the tail after its
+    # whistle and the lead-in before the next puck drop. The median stoppage
+    # is 26 s.
+    maximum_stoppage_seconds: 60
+    # Two stays of one player that lie closer than this are cut as one range,
+    # unless a whole stretch of play lies between them. A player is back on
+    # the ice within 30 s in 0.1% of 6,331 hand-recorded rests, so two stays
+    # that close are one stay that was found in two parts.
+    merge_gap_seconds: 30
+    # Whether a shift that no read of the player's number supports is in his
+    # video without a person's word. In eight games such shifts were right 72
+    # to 80% of the time, where all shifts were right 90.5 to 94.5%.
+    include_inferred: false
+    # The archive a video is cut from: the first of these kinds that the
+    # list's run has in the game directory. The 4K copy is what detection
+    # reads and a quarter of the master's bytes; the stitched archive shows
+    # the whole rink small.
+    routes: [program_4k, program, program_mobile, stitched]
+    # The least confidence of a shift a video takes without a person's word.
+    # Below it a detected shift is right about half the time, 20 of 36 in
+    # eight games. A higher bar buys little: the wrong time sits inside
+    # confident shifts, at changes on the fly, not in whole wrong shifts.
+    minimum_confidence: 0.5
+  # How a person's statements are applied to a shift list.
+  correct:
+    # A statement that a shift is not this player's drops every shift of his
+    # that it covers at least this share of, also where a later detection
+    # finds that shift a few seconds longer or shorter.
+    drop_share: 0.5
+    # A piece a cut leaves that is shorter than this goes with what was cut:
+    # twice the three seconds a boundary is known to, so a shorter piece is
+    # two detections that disagree about one boundary, not a shift.
+    minimum_piece_seconds: 6
+  # Which shifts a person is shown to look at, and what a list is checked for.
+  review:
+    # A shift that is less sure than this is shown for review, with every
+    # shift no read of the player's number supports and every shift a video
+    # leaves out. In eight games that was about one detected shift in eight,
+    # and 55 to 62% of the wrong shifts were among them.
+    below: 0.8
+    # A stay this long or longer is listed as a check: it is several shifts
+    # found as one more often than one. Of 3,383 hand-recorded stays of
+    # skaters in eight games, 12 lasted five minutes or more.
+    long_shift_seconds: 300
+  # The scan: one pass over a finished run's Program archive and its telemetry
+  # database that reads the sweater numbers into the run's evidence file.
+  # docs/shift-detection.md has what each value was measured against.
+  scan:
+    # The kinds of archive a scan reads: the first that the run published and
+    # that a scan takes. The 4K copy holds 94% of the reads the run's stitched
+    # archive gives and is the kind whose whole-game scans were measured; the
+    # master is the same picture at four times the decoding.
+    routes: [program_4k, program]
+    # A key picture is looked at where it lies at least this long after the
+    # last one that was. An NVIDIA run's archive has a key picture every half
+    # second and, every 256 frames, one that comes 267 ms after the last: all
+    # of them are taken.
+    minimum_look_interval_ms: 250
+    # An archive that gives fewer looks a second than this is scanned with a
+    # warning. With every second key picture of an NVIDIA run's archive, 1.05
+    # looks a second, a solver's score was 3 to 4 points lower; an AMD run's
+    # archive has a key picture once a second.
+    warn_below_looks_per_second: 1.9
+    # And one that gives fewer than this is not scanned. With every fourth key
+    # picture, 0.53 looks a second, the score was 9 to 11 points lower.
+    refuse_below_looks_per_second: 0.75
+    # The parts of a tracked box that are read, as fractions of the box: from
+    # x0 to x1 of its width and from y0 to y1 of its height. Both are read
+    # and a solver takes the surer answer: with the torso alone its score was
+    # 4 to 7 points lower, with the band alone about one.
+    bands:
+      torso: [0.15, 0.85, 0.15, 0.50]
+      band: [0.20, 0.80, 0.17, 0.42]
+    # Which looks are read. The gate scores every look from ten numbers that
+    # telemetry knows before a picture is decoded, and the share of the looks
+    # with the best scores is read. The better half holds about nine in ten of
+    # the reads that count (90.7 to 94% in six games) and cost a solver
+    # nothing, at half the reader's work.
+    gate:
+      model: gate-v1
+      share: 0.5
+    # The bands of one run of the recogniser. 8 was the fastest of 1, 8 and
+    # 64, and what is read does not depend on it.
+    batch: 8
+    # A scan computes on this share of the CPUs the process may use, with at
+    # most this many threads: past eight the reader gains a third for twice
+    # the cores, and a host that scans may be playing a game as well.
+    cpu_fraction: 0.5
+    maximum_threads: 8
+    # A read counts in the summary of numbers a scan prints where its
+    # confidence is at least this: the confidence from which a solver was
+    # measured to take a read.
+    summary_confidence: 0.65
+  # Play and periods, found from the run's tracked boxes ten times a second.
+  play:
+    # The fitted model, one file built into the tool: its weights, how its
+    # answer is decoded, and how the periods are picked.
+    model: play-v1

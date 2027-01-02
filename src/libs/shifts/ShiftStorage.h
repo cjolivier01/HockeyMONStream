@@ -12,7 +12,9 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/libs/shifts/ShiftCorrections.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftRoster.h"
 
 // Where a game keeps its shift documents and how they get there: the names under `_hockeymon/shifts/`, the
 // one lock, a save that leaves a whole document or the one before, which list a command reads, and what ties
@@ -82,9 +84,19 @@ class ShiftLock {
   // Writes a document of the shift directory whole: into a temporary under `work/`, synchronized, renamed
   // into place, the directory synchronized. The files and links that stand in `work/` first are removed: a
   // save writes its temporary there under this lock, so a file there is what a process that died left. A
-  // directory there is nothing a save made and stays; one that has a temporary's name fails that document's
-  // save.
+  // directory there goes with its files as well (OpenWork); one that holds a directory is nothing a save or
+  // an export made and stays, and where it has a temporary's name it fails that document's save.
+  // A save that fails has left the document as it was, but for one failure: the synchronization of the
+  // directory, which comes after the rename. The document then stands under its name, whole, and is not taken
+  // back; what did not succeed is the step that makes the name itself last through a power cut. The answer
+  // says so, and `SavedUnflushed` tells it from every other.
   absl::Status Save(const std::string& file_name, std::string_view bytes);
+
+  // `work/` of the shift directory, where everything is written before it gets its name: made where it is
+  // not there and emptied of its files and of its directories with their files, which is what a document's
+  // save and a video's export put there, since what stands in it was written under this lock by a process
+  // that died. What lies deeper is nobody's of these and stays. The descriptor is the caller's to close.
+  absl::StatusOr<int> OpenWork();
 
  private:
   ShiftLock(int directory, int lock, std::string place)
@@ -92,6 +104,32 @@ class ShiftLock {
   int directory_, lock_;
   std::string place_;
 };
+
+// Whether a save's answer is that of a document that is saved all the same: it has its name and holds every
+// byte, and the synchronization of its directory after that failed (`ShiftLock::Save`). `SaveCorrections`,
+// `SaveRoster` and `WriteDocument` hand that answer on. A command that gets it has written the document: it
+// does what follows a save, and fails.
+bool SavedUnflushed(const absl::Status& status);
+
+// A game's corrections: GAME/_hockeymon/shifts/corrections.json. `LoadCorrections` reads the file.
+std::filesystem::path CorrectionsPath(const std::filesystem::path& game);
+// Saves a game's corrections under the rule of a competing save. `loaded` is what the edit began from and
+// `edited` its tree with the edit applied. Under the lock the file is read again: Aborted, and nothing
+// written, where it is no longer what was loaded. The save gives the document its next revision.
+absl::Status SaveCorrections(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedCorrections& loaded,
+    const json::Node& edited);
+
+// A game's roster: GAME/_hockeymon/shifts/roster.json. `LoadRoster` reads the file.
+std::filesystem::path RosterPath(const std::filesystem::path& game);
+// Saves a game's roster under the rule of a competing save, as `SaveCorrections` saves its corrections.
+absl::Status SaveRoster(
+    ShiftLock* lock,
+    const std::filesystem::path& game,
+    const LoadedRoster& loaded,
+    const json::Node& edited);
 
 // Whether a command may write into the game now. It takes no claim of its own; it looks, once, before its
 // first write. Aborted where an operation owns the game, with the owner's record, and where the game's
@@ -102,7 +140,9 @@ absl::Status CheckGameIsFree(
     const std::function<bool()>& cancelled);
 
 // One document written into a game by a command that writes nothing else: the look for an owner, the lock,
-// the save, and the game's inventory refreshed with the producer `shifts`.
+// the save, and the game's inventory refreshed with the producer `shifts`. The inventory is refreshed for a
+// document that is saved and whose directory could not be synchronized as well: the answer is then that
+// save's (`SavedUnflushed`), with what the refresh said where it failed too.
 absl::Status WriteDocument(
     const std::filesystem::path& game,
     const std::string& file_name,
