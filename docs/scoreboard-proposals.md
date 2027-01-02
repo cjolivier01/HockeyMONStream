@@ -139,7 +139,11 @@ is no longer the page's, in a sentence that says which:
 A rotation of the stitched output during Play is the plain way to one: its
 commit retires the corners a page opened on, and the turned output's rink mask
 publishes another output and another snapshot under a page that was asked for
-while the mask was being made.
+while the mask was being made. On AMD the one application keeps an epoch's
+command at its input while a frame still has its rink mask to read from the
+game (`amd_sides/EpochGate.h`): another question than whether a selection is
+pending, which the application's handler still asks of no epoch, so a rotation
+comes to such a page there as before.
 
 Such a refusal is the save's `ABORTED` status: it lost to a change of the
 game. A save can fail ahead of its write in other ways: the game no longer
