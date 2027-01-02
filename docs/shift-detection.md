@@ -1799,11 +1799,12 @@ is said of them above holds with those values added as a row too. That order was
 in two other ways. The program's own expression for that sum, run with its array library on drawn
 numbers for each count of reads from 1 to 200, and for 300 and 1,000, adds one set's values as a row
 and, for each number of sets a team of 6 to 25 players has, every row one read after the other. And five
-runs of the made-up games, drawn with other settings and other tables by age: a decoder that adds those
-values as a row fails the checks the table's runs get on each, with other decoded sets on four of them
-and another sum of scores on the fifth, and the decoder passes them on all five when it is handed the
-program's colour values, so that decoder L alone is compared. With its own colour values it passes four;
-the fifth, a game of near colours, is one the colour values decide, whichever way the reads are added.
+runs of the made-up games, drawn with other settings and other tables by age, each answered by the
+program and by the decoder handed the program's colour values, so that decoder L alone is compared: a
+decoder that adds those values as a row fails the checks the table's runs get on each of the five, with
+other decoded sets on four of them and another sum of scores on the fifth, and the decoder passes them
+on all five. With its own colour values the decoder passes four; the fifth, a game of near colours, is
+one the colour values decide, whichever way the reads are added.
 
 On one thread decoder L takes 2 to 7 s for a game of 61 to 84 minutes with 26 to 31 skaters; the
 program's takes 5 to 16 s on the same machine. It holds, for the team it is decoding, about 60 bytes for

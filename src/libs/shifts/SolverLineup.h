@@ -65,11 +65,11 @@ std::vector<SolverLineupStep> LineupSteps(const SolverEvidence& evidence, const 
 // than eight values one after the other; up to 128 as eight interleaved partial sums that are then added in
 // pairs, the values past the last whole eight one after the other; more than 128 as the sum of two halves,
 // the first a whole number of eights. Which of two sets is the better can hang on a sum's last place, so
-// what that program's library adds as a row the decoder adds this way. One sum that is a row here is none
-// there: what a step's reads of a channel say for a set. The program holds those values as an array of sets
-// by reads, which lies read by read unless it is one row, and the library adds such an array a read at a
-// time. So the decoder adds them one read after the other for a team of more than one set, and this way
-// for a team that is one set.
+// what that program's library adds as a row the decoder adds this way. One sum that is a row here is not
+// always one there: what a step's reads of a channel say for a set. The program holds those values as an
+// array of sets by reads, which lies read by read unless it is one row, and the library adds such an array
+// a read at a time. So the decoder adds them one read after the other for a team of more than one set, and
+// this way for a team that is one set.
 double LineupSum(const double* values, size_t count);
 
 // ---- A table by age.
