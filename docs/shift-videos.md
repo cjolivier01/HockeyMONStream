@@ -2798,10 +2798,12 @@ roster changed, and as a competing save is; the lock held with waiting and
 without; a stop while waiting and before the save; an owner of the game; and
 a document another command saves between a step's look and its lock; and a
 save whose file or directory cannot be flushed, for which the test stands in
-for the system's `fsync`. `shift_progress_test` reads 29,568 lines of the
-writer back as what was written (twelve stage words, with a player and
+for the system's `fsync`. `shift_progress_test` reads 32,032 lines of the
+writer back as what was written (thirteen stage words, with a player and
 without, counts and seconds at their bounds), takes no text of a table of
-others for a line, and holds the writer's two threads to their rule. `shift_game_evidence_test` finds a
+others for a line, and holds the writer's two threads to their rule: which
+says what and when, one line a second, no signal for the writer's own
+thread, and an output that is full passed over. `shift_game_evidence_test` finds a
 run's evidence among the files of a game and changes a file between the two
 looks a whole read takes, one thing the looks compare at a time, by standing
 in for the system's `stat`.

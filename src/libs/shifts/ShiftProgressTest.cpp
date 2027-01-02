@@ -84,10 +84,13 @@ void WhatIsWritten() {
       "HSTREAM_SHIFTS stage=telemetry done=18446744073709551615 total=18446744073709551615 "
       "seconds=9223372036854775807",
       "the largest numbers");
+  ProgressLine fresh;
+  fresh.stage = "cut";
+  same(FormatProgressLine(fresh), "HSTREAM_SHIFTS stage=cut done=0 total=0", "a line nobody counted into");
 }
 
-// Every line the writer can write is read back as what was written, with its line end and without, and what
-// is read is written again as the same text.
+// A grid of the writer's lines is read back as what was written, with its line end and without, and what is
+// read is written again as the same text.
 void ReadBack() {
   const std::vector<std::string> stages = {
       "telemetry",
@@ -99,6 +102,7 @@ void ReadBack() {
       "discard",
       "a",
       "z9",
+      "x0",
       "two_words",
       "two-words",
       std::string(32, 'q')};
@@ -159,6 +163,13 @@ void WhatIsNoProgressLine() {
       {"HSTREAM_SHIFTS stage=9cut done=1 total=2", "a stage that begins with a digit"},
       {"HSTREAM_SHIFTS stage=_cut done=1 total=2", "a stage that begins with an underscore"},
       {"HSTREAM_SHIFTS stage=cu.t done=1 total=2", "a point in the stage"},
+      {"HSTREAM_SHIFTS stage=cu{t done=1 total=2", "a brace in the stage"},
+      {"HSTREAM_SHIFTS stage={cut done=1 total=2", "a stage that begins with a brace"},
+      {"HSTREAM_SHIFTS stage=cut~ done=1 total=2", "a tilde in the stage"},
+      {"HSTREAM_SHIFTS stage=cut done=x total=2", "a count that is a letter"},
+      {"HSTREAM_SHIFTS stage=cut done=1 total=x", "a total that is a letter"},
+      {"HSTREAM_SHIFTS stage=cut 1 total=2", "a count without its name"},
+      {"HSTREAM_SHIFTS stage=cut done=1 2", "a total without its name"},
       {"HSTREAM_SHIFTS stage=" + std::string(33, 'q') + " done=1 total=2", "a stage of 33 letters"},
       {"HSTREAM_SHIFTS stage=cut done= total=2", "a count without a digit"},
       {"HSTREAM_SHIFTS stage=cut done=1 total=", "a total without a digit"},
@@ -218,10 +229,12 @@ void WhatIsNoProgressLine() {
         !ParseProgressLine(FormatProgressLine(written)).has_value(),
         "a stage or a player that is none gives no line: " + FormatProgressLine(written));
 
-  for (const char* word : {"cut", "video", "publish", "discard", "telemetry", "scan", "solve", "a", "a-b", "a_b", "a1"})
+  for (const char* word :
+       {"cut", "video", "publish", "discard", "telemetry", "scan", "solve", "a", "z", "a-b", "a_b", "a1", "a0", "a9z"})
     expect(IsProgressStage(word), std::string(word) + " is a stage's word");
   expect(IsProgressStage(std::string(32, 'a')), "a word of 32 letters is a stage's");
-  for (const char* word : {"", "A", "1a", "-a", "_a", "a b", "a.b", "a=b", "caf\xC3\xA9", "a\n"})
+  for (const char* word :
+       {"", "A", "1a", "-a", "_a", "a b", "a.b", "a=b", "caf\xC3\xA9", "a\n", "a{", "{a", "a~", "a`"})
     expect(!IsProgressStage(word), std::string("`") + word + "` is no stage's word");
   expect(!IsProgressStage(std::string(33, 'a')), "a word of 33 letters is no stage's");
   expect(!IsProgressStage(std::string_view("a\0b", 3)), "a word with a zero byte is no stage's");
@@ -351,16 +364,69 @@ void TheCopyOfAVideo() {
     expect(of == 0 || *read->seconds >= 1, "and the seconds its step has lasted: " + line.text);
   }
   expect(said.Of('t', "video").size() == 1 && said.Of('t', "publish").size() == 1, "two lines of the working thread");
+  // One line a second, not one after the other: the copy was waited for once, then completed; the commit lasted
+  // until its first repeated line, the removal until its own.
+  expect(
+      said.Of('r', "video").size() <= 2 && said.Of('r', "publish").size() <= 2 && said.Of('r', "discard").size() <= 2,
+      "the second thread says a step's line once a second: " + std::to_string(said.Of('r', "video").size()) + ", " +
+          std::to_string(said.Of('r', "publish").size()) + " and " + std::to_string(said.Of('r', "discard").size()));
+}
+
+// The writer's own thread: what it says of a copy that has not begun, which signals it takes, what the thread
+// that makes a writer keeps, and how soon a writer is gone.
+void TheSecondThread() {
+  sigset_t before, after, seen;
+  sigemptyset(&seen);
+  pthread_sigmask(SIG_SETMASK, nullptr, &before);
+  std::mutex mutex;
+  std::vector<std::string> repeated;
+  ProgressOutput output;
+  output.tell = [](const std::string&) {};
+  output.repeat = [&](const std::string& line) {
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (repeated.empty())
+      pthread_sigmask(SIG_SETMASK, nullptr, &seen);
+    repeated.push_back(line);
+  };
+  const auto said_one = [&] {
+    const std::lock_guard<std::mutex> lock(mutex);
+    return !repeated.empty();
+  };
+  Clock::time_point leaving;
+  {
+    ProgressWriter writer(9, output);
+    pthread_sigmask(SIG_SETMASK, nullptr, &after);
+    for (int i = 0; i < 3000 && !said_one(); ++i)
+      Pause(10);
+    leaving = Clock::now();
+  }
+  // The writer's thread was in the middle of a second: it is woken, not waited for.
+  expect(Clock::now() - leaving < std::chrono::milliseconds(500), "a writer is gone at once");
+  const std::lock_guard<std::mutex> lock(mutex);
+  expect(
+      repeated.size() == 1 && repeated[0] == "HSTREAM_SHIFTS stage=cut done=0 total=9\n",
+      "before its first byte a copy says that it has none, once: " + std::to_string(repeated.size()) + " lines");
+  bool kept = true, blocked = true;
+  for (int number = 1; number < NSIG; ++number) {
+    kept = kept && sigismember(&before, number) == sigismember(&after, number);
+    // Two signals cannot be blocked, and the C library keeps two for itself.
+    if (number != SIGKILL && number != SIGSTOP && number != 32 && number != 33)
+      blocked = blocked && sigismember(&seen, number) == 1;
+  }
+  expect(kept, "the thread that makes a writer keeps the signals it takes");
+  expect(blocked, "the writer's own thread takes no signal");
 }
 
 void ACut() {
   // A cut names no player, and its stage is `cut` where none is given.
   Said said;
+  const auto begun = Clock::now();
   {
     ProgressWriter writer(7, said.Output());
     writer.Copied(7);
     writer.Publish();
   }
+  expect(Clock::now() - begun < std::chrono::milliseconds(500), "a cut that lasts no second is over in none");
   const auto lines = said.Lines();
   expect(lines.size() == 2, "a cut that lasts no second says its last byte and its commit");
   if (lines.size() == 2) {
@@ -468,6 +534,34 @@ void ToAStream() {
   output.repeat("fifth\n");
   ::close(ends[1]);
 
+  // The same of an output that waits for its reader, as a command's standard output does: a full one is passed
+  // over, where a write would not come back. Such a write ends this test by its alarm.
+  int waits[2];
+  if (::pipe2(waits, O_NONBLOCK | O_CLOEXEC) != 0) {
+    expect(false, "cannot make a second pipe");
+    return;
+  }
+  while (::write(waits[1], filler.data(), filler.size()) > 0) {
+  }
+  ::fcntl(waits[1], F_SETFL, ::fcntl(waits[1], F_GETFL) & ~O_NONBLOCK);
+  const ProgressOutput waiting = ProgressToStream(stream, waits[1]);
+  ::alarm(20);
+  waiting.repeat("sixth\n");
+  ::alarm(0);
+  std::string held;
+  char buffer[4096];
+  for (ssize_t count; (count = ::read(waits[0], buffer, sizeof(buffer))) > 0;)
+    held.append(buffer, static_cast<size_t>(count));
+  expect(!held.empty() && held.find("sixth") == std::string::npos, "a full output that waits is passed over too");
+  // With room again it takes the line.
+  waiting.repeat("seventh\n");
+  held.clear();
+  for (ssize_t count; (count = ::read(waits[0], buffer, sizeof(buffer))) > 0;)
+    held.append(buffer, static_cast<size_t>(count));
+  same(held, "seventh\n", "and takes a line when it has room");
+  ::close(waits[0]);
+  ::close(waits[1]);
+
   // One callback takes the lines of both threads.
   std::vector<std::string> said;
   const ProgressOutput callback = ProgressToCallback([&](const std::string& line) { said.push_back(line); });
@@ -490,6 +584,7 @@ int main() {
   ACut();
   ToAStream();
   WithoutASecondThread();
+  TheSecondThread();
   TheCopyOfAVideo();
   return ok ? 0 : 1;
 }

@@ -84,6 +84,16 @@ void MakeEvidence(const fs::path& file, const std::string& run = "00000000-0000-
   fs::remove(work);
 }
 
+// How many descriptors this process has open.
+size_t OpenDescriptors() {
+  size_t count = 0;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd")) {
+    (void)entry;
+    ++count;
+  }
+  return count;
+}
+
 void Finding(const fs::path& root) {
   const fs::path game = root / "game-a";
   fs::create_directories(game);
@@ -101,7 +111,7 @@ void Finding(const fs::path& root) {
       "the same, a run named");
   fs::create_directories(shifts);
   // What is no run's evidence by its name is passed over: an import's, a list, a work file, a name that is no
-  // list's, and the suffix alone.
+  // list's, the suffix alone, and a run's list name before nine other characters than the suffix.
   for (const char* name :
        {"imported-a.evidence",
         "shifts-3.json",
@@ -110,12 +120,19 @@ void Finding(const fs::path& root) {
         ".evidence",
         "shifts-3.evidence.part",
         "shifts-x.evidence",
+        "shifts-4-evidence",
         "evidence"})
     std::ofstream(shifts / name) << "x";
+  const size_t open_before = OpenDescriptors();
   same(
       Said(FindGameEvidence(game, std::nullopt).status()),
       "NOT_FOUND: " + game.string() + " has no evidence" + how,
       "a directory that holds other files alone");
+  same(
+      Said(FindGameEvidence(game, 4).status()),
+      "NOT_FOUND: " + game.string() + " has no evidence of run 4" + how,
+      "a file that only begins as the evidence of run 4 is none");
+  expect(OpenDescriptors() == open_before, "the search leaves no directory open");
 
   // The game's only evidence, with a number and without one.
   MakeEvidence(shifts / "shifts-3.evidence");
