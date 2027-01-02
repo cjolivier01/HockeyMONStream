@@ -45,6 +45,11 @@ class KeyframeReader {
   KeyframeReader(const KeyframeReader&) = delete;
   KeyframeReader& operator=(const KeyframeReader&) = delete;
 
+  // Whether this build's libavcodec has a decoder for the codec that decodes on the CPU, which is the one
+  // Open takes: what Open answers Unimplemented without, asked before anything is opened. `others`, where it
+  // is given, gets the names of the decoders libavcodec has for the codec that do not, as Open says them.
+  static bool DecodesInSoftware(Mp4Index::Codec codec, std::string* others = nullptr);
+
   // Decodes video sample `sample` (from 0) alone and returns its picture, of the size the index
   // states, rows packed (a stride of three times the width).
   //

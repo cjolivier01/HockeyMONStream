@@ -1308,6 +1308,23 @@ void Made(const fs::path& directory, bool hevc) {
   const Mp4Index index = IndexOf(source);
   const Decoders decoders = DecodersFor(hevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
   const std::string codec = hevc ? "HEVC" : "H.264";
+  // What the reader says of the build before anything is opened is what Open then does: a software decoder
+  // or none, and the names of the decoders that are none.
+  {
+    std::string others;
+    const Mp4Index::Codec asked = hevc ? Mp4Index::Codec::kHevc : Mp4Index::Codec::kH264;
+    std::string hardware;
+    for (const std::string& name : decoders.names)
+      hardware += (hardware.empty() ? "" : ", ") + name;
+    Check(
+        KeyframeReader::DecodesInSoftware(asked, &others) == decoders.software &&
+            KeyframeReader::DecodesInSoftware(asked) == decoders.software,
+        "Whether this build decodes " + codec + " in software is not what libavcodec's decoders say");
+    Check(
+        decoders.software || others == hardware,
+        "The decoders for " + codec + " that decode on hardware are said as \"" + others + "\", not as \"" + hardware +
+            "\"");
+  }
   if (decoders.software) {
     // Its parameter sets and its pictures are made-up bytes.
     NoPicture(source, index, 0, "A made-up " + codec + " stream");

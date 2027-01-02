@@ -217,6 +217,13 @@ struct KeyframeReader::State {
 KeyframeReader::KeyframeReader(std::unique_ptr<State> state) : state_(std::move(state)) {}
 KeyframeReader::~KeyframeReader() = default;
 
+bool KeyframeReader::DecodesInSoftware(Mp4Index::Codec codec, std::string* others) {
+  std::string unused;
+  return SoftwareDecoder(
+             codec == Mp4Index::Codec::kHevc ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264, others ? others : &unused) !=
+      nullptr;
+}
+
 absl::StatusOr<std::unique_ptr<KeyframeReader>> KeyframeReader::Open(
     const std::filesystem::path& source,
     const Mp4Index& index) try {
