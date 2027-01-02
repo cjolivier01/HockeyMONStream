@@ -1,5 +1,5 @@
 // The watch at a stitcher whose output can be turned while its graph plays (TurnedOutput.h).
-// docs/gpu-backend-one-application-plan.md, unit 30c.
+// docs/gpu-backend-one-application-plan.md, unit 30c; the mask's reader and Unread, unit 30p.
 #include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
 
 #include <gst-nvevent.h>
@@ -53,6 +53,12 @@ struct TurnedOutput::State {
   uint64_t at_flush = 0;
   // The pairs dropped in the runs of pairs before the last flush.
   uint64_t earlier = 0;
+  // The mask's reader: whether the graph has one, the output of the last frame that left it, which is the
+  // output it holds the mask of, and whether the stream's end has left it.
+  bool reads = false;
+  bool any_read = false;
+  std::string read;
+  bool read_ended = false;
 
   // The count, asked with no lock held.
   uint64_t Count() const {
@@ -229,6 +235,31 @@ GstPadProbeReturn OnFrame(GstPad* pad, GstPadProbeInfo* info, gpointer data) {
   return GST_PAD_PROBE_OK;
 }
 
+// A frame, or an event, leaves the mask's reader.
+GstPadProbeReturn OnRead(GstPad*, GstPadProbeInfo* info, gpointer data) {
+  TurnedOutput::State& state = **static_cast<Shared*>(data);
+  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER) {
+    // The reader holds the mask of the output this frame names from here on: it has read the game for it,
+    // or held the mask already.
+    if (const std::optional<Output> named = Named(GST_PAD_PROBE_INFO_BUFFER(info))) {
+      std::lock_guard<std::mutex> lock(state.mutex);
+      state.any_read = true;
+      if (state.read != named->generation)
+        state.read = named->generation;
+    }
+    return GST_PAD_PROBE_OK;
+  }
+  const GstEvent* event = gst_pad_probe_info_get_event(info);
+  if (!event)
+    return GST_PAD_PROBE_OK;
+  // Behind the stream's end nothing reads a mask; a flush's end begins a stream again.
+  if (GST_EVENT_TYPE(event) == GST_EVENT_EOS || GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP) {
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.read_ended = GST_EVENT_TYPE(event) == GST_EVENT_EOS;
+  }
+  return GST_PAD_PROBE_OK;
+}
+
 // A flush's two events reach the stitcher.
 GstPadProbeReturn OnFlush(GstPad*, GstPadProbeInfo* info, gpointer data) {
   TurnedOutput::State& state = **static_cast<Shared*>(data);
@@ -277,6 +308,18 @@ std::unique_ptr<TurnedOutput> TurnedOutput::Watch(GstElement* stitcher, Parts pa
   watch->sink_ = sink;
   watch->source_ = source;
   const auto shared = [&] { return new Shared(watch->state_); };
+  if (GstPad* reader = watch->state_->parts.reader) {
+    // Before anything else is added: the reader is read from the graph's first frame on.
+    watch->state_->reads = true;
+    watch->reader_ = GST_PAD(gst_object_ref(reader));
+    watch->reader_probe_ = gst_pad_add_probe(
+        reader,
+        static_cast<GstPadProbeType>(
+            GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH),
+        OnRead,
+        shared(),
+        Forget);
+  }
   watch->sink_probe_ = gst_pad_add_probe(
       sink,
       static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH),
@@ -299,12 +342,17 @@ std::unique_ptr<TurnedOutput> TurnedOutput::Watch(GstElement* stitcher, Parts pa
 }
 
 TurnedOutput::~TurnedOutput() {
-  // A watch is made with the element, both pads, both probes and the notification, or it is not made.
+  // A watch is made with the element, its two pads, their two probes and the notification, or it is not
+  // made; one with a reader has the reader's pad and a third probe, below.
   g_signal_handler_disconnect(stitcher_, notification_);
   gst_pad_remove_probe(sink_, sink_probe_);
   gst_object_unref(sink_);
   gst_pad_remove_probe(source_, source_probe_);
   gst_object_unref(source_);
+  if (reader_) {
+    gst_pad_remove_probe(reader_, reader_probe_);
+    gst_object_unref(reader_);
+  }
   gst_object_unref(stitcher_);
 }
 
@@ -333,6 +381,32 @@ uint64_t TurnedOutput::Dropped() const {
 std::string TurnedOutput::DroppedRecord() const {
   const uint64_t dropped = Dropped();
   return dropped ? "HSTREAM_AMD_ROTATION status=dropped pairs=" + std::to_string(dropped) : std::string();
+}
+
+bool TurnedOutput::Unread() const {
+  double given = 0;
+  {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    const State& state = *state_;
+    if (!state.reads || state.parts.replays_at || state.read_ended)
+      return false;
+    // The stitcher is on the output its last frame names: the reader has that output's mask once a frame of
+    // it has left the reader, and until then the first frame of that output has it to read.
+    if (!state.given || state.Names())
+      return !state.any_read || (state.any_frame && state.played.generation != state.read);
+    given = state.degrees;
+  }
+  // The stitcher holds an epoch that no frame names yet. Its first frame is about to leave where the game's
+  // saved mask is that output's: the mask is published, or the epoch turned the run back to the saved output.
+  // Where the saved mask is another output's, the mask is being made or was superseded, and is not waited
+  // for. Asked with no lock held: the game is read under the configuration's own.
+  const std::string saved = state_->parts.saved_output ? state_->parts.saved_output() : std::string();
+  const std::optional<double> rotation = saved.empty() ? std::nullopt : RotationOfOutput(saved);
+  return rotation && *rotation == given;
+}
+
+int64_t TurnedOutput::OperationUs() const {
+  return state_->parts.operation_us;
 }
 
 namespace {

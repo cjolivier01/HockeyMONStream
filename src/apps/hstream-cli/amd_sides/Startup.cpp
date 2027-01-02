@@ -652,6 +652,7 @@
 #include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CameraRoles.h"
+#include "src/apps/hstream-cli/amd_sides/EpochGate.h"
 #include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/LaunchForms.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
@@ -2111,6 +2112,20 @@ bool hm::application::TakeCommandByte(char* out) {
   static constexpr size_t kLongestLine = 4096;
   static std::string line, ended;
   static size_t next = 0;
+  // The end of a command that gives the stitcher an epoch is kept while a frame is on its way that still has
+  // its rink mask to read from the game (unit 30p, EpochGate.h): the application sets an epoch where its
+  // command names it and asks no side first, it acts on a command where it reads the command's end, and
+  // this is where the side stands before that. The gate is asked of every byte, as the application will
+  // read it: a command ends at a line feed or at a carriage return, in the middle of an input's line too,
+  // and a line that is cut for its length can hold a command's beginning in one piece and its end in the
+  // next. What stands behind a kept end waits with it, in its order. The application's poll asks for a byte
+  // at every tick of its timer, with new input or without (PipelineApp.cpp, event_thread_func), so a kept
+  // end is asked about again at every tick; the gate hands it on at the run's deadline for an operation at
+  // the latest.
+  static amd::epoch::Gate gate(
+      {amd::epoch::AskTheRun,
+       [] { return static_cast<int64_t>(g_get_monotonic_time()); },
+       [](const std::string& said) { std::fputs((said + "\n").c_str(), stderr); }});
   if (!out)
     return false;
   if (next >= ended.size()) {
@@ -2125,6 +2140,8 @@ bool hm::application::TakeCommandByte(char* out) {
     if (ended.empty())
       return false;
   }
+  if (!gate.HandsOn(ended[next]))
+    return false;
   *out = ended[next++];
   return true;
 }
