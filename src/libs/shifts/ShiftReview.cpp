@@ -147,6 +147,10 @@ ListChecks CheckList(
     const VideoSettings& video,
     const ReviewSettings& review) {
   ListChecks checks;
+  if (list.source.archive && list.source.archive->pairing == "asserted")
+    checks.asserted_archive = list.source.archive->name;
+  checks.roster_changed = roster && list.source.generator && !list.source.generator->roster_sha256.empty() &&
+      list.source.generator->roster_sha256 != RosterSha256(*roster);
   const auto is_goalie = [&](const EffectivePlayer& player) {
     const RosterPlayer* listed = roster ? Listed(roster->side(player.side), player.number) : nullptr;
     return player.role == "goalie" || (listed && listed->goalie);

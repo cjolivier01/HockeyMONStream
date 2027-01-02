@@ -100,6 +100,7 @@ std::optional<Suffix> ParseSuffix(std::string_view text) {
 bool EndsWith(std::string_view text, std::string_view end) {
   return text.size() >= end.size() && text.substr(text.size() - end.size()) == end;
 }
+} // namespace
 
 // The lists of a game, by name.
 std::vector<ListName> Lists(const fs::path& game) {
@@ -123,6 +124,7 @@ std::vector<ListName> Lists(const fs::path& game) {
   return lists;
 }
 
+namespace {
 std::string Named(const std::vector<ListName>& lists) {
   std::string names;
   for (const ListName& list : lists)
@@ -446,11 +448,10 @@ std::filesystem::path ListPath(const std::filesystem::path& game, const std::str
   return ShiftDirectory(game) / (list_name + ".json");
 }
 
-absl::StatusOr<ListName> ChooseList(
-    const std::filesystem::path& game,
+absl::StatusOr<ListName> ChooseAmong(
+    const std::vector<ListName>& lists,
     const std::string& named,
     const std::optional<int64_t>& run) {
-  const std::vector<ListName> lists = Lists(game);
   if (!named.empty()) {
     const auto wanted = ParseListName(named);
     if (!wanted)
@@ -499,6 +500,13 @@ absl::StatusOr<ListName> ChooseList(
         "the game has " + std::to_string(imported.size()) + " imported lists and no detected one: name one of " +
         Named(imported));
   return imported[0];
+}
+
+absl::StatusOr<ListName> ChooseList(
+    const std::filesystem::path& game,
+    const std::string& named,
+    const std::optional<int64_t>& run) {
+  return ChooseAmong(Lists(game), named, run);
 }
 
 absl::StatusOr<std::unique_ptr<ShiftLock>> ShiftLock::Take(const std::filesystem::path& game, const Waiting& waiting) {

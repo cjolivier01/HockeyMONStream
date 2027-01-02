@@ -1430,3 +1430,173 @@ cc_test(
         ":rows",
     ],
 )
+
+# ---- What the commands share with a second program: the list as a person is shown it, a correction and a
+# roster edit as one step each, a run's evidence as a solve finds it, and the progress lines.
+# docs/shift-videos.md, "For developers". No Qt and no GPU: every target here builds for both GPU
+# backends and in the plain Jetson build. A window links these, so none of them may link the decoder or ONNX
+# Runtime: window_link_test fails when one does.
+
+# The progress lines: their grammar, a reader of one line, and the writer of a long copy.
+cc_library(
+    name = "progress",
+    srcs = ["ShiftProgress.cpp"],
+    hdrs = ["ShiftProgress.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [":documents"],
+)
+
+# The writer's lines come from two threads and a second apart: the test waits for three of them.
+cc_test(
+    name = "shift_progress_test",
+    size = "small",
+    srcs = ["ShiftProgressTest.cpp"],
+    deps = [
+        ":documents",
+        ":progress",
+    ],
+)
+
+# A game's shifts as a person is shown them: the settings, the list with its corrections applied, whether a
+# video is current, who a team is, the time nobody was named for, and the sentences.
+cc_library(
+    name = "shown",
+    srcs = ["ShiftShown.cpp"],
+    hdrs = ["ShiftShown.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":storage",
+        ":time",
+        ":videos",
+        "//src/libs/common:baseline_config",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+cc_test(
+    name = "shift_shown_test",
+    size = "small",
+    srcs = ["ShiftShownTest.cpp"],
+    args = ["$(location //configs:baseline.yaml)"],
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":shown",
+        ":storage",
+        ":videos",
+        "//src/libs/common:baseline_config",
+        "//src/libs/media:synthetic_mp4",
+        "@yaml-cpp",
+    ],
+)
+
+# The evidence of a game's run as a solve finds it and reads it whole.
+cc_library(
+    name = "game_evidence",
+    srcs = ["ShiftGameEvidence.cpp"],
+    hdrs = ["ShiftGameEvidence.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":evidence",
+        ":solver",
+        ":storage",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "shift_game_evidence_test",
+    size = "small",
+    srcs = ["ShiftGameEvidenceTest.cpp"],
+    deps = [
+        ":evidence",
+        ":game_evidence",
+        ":json",
+        ":storage",
+    ],
+)
+
+# A correction, its undo and redo, and a roster edit, each as one step under the game's shift lock.
+cc_library(
+    name = "steps",
+    srcs = ["ShiftSteps.cpp"],
+    hdrs = ["ShiftSteps.h"],
+    include_prefix = INCLUDE_PREFIX,
+    visibility = ["//visibility:public"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":shown",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_storage",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# The test stands in for the system's `fsync`, so that the flush of a directory can fail after a save.
+cc_test(
+    name = "shift_steps_test",
+    size = "small",
+    srcs = ["ShiftStepsTest.cpp"],
+    deps = [
+        ":correct",
+        ":documents",
+        ":effective",
+        ":json",
+        ":settings",
+        ":shown",
+        ":steps",
+        ":storage",
+        ":videos",
+        "//src/libs/common:game_operation_owner",
+        "//src/libs/common:game_storage",
+    ],
+)
+
+# What a window links of this package. The test asks the system's loader what it mapped for a program that
+# links them and fails where a decoder's library or ONNX Runtime is among it; the second test is the same
+# program with the number reader and the key-frame reader linked as well, and fails where neither shows: the
+# names the first looks for are the ones this build's libraries have.
+WINDOW_TARGETS = [
+    ":game_evidence",
+    ":progress",
+    ":shown",
+    ":steps",
+]
+
+cc_test(
+    name = "window_link_test",
+    size = "small",
+    srcs = ["ShiftWindowLinkTest.cpp"],
+    deps = WINDOW_TARGETS,
+)
+
+cc_test(
+    name = "window_link_control_test",
+    size = "small",
+    srcs = ["ShiftWindowLinkTest.cpp"],
+    local_defines = ["HSTREAM_SHIFTS_LINKS_THE_SCAN"],
+    deps = WINDOW_TARGETS + [
+        ":number_reader",
+        ":number_reader_header",
+        "//src/libs/media:keyframe_reader",
+    ],
+)

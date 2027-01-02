@@ -64,6 +64,17 @@ absl::StatusOr<ListName> ChooseList(
     const std::string& named,
     const std::optional<int64_t>& run);
 
+// A game's lists as a set: every regular file of its shift directory that is named as a list is, by name. Each
+// says what its name says of it: the name, whether it is an import, and a detection's label and run. A game
+// without the directory has none.
+std::vector<ListName> Lists(const std::filesystem::path& game);
+// `ChooseList`'s rule among lists that were read already, with its answers. So whoever shows a game's lists
+// asks which of them is the game's choice, with neither a name nor a run, of the very lists it shows.
+absl::StatusOr<ListName> ChooseAmong(
+    const std::vector<ListName>& lists,
+    const std::string& named,
+    const std::optional<int64_t>& run);
+
 // How a command waits and stops while it does.
 struct Waiting {
   bool wait = true; // false: answer Aborted at once where another command holds the lock

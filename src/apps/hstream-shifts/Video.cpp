@@ -15,6 +15,7 @@
 #include "hstream/src/libs/shifts/ShiftList.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
+#include "hstream/src/libs/shifts/ShiftShown.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "hstream/src/libs/shifts/ShiftTime.h"
 #include "hstream/src/libs/shifts/ShiftVideos.h"
@@ -96,7 +97,7 @@ absl::StatusOr<shifts::ExportedVideo> Export(
   std::optional<Progress> progress;
   how.stage = [&](shifts::VideoStage stage) {
     if (stage == shifts::VideoStage::kCopy)
-      progress.emplace(plan.splice.bytes, "video", " player=" + Name(plan.player));
+      progress.emplace(plan.splice.bytes, "video", plan.player);
     else if (stage == shifts::VideoStage::kPublish)
       progress->Publish();
     else
@@ -237,28 +238,18 @@ int Video(const std::vector<std::string>& words) {
     const auto roster = shifts::LoadRoster(shifts::RosterPath(game));
     if (!roster.ok())
       return Fail(roster.status());
-    if (roster->sha256.empty())
-      return Fail(absl::NotFoundError(
-          "the game has no roster, which says whose videos --own cuts: `hstream-shifts roster GAME --set SIDE=LIST "
-          "--own SIDE` types one"));
-    if (roster->roster.own.empty())
-      return Fail(absl::NotFoundError(
-          "the game's roster does not say which side is the owner's: `hstream-shifts roster GAME --own SIDE` does"));
-    for (const shifts::RosterPlayer& player : roster->roster.side(roster->roster.own))
-      if (player.dressed && !player.goalie)
-        players.push_back({roster->roster.own, player.number});
-    if (players.empty())
-      return Fail(
-          absl::NotFoundError("the game's roster lists no dressed skater of its own side, " + roster->roster.own));
+    const auto own_team = shifts::OwnTeam(*roster);
+    if (!own_team.ok())
+      return Fail(own_team.status());
+    players = *own_team;
   }
   // A team is every player of the side that the list or a statement gives a shift, but its goalies.
   const bool whole_team = team.has_value() || own;
   if (team) {
-    for (const shifts::EffectivePlayer& player : source->effective.players)
-      if (player.side == *team && player.role != "goalie" && !player.shifts.empty())
-        players.push_back({player.side, player.number});
-    if (players.empty())
-      return Fail(absl::NotFoundError("the list " + source->list_name + " holds no shift of a " + *team + " player"));
+    const auto of_side = shifts::TeamOf(source->effective, *team, source->list_name);
+    if (!of_side.ok())
+      return Fail(of_side.status());
+    players = *of_side;
   }
 
   shifts::VideoExport how;
