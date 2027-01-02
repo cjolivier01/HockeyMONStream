@@ -514,6 +514,12 @@ void Selectors(const fs::path& scratch) {
         of_unpicked.second->recording >= 0 &&
             of_unpicked.second->recordings[of_unpicked.second->recording].database_name == kDatabase3,
         "with the recording that was in view, not the game's newest unplanned one");
+    // A recording he picked is kept whatever the snapshot still shows: his pick of recording 4 against the
+    // snapshot of nothing chosen, which has run 3 in view, as while the read of that pick is under way.
+    const Choice meanwhile = WithList(*read.second, four, "imported-first");
+    expect(
+        meanwhile.database == "game-a_telemetry-4.db" && meanwhile.run_id == "run-four",
+        "an import keeps the recording a person picked, not the one a snapshot still has in view");
     // A recording chosen after a list lets the list go.
     expect(
         WithRecording(import, "game-a_telemetry-4.db", "run-four").list.empty(), "a recording shows its own detection");
