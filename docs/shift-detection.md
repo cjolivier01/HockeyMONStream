@@ -1796,10 +1796,11 @@ None of these comparisons turns on the order in which what a step's reads say fo
 is said of them above holds with those values added as a row too. That order was held against the program
 in two other ways. The program's own expression for that sum, run with its array library on drawn
 numbers, adds one set's values as a row and, for 2 to 53,130 sets and 1 to 1,000 reads, every row that was
-looked at one read after the other. And on five runs of the made-up games, drawn with other settings and
-other tables by age, on each of which a decoder that adds those values as a row answers otherwise than
-the program, the decoder answers as the program does, by every check the table's runs get, when it is
-handed the program's colour values, so that decoder L alone is compared.
+looked at one read after the other. And five runs of the made-up games, drawn with other settings and
+other tables by age: a decoder that adds those values as a row fails the checks the table's runs get on
+each, with other decoded sets on four of them and another sum of scores on the fifth, and the decoder
+passes them on all five when it is handed the program's colour values, so that decoder L alone is
+compared.
 
 On one thread decoder L takes 2 to 7 s for a game of 61 to 84 minutes with 26 to 31 skaters; the
 program's takes 5 to 16 s on the same machine. It holds, for the team it is decoding, about 60 bytes for
