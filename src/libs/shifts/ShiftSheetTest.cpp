@@ -492,7 +492,7 @@ void ColumnsThatMoved() {
   const Fixture made;
   // A sheet's lines as a spreadsheet has them, each as wide as the widest, with the columns in another order.
   // The sheet is written with nine columns, 0 to 8: a column 9 is one of the person's own, with a name in the
-  // line of names and nothing in the first line.
+  // line of names, a note in every row and nothing in the first line.
   const auto moved = [](const Edited& sheet, const std::vector<size_t>& order, bool quoted) {
     std::vector<std::vector<std::string>> lines{sheet.first};
     lines.insert(lines.end(), sheet.rows.begin(), sheet.rows.end());
@@ -1591,7 +1591,8 @@ void NoMoreThanASheetHolds() {
 // up. Rows over shifts of one player that overlap in a pile can need more.
 void MoreRoundsThanAreMade() {
   // Ten shifts of one player within seventeen seconds, and the second of them dropped before: by the rules
-  // that drops three more, which most of the span covers, and leaves nothing of the first.
+  // that drops three more, of which the statement's span covers half or more, and leaves nothing of the first,
+  // whose two pieces are shorter than a cut keeps.
   Fixture pile;
   pile.has_roster = false;
   pile.list.periods.clear();
