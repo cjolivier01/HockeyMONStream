@@ -9669,6 +9669,15 @@ seconds is answered when the runner has its handler and not at once, and that
 a run which never installs one is ended by the termination, after the
 interrupt's whole time.
 
+Through the desktop window (`HSTREAM_UI_E2E_RINK_MAP_MASK=stop` and
+`=stop-at-claim`), on private copies of a calibrated two-camera game: on an
+RTX 4090 a Stop at the mask stage ended NVIDIA's runner in 1.9 s, and a Stop
+pressed as soon as the run owned the game in 4.9 s, about 3.5 s of them
+before the runner had its handler. On the Radeon 780M the launcher ended in
+2.8 s and in 0.3 s. The game had no owner after any of the four. Asked by a
+termination, at the same mask stage on the RTX 4090, the runner left
+`kind: pipeline` in `_hockeymon/game-operation.yaml`.
+
 What a runner starts before it has its handler inherits the ignored
 interrupt. In a mask run that is the runner itself once more, where it
 re-executes for its runtime libraries; GStreamer's plugin scanner, where the
@@ -9756,8 +9765,8 @@ stopped, one that ignores the interrupt and ends at the termination, one that
 ignores both, that each time is the baseline's and that a baseline without one
 starts no run, a failing run, and a run that publishes nothing. Its stand-in
 runner is a Python script, because a shell cannot trap a signal that was
-ignored when it started. `process_test` holds `hm::run_command` itself. Its
-`--prepare-mask` mode runs the real thing on a private copy, and
+ignored when it started. `process_test` holds `hm::run_command` itself. The
+dialog test's `--prepare-mask` mode runs the real thing on a private copy, and
 `HSTREAM_UI_E2E_RINK_MAP_MASK=1` does so through the desktop window; see
 [the rink map's checks](rink-map.md#checks) and
 [the desktop's](hstream-ui-e2e-testing.md#rink-map-editors-mask-assistance).
