@@ -860,14 +860,19 @@ in the real window, clicks **Rink map and goals…** and then **Use rink mask**
 in the editor. The editor starts the matching build's `hstream-cli`, NVIDIA or
 AMD, and the check requires a board suggestion from the mask that run
 published and a game no run owns afterwards. `HSTREAM_UI_E2E_RINK_MAP_MASK=stop`
-presses the progress dialog's **Stop** when the runner reports its mask stage
-and requires the marks as they were; in a ROCm build it also requires the game
-without an owner, which the NVIDIA runner does not give back. The window's own
-readers hold the calibration's lock for moments after a game is loaded, and a
+presses the progress dialog's **Stop** when the runner reports its mask stage,
+and `HSTREAM_UI_E2E_RINK_MAP_MASK=stop-at-claim` as soon as the run owns the
+game (`_hockeymon/game-operation.yaml` is there), which is seconds before the
+NVIDIA runner can take an interrupt. Both require the marks as they were and
+the game without an owner, with either backend's runner. The window's own
+readers hold the calibration's lock for moments after a game is loaded. A
 click on **Rink map and goals…** in one of those is answered with "Calibration
-is changing"; the check clicks again, as an operator would. It saves no map,
+is changing", or the editor opens and says so itself, or says so when it is
+asked for the mask; the check closes what it was shown and clicks again, as an
+operator would. It saves no map,
 and prints on stderr the progress texts it reads from the dialog every 20 ms,
-the editor's last status and the game's owner. It opens no preview, so it
+the text that stood when it pressed Stop, how long the stopped run took to
+end, the editor's last status and the game's owner. It opens no preview, so it
 runs under Xvfb or, as checked on NVIDIA, with `QT_QPA_PLATFORM=offscreen`.
 
 Interactive Program playback with only DriveGPT telemetry must use the same managed

@@ -1357,25 +1357,37 @@ application replaces both:
   sway starts for itself `xwd -root` fails. A second Xwayland started without
   `-rootless` inside the same sway has a root of its own, and the check
   passed on it.
-- **A Stop of the Rink map editor's mask run leaves an NVIDIA game owned.** The
-  run claims the game for itself, and **Stop** sends SIGTERM to its process
-  group. Outside player-model preparation the NVIDIA launcher has no handler
-  for that signal, so the run dies with its claim: after a Stop three seconds
-  in, or in the mask stage, `_hockeymon/game-operation.yaml` names a dead
-  `pipeline` owner, the next **Use rink mask** fails with "Game is owned by
+- **A Stop of the Rink map editor's mask run left an NVIDIA game owned.** The
+  run claims the game for itself, and **Stop** sent SIGTERM to its process
+  group. Outside model preparation the shared application has no handler for
+  that signal, so the run died with its claim: after a Stop three seconds in,
+  or in the mask stage, `_hockeymon/game-operation.yaml` named a dead
+  `pipeline` owner, the next **Use rink mask** failed with "Game is owned by
   pipeline ...; wait for confirmed completion or cancellation cleanup", and
-  the game needs **Review ownership**. `master` does the same. The AMD
-  launcher installs a handler when it takes its claim (`ClaimPipelineGame`)
-  and gives the game back. The same handler in the NVIDIA launcher would close
-  this.
+  the game needed **Review ownership**. The AMD launcher installs a handler
+  for both signals just before it takes its claim (`ClaimPipelineGame`) and
+  gave the game back. The editor now asks by an interrupt first, which every
+  runner ends in order once it has its handler for one, and starts the run
+  with the interrupt ignored until then; see
+  [Rink map editor's mask run](amd-gpu.md#rink-map-editors-mask-run). The
+  root is the application's and stands: it claims the game before it can take
+  an interrupt (`initializeInstances`, then `_intr_setup` in `createMainLoop`,
+  with only model preparation's own handler in between), where the launcher
+  installs its handler first. Whatever starts it so that it claims for itself
+  and interrupts it in those first seconds leaves the game owned, a Ctrl-C in
+  a direct `hstream-cli` run among them. Opening the application's route
+  before its claim would mend that for every caller; it changes what the
+  application does at a signal, so it owes the session comparison.
 - **The editor ends a mask run it had to kill with the text of a clean
   stop.** "Stopped. Previous marks are retained." is what it shows after any
-  Stop, for a run that ended by itself and gave the game back and for one
-  that was killed and may have left it owned. On NVIDIA that is every Stop
-  after the claim; on AMD only a run that outlives
-  `workflow.shutdown_timeout_seconds`. The operator learns that the game is
-  owned from the next attempt. `hm::run_command` already tells the two apart
-  (it returns -1 for a run that died of a signal), so the editor could say it.
+  Stop, for a run that ended in order and gave the game back and for one
+  that was terminated or killed and may have left it owned. While the editor
+  asked by a termination that was every NVIDIA Stop after the claim; now it is
+  a run that outlives `workflow.shutdown_timeout_seconds` of interrupts, on
+  either backend, and the two ends of the shared application that the AMD
+  page lists. The operator learns that the game is owned from the next
+  attempt. `hm::run_command` already tells the two apart (it returns -1 for a
+  run that died of a signal), so the editor could say it.
 - **`//scripts:workflow_controller_test` failed once in a full run on rocky**
   (`test_unproved_local_retirement_retains_ownership_and_scratch`:
   `'running' != 'recovery'`) and passed five times alone. It had failed under

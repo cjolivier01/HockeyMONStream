@@ -149,12 +149,14 @@ exit alone is insufficient. Failure or cancellation retains all previous marks.
 The pipeline is the build's own `hstream-cli`, NVIDIA or AMD, started as a
 calibration-only run with the ice mask into the `FAKE` sink for one second. It
 claims the game for itself while it runs. **Stop** asks it to end and waits for
-it to give the game back, for at most `workflow.shutdown_timeout_seconds`
-before it is killed: a run that is killed leaves the game owned, and **Review
-ownership** in the main window then has to release it. The status line says
-"Stopping rink analysis…" meanwhile. The AMD runner ends within about three
-seconds. The NVIDIA runner has no handler for that signal and leaves its
-claim; see "Seen along the way" in `docs/gpu-backend-parity-design.md`.
+it to give the game back: by an interrupt, which every runner ends in order,
+repeated for at most `workflow.shutdown_timeout_seconds`; then by a
+termination, and that time later by a kill. A run that dies of a signal leaves
+the game owned, and **Review ownership** in the main window then has to
+release it. The status line says "Stopping rink analysis…" meanwhile. See
+"Rink map editor's mask run" in `docs/amd-gpu.md` for why the run is started
+with the interrupt ignored and for the two ends of a runner that still leave
+its claim.
 With a valid mask, it proposes a far straight-board
 line and a smooth near-board arc wherever there is enough support. Both rows start
 unchecked and say **mask · review**. Guidance selects the next useful landmark;
@@ -489,13 +491,15 @@ A `_hockeymon/game-operation.yaml` that is still there afterwards means the
 stopped run did not give the game back. `rink_map_dialog_test` itself, without
 arguments, holds the same preparation callback against a stand-in runner: its
 command line, which the AMD option parser must read as the same run, its
-directory and environment, the progress it relays, a run that needs longer
-than half a second to stop and what the editor says meanwhile, a failing run
-and one that publishes no mask. More preparations are made under baselines of
-their own (`HM_CONFIG_ROOT`): with one second a run that needs three to stop
-is killed, with ten seconds the same run ends by itself, and with no time
-named, a time of zero or one of more than an hour no run is started. No one
-compiled-in time passes the first two.
+directory and environment, the progress it relays, a run that ends an
+interrupt in order and gives back what it claimed, what the editor says
+meanwhile, a run that has no handler for an interrupt yet, one that ignores
+the interrupt and one that ignores the termination too, a failing run and one
+that publishes no mask. More preparations are made under baselines of their
+own (`HM_CONFIG_ROOT`): with one second a run that needs three to end at an
+interrupt is not left them, with ten seconds the same run ends in order, and
+with no time named, a time of zero or one of more than an hour no run is
+started. No one compiled-in time passes the first two.
 
 For an isolated copied game only, append a marks file and `--save-reviewed-map`
 to save a fitted fixture. `playback_rink_map_test --load-game <copied-game>`

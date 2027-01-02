@@ -9631,19 +9631,88 @@ on each GPU, a missing mask and a Stop: the suggestions were added, and the
 stopped run left no owner.
 
 **Stop** asks the run to end and waits for it. The run has claimed the game,
-and only a run that ends by itself gives the game back: one that is killed
-leaves `_hockeymon/game-operation.yaml` naming a dead process, and the game
-then needs **Review ownership**. The editor used to kill the run half a
-second after asking. The AMD CLI ends a cancellation by itself, but needs
-longer than that from the mask stage on: 2.8 s on the Radeon 780M and 2.1 s
-on the RX 9060 XT while the rink model's session is being made, and 0.6 s
-and 0.9 s at two later points on the RX 9060 XT. The editor now
-gives a stopped run `workflow.shutdown_timeout_seconds` from the baseline,
-through the second `hm::run_command` in `common/Process.h`, which takes the
-time between SIGTERM and SIGKILL; every other caller keeps half a second.
-The AMD CLI gives its own helpers that same time before it gives up its
-claim, so a run that needed all of it would be killed as it finished. A mask
-run starts no helper that lives that long.
+and only a run that ends in order gives the game back: one that dies of a
+signal leaves `_hockeymon/game-operation.yaml` naming a dead process, and the
+game then needs **Review ownership**. The editor first killed the run half a
+second after asking, and then asked by a termination and waited
+`workflow.shutdown_timeout_seconds` from the baseline. The AMD launcher ends a
+termination in order, but needs longer than half a second from the mask stage
+on: 2.8 s on the Radeon 780M and 2.1 s on the RX 9060 XT while the rink
+model's session is being made, and 0.6 s and 0.9 s at two later points on the
+RX 9060 XT. The shared application, which is NVIDIA's runner and the one
+application on AMD, has no handler for a termination while it calibrates or
+plays: it dies of one with its claim. Every runner ends an interrupt in order
+once it has its handler for one. So the editor asks by an interrupt first.
+The run's process group gets SIGINT, again every second, for
+`workflow.shutdown_timeout_seconds`; only a group that is still there then
+gets SIGTERM, and SIGKILL that time later. That is the second
+`hm::run_command` in `common/Process.h`, which takes the two times; every
+other caller keeps a termination and half a second.
+
+The run is started with the interrupt ignored. The shared application claims
+the game before it installs its handler (`initializeInstances`, then
+`_intr_setup` in `createMainLoop`, `PipelineApp.cpp`). In between it resolves
+the game's configuration, prepares its models and builds its graph, and an
+interrupt that came then would end it by the signal's default action, with
+its claim. Ignored, that interrupt is lost, and the first repeat after the
+handler is there is taken. `hm::run_command` starts such a command by
+`/bin/sh -c 'trap "" INT; exec "$0" "$@"'` with the runner as `$0` and its
+arguments as `"$@"`: the shell becomes the runner, in the same process and
+process group, and reads none of the arguments. Of the environment dash, which
+is `/bin/sh` on Ubuntu, leaves out a variable whose name is not a shell's,
+such as an exported bash function, and sets `PWD`; the runner reads neither.
+Where `/bin/sh` cannot be started no run is started, and the editor shows that
+as a failed run. The AMD launcher installs its handler just before it claims
+(`ClaimPipelineGame`) and does not need the ignored start; started so, it
+takes the first repeat after that. The price is that a Stop in a run's first
+seconds is answered when the runner has its handler and not at once, and that
+a run which never installs one is ended by the termination, after the
+interrupt's whole time.
+
+What a runner starts before it has its handler inherits the ignored
+interrupt. In a mask run that is the runner itself once more, where it
+re-executes for its runtime libraries; GStreamer's plugin scanner, where the
+registry is made again, which ends by itself; and `gh auth token`, where the
+rink model has to be fetched, which is in a process group of its own, so that
+the editor's signals do not reach it, and under a deadline of its own. Each
+is the runner's to end, and none is ended by the group's interrupt. The
+player models' builder is started with the default restored and belongs to
+Program, and Hugin's tools, ExifTool and `ffmpeg` belong to a solve: a mask
+run makes neither, and a solve's tools are started from the stitcher's work,
+behind the handler. Whatever is started behind the handler has the default
+again, as after any exec. A repeated interrupt to a runner that is already
+ending is harmless: the shared application's handler only sets its flag, is
+written for a supervisor that repeats the interrupt while the teardown
+drains, and stays installed without a target once the application is gone
+(`handle_intr`, `InterruptRoute.h`); the launcher's only stores the signal's
+number.
+
+Two ends of the shared application still leave its claim behind a Stop, and
+the fall-back cannot help with either, because the process is gone before a
+termination would come. Both are ends of a run that hangs, and a mask run
+does not meet them by its own steps. Where the application pauses its
+pipeline for its models and waits for the sinks' first picture, it gives a
+calibration under way five seconds to acknowledge the cancellation and then
+exits with 130 without its cleanup. It waits there only for a sink that waits
+for a picture at a change of state, which is a paced render sink; the mask
+run's one sink discards and is made with `async` off, so its pause is over
+when the change of state returns, and an interrupt found there ends the run
+in order at once. And a shutdown watchdog that expires ends the process with
+70: the graceful stop has its own timeout and eight seconds more, the
+pipeline's change to NULL and its disposal thirty seconds each. What a
+stopped mask run has to finish under them is short. It builds no detector;
+the stitcher is told to cancel its pending work; the rink model's run looks
+for the cancellation every 10 ms; and a rink model session that is still
+being made is given up without waiting, so that only the stitcher's
+destruction waits for it, a few seconds.
+
+A run that is still there when the interrupt's time is over gets the
+termination. The AMD launcher's handler takes it as it took the interrupt,
+and the run has the same time again before the kill. The shared application
+dies of it with its claim. Both runners give their own helpers
+`workflow.shutdown_timeout_seconds` before they give up a claim, so a shared
+application that needed all of that time would be terminated as it finished.
+A mask run starts no helper that lives that long.
 
 What a stopped or failed run leaves: the alignment, its owner and
 `status: complete` as they were, no mask, and no claim. The record's
@@ -9671,16 +9740,23 @@ mask.
 
 Limits. The checks used one recording, on the shared NFS home, and the
 desktop window ran under Xvfb. After a Stop the editor says "Stopped.
-Previous marks are retained." whether the run ended by itself or had to be
-killed, so a run that outlived its time leaves the game owned without the
-editor saying so; none did here. On NVIDIA every stopped run is of that kind:
-see [Seen along the way](gpu-backend-parity-design.md#seen-along-the-way).
+Previous marks are retained." whether the run ended in order or had to be
+terminated or killed, so a run that left the game owned does so without the
+editor saying so; none did here. On NVIDIA every stopped run was of that kind
+while the editor asked by a termination: see
+[Seen along the way](gpu-backend-parity-design.md#seen-along-the-way).
 
 `rink_map_dialog_test` holds the editor's side on every build: the command
-line, that the AMD option parser reads it as this run, the runner's directory
-and environment, the progress, a stopped run that needs a second and a half,
-that the time it gets is the baseline's and that a baseline without one
-starts no run, a failing run, and a run that publishes nothing. Its
+line, that the AMD option parser reads it as this run and that it reaches the
+runner unsplit whatever its text, the runner's directory and environment, that
+the process the editor started is the runner and starts with the interrupt
+ignored, the progress, a stopped run that ends an interrupt in order after a
+second and a half and leaves no claim, one that has no handler yet when it is
+stopped, one that ignores the interrupt and ends at the termination, one that
+ignores both, that each time is the baseline's and that a baseline without one
+starts no run, a failing run, and a run that publishes nothing. Its stand-in
+runner is a Python script, because a shell cannot trap a signal that was
+ignored when it started. `process_test` holds `hm::run_command` itself. Its
 `--prepare-mask` mode runs the real thing on a private copy, and
 `HSTREAM_UI_E2E_RINK_MAP_MASK=1` does so through the desktop window; see
 [the rink map's checks](rink-map.md#checks) and
