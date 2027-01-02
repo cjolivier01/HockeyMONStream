@@ -2180,10 +2180,12 @@ sends, word by word against the start-up, found the main window's first Play
 of a new game still refused, by Keep timeline's word, and no launch that held
 that line whole.
 
-Row 30p was added on January 1, 2027: the first play of the rotation's cases
-for [unit 32](#unit-32-cutover) on the Radeon RX 9060 XT met a run that was
-turned as it started, with the stitched archive on, and whose first frame
-found the turned output's rink mask saved where it came to read its own.
+Row 30p was added on January 1, 2027: the rotation's cases, played by the
+application on the Radeon RX 9060 XT for the gate of [unit
+32](#unit-32-cutover), which is not built, met a run by master's application
+at `81ba05198` that was turned as it started, with the stitched archive on,
+and whose first frame found the turned output's rink mask saved where it came
+to read its own.
 
 Row 30j was added on December 31, 2026, from a reading of what the start-up
 opens before a game is claimed: its question of a calibration's frames read
@@ -45245,12 +45247,15 @@ recipe among them), `amd_window_calibration_list_test` (928),
 
 Built. It is not one of the plan's 34 units: it was added on January 1, 2027,
 and its row in [the order](#the-order) is of that day. It answers a failure
-the first play of the rotation's cases for [unit 32](#unit-32-cutover) met on
-the Radeon RX 9060 XT: in `at_start`, by the application, the launch that
-writes both archives ended with `ERROR from dsfieldmask0:
+of master's application at `81ba05198` on the Radeon RX 9060 XT, found when
+the rotation's cases were played by the application on that card for the gate
+of [unit 32](#unit-32-cutover), which is not built: in `at_start` the launch
+that writes both archives ended with `ERROR from dsfieldmask0:
 FAILED_PRECONDITION: Field mask does not match the current stitched-output
-generation`, twice of two, where the AMD launcher passed the same case on the
-same card. It is no cut and has no seam, and no seam's header changes. Files,
+generation`, where the AMD launcher at that master passed the same case on
+the same card. It ended so twice of two: by master's application, and once
+more by the same application's sources in a tree of that unit's, which is not
+on master. It is no cut and has no seam, and no seam's header changes. Files,
 all of `src/apps/hstream-cli`: `amd_sides/EpochGate.*`, new, with
 `amd_sides/EpochGateTest.cpp` and its rule, `amd_epoch_gate_test`;
 `amd_sides/TurnedOutput.*` with rows of `amd_sides/TurnedOutputTest.cpp`;
@@ -45322,8 +45327,8 @@ pair, and its first frame was the turned output's. [Unit
 24c](#unit-24c-the-reader-made-beside-the-models) made the recording's reader
 beside the models, and by its own measure a launch's first pair comes 1.2 s
 sooner behind the start of the stage that plays on the RX 9060 XT and 1.4 s
-sooner on the 780M. In the launch that failed on the RX the first batch
-stands 20.1 ms in, ahead of the epoch's line: the first frame was stitched as
+sooner on the 780M. In master's launch that failed on the RX the first batch
+stands 21.1 ms in, ahead of the epoch's line: the first frame was stitched as
 the launch's output, left into the stitched archive's queue, and the worker's
 next pair had the epoch. On the 780M the same case passed at a master with
 unit 24c: in its three launches the epoch's line still stands ahead of the
@@ -45482,13 +45487,13 @@ fourth part listed it as the fourth place where a rotation meets the
 selector: the application took the epoch ahead of its first picture, made the
 turned output's mask there, and asked nobody. That rested on the first
 command coming ahead of the first pair, as on the 780M. Where the pair came
-first the application already opened the first picture's page. In the play of
-the case for [unit 32](#unit-32-cutover) on the RX 9060 XT, by the
-application without this unit, the first batch came 22.7 ms in, the epoch was
-answered, the cropper began its selection ("Finding scoreboard corners for
-operator review"), the turned output's mask was made meanwhile, in 14,138 ms,
-and the selector announced its page behind the mask's publication; the case,
-which expected no page, answered nobody. The rule makes the page the only
+first the application already opened the first picture's page. By master's
+application at `9f13b8abe` on the RX 9060 XT the first batch came 20.9 ms in,
+the epoch was answered, the cropper began its selection ("Finding scoreboard
+corners for operator review"), the turned output's mask was made meanwhile,
+in 13,490 ms, and the selector announced its page behind the mask's
+publication; the case, which expected no page, answered nobody and the run
+stood at that page. The rule makes the page the only
 outcome. The first picture reaches the cropper on the output the run was
 launched on, with no pair completed before its page, and the epoch is taken
 while that page's selection begins or under it. When the turned output's one
@@ -45592,7 +45597,8 @@ detector, finds the turned output's mask and ends the run if it comes to the
 artifacts behind the second of those; if it comes during the first it is
 woken first, reads its own mask, and the run turns behind it. `at_start` met
 the reader's error on the RX 9060 XT twice of two, by master's application
-and by the first tree of unit 32, and not on the 780M. By the application
+and by the same sources in a tree that is not on master, and not on the 780M.
+By the application
 alone the new case has two launches more: the run's deadline for an operation
 at two seconds with the frame's reads at four, into the sink that discards,
 where the command is handed on with its one line ahead of its answer and the
@@ -45651,24 +45657,22 @@ its game or printed a `MIOpen Error` line, and each piece's copy of the saved
 state was the same before and after. `at_start` passed in 121 s and again in
 113 s. In its third launch, the one that failed before, the first batch came
 19.1 ms in, the epoch was answered behind the first frame's read, two frames
-were played on the launch's output, the one mask was made in 7,238 ms, and
-the run ended well with its 20 pairs in both archives. `epoch_waits` passed
-in 126 s: four frames ahead of the turn and the answer 3.0 s behind the send,
-with 22 pairs in both archives; the deadline's line after 2,004 ms with one
-frame ahead of the mask; and the taken-back epoch, two frames and then none.
+were played on the launch's output, the one mask was made in 7,238 ms, and the
+run ended well with its 20 pairs in both archives. `epoch_waits` passed in 126
+s: four frames ahead of the turn and the answer 3.0 s behind the send, with 22
+pairs in both archives; the deadline's line after 2,004 ms with one frame
+ahead of the mask; and the taken-back epoch, two frames and then none.
 `unselected_at_start` passed in 47 s, with no pair before the first page and
 the mask behind that page's answer, as on the 780M: in the unit's plays the
-page held the worker first on both cards, and the other order is the play
-without the unit. The case takes either, and the twin plays both. By the
-launcher on that card: `at_start` passed in 129 s, with waits of 186, 0 and
-98 ms and 1,686 ms in its slow launch, and `epoch_waits` in 24 s, its record
-saying that the epoch was checked for 1,220 ms and waited 1,677 ms, with two
-frames ahead of the turn and 20 pairs in both archives. The kept pass of the
-launcher from the day's first play was of a launcher built at an earlier
-master, two of whose own objects differ from today's, so it is not cited. On
-that host the sixteen objects of the application's own rule are the same
-bytes at the unit's code as at master `9f13b8abe`: what the unit changes of
-the program is the sides' library.
+page held the worker first on both cards, and the other order is master's
+application's, told above. The case takes either, and the twin plays both. By
+the launcher on that card: `at_start` passed in 129 s, with waits of 186, 0
+and 98 ms and 1,686 ms in its slow launch, and `epoch_waits` in 24 s, its
+record saying that the epoch was checked for 1,220 ms and waited 1,677 ms,
+with two frames ahead of the turn and 20 pairs in both archives. On that host
+the sixteen objects of the application's own rule are the same bytes at the
+unit's code as at master `9f13b8abe`: what the unit changes of the program is
+the sides' library.
 
 **How it was checked, beside the cards.** The unit's code is seven commits on
 master `9f13b8abe`. Under ROCm, with no GPU in reach, the package's
