@@ -2,6 +2,7 @@
 #include "hstream/src/libs/stitching/ConfigureStitching.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/ScoreboardProposal.h"
+#include "hstream/src/libs/stitching/ScoreboardSelectorFixture.h"
 
 #include <fcntl.h>
 #include <array>
@@ -10,10 +11,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <iterator>
 #include <regex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <arpa/inet.h>
@@ -27,13 +31,8 @@
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 
-namespace {
-std::filesystem::path saved_state(const std::filesystem::path& game) {
-  const auto state = game / "_hockeymon";
-  std::filesystem::create_directories(state);
-  return state;
-}
-} // namespace
+// The game a page opens on and the page's client: shared with the play cropper's test.
+using namespace hm::stitching::selector_fixture;
 
 namespace {
 
@@ -79,122 +78,6 @@ std::string file_identity(const std::filesystem::path& path) {
   value << static_cast<uint64_t>(metadata.st_dev) << ':' << static_cast<uint64_t>(metadata.st_ino) << ':'
         << static_cast<uint64_t>(metadata.st_size) << ':' << metadata.st_mtim.tv_sec << ':' << metadata.st_mtim.tv_nsec;
   return value.str();
-}
-
-bool write_mapping_tiff(
-    const std::filesystem::path& path,
-    uint32_t width,
-    uint32_t height,
-    float x_position,
-    uint8_t pixel_value = 0) {
-  TIFF* tiff = TIFFOpen(path.c_str(), "w");
-  if (!tiff)
-    return false;
-  TIFFSetField(tiff, TIFFTAG_IMAGEWIDTH, width);
-  TIFFSetField(tiff, TIFFTAG_IMAGELENGTH, height);
-  TIFFSetField(tiff, TIFFTAG_SAMPLESPERPIXEL, 1);
-  TIFFSetField(tiff, TIFFTAG_BITSPERSAMPLE, 8);
-  TIFFSetField(tiff, TIFFTAG_ORIENTATION, ORIENTATION_TOPLEFT);
-  TIFFSetField(tiff, TIFFTAG_PLANARCONFIG, PLANARCONFIG_CONTIG);
-  TIFFSetField(tiff, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_MINISBLACK);
-  TIFFSetField(tiff, TIFFTAG_ROWSPERSTRIP, height);
-  TIFFSetField(tiff, TIFFTAG_XRESOLUTION, 1.0f);
-  TIFFSetField(tiff, TIFFTAG_YRESOLUTION, 1.0f);
-  TIFFSetField(tiff, TIFFTAG_XPOSITION, x_position);
-  TIFFSetField(tiff, TIFFTAG_YPOSITION, 0.0f);
-  std::vector<uint8_t> row(width, pixel_value);
-  bool ok = true;
-  for (uint32_t y = 0; y < height; ++y)
-    ok = ok && TIFFWriteScanline(tiff, row.data(), y, 0) >= 0;
-  TIFFClose(tiff);
-  return ok;
-}
-
-bool write_hugin_generation_fixture(const std::filesystem::path& directory) {
-  for (const char* name : {"hm_project.pto", "autooptimiser_out.pto"}) {
-    std::ofstream output(saved_state(directory) / name, std::ios::binary | std::ios::trunc);
-    output << name << '\n';
-    if (!output)
-      return false;
-  }
-  if (!write_mapping_tiff(saved_state(directory) / "mapping_0000.tif", 64, 32, 0.0f) ||
-      !write_mapping_tiff(saved_state(directory) / "mapping_0001.tif", 64, 32, 32.0f)) {
-    return false;
-  }
-  const cv::Mat remap(32, 64, CV_16U, cv::Scalar(0));
-  for (const char* name : {
-           "mapping_0000_x.tif",
-           "mapping_0000_y.tif",
-           "mapping_0001_x.tif",
-           "mapping_0001_y.tif",
-       }) {
-    if (!cv::imwrite((saved_state(directory) / name).string(), remap))
-      return false;
-  }
-  cv::Mat seam(32, 96, CV_8U, cv::Scalar(0));
-  seam.colRange(48, seam.cols).setTo(255);
-  return cv::imwrite((saved_state(directory) / "seam_file.png").string(), seam);
-}
-
-bool write_all(int fd, const std::string& value) {
-  size_t offset = 0;
-  while (offset < value.size()) {
-    const ssize_t written = ::send(fd, value.data() + offset, value.size() - offset, MSG_NOSIGNAL);
-    if (written < 0 && errno == EINTR)
-      continue;
-    if (written <= 0)
-      return false;
-    offset += static_cast<size_t>(written);
-  }
-  return true;
-}
-
-std::string http_request(
-    unsigned port,
-    const std::string& target,
-    bool post,
-    const std::string& authority_host = "127.0.0.1",
-    const std::string& body = "{}") {
-  const int socket = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (socket < 0)
-    return {};
-  sockaddr_in address{};
-  address.sin_family = AF_INET;
-  address.sin_port = htons(port);
-  ::inet_pton(AF_INET, "127.0.0.1", &address.sin_addr);
-  if (::connect(socket, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
-    ::close(socket);
-    return {};
-  }
-  std::ostringstream request;
-  request << (post ? "POST " : "GET ") << target << " HTTP/1.1\r\n"
-          << "Host: " << authority_host << ':' << port << "\r\n"
-          << "Connection: close\r\n";
-  if (post) {
-    request << "Origin: http://" << authority_host << ':' << port << "\r\n"
-            << "Content-Type: application/json\r\n"
-            << "Content-Length: " << body.size() << "\r\n";
-  }
-  request << "\r\n";
-  if (post)
-    request << body;
-  if (!write_all(socket, request.str())) {
-    ::close(socket);
-    return {};
-  }
-  ::shutdown(socket, SHUT_WR);
-  std::string response;
-  std::array<char, 4096> buffer{};
-  while (true) {
-    const ssize_t count = ::read(socket, buffer.data(), buffer.size());
-    if (count < 0 && errno == EINTR)
-      continue;
-    if (count <= 0)
-      break;
-    response.append(buffer.data(), static_cast<size_t>(count));
-  }
-  ::close(socket);
-  return response;
 }
 
 bool exercise_http_selector(
@@ -433,6 +316,111 @@ bool exercise_http_selector(
   if (!ok)
     std::cerr << "FAIL: native scoreboard HTTP selector did not complete: " << startup << '\n';
   return ok;
+}
+
+std::string file_bytes(const std::filesystem::path& path) {
+  std::ifstream input(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+}
+
+// What a Save at an open page comes to where the game is changed under the page first.
+struct SaveUnderPage {
+  bool asked = false; // the page opened, and the Save was sent
+  int http = 0; // the page's answer
+  std::string body; // and its text
+  int run = -1; // the code of the status Run returned
+  std::string said; // what Run wrote to standard error behind the page's address
+  bool unsaved = false; // the game's settings have the bytes the change left them
+};
+
+// A child is the run that asks, at a first picture's page. This process is the operator: it changes the game
+// once the page is open, and then saves there.
+SaveUnderPage save_under_page(
+    const std::filesystem::path& game,
+    const std::function<void()>& change,
+    const std::string& endpoint,
+    const std::vector<std::pair<std::string, std::string>>& environment) {
+  SaveUnderPage answered;
+  int output_pipe[2]{};
+  if (::pipe(output_pipe) != 0)
+    return answered;
+  const pid_t child = ::fork();
+  if (child < 0) {
+    ::close(output_pipe[0]);
+    ::close(output_pipe[1]);
+    return answered;
+  }
+  if (child == 0) {
+    ::close(output_pipe[0]);
+    ::dup2(output_pipe[1], STDERR_FILENO);
+    ::close(output_pipe[1]);
+    for (const char* name :
+         {"HM_NO_SCOREBOARD", "HM_SCOREBOARD_BIND_HOST", "HM_SCOREBOARD_ALLOW_REMOTE", "HM_SCOREBOARD_PUBLIC_HOST"})
+      ::unsetenv(name);
+    // A Save can wait half a second in a lock's recovery before its page is answered.
+    ::setenv("HM_SCOREBOARD_CLIENT_TIMEOUT_MS", "30000", 1);
+    for (const auto& [name, value] : environment)
+      ::setenv(name.c_str(), value.c_str(), 1);
+    const auto status = hm::stitching::ScoreboardSelector::Run(game);
+    _exit(static_cast<int>(status.code()));
+  }
+  ::close(output_pipe[1]);
+  std::string startup;
+  std::array<char, 512> buffer{};
+  std::smatch match;
+  const std::regex url_pattern(R"(http://127[.]0[.]0[.]1:([0-9]+)/[?]token=([0-9a-f]{64}))");
+  while (startup.size() < 4096 && !std::regex_search(startup, match, url_pattern)) {
+    const ssize_t count = ::read(output_pipe[0], buffer.data(), buffer.size());
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      break;
+    startup.append(buffer.data(), static_cast<size_t>(count));
+  }
+  if (std::regex_search(startup, match, url_pattern)) {
+    const unsigned port = static_cast<unsigned>(std::stoul(match[1].str()));
+    const std::string token = match[2].str();
+    answered.said = startup.substr(static_cast<size_t>(match.position(0) + match.length(0)));
+    change();
+    const auto settings = saved_state(game) / "config.yaml";
+    const std::string before = file_bytes(settings);
+    const auto answer = page_answer(http_request(
+        port,
+        endpoint + "?token=" + token,
+        true,
+        "127.0.0.1",
+        endpoint == "/save" ? R"({"points":[[12,6],[70,6],[70,20],[12,20]]})" : "{}"));
+    answered.asked = true;
+    answered.http = answer.status;
+    answered.body = answer.body;
+    int status = 0;
+    pid_t ended = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!(ended = ::waitpid(child, &status, WNOHANG)) && std::chrono::steady_clock::now() < deadline)
+      ::usleep(10000);
+    if (ended == 0) {
+      ::kill(child, SIGKILL);
+      ::waitpid(child, &status, 0);
+    } else if (ended == child && WIFEXITED(status)) {
+      answered.run = WEXITSTATUS(status);
+    }
+    answered.unsaved = file_bytes(settings) == before;
+  } else {
+    int status = 0;
+    ::kill(child, SIGTERM);
+    ::waitpid(child, &status, 0);
+  }
+  // The child has ended: what it wrote behind the page's address is all there.
+  while (true) {
+    const ssize_t count = ::read(output_pipe[0], buffer.data(), buffer.size());
+    if (count < 0 && errno == EINTR)
+      continue;
+    if (count <= 0)
+      break;
+    answered.said.append(buffer.data(), static_cast<size_t>(count));
+  }
+  ::close(output_pipe[0]);
+  return answered;
 }
 
 } // namespace
@@ -915,6 +903,220 @@ int main() {
         Selector::Save(cancellation_game, disabled, cancellation_canvas->generation, {}, {}, YAML::Load("{}")).ok() &&
             !YAML::LoadFile(path.string())["rink"]["scoreboard"]["layout_alignment"],
         "Restoring the layout bounds kept an alignment");
+  }
+  // A Save at an open page, where the game was changed under the page. ABORTED from the save is a selection
+  // that lost to the change: the page is told the refusal's sentence, nothing is written, and Run returns
+  // CANCELLED behind one line on standard error, so that its caller goes on as behind a Cancel. Every other
+  // failure of a save is still Run's own.
+  {
+    const auto root = directory / "changed-under-page";
+    const auto settings = [](const PairedGame& game) { return saved_state(game.directory) / "config.yaml"; };
+    const auto edit = [&](const PairedGame& game, const std::function<void(YAML::Node&)>& change) {
+      YAML::Node config = YAML::LoadFile(settings(game).string());
+      change(config);
+      std::ofstream(settings(game)) << config << '\n';
+    };
+    const auto output_at = [](const std::string& hugin, double rotation) {
+      const auto output = hm::stitching::stitched_output_generation_id(hugin, rotation, 96, 32);
+      return output.ok() ? *output : std::string();
+    };
+    struct Changed {
+      const char* name;
+      bool corners; // The game has saved corners when the page opens.
+      std::function<void(const PairedGame&)> change;
+      const char* words;
+      const char* endpoint;
+      std::vector<std::pair<std::string, std::string>> environment;
+    };
+    const std::string not_saved = "Scoreboard selection not saved: ";
+    const auto lines_of = [&](const std::string& said) {
+      size_t count = 0;
+      for (size_t at = said.find(not_saved); at != std::string::npos; at = said.find(not_saved, at + 1))
+        ++count;
+      return count;
+    };
+    // The five sentences of the save's own compares, the two of the helpers it compares the stitched output
+    // with, and an ABORTED that is no compare at all: the config lock's recovery of an interrupted rink
+    // transaction, which another writer left under the page and whose directory does not come empty.
+    const std::vector<Changed> refusals = {
+        {"the alignment",
+         false,
+         [&](const PairedGame& game) {
+           const auto replacement = saved_state(game.directory) / "mapping_0000.tif.replacement";
+           write_mapping_tiff(replacement, 64, 32, 0.0f, 1);
+           std::filesystem::rename(replacement, saved_state(game.directory) / "mapping_0000.tif");
+         },
+         "Stitching artifacts changed while the scoreboard selector was open; reopen it on the current canvas",
+         "/save",
+         {}},
+        {"the scoreboard",
+         true,
+         [&](const PairedGame& game) {
+           // As the commit of a rotation during Play retires the corners of the output a run leaves.
+           edit(game, [](YAML::Node& config) {
+             config["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
+           });
+         },
+         "The game scoreboard changed. Reopen the selector to review the current layout and corners.",
+         "/save",
+         {}},
+        {"the stitched output",
+         false,
+         [&](const PairedGame& game) {
+           edit(game, [&](YAML::Node& config) {
+             config["rink"]["stitched_output_generation"] = output_at(game.hugin, 1.0);
+           });
+         },
+         "Stitched output changed while the scoreboard selector was open; reopen it on the current canvas",
+         "/save",
+         {}},
+        {"the saved rotation",
+         false,
+         [&](const PairedGame& game) {
+           edit(game, [](YAML::Node& config) { config["stitching"]["post_stitch_rotate_degrees"] = 3.0; });
+         },
+         "Configured stitched output no longer matches the current rotation or canvas dimensions",
+         "/save",
+         {}},
+        {"the snapshot",
+         false,
+         [&](const PairedGame& game) {
+           const auto replacement = saved_state(game.directory) / "s-replacement.png";
+           cv::imwrite(replacement.string(), cv::Mat(32, 96, CV_8UC3, cv::Scalar(0, 0, 0)));
+           std::filesystem::rename(replacement, saved_state(game.directory) / "s.png");
+         },
+         "Stitched snapshot changed while the scoreboard selector was open; reopen it on the current canvas",
+         "/save",
+         {}},
+        {"the snapshot, under No scoreboard",
+         true,
+         [&](const PairedGame& game) {
+           const auto replacement = saved_state(game.directory) / "s-replacement.png";
+           cv::imwrite(replacement.string(), cv::Mat(32, 96, CV_8UC3, cv::Scalar(0, 0, 0)));
+           std::filesystem::rename(replacement, saved_state(game.directory) / "s.png");
+         },
+         "Stitched snapshot changed while the scoreboard selector was open; reopen it on the current canvas",
+         "/none",
+         {}},
+        {"the stitched output's alignment",
+         false,
+         [&](const PairedGame& game) {
+           edit(game, [&](YAML::Node& config) {
+             config["rink"]["stitched_output_generation"] = output_at(game.hugin + "x", 0.0);
+           });
+         },
+         "Stitched output uses a stale Hugin generation",
+         "/save",
+         {}},
+        {"the rotation the output was published for",
+         false,
+         [&](const PairedGame& game) {
+           edit(game, [](YAML::Node& config) {
+             config["rink"]["stitched_output_persisted_rotation_degrees"] = 0.0;
+             config["stitching"]["post_stitch_rotate_degrees"] = 4.0;
+           });
+         },
+         "Persisted stitched-output rotation changed after the current output generation was published",
+         "/save",
+         {}},
+        {"the lock's recovery",
+         false,
+         [&](const PairedGame& game) {
+           std::filesystem::create_directory(saved_state(game.directory) / ".hstream-rink-leftover");
+         },
+         "Transaction directory remains nonempty after cleanup: .hstream-rink-leftover",
+         "/save",
+         {{"HM_TEST_TRANSACTION_RMDIR_FAILURE", "nonempty"}}},
+    };
+    size_t number = 0;
+    for (const Changed& item : refusals) {
+      const std::string name = std::string("A Save under a changed game (") + item.name + ")";
+      const auto game = write_paired_game(root / ("refused-" + std::to_string(number++)), item.corners);
+      if (!expect(game.has_value(), (name + ": the game was not made").c_str())) {
+        ok = false;
+        continue;
+      }
+      const auto answered =
+          save_under_page(game->directory, [&] { item.change(*game); }, item.endpoint, item.environment);
+      const bool refused = expect(
+          answered.asked && answered.http == 500 && answered.body.find(item.words) != std::string::npos,
+          (name + ": the page was not answered 500 with the refusal's sentence").c_str());
+      const bool cancelled = expect(
+          answered.run == static_cast<int>(absl::StatusCode::kCancelled),
+          (name + ": Run did not return CANCELLED").c_str());
+      const bool told = expect(
+          lines_of(answered.said) == 1 && answered.said.find(not_saved + answered.body + "\n") != std::string::npos,
+          (name + ": standard error does not say once that the selection was not saved, with the sentence").c_str());
+      const bool unsaved = expect(answered.unsaved, (name + ": the game's settings were written").c_str());
+      if (!(refused && cancelled && told && unsaved)) {
+        ok = false;
+        std::cerr << name << ": http " << answered.http << " \"" << answered.body << "\", Run's code " << answered.run
+                  << ", said \"" << answered.said << "\"\n";
+      }
+      if (std::string(item.name) == "the scoreboard") {
+        // A later request opens its page on the game as it is then, and saves there.
+        const auto later = save_under_page(game->directory, [] {}, "/save", {});
+        ok &= expect(
+            later.asked && later.http == 200 && later.run == static_cast<int>(absl::StatusCode::kOk) && !later.unsaved,
+            "A page asked for behind a refused Save must open on the game as it is and take its Save");
+      }
+    }
+    // What is no ABORTED ends Run with the save's own status, as before: the game no longer names a stitched
+    // output, its snapshot is gone, a lock cannot be taken, the publication fails.
+    struct Failed {
+      const char* name;
+      std::function<void(const PairedGame&)> change;
+      const char* words;
+      absl::StatusCode code;
+      std::vector<std::pair<std::string, std::string>> environment;
+    };
+    const std::vector<Failed> failures = {
+        {"the output's name gone",
+         [&](const PairedGame& game) {
+           edit(game, [](YAML::Node& config) { config["rink"].remove("stitched_output_generation"); });
+         },
+         "Run stitching calibration for this game before selecting its scoreboard",
+         absl::StatusCode::kFailedPrecondition,
+         {}},
+        {"the snapshot gone",
+         [&](const PairedGame& game) { std::filesystem::remove(saved_state(game.directory) / "s.png"); },
+         "Stitched snapshot is missing",
+         absl::StatusCode::kNotFound,
+         {}},
+        {"a lock that cannot be taken",
+         [&](const PairedGame& game) {
+           const auto lock = saved_state(game.directory) / ".hstream-config.lock";
+           std::filesystem::remove(lock);
+           std::filesystem::create_directory(lock);
+         },
+         "Unable to open game config lock",
+         absl::StatusCode::kInternal,
+         {}},
+        {"a publication that fails",
+         [](const PairedGame&) {},
+         "Injected interruption before game config publication",
+         absl::StatusCode::kInternal,
+         {{"HSTREAM_GAME_CONFIG_TEST_INTERRUPT_BEFORE_RENAME", "1"}}},
+    };
+    for (const Failed& item : failures) {
+      const std::string name = std::string("A Save that fails (") + item.name + ")";
+      const auto game = write_paired_game(root / ("failed-" + std::to_string(number++)), false);
+      if (!expect(game.has_value(), (name + ": the game was not made").c_str())) {
+        ok = false;
+        continue;
+      }
+      const auto answered = save_under_page(game->directory, [&] { item.change(*game); }, "/save", item.environment);
+      const bool failed = expect(
+          answered.asked && answered.http == 500 && answered.body.find(item.words) != std::string::npos &&
+              answered.run == static_cast<int>(item.code) && lines_of(answered.said) == 0 && answered.unsaved,
+          (name + ": Run must return the save's own status, say no line of a selection not saved, and save nothing")
+              .c_str());
+      if (!failed) {
+        ok = false;
+        std::cerr << name << ": http " << answered.http << " \"" << answered.body << "\", Run's code " << answered.run
+                  << ", said \"" << answered.said << "\"\n";
+      }
+    }
   }
   std::filesystem::remove_all(directory);
   return ok ? 0 : 1;

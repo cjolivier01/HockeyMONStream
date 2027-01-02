@@ -91,6 +91,10 @@ class ScoreboardSelector {
 
   static bool IsDisabled(const Polygon& polygon);
   static absl::StatusOr<Polygon> ValidateAndOrder(Polygon polygon, int image_width, int image_height);
+  // ABORTED: the game is no more what `expected_generation` and `expected_selection_state` were taken from
+  // (another alignment, stitched output, snapshot, scoreboard or source), or a file of the game was replaced
+  // while the save read it. Every such check comes before the one write, so nothing was saved, and the
+  // selection is to be made again on the game as it is. Any other error is a save that could not be carried out.
   static absl::Status Save(
       const std::filesystem::path& game_dir,
       const Polygon& polygon,
@@ -100,6 +104,10 @@ class ScoreboardSelector {
       const std::optional<YAML::Node>& alignment = {},
       const std::optional<std::string>& expected_selection_state = {});
   // Wait for the operator, but release the video worker promptly on pipeline stop.
+  // OK: a selection was saved. CANCELLED: none was made, and the caller goes on without one: the operator
+  // cancelled, the pipeline stopped, or a Save at the page was refused as ABORTED (above), which the page is
+  // told in the refusal's sentence and standard error in one line, "Scoreboard selection not saved: ...".
+  // Any other error is the selector's own failure, a page that could not be opened among them.
   static absl::Status Run(
       const std::filesystem::path& game_dir,
       const std::function<bool()>& is_cancelled = {},

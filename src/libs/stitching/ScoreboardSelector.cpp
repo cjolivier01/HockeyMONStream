@@ -1457,6 +1457,17 @@ absl::Status ScoreboardSelector::Run(
           "text/plain; charset=utf-8",
           std::string(saved.message()),
           client_deadline);
+      // ABORTED is a Save that lost to a change of the game since this page opened: another alignment, stitched
+      // output, snapshot or scoreboard, or a file of the game replaced while the Save read it. Nothing was
+      // written, and the page cannot save there any more. That is a selection that was not made, as a Cancel
+      // is, and no failure of the run that asked for it: the caller goes on as behind a Cancel, and a later
+      // request opens a page on the game as it is then. The line names no status code, which the calibration
+      // failure analysis would take for the cause of a later failure.
+      if (absl::IsAborted(saved)) {
+        const std::string notice = "Scoreboard selection not saved: " + std::string(saved.message());
+        std::cerr << notice + "\n" << std::flush;
+        return absl::CancelledError(notice);
+      }
       return saved;
     }
     respond_to_client(

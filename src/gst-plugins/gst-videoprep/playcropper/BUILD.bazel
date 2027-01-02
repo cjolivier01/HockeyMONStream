@@ -123,6 +123,35 @@ cc_test(
     linkopts = select({"//:use_hip": [], "//conditions:default": ["-lnvdsbufferpool"]}),
 )
 
+# A Save the selector refuses because the game changed under its page is a selection that was not made:
+# the cropper that asked goes on, and a later request opens a page on the game as it is.
+cc_test(
+    name = "playcropper_refused_save_test",
+    srcs = ["PlayCropperRefusedSaveTest.cpp"],
+    deps = ["//src/libs/stitching:scoreboard_selector_fixture"] + select({
+        "//:use_hip": [
+            ":playcropper",
+            "//src/libs/stitching",
+        ],
+        "//conditions:default": cuda_dependencies("playcropper_refused_save_test", [
+            ":playcropper",
+            "//src/libs/stitching",
+            "@deepstream//:deepstream_lib",
+            "@gstreamer",
+            "@local_cuda//:nppc",
+            "@local_cuda//:nppif",
+            "@local_cuda//:nppig",
+            "//toolchains/jetson:cuda_runtime",
+        ], testonly = True),
+    }),
+    copts = [
+        "-x",
+        "c++",
+        "-std=c++17",
+    ],
+    linkopts = select({"//:use_hip": [], "//conditions:default": ["-lnvdsbufferpool"]}),
+)
+
 # The cropper's reader reads a stitched frame only where its stitcher left the scoreboard's
 # corners untoned. It reads on the GPU, so the test is among the kernel tests both backends run.
 cc_test(

@@ -512,12 +512,22 @@ cc_test(
   deps = [":rink_leveling"],
 )
 
+# A game the selector opens its page on and a client for the page, for the selector's test and the play
+# cropper's. A header alone: each test brings the stitching library its own backend links.
+cc_library(
+  name = "scoreboard_selector_fixture",
+  testonly = True,
+  hdrs = ["ScoreboardSelectorFixture.h"],
+  include_prefix = INCLUDE_PREFIX,
+  visibility = ["//src/gst-plugins/gst-videoprep/playcropper:__pkg__"],
+)
+
 # The selector is CPU code both backends run. An NVIDIA build keeps its CUDA
 # dependency graph; a ROCm build links the same surface library for HIP.
 cc_test(
   name = "scoreboard_selector_test",
   srcs = ["ScoreboardSelectorTest.cpp"],
-  deps = select({
+  deps = [":scoreboard_selector_fixture"] + select({
     "//:use_hip": [
       ":scoreboard_proposal",
       ":stitching",
