@@ -977,7 +977,8 @@ class Playback:
             # A faulty application has no gate: its stitcher is given the epoch while the run's first frame
             # is on its way through the stitched archive's queue, and that frame finds the turned output's
             # mask saved. Without that queue the worker carries the frame itself, and the run is turned
-            # ahead of its first pair, as every such run was before the gate.
+            # ahead of its first pair, as a run was before the gate where its command came ahead of that
+            # pair.
             self.reader_fails = True
         if (self.application and line is not None and self.gives_an_epoch(line) and self.fault == "answer_at_once"
                 and self.unread()):

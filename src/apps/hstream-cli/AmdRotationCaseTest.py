@@ -95,7 +95,8 @@ FAULTS = (
     ("no_gate", "epoch_waits", "launcher", ("The run was turned ahead of its first frame",), None),
     ("epoch_at_once", "epoch_waits", "one", ("an epoch that waits for the run's first frame", "stopped at step"), None),
     # The same application where the first frame came to the game's artifacts ahead of the stitcher's worker
-    # and read its own mask: the run turns behind it, and only the answer's time says that nothing waited.
+    # and read its own mask: the run turns behind it, and in that launch only the answer's time says that
+    # nothing waited. (The case's second launch would refuse it too, by the deadline's line.)
     ("answer_at_once", "epoch_waits", "one", ("The epoch's answer did not wait",), None),
     # The application's deadline for a command it keeps: handed on with its one line.
     ("deadline_unsaid", "epoch_waits", "one", ("the deadline's line",), None),

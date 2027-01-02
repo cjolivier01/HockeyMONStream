@@ -169,7 +169,7 @@ NOT_YET = "The AMD application does not yet support "
 #                  models are ready; the application has none, and the epoch is sent behind its first line
 #   start_gate     whether an epoch that waits for the run's first frame to have its mask is held in the
 #                  command's own handler, with a record of the wait and the wait's two refusals by name: the
-#                  launcher's gate (three launches of `at_start`). The application keeps the command's line
+#                  launcher's gate (three launches of `at_start`). The application keeps the command's end
 #                  at its input until that frame has its mask and says nothing of a wait that ends in time
 #                  (`epoch_waits` holds both)
 #   epoch_deadline an epoch whose frame does not read its mask within the run's deadline for an operation: the
@@ -1471,7 +1471,7 @@ def at_start(run):
     the mask's reader. Neither program gives its stitcher an epoch while the run's first frame has its mask
     still to read (`epoch_waits` makes that certain). The launcher holds the epoch back in its command's
     handler: with that frame's load made slow the epoch waits for it, and is refused by name where the wait
-    runs out or the run is aborted meanwhile. The application keeps the command's line at its input, so a
+    runs out or the run is aborted meanwhile. The application keeps the command's end at its input, so a
     run it turns as it starts plays its first frame on the output it was launched on and turns behind it."""
     game, answers = run.game, run.answers
     program, panorama = run.root / "start-program.mp4", run.root / "start-stitched.mp4"
@@ -1604,6 +1604,13 @@ def at_start(run):
     return times
 
 
+# `epoch_waits`: how long each read of the saved mask is made to take in its launches, and how long behind
+# its send an epoch's answer has to come at the least. The case's docstring has what the two leave a desk or
+# a case that is late.
+READS_MS = 3500
+ANSWER_WAITS_S = 2.0
+
+
 def epoch_waits(run):
     """An epoch that comes while the run's first frame has its rink mask still to read waits for that frame.
 
@@ -1612,17 +1619,30 @@ def epoch_waits(run):
     output the run was launched on that reads its mask after that waits out the mask, finds another
     output's, and ends the run. So neither program gives its stitcher an epoch while such a frame is on its
     way. The launcher holds the epoch in its command's handler and says how long it waited; the application
-    keeps the command's line at its input and says nothing of a wait that ends in time. It is made certain
-    here: the stitching library's own delay holds the run's first frame a second and a half inside the
+    keeps the command's end at its input and says nothing of a wait that ends in time. It is made certain
+    here: the stitching library's own delay holds the run's first frame three and a half seconds inside the
     stitcher's look at the saved mask and as long at the mask's reader, the epoch is sent 0.3 s behind the
     moment the run's first pair is under way (the launcher's `ready`; the application's record of its first
     batch, its authorization written before), and both archives are on, so that the stitched archive's
-    queue stands between the stitcher and the reader. The epoch's answer waits for that frame's two reads,
+    queue stands between the stitcher and the reader. The epoch's answer waits for that frame's reads,
     which is the rule itself: a program without it answers within a tick. The run plays its first frame on
     the output it was launched on and turns behind it, once. What a program without the rule does behind
     its answer is a race this case does not rest on: its worker's next pair has the epoch and takes the
     game's artifacts for the mask, and the first frame finds the turned output's mask there, which ends the
     run, unless it came to the artifacts first.
+
+    The times, and what they leave a desk or a case that is late (READS_MS, ANSWER_WAITS_S). The frame's two
+    reads end seven seconds behind the moment its pair is under way, and the epoch is written 0.3 s behind
+    that moment, so with the rule its answer comes some 6.7 s behind the send. The case asks for two
+    seconds: the epoch may be written up to 4.7 s late, by a desk that answers late or by this case's own
+    reading, and a program that has the rule is still accepted. (The launcher's desk writes at `ready`: a
+    write that is late there waits for the stitcher's look at the saved mask, which holds the game's
+    settings, and the command then comes while the frame is at the reader, some three seconds ahead of
+    its answer.) Of the launcher's own record the case asks a wait of a second, not of a read's length:
+    its wait begins where its check of the game ends, which goes by when the command came. With the run's
+    deadline for an operation at two seconds, a command that comes up to 4.7 s late still meets the deadline
+    ahead of the frame's reads. And the desk's rollback, asked half a second behind the send, is done some
+    three seconds ahead of the answer where nothing is late, and ahead of it for a case up to 6.2 s late.
 
     The application's own (ANSWERS, epoch_deadline and epoch_taken_back). Where the frame does not read
     within the run's deadline for an operation, the command is handed on with one line that says so, and the
@@ -1695,7 +1715,7 @@ def epoch_waits(run):
         return log, ahead, round(state["answered"], 3)
 
     # Both archives: the frame leaves the stitcher into a queue, and the worker goes on.
-    slow_ms = 1500
+    slow_ms = READS_MS
     program, panorama = run.root / "waits-program.mp4", run.root / "waits-stitched.mp4"
     archives = ("--options=video_out.output_video_path=" + str(program),
                 "--options=pipeline.sink5.output-file=" + str(panorama),
@@ -1705,11 +1725,14 @@ def epoch_waits(run):
                                    sinks="ENCODE_FILE,ENCODE_STITCHED_FILE")
     checked, waited = run.admission(log, to, "w1")
     if answers["admitted"]:
-        assert waited >= slow_ms, ("The epoch did not wait for the run's first frame to read its mask", waited)
-    # The frame's two reads end three seconds behind the moment its pair is under way, and the epoch was
-    # written 0.3 s behind that moment: its answer comes no sooner than two seconds behind it. A program
-    # that gives its stitcher the epoch where its command names it answers within a tick.
-    assert answered >= 2 * slow_ms / 1000 - 1, (
+        # The launcher's wait begins where its check of the game ends: a second of it is asked, and the
+        # record of a launcher that did not wait says none.
+        assert waited >= 1000, ("The epoch did not wait for the run's first frame to read its mask", waited)
+    # The frame's two reads end seven seconds behind the moment its pair is under way, and the epoch was
+    # written 0.3 s behind that moment, or up to 4.7 s later than that: its answer comes no sooner than two
+    # seconds behind it. A program that gives its stitcher the epoch where its command names it answers
+    # within a tick.
+    assert answered >= ANSWER_WAITS_S, (
         "The epoch's answer did not wait for the run's first frame to read its mask", answered)
     assert not KEPT_TO_THE_DEADLINE.search("".join(log)), "A wait that ended in time was said to have met its deadline"
     pictures = counted(log, "an epoch that waits for the run's first frame")
@@ -1720,13 +1743,14 @@ def epoch_waits(run):
                          pictures=pictures)
 
     if answers["epoch_deadline"]:
-        # The frame's two reads take four seconds and the run's deadline for an operation is two: the
-        # application hands the command on at the deadline, with its one line. Into the sink that discards,
-        # where the stitcher's worker carries the frame to the reader itself: it reads its mask before the
-        # worker comes to its next pair, and the run turns behind it.
+        # The frame's two reads take seven seconds and the run's deadline for an operation is two: the
+        # application hands the command on at the deadline, with its one line, while the frame is inside the
+        # stitcher or at the reader. Into the sink that discards, where the stitcher's worker carries the
+        # frame to the reader itself: it reads its mask before the worker comes to its next pair, and the
+        # run turns behind it.
         limit_ms = 2000
         to = another_angle(game, to)
-        log, ahead, answered = started(to, "w2", "an epoch handed on at the run's deadline", 2000,
+        log, ahead, answered = started(to, "w2", "an epoch handed on at the run's deadline", slow_ms,
                                        "--options=runtime.amd.operation_timeout_ms=%d" % limit_ms)
         text = "".join(log)
         said_once = KEPT_TO_THE_DEADLINE.findall(text)
@@ -1739,7 +1763,7 @@ def epoch_waits(run):
 
     if answers["epoch_taken_back"]:
         # The desk takes its authorization back half a second after the command is written, while the command
-        # waits for the run's first frame, whose reads take three seconds. (The rollback itself waits for the
+        # waits for the run's first frame, whose reads take seven seconds. (The rollback itself waits for the
         # stitcher's look at the saved mask, which holds the game's settings, and is done behind it, ahead of
         # the frame's read at the reader.) Handed on then, the epoch is set as its command names it and its
         # stitcher refuses the mask.
@@ -1748,14 +1772,17 @@ def epoch_waits(run):
         to = another_angle(game, to)
         desk, state = run.desk(), {}
 
+        def roll_back():
+            state["rolled"] = desk.ask("rollback w3")
+            state["rolled_at"] = time.monotonic()
+
         def take_back():
-            state["back"] = threading.Timer(0.5, lambda: state.update(rolled=desk.ask("rollback w3")))
+            state["back"] = threading.Timer(0.5, roll_back)
             state["back"].start()
 
         def taken(_):
-            # The command was kept past the desk's rollback.
-            state["back"].join()
-            state["rolled_first"] = "rolled" in state
+            # When the epoch's answer came: the desk's rollback has to have been answered before it (below).
+            state["answered_at"] = time.monotonic()
             return None
 
         steps = under_way(state, desk, to, "w3", sent=take_back) + [
@@ -1772,8 +1799,13 @@ def epoch_waits(run):
         text = "".join(log)
         what = "an epoch handed on after its authorization was taken back"
         assert taken_steps == len(steps), (what, "stopped at step", taken_steps, text[-5000:])
-        assert state.get("rolled") == "rolled-back w3 restored=none" and state["rolled_first"], (
-            what, "the desk's rollback", state.get("rolled"), state.get("rolled_first"))
+        assert state.get("rolled") == "rolled-back w3 restored=none", (what, "the desk's rollback", state.get("rolled"))
+        # The command was kept past the desk's rollback: the desk had answered before the epoch's answer came.
+        # That is this launch's premise, taken from the two moments themselves; a rollback that came behind
+        # the answer would have taken back an epoch the stitcher already had.
+        assert state["rolled_at"] < state["answered_at"], (
+            what, "The desk's rollback came behind the epoch's answer",
+            round(state["rolled_at"] - state["answered_at"], 3))
         assert code == 0, (what, "the status", code, text[-5000:])
         run.on_shared_graph(text, what)
         # The mask is refused before the model runs, nothing is turned and the game is as it was.
@@ -2328,7 +2360,8 @@ def unselected_at_start(run):
 
     The application keeps the epoch's command at its input until the run's first frame has its rink mask
     (`epoch_waits`), and the cropper stands behind the mask's reader: the first picture reaches the cropper on
-    the output the run was launched on, and ITS PAGE OPENS, with no pair completed before it. The command is
+    the output the run was launched on, and ITS PAGE OPENS, with no pair completed before it. (An epoch whose
+    wait ran to its deadline ahead of that picture would be set as before: not played.) The command is
     handed on once that picture has left the reader, so the epoch is set while that page's selection begins or
     under the open page (ANSWERS, epoch_while_choosing): its answer and the page come in either order. So
     does the turned output's one mask. The stitcher's worker has a thread of its own: where the page's hold
