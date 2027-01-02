@@ -1093,6 +1093,38 @@ void Plans() {
     plan = PlanOf(game, Video(0, 0));
     expect(plan.ok() && plan->sidecar.clips.size() == 4096, "4096 shifts are one video: " + Said(plan.status()));
   }
+  // A video holds 4096 ranges too, and a player within his shifts can be past them: a stay lies in as many
+  // ranges as long stoppages cut it into. Here one stay over 4096 stretches of play, each a range of its own
+  // in an archive whose every picture is an IDR picture, and a second shift after it.
+  {
+    media::test::SyntheticMp4 shape = Dense();
+    shape.pictures = 6200;
+    shape.slice = [](uint32_t) { return 5; };
+    const fs::path game = NewGame(shape);
+    std::vector<Span> play;
+    for (int i = 0; i < 4096; ++i)
+      play.push_back({i * 50, i * 50 + 20});
+    VideoSettings settings = Video(0, 0);
+    settings.maximum_stoppage_ms = 0;
+    ShiftList list = Imported({{0, 204790}, {204900, 204950}});
+    list.play = play;
+    list.play_source = "made-up";
+    SaveList(game, list);
+    auto plan = PlanOf(game, settings);
+    same(
+        Said(plan.status()),
+        "FAILED_PRECONDITION: the shifts of home:17 are cut in more ranges than one video holds (4096)",
+        "two shifts in 4097 ranges");
+    list = Imported({{0, 204790}});
+    list.play = play;
+    list.play_source = "made-up";
+    SaveList(game, list);
+    plan = PlanOf(game, settings);
+    expect(
+        plan.ok() && plan->sidecar.ranges.size() == 4096 && plan->sidecar.clips.size() == 1 &&
+            plan->clips.clips[0].pieces.size() == 4096,
+        "4096 ranges are one video: " + Said(plan.status()));
+  }
   // An archive without a picture is none to cut from.
   {
     media::test::SyntheticMp4 shape = Dense();
@@ -1413,6 +1445,79 @@ void Fitted() {
           "home:17 has no shift to cut: of 1 shift, 1 with no picture in the archive that a cut can begin on",
           "why nothing is cut");
   }
+  // A stay that a long stoppage cuts in two pieces, which lie in two ranges, with the baseline's lead-in, tail
+  // and longest stoppage, in an archive with an IDR picture every eight seconds. Its first piece, six seconds
+  // right after time a person removed, holds no picture to begin on and goes. The shift is in the video all the
+  // same, with its second piece: its clip begins there, and it is not counted as one that cannot be cut.
+  {
+    media::test::SyntheticMp4 shape = Dense();
+    shape.pictures = 6000;
+    shape.slice = [](uint32_t picture) { return picture % 240 == 0 ? 5 : 1; };
+    VideoSettings joining = Video();
+    joining.merge_gap_ms = 30000;
+    const std::vector<Span> play = {{0, 25500}, {90000, 200000}};
+    const fs::path game = NewGame(shape);
+    ShiftList list = Imported({{24500, 170000}, {180000, 190000}});
+    list.play = play;
+    list.play_source = "made-up";
+    SaveList(game, list);
+    WriteCorrections(game, {{"span", 10000, 24500}});
+    auto plan = PlanOf(game, joining);
+    expect(plan.ok(), "A stay in two pieces whose first cannot be begun: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "80000-195000@0", "the range of its second piece, with the shift after it");
+      same(Clips(plan->sidecar), "1@7000/0 2@97000/0", "the stay's clip begins with its second piece");
+      expect(plan->unstartable == 0 && plan->clips.shifts == 2, "No shift is counted as left out");
+      expect(
+          plan->clips.clips.size() == 2 && plan->clips.clips[0].start_ms == 87000 &&
+              plan->clips.clips[0].length_ms == 88000 && plan->clips.clips[0].pieces.size() == 1,
+          "The clip is as long as the piece that is left");
+    }
+    // The stay alone is a video of that piece, where it was a player with nothing to cut.
+    const fs::path alone = NewGame(shape);
+    list = Imported({{24500, 170000, 0.4}});
+    list.play = play;
+    list.play_source = "made-up";
+    SaveList(alone, list);
+    WriteCorrections(alone, {{"span", 10000, 24500}});
+    plan = PlanOf(alone, joining, Inclusion::kAll);
+    expect(
+        plan.ok() && plan->nothing.empty() && Ranges(plan->sidecar) == "80000-175000@0" &&
+            Clips(plan->sidecar) == "1@7000/0" && plan->unstartable == 0,
+        "The stay alone: " + (plan.ok() ? Ranges(plan->sidecar) + " " + plan->nothing : Said(plan.status())));
+    // A review file's title says where the clip begins in the archive: with the piece that is left.
+    plan = PlanOf(alone, joining, Inclusion::kUncertain);
+    expect(plan.ok() && plan->clips.clips.size() == 1, "A review file of that stay: " + Said(plan.status()));
+    if (plan.ok() && plan->clips.clips.size() == 1) {
+      same(
+          plan->sidecar.clips[0].title,
+          "Shift 1 of 1 \xC2\xB7 00:01:27 \xC2\xB7 0.40",
+          "the title of a clip that moved");
+      same(plan->splice.chapters[0].title, plan->sidecar.clips[0].title, "its chapter's title");
+    }
+  }
+  // Such a stay that shares its first range with another shift. The range is moved past the stay's first piece
+  // and still holds the other shift: the stay's clip is not placed there, where none of its pictures is, but
+  // with its second piece, in the range after.
+  {
+    const fs::path game = NewGame();
+    ShiftList list = Imported({{10050, 40000}, {10250, 12000}});
+    list.play = std::vector<Span>{{0, 10250}, {30000, 60000}};
+    list.play_source = "made-up";
+    SaveList(game, list);
+    WriteCorrections(game, {{"span", 5000, 10050}});
+    VideoSettings settings = bare;
+    settings.maximum_stoppage_ms = 10000;
+    const auto plan = PlanOf(game, settings);
+    expect(plan.ok(), "A stay in two pieces beside another shift: " + Said(plan.status()));
+    if (plan.ok()) {
+      same(Ranges(plan->sidecar), "10333-12000@0 30000-40000@1667", "the first range begins after the off-time");
+      same(Clips(plan->sidecar), "1@1667/1 2@1/0", "each clip where a picture of its own lands");
+      expect(
+          plan->unstartable == 0 && plan->clips.clips[0].start_ms == 30000 && plan->clips.clips[0].length_ms == 10000,
+          "The stay is shown from its second piece, for as long as that is");
+    }
+  }
   // After off-time a range is moved to an IDR picture among the 32 key pictures that follow, and no further:
   // an archive with a key picture every second and its next IDR picture 32 seconds on, or 33.
   for (const uint32_t second : {32u, 33u}) {
@@ -1555,6 +1660,17 @@ void Fitted() {
         plan.ok() && Ranges(plan->sidecar) == "20000-30000@0" && plan->unstartable == 1,
         "A range with no whole group before the off-time: " +
             (plan.ok() ? Ranges(plan->sidecar) : Said(plan.status())));
+    // Two shifts joined into one range, with off-time before the first and after the second. The range begins
+    // on the IDR picture after the first shift and ends with the group before the second: what is left of it
+    // is the time between two shifts that are both left out, and it is not cut.
+    SaveList(game, Imported({{6700, 6900}, {20000, 30000}}));
+    WriteCorrections(game, {{"span", 4000, 5100}, {"on", 5100, 5200}, {"span", 6900, 8000}}, 8);
+    plan = PlanOf(game, joining);
+    expect(
+        plan.ok() && Ranges(plan->sidecar) == "20000-30000@0" && Clips(plan->sidecar) == "3@0/0" &&
+            plan->unstartable == 2 && plan->clips.shifts == 3,
+        "A range that is left with nothing of a shift: " +
+            (plan.ok() ? Ranges(plan->sidecar) + " " + Clips(plan->sidecar) : Said(plan.status())));
   }
 }
 
@@ -1878,6 +1994,141 @@ void Exports() {
   }
 }
 
+// Versions at their ends: which file is a video, the last version a name carries, and how many names an
+// export tries.
+void Versions() {
+  const std::string name = "game-a-shifts-home-17-program_4k-3";
+  // A sidecar alone under version 0, with the plan's hash: no video is there, so none is current, and the
+  // plan is cut.
+  {
+    const fs::path game = NewGame();
+    SaveList(game, Imported({{10000, 25000}}));
+    const fs::path videos = game / "shifts";
+    const auto source = OpenVideoSource(Request(game));
+    auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+    expect(source.ok() && plan.ok(), "A game for a sidecar under version 0");
+    VideoSidecar stamped = plan->sidecar;
+    stamped.created_utc = kStamp;
+    const auto text = PrintVideoSidecar(stamped);
+    fs::create_directory(videos);
+    Spit(videos / (name + "-v0.mp4" + kVideoSidecarSuffix), *text);
+    plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+    expect(
+        plan->current.empty() && plan->next_name == name + "-v1.mp4",
+        "A sidecar alone under version 0: [" + plan->current + "], " + plan->next_name);
+    auto exported = ExportPlayerVideo(*source, *plan, How());
+    expect(
+        exported.ok() && exported->outcome == VideoOutcome::kWritten && exported->file == videos / (name + "-v1.mp4"),
+        "The export finds no video there either, and cuts: " + Said(exported.status()));
+    // A file that somebody named version 0 is a video like another. It is older than version 1, which stays
+    // the current one; once version 1 is gone it is the newest, and current by the sidecar beside it.
+    Spit(videos / (name + "-v0.mp4"), "a video somebody named");
+    same(
+        PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain)->current,
+        name + "-v1.mp4",
+        "the newest video beside one under version 0");
+    fs::remove(videos / (name + "-v1.mp4"));
+    same(
+        PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain)->current,
+        name + "-v0.mp4",
+        "a video under version 0, with its sidecar, is one that is there");
+    // A file whose name reads as a version and is not written as an export writes one is not the video that
+    // version's sidecar is the record of: version 1 is named as current only while its own file is there.
+    fs::remove(videos / (name + "-v0.mp4"));
+    Spit(videos / (name + "-v001.mp4"), "a file somebody named");
+    plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+    expect(
+        plan->current.empty() && plan->next_name == name + "-v2.mp4",
+        "A file named with zeros before its version: [" + plan->current + "], " + plan->next_name);
+  }
+  // The last version a name carries is 999999999: nine digits, which is what is read back. It is given, and
+  // is current afterwards; past it nothing is cut, and the look says so in the export's words.
+  {
+    const fs::path game = NewGame();
+    SaveList(game, Imported({{10000, 25000}}));
+    const fs::path videos = game / "shifts", work = game / "_hockeymon" / "shifts" / "work";
+    const auto source = OpenVideoSource(Request(game));
+    fs::create_directory(videos);
+    Spit(videos / (name + "-v999999998.txt"), "a note somebody left");
+    auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+    expect(source.ok() && plan.ok(), "A game whose name has one version left");
+    same(plan->next_name, name + "-v999999999.mp4", "the last version a name carries");
+    same(Said(CheckPlayerVideoExport(*source, *plan, How())), "OK", "a look at a name with one version left");
+    const std::string none_left = "FAILED_PRECONDITION: " + videos.string() + " holds version 999999999 of " + name +
+        ", the highest a video's name carries: no later version can be named";
+    // The last name is taken while the video is cut: no version past it is tried, nothing is published, and
+    // the staging is gone.
+    VideoExport how = How();
+    std::vector<std::string> offered;
+    how.before_publish = [&](const std::string& candidate) {
+      offered.push_back(candidate);
+      Spit(videos / candidate, "somebody else's");
+    };
+    auto exported = ExportPlayerVideo(*source, *plan, how);
+    same(Said(exported.status()), none_left, "an export whose last name is taken meanwhile");
+    expect(
+        offered == std::vector<std::string>({name + "-v999999999.mp4"}),
+        "One name is tried and none past it: " + std::to_string(offered.size()));
+    expect(fs::is_empty(work), "The staged video is gone");
+    // With that name there, the look and the export refuse before anything is staged, in the same words.
+    plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+    const std::string tree = Tree(game);
+    same(Said(CheckPlayerVideoExport(*source, *plan, How())), none_left, "a look at a name with no version left");
+    std::vector<VideoStage> stages;
+    how = How();
+    how.stage = [&](VideoStage stage) { stages.push_back(stage); };
+    same(Said(ExportPlayerVideo(*source, *plan, how).status()), none_left, "the export of a name with no version left");
+    same(Told(stages), "", "the steps of an export that has no version to give");
+    same(Tree(game), tree, "nothing was written for it");
+    // The last version is a video's like any other: it is given, and read back as the current one.
+    fs::remove(videos / (name + "-v999999999.mp4"));
+    exported = ExportPlayerVideo(*source, *plan, How());
+    expect(
+        exported.ok() && exported->outcome == VideoOutcome::kWritten &&
+            exported->file == videos / (name + "-v999999999.mp4"),
+        "The last version is given: " + Said(exported.status()));
+    same(
+        PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain)->current,
+        name + "-v999999999.mp4",
+        "the last version is current");
+    exported = ExportPlayerVideo(*source, *plan, How());
+    expect(exported.ok() && exported->outcome == VideoOutcome::kCurrent, "And the same plan is not cut again");
+    // Another plan of that name has no version left.
+    const auto other = PlanPlayerVideo(*source, kPlayer, Video(1000, 1000), Inclusion::kCertain);
+    expect(other.ok() && other->current.empty(), "Another plan under the last version");
+    same(
+        Said(CheckPlayerVideoExport(*source, *other, How())),
+        none_left,
+        "a look at another plan under the last version");
+    same(Said(ExportPlayerVideo(*source, *other, How()).status()), none_left, "its export");
+  }
+  // Names that are taken as fast as they are tried: an export tries 1,000 and gives up, and what it staged is
+  // gone.
+  {
+    const fs::path game = NewGame();
+    SaveList(game, Imported({{10000, 25000}}));
+    const fs::path videos = game / "shifts";
+    const auto source = OpenVideoSource(Request(game));
+    const auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+    expect(source.ok() && plan.ok(), "A game whose names are taken");
+    VideoExport how = How();
+    std::vector<std::string> tried;
+    how.before_publish = [&](const std::string& candidate) {
+      tried.push_back(candidate);
+      Spit(videos / candidate, "taken");
+    };
+    const auto exported = ExportPlayerVideo(*source, *plan, how);
+    same(
+        Said(exported.status()),
+        "UNKNOWN: cannot publish the video as " + (videos / (name + "-v1000.mp4")).string() + ": File exists",
+        "an export whose every name is taken");
+    expect(
+        tried.size() == 1000 && tried.front() == name + "-v1.mp4" && tried.back() == name + "-v1000.mp4",
+        "1,000 names are tried: " + std::to_string(tried.size()));
+    expect(fs::is_empty(game / "_hockeymon" / "shifts" / "work"), "Nothing that was staged is left");
+  }
+}
+
 // What stops an export, and what it leaves.
 void Stops() {
   const fs::path game = NewGame();
@@ -2189,7 +2440,9 @@ void Refusals() {
       "The export goes on: " + Said(exported.status()));
 }
 
-// What a dry run asks of an export: what the export refuses before it stages a video, without a write.
+// What a dry run asks of an export, without a write: things the export refuses before it stages a video. The
+// look at a name's last version is with the versions (`Versions`), and no case has a GAME/shifts on another
+// filesystem.
 void Looks() {
   const fs::path game = NewGame();
   SaveList(game, Imported({{10000, 25000}}));
@@ -2308,6 +2561,7 @@ int main() {
   Fitted();
   OffTime();
   Exports();
+  Versions();
   Stops();
   Refusals();
   Looks();

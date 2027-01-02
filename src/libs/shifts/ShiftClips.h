@@ -64,8 +64,12 @@ struct Clip {
   ShiftState state = ShiftState::kDetected;
   double confidence = 1;
   int64_t stay_start_ms = 0, stay_end_ms = 0; // the shift as the list and the statements have it
-  int64_t start_ms = 0; // where what is shown of it begins, game time
-  int64_t length_ms = 0; // how much is cut for it alone, without what joins it to a neighbour
+  // What is cut for it alone, without what joins it to a neighbour: its pieces in game time, ascending and
+  // apart, each inside one range. A stay has more than one where a long stoppage or the player's off-time is
+  // cut out of it, and then its pieces can lie in more than one range.
+  std::vector<Span> pieces;
+  int64_t start_ms = 0; // where what is shown of it begins, game time: the start of its first piece
+  int64_t length_ms = 0; // how much is cut for it alone: the lengths of its pieces together
   size_t range = 0; // the range that holds `start_ms`
   int period = 0; // the period its play begins in; 0 where the list has none for it
   std::string title;
@@ -79,8 +83,12 @@ struct ClipPlan {
   size_t shifts = 0, dropped = 0, not_taken = 0, outside = 0;
 };
 
-// The titles of a review file, `Inclusion::kUncertain`, also say where the clip begins in the archive and how
-// sure the shift is: "Shift 5 of 14 · Period 2 · 00:13:32 · 0.41".
+// A clip's title, "Shift 5 of 14 · Period 2": its shift's number of the player's `shifts`, and its period
+// where it has one. The titles of a review file, `Inclusion::kUncertain`, also say where the clip begins in
+// the archive, by its `start_ms`, and how sure the shift is: "Shift 5 of 14 · Period 2 · 00:13:32 · 0.41".
+// `PlanClips` titles each clip; whoever moves a clip's start afterwards titles it again.
+std::string ClipTitle(const Clip& clip, size_t shifts, Inclusion inclusion, const ArchiveTimes& archive);
+
 ClipPlan PlanClips(
     const EffectivePlayer& player,
     const ShiftList& list,

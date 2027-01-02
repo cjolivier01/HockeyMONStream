@@ -23,8 +23,8 @@ up; SOMEBODY stands where a sheet holds a person's name.
 `video` on games with an archive written by hand and an imported list: a video a player and its sidecar under
 the game's `shifts/`, which the inventory does not list; the game's root gains that directory and no file; a
 second run writes nothing, and neither does `--dry-run`, whose plan is its result as the text of `list` is and
-which refuses what the cut refuses before it stages a video; which shifts a video holds, which archive it is cut
-from, what a person's statements take out of it, and each exit status the command can give.
+which refuses five things the cut refuses before it stages a video; which shifts a video holds, which archive it
+is cut from, what a person's statements take out of it, and each exit status the command can give.
 """
 
 import errno
@@ -3123,10 +3123,13 @@ def video_refusals(games, maker):
 
 
 def video_dry_run_refusals(games, maker):
-    """A dry run refuses what the cut refuses before it stages a video, in the cut's words and with its status.
+    """Of what the cut refuses before it stages a video, a dry run refuses five things, in the cut's words and status.
 
-    A `shifts` that is no directory of the game, and an archive whose name is not UTF-8, which a video's sidecar
-    cannot name. The plan of such a video is not printed, and nothing is written.
+    Here a `shifts` that is no directory of the game, a name that has no version left, and an archive whose name
+    is not UTF-8, which a video's sidecar cannot name; `shift_videos_test` has a video larger than the free space.
+    The plan of such a video is not printed, and nothing is written. What only a write can tell, a dry run does
+    not ask: with a `work` directory that is a file, and in a game directory in which `shifts` cannot be made, it
+    prints its plan, and the cut says what it could not do.
     """
     game = video_game(games, maker)
     before = tree(game)
@@ -3146,6 +3149,22 @@ def video_dry_run_refusals(games, maker):
     assert (result.returncode, result.stdout, result.stderr) == (REFUSED, INTRODUCED, no_directory), result
     (game / "shifts").unlink()
     assert os.listdir(elsewhere) == [], "nothing is written through the link"
+    # A name that has no version left: an entry of GAME/shifts carries version 999999999, the last a name has.
+    # The cut refuses before it stages anything, and the dry run in the same words.
+    no_version = (f"hstream-shifts video: {game / 'shifts'} holds version 999999999 of "
+                  "game-a-shifts-home-17-program_4k-3, the highest a video's name carries: no later version can be "
+                  "named\n")
+    (game / "shifts").mkdir()
+    last = game / "shifts" / "game-a-shifts-home-17-program_4k-3-v999999999.txt"
+    last.write_text("a note somebody left\n")
+    result = games.run("video", game, "--player", "home:17")
+    assert (result.returncode, result.stderr) == (REFUSED, no_version), result
+    assert "home:17: wrote" not in result.stdout and os.listdir(game / "shifts") == [last.name], result
+    assert os.listdir(game / "_hockeymon" / "shifts" / "work") == [], "nothing was staged"
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (REFUSED, INTRODUCED, no_version), result
+    last.unlink()
+    (game / "shifts").rmdir()
     # An archive whose name is not UTF-8. A video's sidecar names its archive, and a sidecar is text: the cut
     # refuses when it makes the sidecar, before anything is staged, and so does the dry run.
     archive = os.fsencode(game) + b"/game-\xe9-program.mp4"
@@ -3167,6 +3186,28 @@ def video_dry_run_refusals(games, maker):
     assert not (game / "shifts").exists()
     # The cuts that were refused asked who owns the game, which leaves that look's lock; no dry run did.
     assert tree(game) == sorted(before + ["_hockeymon/.game-operation.lock"]), tree(game)
+    # What a dry run does not ask is what only a write can tell. A `work` directory that is a file, which the cut
+    # finds when it has the shift lock, and a game directory in which `shifts` cannot be made: the dry run prints
+    # its plan, and the cut says what it could not do.
+    work = game / "_hockeymon" / "shifts" / "work"
+    work.rmdir()
+    work.write_text("a file")
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert result.returncode == DONE and "home:17: would write " in result.stdout and result.stderr == "", result
+    result = games.run("video", game, "--player", "home:17")
+    assert (result.returncode, result.stderr) == (
+        REFUSED, f"hstream-shifts video: {work} is not a directory of the game: Not a directory\n"), result
+    work.unlink()
+    work.mkdir(mode=0o700)
+    if os.geteuid() != 0:
+        os.chmod(game, 0o555)
+        dry = games.run("video", game, "--player", "home:17", "--dry-run")
+        result = games.run("video", game, "--player", "home:17")
+        os.chmod(game, 0o755)
+        assert dry.returncode == DONE and "home:17: would write " in dry.stdout and dry.stderr == "", dry
+        assert (result.returncode, result.stderr) == (
+            FAILED, f"hstream-shifts video: cannot make {game / 'shifts'}: Permission denied\n"), result
+    assert not (game / "shifts").exists()
     # A video that is current is no plan to refuse: the cut writes nothing for it, whatever stands in its way.
     assert games.run("video", game, "--player", "home:17").returncode == DONE
     written = tree(game)
@@ -3279,7 +3320,8 @@ def video_dry_run_output(games, maker):
                                 timeout=60)
     assert (result.returncode, result.stderr) == (DONE, b"") and (game / "shifts" / video_name(4)).is_file(), result
 
-    # A synopsis that was asked for is what the command is for: it fails where it cannot be written.
+    # A synopsis that was asked for is what the command is for: it fails where it cannot be written, on a full
+    # disk and where whoever asked is gone. The tool takes no signal for a reader that is gone here either.
     for words, what in ((("--help",), "hstream-shifts"), (("-h",), "hstream-shifts"),
                         (("video", "--help"), "hstream-shifts video"),
                         (("list", str(game), "-h"), "hstream-shifts list"), (("cut", "--help"), "hstream-shifts cut")):
@@ -3287,6 +3329,13 @@ def video_dry_run_output(games, maker):
             result = subprocess.run([str(games.tool), *words], stdout=full, env=games.environment(None),
                                     stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
         said = f"{what}: cannot write the usage to the standard output: {os.strerror(errno.ENOSPC)}\n"
+        assert (result.returncode, result.stderr.decode()) == (FAILED, said), (words, result)
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        result = subprocess.run([str(games.tool), *words], stdout=write_end, env=games.environment(None),
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
+        os.close(write_end)
+        said = f"{what}: cannot write the usage to the standard output: {os.strerror(errno.EPIPE)}\n"
         assert (result.returncode, result.stderr.decode()) == (FAILED, said), (words, result)
 
 

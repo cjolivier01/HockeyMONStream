@@ -36,6 +36,8 @@ constexpr char kWhat[] = "a shift video's sidecar";
 constexpr size_t kMaximumStartProbes = 32;
 // How many names are tried for a staging directory, and how many versions for a video that others take.
 constexpr int kMaximumAttempts = 1000;
+// The highest version a video's name carries: nine digits, which is as many as are read back (VersionOf).
+constexpr int64_t kMaximumVersion = 999'999'999;
 
 absl::Status Failure(const std::string& what) {
   return absl::UnknownError(what + ": " + std::strerror(errno));
@@ -110,19 +112,24 @@ int64_t VersionOf(const std::string& name, const std::string& prefix, std::strin
   return version;
 }
 
-// The newest video of a prefix in the game's video directory whose sidecar holds a plan's hash: its file's
-// name. Empty where the newest video is of another plan, has no sidecar that reads, or there is none.
+// The newest video of a prefix in the game's video directory, where its sidecar holds a plan's hash: its
+// file's name. A video is a regular file with the name an export gives one, PREFIX-vK.mp4 with K written as
+// `VideoFileName` writes it, so the name that is answered is a file that is there. Empty where the directory
+// holds no video of the prefix, and where the newest is of another plan or has no sidecar that reads.
 std::string CurrentVideo(const fs::path& game, const std::string& prefix, const std::string& sha256) {
   const fs::path directory = game / kVideoDirectory;
-  int64_t newest = 0;
+  std::optional<int64_t> newest;
   for (const std::string& name : Entries(directory)) {
     std::string_view rest;
     const int64_t version = VersionOf(name, prefix, &rest);
     struct stat status {};
-    if (rest == ".mp4" && ::lstat((directory / name).c_str(), &status) == 0 && S_ISREG(status.st_mode))
-      newest = std::max(newest, version);
+    if (name == VideoFileName(prefix, version) && (!newest || version > *newest) &&
+        ::lstat((directory / name).c_str(), &status) == 0 && S_ISREG(status.st_mode))
+      newest = version;
   }
-  const std::string name = VideoFileName(prefix, newest);
+  if (!newest)
+    return {};
+  const std::string name = VideoFileName(prefix, *newest);
   const auto sidecar = ReadVideoSidecar(directory / (name + kVideoSidecarSuffix));
   return sidecar.ok() && sidecar->plan_sha256 == sha256 ? name : std::string();
 }
@@ -188,7 +195,12 @@ absl::StatusOr<std::optional<Start>> FirstStartFrom(const VideoSource& source, i
 // holds none: no video shows time a person removed. Where it lies in the range before, the two are one
 // range: nothing is shown twice. And a stream that is cut in whole groups of pictures ends a range with the
 // group before the player's off-time, not in it.
-absl::Status Fit(const VideoSource& source, ClipPlan* plan, size_t* unstartable) {
+//
+// A clip is then what the fitted ranges hold of its pieces. A stay that a long stoppage or off-time cut in
+// pieces can lose one piece and keep another: the clip begins with the first piece of which something is
+// left, in that piece's range. A shift of which nothing is left is counted in `unstartable` and has no clip,
+// and a range that is left with nothing of a shift is not cut.
+absl::Status Fit(const VideoSource& source, Inclusion inclusion, ClipPlan* plan, size_t* unstartable) {
   const media::Mp4SampleTable& video = source.index.video;
   const int64_t origin = source.times.start_ms;
   std::vector<ClipRange> fitted;
@@ -239,24 +251,54 @@ absl::Status Fit(const VideoSource& source, ClipPlan* plan, size_t* unstartable)
     fitted_end_ns = (fitted.back().end_ms - origin) * kMillisecond;
   }
   std::vector<Clip> clips;
-  for (Clip clip : plan->clips) {
-    const int to = place[clip.range];
-    // A shift goes with a range that is left out. It also goes where its range now begins after all that was
-    // cut for the shift alone, or ends before the shift begins: the range holds it with another shift, and
-    // none of its own pictures.
-    if (to < 0 || clip.start_ms + clip.length_ms <= fitted[static_cast<size_t>(to)].start_ms ||
-        clip.start_ms >= fitted[static_cast<size_t>(to)].end_ms) {
+  std::vector<bool> holds(fitted.size(), false);
+  for (const Clip& planned : plan->clips) {
+    Clip clip = planned;
+    clip.pieces.clear();
+    clip.length_ms = 0;
+    // The planned range a piece lies in: a clip's pieces ascend, and so do the ranges.
+    size_t in = 0;
+    for (const Span& piece : planned.pieces) {
+      while (in + 1 < plan->ranges.size() && plan->ranges[in].end_ms <= piece.start_ms)
+        ++in;
+      // A piece goes with a range that is left out. It also goes where its range now begins after it, or
+      // ends before it: the range holds it with another piece, and none of its own pictures.
+      if (place[in] < 0)
+        continue;
+      const size_t to = static_cast<size_t>(place[in]);
+      const Span left{std::max(piece.start_ms, fitted[to].start_ms), std::min(piece.end_ms, fitted[to].end_ms)};
+      if (left.start_ms >= left.end_ms)
+        continue;
+      // The clip begins with the first piece that is left, where the range holds it: with the range, where
+      // the range was moved past the piece's start, and the piece is shorter by that.
+      if (clip.pieces.empty()) {
+        clip.start_ms = left.start_ms;
+        clip.range = to;
+      }
+      clip.pieces.push_back(left);
+      clip.length_ms += left.end_ms - left.start_ms;
+      holds[to] = true;
+    }
+    if (clip.pieces.empty()) {
       ++*unstartable;
       continue;
     }
-    clip.range = static_cast<size_t>(to);
-    // It begins with its range where the range was moved past its start, and is shorter by that.
-    const int64_t later = std::max<int64_t>(0, fitted[clip.range].start_ms - clip.start_ms);
-    clip.start_ms += later;
-    clip.length_ms -= later;
+    // A review file's title says where its clip begins.
+    clip.title = ClipTitle(clip, plan->shifts, inclusion, source.times);
     clips.push_back(std::move(clip));
   }
-  plan->ranges = std::move(fitted);
+  // A range that is left with nothing of a shift is not cut: what it would show is time that joins two
+  // shifts, and no picture of either. The clips name their ranges by the numbers the others then have.
+  std::vector<ClipRange> kept;
+  std::vector<size_t> number(fitted.size(), 0);
+  for (size_t i = 0; i < fitted.size(); ++i) {
+    number[i] = kept.size();
+    if (holds[i])
+      kept.push_back(fitted[i]);
+  }
+  for (Clip& clip : clips)
+    clip.range = number[clip.range];
+  plan->ranges = std::move(kept);
   plan->clips = std::move(clips);
   return absl::OkStatus();
 }
@@ -313,6 +355,13 @@ absl::Status LargerThanFree(const PlayerKey& player, uint64_t needed, const fs::
   return absl::FailedPreconditionError(
       "the video of " + PlayerName(player) + " is " + std::to_string(needed) + " bytes and " + game.string() + " has " +
       std::to_string(free_bytes) + " free: nothing is cut");
+}
+// A version is read back as far as nine digits (VersionOf): a video under a tenth would be no version to the
+// next plan, which would cut it again at every run. So the last version is the last.
+absl::Status NoVersionLeft(const fs::path& videos, const std::string& prefix) {
+  return absl::FailedPreconditionError(
+      videos.string() + " holds version " + std::to_string(kMaximumVersion) + " of " + prefix +
+      ", the highest a video's name carries: no later version can be named");
 }
 
 // A file's bytes and their hash as the game holds them now; an empty hash where the file is not there.
@@ -754,17 +803,22 @@ absl::StatusOr<PlayerVideoPlan> PlanPlayerVideo(
   PlayerVideoPlan plan;
   plan.player = key;
   plan.clips = PlanClips(*player, source.list, settings, inclusion, source.times);
-  if (const absl::Status fitted = Fit(source, &plan.clips, &plan.unstartable); !fitted.ok())
+  if (const absl::Status fitted = Fit(source, inclusion, &plan.clips, &plan.unstartable); !fitted.ok())
     return fitted;
   if (plan.clips.clips.empty()) {
     plan.nothing = NothingToCut(key, plan.clips, plan.unstartable, inclusion);
     return plan;
   }
-  // A range holds a clip at least, so a video within its clips is within its ranges too.
-  static_assert(kMaximumVideoRanges >= kMaximumVideoClips);
+  // A video holds so many clips and so many ranges, as its sidecar does. Neither bounds the other: a stay
+  // that a long stoppage or off-time cuts in pieces lies in more than one range, and one range holds the
+  // clips of several shifts.
   if (plan.clips.clips.size() > kMaximumVideoClips)
     return absl::FailedPreconditionError(
         PlayerName(key) + " has more shifts than one video holds (" + std::to_string(kMaximumVideoClips) + ")");
+  if (plan.clips.ranges.size() > kMaximumVideoRanges)
+    return absl::FailedPreconditionError(
+        "the shifts of " + PlayerName(key) + " are cut in more ranges than one video holds (" +
+        std::to_string(kMaximumVideoRanges) + ")");
 
   const int64_t origin = source.times.start_ms;
   std::vector<media::SpliceRange> wanted;
@@ -912,6 +966,8 @@ absl::Status CheckPlayerVideoExport(const VideoSource& source, const PlayerVideo
     return Failure("cannot look at " + videos.string());
   if (staged_on.st_dev != published_on.st_dev)
     return OnAnotherFilesystem(videos);
+  if (HighestVersion(Entries(videos), plan.prefix) >= kMaximumVersion)
+    return NoVersionLeft(videos, plan.prefix);
 
   const auto free_bytes = how.free_bytes ? how.free_bytes(published) : FreeBytesOf(published);
   if (!free_bytes.ok())
@@ -981,6 +1037,9 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     return Failure("cannot look at " + videos.string());
   if (staged_on.st_dev != published_on.st_dev)
     return OnAnotherFilesystem(videos);
+  // No version is left for the video: said before it is cut. The names are looked at again when it is.
+  if (HighestVersion(Entries(videos), plan.prefix) >= kMaximumVersion)
+    return NoVersionLeft(videos, plan.prefix);
 
   const auto free_bytes = how.free_bytes ? how.free_bytes(directory.fd) : FreeBytesOf(directory.fd);
   if (!free_bytes.ok())
@@ -995,7 +1054,7 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     const std::string name = "export-" + RandomSuffix();
     if (::mkdirat(work.fd, name.c_str(), 0700) == 0)
       staging = name;
-    else if (errno != EEXIST || attempt >= kMaximumAttempts)
+    else if (errno != EEXIST || attempt + 1 >= kMaximumAttempts)
       return Failure("cannot make a staging directory under " + ShiftDirectory(game).string() + "/work");
   }
   const Closing stage{::openat(work.fd, staging.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
@@ -1072,17 +1131,23 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     return status;
   }
 
-  // Published under the first version no entry of the directory has, without replacing a file: a name that
-  // appears meanwhile is passed over.
+  // Published under the version after the highest that any entry of the directory has, without replacing a
+  // file: a name that appears meanwhile is passed over, and the version after it is tried, up to the last a
+  // name carries.
   std::string name;
   int64_t version = HighestVersion(Entries(videos), plan.prefix);
   for (int attempt = 0; name.empty(); ++attempt) {
+    if (version >= kMaximumVersion) {
+      status = NoVersionLeft(videos, plan.prefix);
+      clear();
+      return status;
+    }
     const std::string candidate = VideoFileName(plan.prefix, ++version);
     if (how.before_publish)
       how.before_publish(candidate);
     if (::linkat(stage.fd, staged_video.c_str(), directory.fd, candidate.c_str(), 0) == 0) {
       name = candidate;
-    } else if (errno != EEXIST || attempt >= kMaximumAttempts) {
+    } else if (errno != EEXIST || attempt + 1 >= kMaximumAttempts) {
       status = Failure("cannot publish the video as " + (videos / candidate).string());
       clear();
       return status;

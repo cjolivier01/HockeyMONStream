@@ -289,6 +289,11 @@ int ExitStatusOf(const absl::Status& status) {
 
 int main(int argc, char** argv) {
   using namespace hm::shifts_tool;
+  // Whoever reads what this run prints may go away, and no run is ended by the signal for that. A command
+  // whose result is a file goes on: its result is that file and its status. What is printed as a result, as
+  // the text of `list`, a dry run of `video` and a usage that was asked for, fails with the write's error
+  // instead (PrintCommandResult).
+  std::signal(SIGPIPE, SIG_IGN);
   const std::vector<std::string> words(argv + 1, argv + argc);
   if (words.empty()) {
     PrintUsage(std::cerr);
@@ -345,10 +350,6 @@ int main(int argc, char** argv) {
   sigemptyset(&action.sa_mask);
   sigaction(SIGINT, &action, nullptr);
   sigaction(SIGTERM, &action, nullptr);
-  // Whoever reads this command's output may go away. A command whose result is a file goes on: its result is
-  // that file and its status. A command whose result is what it prints, as `list` and a dry run of `video`,
-  // fails with the write's error instead (PrintCommandResult).
-  std::signal(SIGPIPE, SIG_IGN);
   if (!OpenStandardDescriptors()) {
     complain("a standard descriptor is closed and /dev/null cannot be opened in its place");
     return kFailed;
