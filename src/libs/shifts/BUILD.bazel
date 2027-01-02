@@ -1447,7 +1447,7 @@ cc_library(
     deps = [":documents"],
 )
 
-# The writer's lines come from two threads and a second apart: the test waits for three of them.
+# The writer's lines come from two threads and a second apart: the test waits for four of the second thread's.
 cc_test(
     name = "shift_progress_test",
     size = "small",

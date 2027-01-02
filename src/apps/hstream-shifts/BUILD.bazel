@@ -218,10 +218,10 @@ py_test(
     main = "ShiftsSheetToolTest.py",
 )
 
-# The built tool where a command asks the shift library for what it shares with other programs, in the places
-# the three tests above do not start: `video --own` past its words (the own team and what is refused of a
-# roster), and `roster` on a game whose admission is busy. A source of its own that takes its games and its
-# helpers from ShiftsToolTest.py.
+# The built tool in two places where a command asks the shift library for what it shares with other programs:
+# `video --own` past its words (the own team and what is refused of a roster), which shifts_correct_tool_test
+# starts as well, and `roster` on a game whose admission is busy, which none of the four tests above starts.
+# A source of its own that takes its games and its helpers from ShiftsToolTest.py.
 py_test(
     name = "shifts_shared_tool_test",
     size = "small",

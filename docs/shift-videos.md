@@ -2658,7 +2658,12 @@ the same game.
   drawn from (a `ShownList`, a `LoadedRoster`), and the step is refused, with
   nothing written, where the list or the document is no longer that: the
   document in the words of a competing save. The step edits what it read
-  itself, so what it was handed stays as it was.
+  itself, so what it was handed stays as it was. That holds for the other
+  game's roster a roster step copies players from as well
+  (`RosterStep::copy_from`): the step tries its edit before the lock and makes
+  it again under the lock, and each time it copies the players from a tree of
+  its own, so a side typed over them and what another source calls one of
+  them mark this game's roster alone.
 - `ShiftProgress` (target `progress`) is the progress lines:
   `FormatProgressLine` writes the grammar, `ParseProgressLine` reads one line
   back and takes no other text for one, and `ProgressWriter` is the line a
@@ -2753,10 +2758,11 @@ it, and what it refuses; `import --format rows` on the writer's file, with a
 roster and without, and that no name and no key of the file is in anything
 the game then holds or the command says; and `roster --known-as`.
 `//src/apps/hstream-shifts:shifts_shared_tool_test`
-(`ShiftsSharedToolTest.py`) runs the built tool where a command asks the
-library for what it shares and no other test starts it: `video --own` past
-its words, with the three things it refuses of a roster and the team it cuts,
-and `roster` on a game whose admission is busy. Two tests of
+(`ShiftsSharedToolTest.py`) runs the built tool in two places where a command
+asks the library for what it shares: `video --own` past its words, with the
+three things it refuses of a roster and the team it cuts, which
+`shifts_correct_tool_test` starts as well, and `roster` on a game whose
+admission is busy, which no other test of the tool starts. Two tests of
 one source (`ShiftsToolTest.py`) run the rest of the built tool:
 `//src/apps/hstream-shifts:shifts_tool_test` has the cases of `cut` on
 hand-written MP4s and of `import`, `list` and `video` on games it makes in a
@@ -2798,7 +2804,9 @@ roster changed, and as a competing save is; the lock held with waiting and
 without; a stop while waiting and before the save; an owner of the game; and
 a document another command saves between a step's look and its lock; and a
 save whose file or directory cannot be flushed, for which the test stands in
-for the system's `fsync`. `shift_progress_test` reads 32,032 lines of the
+for the system's `fsync`; and the other game's roster a roster step copies
+from, which a step that is done, refused or stopped leaves as it was handed.
+`shift_progress_test` reads 32,032 lines of the
 writer back as what was written (thirteen stage words, with a player and
 without, counts and seconds at their bounds), takes no text of a table of
 others for a line, and holds the writer's two threads to their rule: which

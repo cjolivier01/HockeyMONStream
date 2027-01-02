@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Runs the built hstream-shifts where a command asks the shift library for what it shares with other programs,
-in the places the tool's other tests do not start.
+"""Runs the built hstream-shifts in two places where a command asks the shift library for what it shares with
+other programs.
 
 `video --own`: the own team is the roster's dressed skaters of the side the roster calls the owner's, in the
 roster's order. What the command refuses of a roster, in its three sentences; what it would cut and what it cuts
-for the team; and that a player the list holds and the roster does not dress gets no video.
+for the team; and that a player the list holds and the roster does not dress gets no video. ShiftsToolTest.py
+starts `video --own` past its words as well: its case `own_team`, which shifts_correct_tool_test runs.
 
 `roster` on a game whose admission is busy: it asks again for the baseline's poll interval, gives up with that
-interval in its sentence and leaves the roster as it was; let go inside the interval, it goes on.
+interval in its sentence and leaves the roster as it was; let go inside the interval, it goes on. No other test
+of the tool starts `roster` on a busy admission.
 
 The games and their helpers are those of ShiftsToolTest.py. Every game, player and number is made up.
 """

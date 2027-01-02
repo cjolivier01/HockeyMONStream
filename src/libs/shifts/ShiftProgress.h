@@ -18,9 +18,11 @@
 #include "hstream/src/libs/shifts/ShiftList.h"
 
 // The progress lines of the shift commands: the one grammar every command says them in, a reader of one line,
-// and the writer a command that copies for a long time says them with. A program that starts a command reads
-// its standard output a line at a time and asks `ParseProgressLine` of each; a program that cuts a video itself
-// hands `ProgressWriter` a stream or a callback. docs/shift-videos.md lists the stages.
+// and the writer a command that copies for a long time says them with. The reader is for a program that
+// starts a command and takes its standard output a line at a time: it asks `ParseProgressLine` of each. In
+// the tree its test alone asks it so far: the tool, which starts the scan's program, hands that program its
+// own standard output and reads no line of it. A program that cuts a video itself hands `ProgressWriter` a
+// stream or a callback. docs/shift-videos.md lists the stages.
 namespace hm::shifts {
 
 // One progress line: `HSTREAM_SHIFTS stage=STAGE[ player=SIDE:NUMBER] done=N total=M[ seconds=S]`. `done` of
@@ -40,7 +42,10 @@ struct ProgressLine {
 bool IsProgressStage(std::string_view word);
 // The line, without a line end. It is a line of the grammar, which `ParseProgressLine` reads back as what was
 // written, where the stage is a stage's word, the player is one a command line names (`ParsePlayerKey`) and
-// the seconds are not below zero; of anything else it is a text no reader takes for progress.
+// the seconds are not below zero. The writer checks none of the three, so a caller gives a stage's word: a
+// stage that holds a blank and then a player's field (`cut player=home:4`, in a line without a player of its
+// own) is written as a text that reads back as another line, the stage `cut` of home:4. `shift_progress_test`
+// has that line, and eleven texts of a stage, a player or seconds that are none which read back as no line.
 std::string FormatProgressLine(const ProgressLine& line);
 // What a line says, where it is a progress line as `FormatProgressLine` writes one, with or without the line
 // end after it: nullopt for every other text, a line with a field more or a blank more among that. So a

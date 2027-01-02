@@ -212,7 +212,8 @@ void WhatIsNoProgressLine() {
   for (const auto& [text, what] : cases)
     expect(!ParseProgressLine(text).has_value(), what + " is no progress line: " + text);
 
-  // What the writer writes of a stage or a player that is none is a text no reader takes for a line.
+  // What the writer writes of these eleven, each with a stage, a player or seconds that are none, is a text no
+  // reader takes for a line.
   for (const ProgressLine& written :
        {Line("", 1, 2),
         Line("Cut", 1, 2),
@@ -228,6 +229,17 @@ void WhatIsNoProgressLine() {
     expect(
         !ParseProgressLine(FormatProgressLine(written)).has_value(),
         "a stage or a player that is none gives no line: " + FormatProgressLine(written));
+  // The writer does not check what it is given, and one stage that is none is written as a text that is a
+  // line: a stage's word, a blank and a player's field, in a line without a player of its own, reads back as
+  // the line of that word and that player. So a caller gives a stage's word.
+  for (const auto& [written, read_as] :
+       {std::pair{Line("cut player=home:4", 5, 6), Line("cut", 5, 6, PlayerKey{"home", "4"})},
+        std::pair{Line("publish player=away:9", 7, 7, {}, 3), Line("publish", 7, 7, PlayerKey{"away", "9"}, 3)}}) {
+    const auto read = ParseProgressLine(FormatProgressLine(written));
+    expect(
+        !IsProgressStage(written.stage) && read && Same(*read, read_as),
+        "a stage that holds a player's field reads back as another line: " + FormatProgressLine(written));
+  }
 
   for (const char* word :
        {"cut", "video", "publish", "discard", "telemetry", "scan", "solve", "a", "z", "a-b", "a_b", "a1", "a0", "a9z"})
