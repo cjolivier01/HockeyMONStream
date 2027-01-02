@@ -1774,7 +1774,7 @@ shifts:
       # many.
       discover_rounds: 6
       # A discovered number takes the place of a listed two-digit number
-      # whose stays last this many seconds or less in all.
+      # whose shifts last this many seconds or less in all.
       replace_max_stay_s: 60
       # The posterior from which a body is a sighting of a player.
       node_min: 0.5

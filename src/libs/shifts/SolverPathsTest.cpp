@@ -257,8 +257,7 @@ void TheRuns() {
   Expect(segments.rows == std::vector<int64_t>({2, 7, 4, 2}), "0.6 s are six steps");
   settings.contact_merge_s = 0.55;
   segments = Take(CutPathSegments(far.Done(), settings), "a merge of 0.55 s");
-  Expect(
-      segments.rows == std::vector<int64_t>({2, 1, 5, 1, 4, 2}), "0.55 s are five steps and a half: five, to the even");
+  Expect(segments.rows == std::vector<int64_t>({2, 1, 5, 1, 4, 2}), "0.55 s are 5.49 steps: five");
   // The other id's two contact rows stand next to each other: nothing lies between them. And the last
   // contact row of one id is not joined to the first of the next.
   settings = paths_baseline;
@@ -1740,7 +1739,7 @@ void TheDiscovery() {
   }
   // Looks a listed number explains.
   {
-    // Three of twelve looks on a body that is 17: a quarter, allowed. Four: a third, not.
+    // Three of twelve looks on a body that is 17: a quarter, allowed. Four of thirteen: 0.31, not.
     for (const int on_listed : {3, 4}) {
       Bodies bodies(Listed({17, 7}, {44}));
       bodies.Looks(static_cast<int64_t>(bodies.Body(3.0, 1, 0.5)), "21", on_listed);
@@ -1752,7 +1751,7 @@ void TheDiscovery() {
             found == Found({{SolverTeam::kA, 21, 12, 4, 0.25}}),
             "A quarter of the looks on a listed player's body: found");
       else
-        Expect(found.empty(), "A third of the looks on a listed player's body: explained");
+        Expect(found.empty(), "Four of thirteen looks on a listed player's body: explained");
     }
     // A body that is a listed player at less than even odds explains nothing.
     Bodies unsure(Listed({17, 7}, {44}));

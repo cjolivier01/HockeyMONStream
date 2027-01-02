@@ -1228,10 +1228,11 @@ therefore does not trust an id across a contact.
    when the reader is sure (`paths.conf_hi`, 0.95), and, for the stock reader, a little even under its floor
    (`paths.conf_min_stock`, `paths.w2_stock_min`). All reads of one number on one segment weigh at most
    `paths.w_segment_cap`. A one-digit number and a 10 are weak: readers give them where only half a number
-   shows. They are weighed by how often the reader gives them, in this game, on bodies that are surely
-   somebody whose number shares no digit with them (`paths.hit_rate`, `paths.w1_*`, `paths.sure_body`).
-6. **Colour.** The log-odds of a segment's looks are summed, kept inside `paths.colour_segment_cap`, and
-   count for the players of that team and against the other's.
+   shows. Each is weighed by how often the reader gives it, in this game, on the looks inside the picture of
+   bodies that are surely a player of 11 to 99 whose number does not hold its digit (for 10: whose number
+   has neither a 1 first nor a 0 second) (`paths.hit_rate`, `paths.w1_*`, `paths.sure_body`).
+6. **Colour.** The log-odds of a segment's looks inside the picture are summed, kept inside
+   `paths.colour_segment_cap`, and count for the players of that team and against the other's.
 7. **Who each segment is.** Each segment is one of the listed players, or nobody of the roster (an official,
    a player the roster lacks), which is `paths.p_other`, 0.3, before anything is read. Reads, colour and
    standing still are weighed, and what is read on one segment counts for the segments chained to it. The
@@ -1257,16 +1258,19 @@ T's first result is used to repair that, before any decoder gives its answer:
   does not list, on bodies of that team's colour, and no listed number explains it: at least
   `paths.discover_min_looks` looks at confidence `paths.discover_confidence` or more, on at least
   `paths.discover_min_segments` bodies with two such looks each, each body's colour at
-  `paths.discover_colour` for that team; at most `paths.discover_max_explained` of the looks on bodies that
-  are already a listed player; no listed one-digit team-mate whose digit it holds read on those bodies too
-  often; and, where the other team lists the number, enough looks beside those on the other team's colour.
-  Numbers are added one at a time, the most read first, at most `paths.discover_rounds`; after each the
-  front end and the decoder are run again, because the next candidate may have been this one misread. A
-  discovered number is added at the end of the list, as a skater.
+  `paths.discover_colour` for that team; at most `paths.discover_max_explained` of the looks on bodies a
+  listed number explains (a body whose most probable identity, at probability 0.5 or more, is a listed
+  player of another number, where that number is 11 to 99, or is a one-digit number or 10 that the reader
+  gives on that body, at that confidence, at least as often as the number itself); no listed one-digit
+  team-mate whose digit it holds read on those bodies too often; and, where the other team lists the number,
+  enough looks beside those on the other team's colour. Numbers are added one at a time, the most read
+  first, at most `paths.discover_rounds`; after each the front end and the decoder are run again, because
+  the next candidate may have been this one misread. A discovered number is added at the end of the list, as
+  a skater.
 - **A listed number is replaced** for each number discovered on a team: among that team's listed skaters with
-  a two-digit number other than 10 whose stays by decoder T last `paths.replace_max_stay_s`, 60 s, or less in
-  all, the one seen least is taken off the roster (the shortest stays first, then the fewest instants that
-  read him, then the smaller number).
+  a two-digit number other than 10 whose shifts by decoder T last `paths.replace_max_stay_s`, 60 s, or less in
+  all, the one seen least is taken off the roster (the fewest seconds of shifts first, then the fewest
+  instants that read him, then the smaller number).
 
 Both are reported: the numbers discovered, with how many looks and bodies spoke for each, and the numbers
 taken off. A person should confirm them. Setting `paths.discover_min_looks` to 0 switches discovery off, and

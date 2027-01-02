@@ -550,8 +550,8 @@ absl::StatusOr<SolverPathBeliefs> InferPathIdentities(
   if (Stopped(cancelled))
     return SolverStopped();
 
-  // The weak numbers: weighed by how often a reader gives them on bodies that are surely somebody whose
-  // number shares no digit with them.
+  // The weak numbers: weighed by how often a reader gives them on the looks inside the picture of bodies
+  // that are surely a player of a two-digit number that shares no digit with them.
   for (int weak = 0; weak <= 10; ++weak) {
     if (!listed[static_cast<size_t>(weak)])
       continue;
