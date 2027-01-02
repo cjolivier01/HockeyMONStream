@@ -1507,44 +1507,37 @@ void AnotherListOrOtherCorrections() {
 }
 
 // A sheet that is written is one that is read back: it has no more rows and no more bytes than a sheet may.
+// What stands of a list has no bound of its own. A list's shifts of one player may overlap, and one cut through
+// a pile of them leaves a piece more of each: the tool's test makes such a list and cuts it. Here the shifts
+// that stand are given as PrintSheet is given them.
 void NoMoreThanASheetHolds() {
-  // As many shifts as a list may hold: every player of both sides with all the shifts he may have, over one
-  // span, which a list's rules allow. One cut through a player's pile leaves a piece more of each of his
-  // shifts.
-  Fixture full;
-  full.list.periods.clear();
-  full.list.players.clear();
-  const std::vector<std::pair<int64_t, int64_t>> pile(kMaximumShiftsAPlayer, {300000, 3900000});
-  for (const char* side : {"home", "away"})
-    for (size_t number = 1; number <= kMaximumPlayersASide; ++number) {
-      full.list.players.push_back(Of(side, std::to_string(number), pile));
-      full.corrections.statements.push_back(
-          Stated(StatementKind::kOffSpan, side, std::to_string(number), 2000000, 2001000));
+  const SheetSource source = Source();
+  // One player's shifts of half a second, as many as a sheet may have rows: they are written and read back.
+  // One shift more, and no sheet is written.
+  EffectiveList most;
+  most.players.emplace_back();
+  most.players[0].side = "home";
+  most.players[0].number = "17";
+  const auto of_shifts = [&](size_t shifts) {
+    std::vector<EffectiveShift>& stand = most.players[0].shifts;
+    for (size_t i = stand.size(); i < shifts; ++i) {
+      const int64_t start = 300000 + 1000 * static_cast<int64_t>(i % 3000);
+      stand.push_back({static_cast<int>(i) + 1, start, start + 500});
     }
-  const auto printed = [&] {
-    return PrintSheet(full.source, full.list, EffectiveShifts(full.list, full.corrections, kCorrect));
+    return PrintSheet(source, ShiftList(), most);
   };
-  // One cut a player: two pieces of each of the 32768 shifts, which is as many rows as a sheet may have. It is
-  // written, read back, and says nothing.
-  const auto most = printed();
+  const auto full = of_shifts(kMaximumSheetRows);
   expect(
-      most.ok() && most->rows == kMaximumSheetRows && most->players == 2 * kMaximumPlayersASide,
-      "A sheet of as many rows as one may have: " + Said(most.status()));
-  if (most.ok()) {
-    const auto read = ParseSheet(most->text);
+      full.ok() && full->rows == kMaximumSheetRows && full->players == 1,
+      "A sheet of as many rows as one may have: " + Said(full.status()));
+  if (full.ok()) {
+    const auto read = ParseSheet(full->text);
     expect(read.ok() && read->rows.size() == kMaximumSheetRows, "It is read back: " + Said(read.status()));
-    same(
-        Planned(full.Plan(most->text)),
-        "nothing | 65536 rows: 65536 unchanged, 0 moved, 0 given, 0 added; 0 removed",
-        "A sheet of as many rows as one may have, as it was written");
   }
-  // One more cut through one player's pile leaves 256 pieces more, and no sheet is written of them: it would
-  // not be read back.
-  full.corrections.statements.push_back(Stated(StatementKind::kOffSpan, "home", "1", 1000000, 1001000));
   same(
-      Said(printed().status()),
-      "FAILED_PRECONDITION: the list has 65792 shifts that stand in the archive, and a sheet holds 65536 rows at most",
-      "A list that stands as more shifts than a sheet has rows");
+      Said(of_shifts(kMaximumSheetRows + 1).status()),
+      "FAILED_PRECONDITION: the list has 65537 shifts that stand in the archive, and a sheet holds 65536 rows at most",
+      "One shift more than a sheet has rows");
 
   // The same of bytes. A list that keeps its rules comes to the rows first, so these players have numbers
   // longer than any list's, which PrintSheet does not ask about: 28000 rows of more than a hundred bytes, and
@@ -1569,7 +1562,7 @@ void NoMoreThanASheetHolds() {
   wide.players.push_back(last);
   const auto of_length = [&](size_t number) {
     wide.players.back().number = std::string(number, '9');
-    return PrintSheet(full.source, ShiftList(), wide);
+    return PrintSheet(source, ShiftList(), wide);
   };
   const auto one = of_length(1);
   if (!one.ok() || one->text.size() >= kMaximumSheetBytes) {

@@ -330,32 +330,40 @@ def sheets(games, maker):
     assert sorted(str(path.relative_to(kept)) for path in kept.rglob("*")) == kept_files
     assert games.run("sheet", apart, "--out", games.root / "of-a-state-kept-elsewhere.csv").returncode == DONE
 
-    # A list of which more shifts stand than a sheet has rows gets no sheet: it would not be read back. One
-    # player's 256 shifts over one span, which a list's rules allow, and cuts through all of them, each of which
-    # leaves a piece more of every shift: after 255 cuts 65536 stand, which is a sheet, and after one more 65792,
-    # which is none. The cuts are one the tool wrote, written again with other times.
-    pile = base.video_game(games, maker, "side,number,start,end\n" + "home,17,0,58\n" * 256)
-    short = games.config(base.shift_baseline(changed=(("correct", "minimum_piece_seconds"), "0")))
-    assert games.run("correct", pile, "--player", "home:17", "--off", "1.000-1.100", config=short).returncode == DONE
+    # What stands of a list has no bound of its own: a list's shifts of one player may overlap, and a cut through
+    # a pile of them leaves a piece more of each. 64 players with 128 shifts each over one span, and seven cuts
+    # through every pile, stand as 65536 shifts, which is the largest sheet there is: it is written, and read
+    # back as it was written. The cuts are one the tool wrote, written again for every player and place.
+    pile = base.video_game(games, maker, "side,number,start,end\n" + "".join(
+        f"home,{number},0,58\n" * 128 for number in range(1, 65)))
+    assert games.run("correct", pile, "--player", "home:1", "--off", "6.000-7.400").returncode == DONE
     cuts = pile / "_hockeymon" / "shifts" / "corrections.json"
     document = json.loads(cuts.read_text())
     (cut,) = document["statements"]
-    assert (cut["start_ms"], cut["end_ms"]) == (301000, 301100), cut
-    document["statements"] = [dict(cut, start_ms=301000 + 200 * k, end_ms=301100 + 200 * k) for k in range(255)]
+    assert (cut["start_ms"], cut["end_ms"]) == (306000, 307400), cut
+    document["statements"] = [dict(cut, number=str(number), start_ms=306000 + 7400 * k, end_ms=307400 + 7400 * k)
+                              for number in range(1, 65) for k in range(7)]
     cuts.write_text(json.dumps(document))
-    result = games.run("sheet", pile, "--out", games.root / "of-a-pile.csv", config=short)
+    largest = games.root / "the-largest-sheet.csv"
+    result = games.run("sheet", pile, "--out", largest)
     assert result.returncode == DONE and result.stdout.startswith(
-        f"wrote {games.root}/of-a-pile.csv: 65536 shifts of 1 player in the list imported-first, "), result
-    document["statements"].append(dict(cut, start_ms=301000 + 200 * 255, end_ms=301100 + 200 * 255))
+        f"wrote {largest}: 65536 shifts of 64 players in the list imported-first, "), result
+    result = games.run("correct", pile, "--sheet", largest)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        DONE, (AS_WRITTEN % largest).replace("6 rows, 6", "65536 rows, 65536") + NOTHING,
+        "hstream-shifts correct:" + base.TRUST), result
+    # One shift more, which a person said beside the piles, and the list gets no sheet: it would not be read
+    # back.
+    document["statements"].append({name: value for name, value in dict(
+        cut, kind="on", start_ms=358500, end_ms=359500).items() if name != "scope"})
     cuts.write_text(json.dumps(document))
     pile_files = base.tree(pile)
-    for more in ((), ("--out", games.root / "of-a-higher-pile.csv")):
-        result = games.run("sheet", pile, *more, config=short)
-        assert (result.returncode, result.stdout) == (REFUSED, ""), (more, result)
-        assert result.stderr == "hstream-shifts sheet:" + base.TRUST + (
-            "hstream-shifts sheet: the list has 65792 shifts that stand in the archive, and a sheet holds 65536 rows "
-            "at most\n"), (more, result.stderr)
-    assert base.tree(pile) == pile_files and not (games.root / "of-a-higher-pile.csv").exists()
+    result = games.run("sheet", pile)
+    assert (result.returncode, result.stdout) == (REFUSED, ""), result
+    assert result.stderr == "hstream-shifts sheet:" + base.TRUST + (
+        "hstream-shifts sheet: the list has 65537 shifts that stand in the archive, and a sheet holds 65536 rows at "
+        "most\n"), result.stderr
+    assert base.tree(pile) == pile_files, base.tree(pile)
 
     # What a person said already is in the sheet: a dropped shift has no row, and the first line has the
     # corrections' revision.

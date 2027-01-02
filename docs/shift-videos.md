@@ -2189,7 +2189,7 @@ many lie outside it.
 
 A sheet holds 65536 rows and 4 MiB at most, which is what `correct --sheet`
 reads, and `sheet` writes none that is larger: it refuses a list of which more
-shifts stand in the archive (`the list has 65792 shifts that stand in the
+shifts stand in the archive (`the list has 65537 shifts that stand in the
 archive, and a sheet holds 65536 rows at most`). A list as it was written
 holds half as many at most. More can stand where shifts of one player overlap
 and a correction cuts through all of them, which can leave a piece more of
