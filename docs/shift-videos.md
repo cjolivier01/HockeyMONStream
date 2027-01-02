@@ -1818,9 +1818,11 @@ What it says:
   to confirm; and the listed numbers no look read (`never read: 66`).
 - Then the list's warnings, a line each, which `list` prints again: a side
   nobody typed, sweaters that could not be told apart by colour, players
-  whose sweaters show no number, fewer than three decoders with a say, a run
-  that drew into its own picture, a frame rate the play was not measured at,
-  a detector that boxes bodies twice, a solve between two game times.
+  whose sweaters show no number, fewer than three decoders with a say and
+  why (a roster that gives the solver no skater, evidence without play,
+  tracked boxes or looks, or both), a run that drew into its own picture, a
+  frame rate the play was not measured at, a detector that boxes bodies
+  twice, a solve between two game times.
   A warning is a sentence of the list, which a window and a page are to show
   as well and none shows yet: it says what is so and names no command. Under
   the warnings `solve` says how a command answers two of them, a line each:
@@ -1860,12 +1862,15 @@ that make one.
 after the other is solved, and no shift reaches outside them. Two times with
 nothing of the run between them are refused, with where the run lies. The
 list states whole milliseconds, and a period or a stretch of play that a
-game time cuts so short that its two ends are one millisecond is left out
-of it: a solve from a whistle as the list states it, or up to a puck drop
-as the list states it, holds nothing of the stretch on the other side of
-that time. The two options are for an archive that begins before the game does
-or ends after it: a warm-up and the handshakes are skating bodies with
-numbers on them, and what the solver makes of them was not measured.
+game time cuts so short that its two ends are one millisecond is left out,
+of the list and of the play and the periods the solver is given. So a solve
+from a whistle as the list states it has no play of the stretch that whistle
+ends and no period that ends with it, and a solve up to a puck drop as the
+list states it no play of the stretch, and no period, that puck drop begins
+(`docs/shift-detection.md`, "Between two game times"). The two options are
+for an archive that begins before the game does or ends after it: a warm-up
+and the handshakes are skating bodies with numbers on them, and what the
+solver makes of them was not measured.
 
 **Solving again** writes the run's list anew: after the roster changed, after
 a scan with `--restart`, with another baseline. The game's corrections are
@@ -1885,7 +1890,9 @@ and `--game-id` as `scan` takes them. A game that holds the run's evidence
 already is not scanned again, so `detect` after a roster was typed solves
 and no more. For a game whose roster lists nobody it prints the two sides
 `roster --suggest` prints, says how to type a roster, and ends with status
-69; the numbers that were read are the scan's own last line.
+69. The numbers that were read are the last line of a scan that ran in this
+command. For a game that held the run's evidence already no scan runs and
+no such line is printed: `roster --suggest` prints them.
 
 The two halves are two processes. The scan is the program `scan` starts,
 `hstream-shifts-scan` beside the tool (`docs/shift-detection.md`, "A program
@@ -2276,8 +2283,11 @@ on evidence it writes from the solver's made-up games, so on every host,
 what `solve` takes and refuses with each exit status, the list it writes by
 files and into a game, each thing a side's line can say, the memory a solve
 says it held against the kernel's count, a list that cannot be written, an
-evidence that changes while a solve reads it, a solve that waits for the
-shift lock and one that is stopped, a side nobody typed, what
+evidence that changes while a solve reads it, a solve from a whistle and up
+to a puck drop as the list of a run states them whose origin is no whole
+millisecond, beside the solve of the same evidence at the whole millisecond,
+a solve that waits for the shift lock and one that is stopped, a side nobody
+typed, a typed side of a goalie alone, what
 `roster --suggest` prints and refuses, and then
 `list`, `correct` and `video` on the detected list. It holds `detect` to its
 two processes on every host, with a copy of the tool in a directory of its

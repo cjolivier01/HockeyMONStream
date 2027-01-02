@@ -2011,7 +2011,9 @@ names the evidence and the roster and places the list.
   and bodies that showed them, the listed numbers taken off for them, and the numbers never read.
 - **The play and the periods** are the evidence's, in game time, each end to the nearest millisecond, and
   `play_source` is `telemetry`. A stretch and a period whose two ends are one millisecond then are left out,
-  as a shift of which nothing is left is.
+  as a shift of which nothing is left is, and the solver is not given them: the decoders see the play and
+  the periods the list states. A scan writes none that short (a stretch of play is about a tenth of a
+  second at the least, and a period holds one); a game time can cut one ("Between two game times", below).
 - **What binds it.** `source` names the run (`database`, `run_id`, `sample_count`), the archive the scan read
   with what the evidence states of it and the game time of its first picture, the evidence by its name, the
   SHA-256 of its bytes and its looks, and what made the list (`generator`): the solver's version (`solve-1`),
@@ -2022,9 +2024,15 @@ names the evidence and the roster and places the list.
   starts and first chapters.
 - **Warnings**, each one line, where they apply: a side nobody typed and what it was solved with, its
   numbers from the evidence, no number, or none because nothing says which sweaters are the typed side's; no
-  colour model; players whose sweaters show no number; fewer than three decoders with a say, and which; a run
-  that drew into its own picture and was scanned on a person's word; a frame rate the play model was not
-  fitted on; a detector that boxes bodies twice; a solve between two game times.
+  colour model; players whose sweaters show no number; fewer than three decoders with a say, which, and why;
+  a run that drew into its own picture and was scanned on a person's word; a frame rate the play model was
+  not fitted on; a detector that boxes bodies twice; a solve between two game times. Why a decoder had no
+  say is one of two things or both ("The vote", "Masks"), and the warning says which. The roster gives the
+  solver no skater: every player it lists is a goalie, a sweater without a number or not dressed, no
+  number was taken for a side nobody typed, and decoder T found none. Decoders P and L then have nobody to
+  find, and decoder T has a say only beside a goalie, so the sentence is `the roster gives the solver no
+  skater`, or `no skater and no goalie`; such a list has no shift, whatever play it states. Or the evidence
+  holds no play, no tracked box or no look.
 
 **Between two game times.** A request can name a game time before which and one after which nothing is
 solved. The evidence is cut to them first, its play and its periods too, so the decoders see a shorter run;
@@ -2033,10 +2041,17 @@ holds no instant are refused, with the game times the run lies between. The cut 
 to the nanosecond, and the list states milliseconds: where the run's origin is no whole millisecond, as the
 time of a launch's first pair mostly is not, the game time the list states for a whistle or a puck drop lies
 up to half a millisecond beside it, and a solve from that whistle on, or up to that puck drop, can cut a
-piece that short off the play there. The piece's two ends are one millisecond, and it is in no list, nor is
-a period that is cut so. It is for an archive that begins before
-the game does or ends after it: the decoders were measured on archives that begin within 25 s of the opening
-faceoff and end at the final whistle, and what they make of a warm-up was not measured.
+piece that short off the play there. The piece's two ends are one millisecond, and so are those of a period
+that is cut so. Neither is in the list, and neither is given to the decoders, which would take the piece for
+play and for a period of its own: decoder P counts the seconds around a period as the period's, and decoder
+L answers from before a period's first faceoff on. What the decoders see of the play and the periods is
+what the list states of them; an instant or a tracked box that lies in the piece stays with the cut. A
+period that goes on beyond a game time is cut there and begins, or ends, at the cut. So a solve at a game
+time does not depend on the piece; it can still differ between two runs whose origins differ in their part
+of a millisecond, because the same game time lies at another place on each run's clock and the decoders
+count in whole seconds of that clock. The two options are for an archive that begins before the game does
+or ends after it: the decoders were measured on archives that begin within 25 s of the opening faceoff and
+end at the final whistle, and what they make of a warm-up was not measured.
 
 What the list does not hold: the solver's `review` mark, which `list --review` and `video` decide from the
 confidence, the reads and the baseline's `shifts.review` and `shifts.video` keys, where a person's
@@ -2286,7 +2301,12 @@ All on made-up numbers.
   and its picture's size, at the edges of each. On a run whose origin is a frame's time it solves from a
   whistle on and up to a puck drop, each at the game time the whole run's list states for it, with an origin
   a sixth of a millisecond above a millisecond and one a sixth below: the piece of play, and the period,
-  whose two ends are one millisecond then are in no list. It holds the list of a roster that marks a worn
+  whose two ends are one millisecond then are in no list, and the solver is not given them. The whistle
+  ends a period there and the puck drop begins one, and each of the four solves is the list of the run's
+  twin, the same evidence at the whole millisecond its game times round to, but for the origin. Evidence
+  cut by hand that ends with such a piece of play, which is all of its second period, is solved whole as the
+  same evidence without the two, and so with the piece of play alone and with the period alone
+  (`WhatNoListStates`). It holds the list of a roster that marks a worn
   number as not dressed to the list of the roster without that number, but for the roster's hash. And it
   holds a typed side whose numbers do not say which sweaters are its: a typed number of each team that is
   read in two minutes alone, and a number of each team together, for which no number is taken and the list
@@ -2299,7 +2319,11 @@ All on made-up numbers.
   is nobody's look; a look whose colour lacks a number, which is no shift's look and whose chest is in
   neither side's colour; a number as away's own roster spells it; a run that begins at 0 of the game, whose
   first shifts begin at 0; votes with more than three decimals; an evidence without an instant, in which no
-  decoder has a say; a solve up to the very game time a period begins at, which holds nothing of it, and up
+  decoder has a say, and one without a tracked box and one without a look, in which decoder T has none; a
+  roster that gives the solver no skater, with a goalie and without, on evidence that lacks nothing, where
+  the list says that of its decoders and not a want of the evidence, and on evidence without play and
+  without an instant, where it says both; a solve up to the very game time a period begins at, which holds
+  nothing of it, and up
   to an instant's own game time, which holds the instant; one game time alone, which the list warns of as
   of two; the warnings of a scan's notes, of the decoders that had a say and of a typed side that told
   nothing, and the refusals of two game times, by their whole sentences; and
