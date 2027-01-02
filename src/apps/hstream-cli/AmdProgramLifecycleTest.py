@@ -1488,6 +1488,7 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
         assert len(unsaved) == 1 and changed in log[unsaved[0]], (
             case, "the run did not say once that the selection was not saved, with the selector's sentence",
             [log[index].strip() for index in unsaved])
+        not_saved = log[unsaved[0]].strip()
         went_on = [index for index, line in enumerate(log) if kept in line]
         assert len(went_on) == 1 and went_on[0] > unsaved[0], (
             case, "the cropper did not go on behind the refusal as behind a Cancel", went_on, unsaved)
@@ -1638,7 +1639,7 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
         completed = sum(1 for line in log if line.startswith("HSTREAM_AMD_FRAME "))
         assert 2 <= completed <= 4, (case, "the run's pairs", completed)
         assert scoreboard_corners(config) == wall, (case, scoreboard_corners(config))
-        print(json.dumps(dict(case=case, aborted=aborted[0], failed=failed[0],
+        print(json.dumps(dict(case=case, aborted=aborted[0], not_saved=not_saved,
                               refused_before_first_picture=flooded_with, refused_across_two_pages=across_pages,
                               last_pairs=completed)), flush=True)
         return
