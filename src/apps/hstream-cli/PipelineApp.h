@@ -148,10 +148,12 @@ class PipelineApplication {
   // pause for the no-progress watchdog. Two handlers call them: the keys p and r of the application's input,
   // on the loop's thread, and the keys P and R of a window the application made, on the thread its preview
   // has for that window's events, which is handed the two (ApplicationPreview.h). The pause is noted only
-  // where a pipeline answered by pausing; the resume forgets it, whatever the pipelines make of the key, and
-  // starts the minute over. Neither takes a lock of its own: the two handlers are not serialized against
-  // each other, as they were not when each paused and resumed the pipelines itself. A note that their
-  // meeting, or anything else, leaves over pipelines that play holds nothing: the loop's look forgets it.
+  // where pause_pipeline answered that a pipeline is paused, which it also answers for one that stood paused
+  // already, whoever paused it. The resume forgets the note, whatever the pipelines make of the key, and
+  // starts the minute over where there was a note to forget: a resume that ended no pause leaves the minute
+  // as it was. Neither takes a lock of its own: the two handlers are not serialized against each other, as
+  // they were not when each paused and resumed the pipelines itself. A note that their meeting, or anything
+  // else, leaves over pipelines that play holds nothing: the loop's look forgets it.
   void pause_by_key();
   void resume_by_key();
   void request_timed_run_stop();

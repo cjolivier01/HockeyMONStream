@@ -4000,10 +4000,11 @@ void PipelineApplication::resume_by_key() {
     for (const auto& context : stage->second)
       if (context)
         resume_pipeline(context.get());
-  // The operator's pause is over, whatever the pipelines make of the key: the no-progress watchdog counts
-  // again, from here.
-  key_pause_active_.store(false, std::memory_order_release);
-  refresh_timed_run_watchdog();
+  // The operator's pause is over, whatever the pipelines make of the key, and the no-progress watchdog counts
+  // again from here. A key that found no pause noted ended none and leaves the minute as it was: a run that
+  // stalls is not kept from the watchdog by the key r.
+  if (key_pause_active_.exchange(false, std::memory_order_acq_rel))
+    refresh_timed_run_watchdog();
 }
 
 void PipelineApplication::request_timed_run_stop() {
@@ -4546,8 +4547,9 @@ gboolean PipelineApplication::check_for_interrupt() {
     const auto stage = stage_app_contexts_.find(current_stage_);
     // A pause by a key holds the watchdog off only while a pipeline of the stage does not play. A note of
     // one that stands over pipelines which all play has outlived its pause, whatever played them again (a
-    // pipeline the application made again, a resume that did not pass resume_by_key, a note written late by
-    // the other handler's thread): it is forgotten here, and the minute runs as it stands.
+    // pipeline the application made again, a resume that did not pass resume_by_key, the process's resume of
+    // a pipeline the key was pressed on, a note written late by the other handler's thread): it is forgotten
+    // here, and the minute runs as it stands.
     bool key_paused = key_pause_active_.load(std::memory_order_acquire);
     if (key_paused && (stage == stage_app_contexts_.end() || stage_pipelines_play(stage->second))) {
       key_pause_active_.store(false, std::memory_order_release);
@@ -6630,10 +6632,14 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
         }
       }
       process_clock_paused_.clear();
-      process_pause_active_ = false;
       // The desktop continues the process and then says so. The no-progress watchdog looks from a timer of
-      // its own, which can come after this command: it must not find the time the process stood.
-      refresh_timed_run_watchdog();
+      // its own, which can come after this command: it must not find the time the process stood. A resume
+      // that finds no pause noted, as a second one of the same generation does, ended none and leaves the
+      // minute as it was.
+      const bool ended_a_pause = process_pause_active_;
+      process_pause_active_ = false;
+      if (ended_a_pause)
+        refresh_timed_run_watchdog();
       hm::scoreboard::CameraClock::SetPaused(false);
       set_uri_playlist_process_paused(FALSE);
       // The pipelines play again. A browser is told first, on its signaling socket: the line below reaches
