@@ -244,6 +244,15 @@ void WhichLook() {
       "a list as it was detected");
   // A player the list holds and who has no shift has no cell; one nobody speaks of is refused.
   same(Cells(list, {}, {"home", "31"}), "", "a player without a shift");
+  // Two looks that are as sure, in one shift a person joined: the earlier, which the list holds second (a
+  // candidate's, after the shifts').
+  const ShiftList as_sure = Detected(
+      {Of("home",
+          "17",
+          {Found(530, 560, 3, LookAt(540000, 16201, 0.9))},
+          {Maybe(500, 530, 2, LookAt(510000, 15301, 0.9))})});
+  same(
+      Cells(as_sure, {On("home:17", 500, 560)}), "1 confirmed 500-560 read 15301 0.90\n", "two looks that are as sure");
   same(Cells(list, {}, {"away", "9"}), "NOT_FOUND: the list holds no player away:9", "a player nobody speaks of");
 
   // What a statement makes of the first shift, whose look lies at second 20; the rest of the list stays.
@@ -370,6 +379,28 @@ void Places() {
       Cells(guessed, {Drop("home:23", 500, 560)}),
       "1 detected 500-560 none: no read of the number\n",
       "a guess beside a dropped shift");
+  // What says that he was there is a word of his own, one that stands, at the look's own moment. His guess
+  // holds the other's look here whatever is said, so nothing but the word decides.
+  const std::string no_word = "1 detected 500-560 none: no read of the number\n";
+  same(Cells(guessed, {Drop("home:23", 500, 560), On("home:29", 900, 960)}), no_word, "an on of another, elsewhere");
+  same(Cells(guessed, {Drop("home:23", 500, 560), On("home:29", 500, 560)}), no_word, "an on of another number");
+  same(Cells(guessed, {Drop("home:23", 500, 560), On("away:17", 500, 560)}), no_word, "an on of the other side's 17");
+  Statement taken_back = On("home:17", 500, 560);
+  taken_back.undone = true;
+  same(Cells(guessed, {Drop("home:23", 500, 560), taken_back}), no_word, "an on that was taken back, over a guess");
+  same(
+      Cells(guessed, {Drop("home:23", 500, 560), On("home:17", 520, 560)}),
+      "1 confirmed 500-560 none: no read of the number\n",
+      "an on inside his guess that begins after the look");
+  same(
+      Cells(guessed, {Drop("home:23", 500, 560), On("home:17", 500, 505)}),
+      no_word,
+      "an on inside his guess that ends before the look");
+  // A player the list does not hold at all, whom a person's word alone puts on the ice.
+  same(
+      Cells(guessed, {Drop("home:23", 500, 560), On("home:u2", 500, 560)}, {"home", "u2"}),
+      "1 added 500-560 place 15301 of home:23\n",
+      "a shift given to a player the list does not hold");
   // The words have to hold at the look's own time: an `on` that ends before it gives no place.
   same(
       Cells(list, {Drop("home:23", 500, 560), On("home:17", 500, 509)}),
@@ -464,6 +495,8 @@ class Drawn : public StillPictures {
  public:
   int width = 320, height = 240;
   std::vector<int64_t> asked;
+  // Red stripes in place of the formula's red: every third column 255, the two between 0.
+  bool stripes = false;
   // What a read of a sample is refused with; nothing: it is drawn.
   std::function<absl::Status(int64_t)> refuse;
   absl::StatusOr<media::RgbPicture> Read(int64_t sample) override {
@@ -480,7 +513,7 @@ class Drawn : public StillPictures {
     for (int y = 0; y < height; ++y)
       for (int x = 0; x < width; ++x) {
         uint8_t* pixel = &picture.pixels[static_cast<size_t>(y) * picture.stride + 3 * static_cast<size_t>(x)];
-        pixel[0] = static_cast<uint8_t>(x);
+        pixel[0] = stripes ? (x % 3 == 0 ? 255 : 0) : static_cast<uint8_t>(x);
         pixel[1] = static_cast<uint8_t>(y);
         pixel[2] = static_cast<uint8_t>(sample);
       }
@@ -678,6 +711,34 @@ void Crops() {
     }
   }
 
+  // Stripes three pixels apart, in a crop a third the size: each of its pixels is the mean of the nine it
+  // stands for, a third of the stripe's red, where a pixel taken at one place would be all or nothing.
+  {
+    Drawn striped;
+    striped.stripes = true;
+    StillSettings tight = settings;
+    tight.margin = 0;
+    const auto third = ReadStillCrops({Read(1, 31, {0, 0, 180, 240})}, striped, tight);
+    expect(third.ok(), "A crop a third the size: " + Said(third.status()));
+    if (third.ok()) {
+      int low = 255, high = 0;
+      for (int y = 0; y < 80; ++y)
+        for (int x = 0; x < 60; ++x) {
+          low = std::min(low, At((*third)[0].picture, x, y)[0]);
+          high = std::max(high, At((*third)[0].picture, x, y)[0]);
+        }
+      expect(
+          low >= 84 && high <= 86, "Every pixel is the mean: " + std::to_string(low) + " to " + std::to_string(high));
+      same(Box((*third)[0].box), "0,0 60x80", "a box that is the whole crop");
+    }
+    // A box one pixel wide, and one a pixel high, in crops a third the size: the box stays a pixel.
+    const auto thin = ReadStillCrops({Read(1, 31, {100, 0, 1, 240}), Read(2, 31, {0, 100, 180, 1})}, striped, tight);
+    expect(thin.ok(), "Thin boxes: " + Said(thin.status()));
+    if (thin.ok()) {
+      same(Box((*thin)[0].box), "30,0 1x80", "a box a pixel wide");
+      same(Box((*thin)[1].box), "0,33 60x1", "a box a pixel high");
+    }
+  }
   // A stop between two pictures: the first is read, the second is not, and nothing is returned.
   {
     Drawn stopped;
@@ -884,6 +945,33 @@ StillCrop Blank(StillCell cell) {
   return crop;
 }
 // How many pixels of a rectangle of a picture are nearer to the colour of what is written than to the ground.
+// Where the bright pixels of a rectangle lie: the first and last column and row that hold one, as
+// "LEFT-RIGHT TOP-BOTTOM", and how many runs of rows hold some (the lines of what is written).
+struct Lit {
+  int left = 1 << 20, right = -1, top = 1 << 20, bottom = -1, lines = 0;
+};
+Lit LitIn(const media::RgbPicture& picture, int left, int top, int width, int height) {
+  Lit lit;
+  bool in_line = false;
+  for (int y = top; y < top + height; ++y) {
+    bool any = false;
+    for (int x = left; x < left + width; ++x)
+      if (At(picture, x, y)[0] > 150 && At(picture, x, y)[1] > 150 && At(picture, x, y)[2] > 150) {
+        any = true;
+        lit.left = std::min(lit.left, x);
+        lit.right = std::max(lit.right, x);
+        lit.top = std::min(lit.top, y);
+        lit.bottom = std::max(lit.bottom, y);
+      }
+    lit.lines += any && !in_line;
+    in_line = any;
+  }
+  return lit;
+}
+std::string Where(const Lit& lit) {
+  return std::to_string(lit.left) + "-" + std::to_string(lit.right) + " " + std::to_string(lit.top) + "-" +
+      std::to_string(lit.bottom) + " in " + std::to_string(lit.lines);
+}
 int Written(const media::RgbPicture& picture, int left, int top, int width, int height) {
   int count = 0;
   for (int y = top; y < top + height; ++y)
@@ -970,6 +1058,10 @@ void Grids() {
   same(Rgb(At(picture, 4 + 42, 28 + 62)), "10,20,30", "three pixels past it");
   same(Rgb(At(picture, 4 + 30, 28 + 19)), Rgb(kStillReadBox), "the outline's upper edge");
   same(Rgb(At(picture, 4 + 19, 28 + 40)), Rgb(kStillReadBox), "its left edge");
+  same(Rgb(At(picture, 4 + 30, 28 + 60)), Rgb(kStillReadBox), "its lower edge");
+  same(Rgb(At(picture, 4 + 30, 28 + 61)), Rgb(kStillReadBox), "the lower edge's second row");
+  same(Rgb(At(picture, 4 + 30, 28 + 62)), "10,20,30", "under the lower edge, the crop");
+  same(Rgb(At(picture, 4 + 40, 28 + 40)), Rgb(kStillReadBox), "its right edge");
   // The second cell is a place: its box and a frame around its picture are the place's colour. The box
   // reaches over the cell's edges, and nothing is drawn outside the cell.
   const int second = 4 + 64;
@@ -984,6 +1076,10 @@ void Grids() {
   // The third cell has no look: the colour of an empty cell, with words in it, and the frame of a dropped shift.
   const int third = 4 + 128;
   same(Rgb(At(picture, third, 28)), Rgb(kStillDropped), "a dropped shift's frame");
+  same(Rgb(At(picture, third + 30, 28 + 79)), Rgb(kStillDropped), "the frame's lower edge");
+  same(Rgb(At(picture, third + 30, 28 + 77)), Rgb(kStillDropped), "three rows of it");
+  same(Rgb(At(picture, third + 59, 28 + 40)), Rgb(kStillDropped), "its right edge");
+  same(Rgb(At(picture, third + 30, 28)), Rgb(kStillDropped), "its upper edge");
   same(Rgb(At(picture, third + 3, 28 + 3)), Rgb(kStillEmptyCell), "a cell without a look");
   expect(Written(picture, third + 3, 28 + 3, 54, 74) > 40, "The cell says why it has no look");
   // The candidate, in the second row: a read, and no frame.
@@ -1011,9 +1107,48 @@ void Grids() {
   late.look.confidence = 0.005;
   late.state = ShiftState::kImported;
   same(StillCaption(late, 0), "12  59:59  7 .01", "a look at the hour's last second, and an import's shift");
+  late.look.time_ms = 3'600'000;
+  same(StillCaption(late, 0), "12  1:00:00  7 .01", "a look at the hour");
+  late.look.time_ms = 120'000;
+  same(StillCaption(late, 0), "12  02:00  7 .01", "a look at two minutes");
+  late.look.time_ms = 7'322'000;
+  same(StillCaption(late, 0), "12  2:02:02  7 .01", "a look past the second hour");
   late.look.time_ms = 1000;
   late.state = ShiftState::kEdited;
   same(StillCaption(late, 5000), "12 edited  00:00  7 .01", "a look before the archive begins is at its start");
+  // Where the letters lie. The title and a caption begin a few pixels inside their strip's left edge and stand
+  // in its middle; the words of a cell without a look stand in the cell's middle, on as many lines as they need.
+  // The letters are a font's, so each place is held to a few pixels and not to one.
+  const auto between = [](int value, int low, int high) { return value >= low && value <= high; };
+  const Lit title = LitIn(picture, 0, 0, 196, 28);
+  expect(
+      title.lines == 1 && between(title.left, 6, 11) && title.right < 192 && title.top >= 4 && title.bottom <= 23 &&
+          between(title.top + title.bottom, 2 * 14 - 6, 2 * 14 + 6),
+      "The title begins a few pixels in and stands in its strip's middle: " + Where(title));
+  // A caption that is wider than its strip is written smaller: it ends where the strip does.
+  const Lit caption = LitIn(picture, 0, 108, 66, 20);
+  expect(
+      caption.lines == 1 && between(caption.left, 6, 11) && between(caption.right, 56, 63) &&
+          between(caption.top + caption.bottom, 2 * 118 - 6, 2 * 118 + 6),
+      "A caption fills its strip and no more: " + Where(caption));
+  const Lit words = LitIn(picture, third, 28, 60, 80);
+  expect(
+      words.lines >= 3 && between(words.left + words.right, 2 * third + 59 - 6, 2 * third + 59 + 6) &&
+          between(words.top + words.bottom, 2 * 28 + 79 - 10, 2 * 28 + 79 + 10) && words.left > third &&
+          words.right < third + 59,
+      "The words of a cell without a look stand in its middle, on several lines: " + Where(words));
+  // A line that is too long for its strip is written smaller, as far as it goes, and never outside the strip.
+  StillGrid wordy = grid;
+  wordy.title = "a title of more letters than a grid of one cell has room for at its top";
+  const auto narrow = DrawStillGrid({crops[0]}, wordy, settings);
+  expect(narrow.ok(), "A grid of one cell under a long title: " + Said(narrow.status()));
+  if (narrow.ok()) {
+    const Lit shrunk = LitIn(*narrow, 0, 0, 68, 28);
+    expect(
+        shrunk.lines == 1 && between(shrunk.left, 6, 11) && between(shrunk.right, 56, 63) && shrunk.top >= 4 &&
+            shrunk.bottom <= 23 && between(shrunk.top + shrunk.bottom, 2 * 14 - 6, 2 * 14 + 6),
+        "A long title is written smaller and inside its strip: " + Where(shrunk));
+  }
   // Without a title the top strip is the ground.
   const auto untitled = DrawStillGrid(crops, StillGrid(), settings);
   expect(untitled.ok() && Written(*untitled, 4, 4, 188, 20) == 0, "A grid without a title");
@@ -1138,6 +1273,28 @@ void Archives() {
            "game-a-shifts-home-17-program_4k-3-stills-v2.png"},
           "game-a-shifts-home-17-program_4k-3-stills") == 2,
       "A grid's versions are its own");
+  // An archive under the older pipeline's name, without the game's id before it: its route and its number
+  // are read all the same, and the grid's name is the game's.
+  {
+    const fs::path older = NewGame();
+    const char* const name = "program_4k_output-with-audio-3.mp4";
+    fs::copy_file(older / kArchive, older / name);
+    ShiftList list = OnePlayer();
+    list.source.archive->name = name;
+    SaveList(older, list);
+    const auto named = OpenGameStills(Request(older));
+    expect(named.ok(), "A game whose archive has the older name: " + Said(named.status()));
+    if (named.ok()) {
+      expect(
+          named->archive_name == name && named->archive_path == older / name && named->route == "program_4k" &&
+              named->generation == 3,
+          "The older name's route and number: " + named->route + " " + std::to_string(named->generation));
+      same(
+          StillsPrefix(older, *named, kPlayer),
+          "game-a-shifts-home-17-program_4k-3-stills",
+          "a grid's name for an archive of the older name");
+    }
+  }
   // The index of the list's own archive, held to what the list knew.
   const auto index = ReadGameStillArchive(*stills);
   expect(

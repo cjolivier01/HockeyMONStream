@@ -31,6 +31,7 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import struct
 import subprocess
 import sys
@@ -389,6 +390,14 @@ def other_players(made, game):
     assert (result.returncode, result.stdout) == (MISSING, ""), result
     assert said(result) == ["hstream-shifts stills: the list shifts-3 holds no player away:77"], said(result)
     assert len(os.listdir(grids)) == count, "nothing was written"
+    # One candidate is one candidate, and each reason for no look is said with its count.
+    few = made.game(listed=[{"side": "home", "number": "17",
+                             "shifts": [shift(0.2, 0.9, 5, look(10)), shift(1.0, 1.4), shift(1.5, 2.0, 3)],
+                             "candidates": [candidate(2.7, 2.9)]}], name="game-few")
+    result = made.run(few, "--player", "home:17", "--game-id", "game-a")
+    assert result.returncode == DONE and result.stdout.splitlines()[-2].endswith(
+        ": home:17 in the list shifts-3: 3 shifts and 1 candidate; 1 read; without a look: 2 no read of the "
+        "number, 1 read outside the picture"), result
     # One shift: a grid of one cell, as wide as one cell.
     result = made.run(game, "--player", "home:23")
     file = grids / made.grid_name("home-23")
@@ -426,6 +435,23 @@ def given(made):
     assert result.returncode == DONE, result
     grid = read_png(game / "shifts" / made.grid_name("home-23"))
     assert pixel(grid, left, top) == DROPPED and pixel(grid, left + 65, top + 160) == READ
+    # Two shifts given to one player are two places.
+    two = made.game()
+    for giver, number in (("home:23", "1"), ("home:17", "3")):
+        result = made.games.run("correct", two, "--player", giver, "--give", number, "--to", "home:u1")
+        assert result.returncode == DONE, result
+    result = made.run(two, "--player", "home:u1")
+    assert result.returncode == DONE and result.stdout.splitlines()[-2].endswith(
+        ": home:u1 in the list shifts-3: 2 shifts and 0 candidates; 0 reads, 2 places"), result
+    # The corrections are applied with the baseline's own rules, as `list` applies them: a cut out of the middle
+    # of a shift leaves two pieces shorter than the baseline's shortest piece, which go with what was cut.
+    result = made.games.run("correct", game, "--player", "home:17", "--off", "00:05:00.400-00:05:00.600",
+                            "--clock", "game")
+    assert result.returncode == DONE, result
+    result = made.run(game, "--player", "home:17")
+    assert result.returncode == DONE and result.stdout.splitlines()[-2].endswith(
+        ": home:17 in the list shifts-3: 2 shifts and 2 candidates; 2 reads; without a look: 2 no read of the "
+        "number"), result
 
 
 def outputs(made, game):
@@ -439,6 +465,36 @@ def outputs(made, game):
     assert result.returncode == DONE and wrote(result, file, HOLDS_17, REST_17, 5) == 3, result
     assert os.listdir(outside) == ["seventeen.png"], os.listdir(outside)
     assert read_png(file).width == 1236 and len(os.listdir(grids)) == count
+    # It has the mode any new file of this user gets, not its temporary's.
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(file.stat().st_mode) == 0o666 & ~mask, oct(file.stat().st_mode)
+    # The game's id, named, as the other commands that look for the game's owner take it.
+    result = made.run(game, "--player", "home:17", "--out", outside / "named.png", "--game-id", "game-a")
+    assert result.returncode == DONE and (outside / "named.png").is_file(), result
+    (outside / "named.png").unlink()
+    # A directory that takes no file: said with the file's name, and nothing is left there.
+    if os.geteuid() != 0:
+        locked = made.root / "locked"
+        locked.mkdir()
+        locked.chmod(0o555)
+        result = made.run(game, "--player", "home:17", "--out", locked / "s.png")
+        locked.chmod(0o755)
+        assert result.returncode not in (DONE, USAGE, STOPPED) and result.stdout.count("wrote") == 0, result
+        assert said(result)[-1].startswith(f"hstream-shifts stills: cannot write {locked / 's.png'}: "), said(result)
+        assert os.listdir(locked) == [], os.listdir(locked)
+    # What the command prints is how a person learns the grid's name: where that cannot be written the command
+    # fails, and says that the grid is written.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(made.games.tool), "stills", str(game), "--player", "home:23", "--out",
+                                 str(outside / "full.png")], env=made.games.environment(None), stdout=full,
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60, check=False)
+    assert result.returncode == FAILED, result
+    assert result.stderr.decode().splitlines()[-1] == (
+        f"hstream-shifts stills: {outside / 'full.png'} is written; cannot write what it holds to the standard "
+        f"output: {os.strerror(errno.ENOSPC)}"), result.stderr
+    assert read_png(outside / "full.png").width == 252
+    (outside / "full.png").unlink()
     # It is not replaced.
     before = file.read_bytes()
     result = made.run(game, "--player", "home:23", "--out", file)
@@ -483,6 +539,10 @@ def outputs(made, game):
     result = made.run(game, "--player", "home:17", "--out", grids / "owned.png")
     assert (result.returncode, said(result)) == (TRY_LATER, [OWNED]), result
     assert not (grids / "owned.png").exists()
+    # And a name without a directory is a file of the game where the command stands in the game.
+    result = made.run(game, "--player", "home:17", "--out=bare.png", cwd=grids)
+    assert (result.returncode, said(result)) == (TRY_LATER, [OWNED]), result
+    assert not (grids / "bare.png").exists()
     (game / "_hockeymon" / "game-operation.yaml").unlink()
 
 
@@ -731,6 +791,12 @@ def configuration(made, game):
     config = made.games.config(base.changed(shipped, ("workflow", "poll_interval_ms"), None))
     result = made.run(game, "--player", "home:17", config=config)
     assert result.returncode == CONFIGURATION and "workflow.poll_interval_ms" in result.stderr, result
+    # No baseline at all where the command is told to look for one.
+    empty = made.root / "no-baseline"
+    empty.mkdir()
+    result = made.run(game, "--player", "home:17", config=empty)
+    assert (result.returncode, result.stdout) == (CONFIGURATION, ""), result
+    assert said(result) and said(result)[0].startswith("hstream-shifts stills: "), said(result)
     # Another shape gives another grid: two cells a row of 64 by 96, no gap.
     text = shipped
     for key, value in (("columns", "2"), ("cell_width", "64"), ("cell_height", "96"), ("caption_height", "16"),
