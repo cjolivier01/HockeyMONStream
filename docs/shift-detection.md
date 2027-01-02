@@ -2199,15 +2199,15 @@ for two readers, and the model file holds the stock reader's alone, so those con
 program run with the model file's weights they are equal.
 
 The command takes 4 to 8 s on one thread for a game of 61 to 84 minutes with 26 to 31 skaters, 0.6 to 1.0 s
-of it reading the evidence, and holds 250 to 370 MB at its largest; the program takes 20 to 27 s for the
-solve alone on the same machine.
+of it reading the evidence, and holds 240 to 370 MB at its largest by its own count; the program takes 19
+to 28 s for the solve alone on the same machine.
 
 And the commands whole, on a private copy of one of those games: `detect` scanned the run and, for want of a
 roster, printed the numbers to type, 21 of the 30 that skaters wore and none that nobody wore; the numbers
 worn were typed with `roster`; `detect` again found the scan done and solved. The list held the program's
 answer on that evidence, 344 shifts and 405 candidates with every number, and scored what the program scores
 on it, 0.807, and 0.879 for two-digit numbers other than 10. The solve of that evidence, which is the gated
-half of the looks, took 5.4 s and 209 MB; `list`, `list --review` and `video` read the list as they read an
+half of the looks, took 5.4 s and 214 MB; `list`, `list --review` and `video` read the list as they read an
 imported one.
 
 Solved again by the ROCm build on a second machine, sixteen lists were the first machine's byte for byte,
