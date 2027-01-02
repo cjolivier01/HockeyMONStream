@@ -4575,11 +4575,13 @@ cc_test(
 
 # The gate an epoch's command waits at on AMD (amd_sides/EpochGate.h, unit 30p): which lines of the launch's
 # input give the stitcher an epoch, form by form, as the application's handler reads them, and which give
-# none; the gate, which hands on every other line, keeps an epoch's while the run says a frame has its rink
-# mask still to read, and hands it on when none has or at the run's deadline, with its one line; and the
-# application's own text of what the two were written against, read from PipelineApp.cpp and
+# none; the gate, which hands on every byte but the end of an epoch's command, keeps that end while the run
+# says a frame has its rink mask still to read, and hands it on when none has or at the run's deadline, with
+# its one line; the input as the application reads it, a byte at a time, whatever the pieces it is handed on
+# in; and the application's own text of what the two were written against, read from PipelineApp.cpp and
 # RuntimePropertyAllowlist.h: the three parsers, the list of live properties, the Pipeline tab's rule, the
-# handler's order, and the poll that asks the input's seam for a byte at every tick. No graph and no GPU.
+# handler's order, the reading of a command's line, and the poll that asks the input's seam for a byte at
+# every tick. No graph and no GPU.
 cc_test(
     name = "amd_epoch_gate_test",
     size = "small",

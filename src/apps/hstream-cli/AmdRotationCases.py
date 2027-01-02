@@ -243,9 +243,13 @@ NOT_YET = "The AMD application does not yet support "
 #                  is not open yet, a first picture's page owed): the launcher refuses it by name and the
 #                  page, the run and the game are as they were (`refused`, with its words). The application's
 #                  handler sets the epoch its command names and asks nobody first (`taken`): the epoch is
-#                  acknowledged under the open page, and the turned output's mask is made behind the page's
-#                  answer, never while the page stands. With the answer: the status, the line and the
-#                  sentence a Save at such a page ends the run with
+#                  acknowledged under the open page. A page that has stood holds the stitcher's worker, and
+#                  the turned output's mask is then made behind the page's answer, never while the page
+#                  stands (`selector_open`, `selection_and_epoch`). At a first picture's page the worker can
+#                  still come to a pair with the epoch, and the mask is then made ahead of the page's
+#                  announcement or under the page (`unselected_at_start`, which takes the three orders).
+#                  With the answer: the status, the line and the sentence a Save at such a page ends the
+#                  run with
 #   request_with_epoch
 #                  ONE command that holds the request for the selector and an epoch. The launcher refuses the
 #                  epoch by name, and the command applies nothing (None: `epoch_while_choosing` has its
@@ -2331,7 +2335,9 @@ def unselected_at_start(run):
     reaches it before it comes to a pair with the epoch, nothing is made while the page stands and the mask
     is made behind the page's answer; where it comes to such a pair first, the mask is made while the
     selection begins, and the selector, which waits for the game's artifacts, announces its page behind the
-    mask's publication. The case cancels the page, as the launcher's branch does (what a Save at a page under
+    mask's publication; and where it comes to such a pair once the page is announced and before the page's
+    hold reaches it, the mask is made under the open page. The case takes the three orders and says which it
+    found. It cancels the page, as the launcher's branch does (what a Save at a page under
     a rotation meets is `selector_open`'s and `selected_after_turn`'s), and the cropper says that the turned
     output has no board ("Scoreboard overlay disabled by configured sentinel"). The operator's next act is
     the footer's request: its page is on the turned output, its draft the selector's own suggestion or none,
@@ -2478,7 +2484,7 @@ def unselected_at_start(run):
         # Two pages: the first picture's, with no pair completed before it, and the request's. The turned
         # output's mask is made ahead of the request: behind the first page's answer, or, where the stitcher's
         # worker came to a pair with the epoch before the page's hold reached it, ahead of that page's
-        # announcement. The cropper says that the turned output has no board.
+        # announcement or under that page. The cropper says that the turned output has no board.
         masked = next(index for index, line in enumerate(log) if line.startswith(MASK_MADE))
         cancelled = next(index for index, line in enumerate(log) if CANCELLED in line)
         requested = next(index for index, line in enumerate(log)

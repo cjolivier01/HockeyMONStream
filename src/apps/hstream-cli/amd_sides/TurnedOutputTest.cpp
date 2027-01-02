@@ -786,11 +786,11 @@ void TestUnread() {
     Expect(!watch->Unread(), "a buffer that names no output changes nothing at the reader");
   }
   {
-    // The same at a reader whose first buffer names no output: it has read no mask.
+    // The same at a reader whose first buffer names no output: it has read no mask. No frame has left the
+    // stitcher here, so that the answer rests on what has left the reader and on nothing else.
     Graph graph;
     Reader reader;
     auto watch = WatchWithAReader(graph, reader);
-    graph.Push(kLaunch);
     g_assert_cmpint(gst_pad_push(reader.out, Frame(nullptr)), ==, GST_FLOW_OK);
     Expect(watch->Unread(), "a buffer that names no output is no frame that has read its mask");
     reader.Read(kLaunch);

@@ -1134,8 +1134,6 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
       stays.turned = std::move(found->second.turned);
       stays.replays = found->second.replays;
       stays.replays_at = found->second.replays_at;
-      stays.reader_bin = found->second.reader_bin;
-      stays.game = std::move(found->second.game);
       stays.cropper_bin = found->second.cropper_bin;
       stays.cropper = std::move(found->second.cropper);
       found->second = std::move(stays);
@@ -1846,15 +1844,28 @@ hm::application::amd::epoch::Answer hm::application::amd::epoch::AskTheRun() {
   // The run's watch, from its graph's first event on: whether a frame has its mask still to read.
   if (const std::shared_ptr<TurnedOutput> watch = hm::application::amd::turned::OfTheRun())
     return {watch->Unread(), watch->OperationUs()};
-  // No watch. A graph that is built and has taken no event has put out no frame: where it has a stitcher
-  // and a mask's reader and replays no recording, its first frame has its mask to read, and an epoch let
-  // through now could be set behind that frame's pair. A graph without either has nothing to wait for.
-  std::lock_guard lock(kept_mutex);
-  for (const auto& [bin, record] : kept) {
-    (void)bin;
-    if (record.element && !record.stitcher && !record.replays && record.stitcher_bin &&
-        record.stitcher_bin->elem_hmstitcher && record.reader_bin && record.reader_bin->elem_dsfieldmask)
-      return {true, static_cast<int64_t>(record.operation / GST_USECOND)};
+  // No watch of the run's. A graph's first event puts the graph's watch into its bin's record a moment before
+  // the run is given it (WatchTheStitcher): that watch answers for that moment. A graph that is built and
+  // has taken no event has put out no frame: where it has a stitcher and a mask's reader and replays no
+  // recording, its first frame has its mask to read, and an epoch let through now could be set behind that
+  // frame's pair. A graph without either has nothing to wait for.
+  std::shared_ptr<TurnedOutput> of_a_record;
+  {
+    std::lock_guard lock(kept_mutex);
+    for (const auto& [bin, record] : kept) {
+      (void)bin;
+      if (!record.element)
+        continue;
+      if (record.turned) {
+        of_a_record = record.turned;
+        break;
+      }
+      if (!record.stitcher && !record.replays && record.stitcher_bin && record.stitcher_bin->elem_hmstitcher &&
+          record.reader_bin && record.reader_bin->elem_dsfieldmask)
+        return {true, static_cast<int64_t>(record.operation / GST_USECOND)};
+    }
   }
+  if (of_a_record)
+    return {of_a_record->Unread(), of_a_record->OperationUs()};
   return {};
 }

@@ -19,7 +19,7 @@
 // it took has come out (program/VaStereoSourceElement.h), and a batch the stitcher dropped never does.
 //
 // The watch is the stitcher's and not a source's: a seek replaces the source and the stitcher stays. It
-// reads three things and no picture:
+// reads four things and no picture:
 //   - the epochs the stitcher is given, at the property's own notification, which runs on the thread that
 //     sets the property and takes the watch's lock for a moment. In a run that replays a recording it sets
 //     the property itself there, to give back the epoch the stitcher had (Parts::replays_at): for the epoch

@@ -1463,6 +1463,41 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
             // what stands behind it.
             size_t while_unread;
           };
+          // A long stream of what the launch's input holds beside an epoch's command: keys, commands, lines
+          // longer than any command, both line ends, bytes above 127 (amd_epoch_gate_test feeds the same to
+          // the gate).
+          const auto a_mixed_stream_with_no_epoch = [] {
+            std::string high;
+            for (int byte = 128; byte < 256; ++byte)
+              high.push_back(static_cast<char>(byte));
+            std::string stream;
+            // Keys, a line each and several on a line, with each line end.
+            stream += "h\np\nr\nhprz\r\n";
+            // Commands that give no epoch, ended by a line feed, by a carriage return and by both.
+            stream += "@seek 60000000000 4\n@process-pause 3\r@process-resume 3\r\n";
+            stream += "@set-property hmstitcher0 exposure=1.25\n";
+            stream += "@set-properties hmstitcher0 shadow-lift=2;hmstitcher0 exposure=1\r";
+            stream += "@inspect-pipeline 7 0 1\n";
+            // What is nearly an epoch's command: another element's property, another property, no `@`.
+            stream += "@set-property playcropper0 stitched-output-epoch=1\n";
+            stream += "@set-property hmstitcher0 stitched-output-epochs=1\n";
+            stream += "set-property hmstitcher0 stitched-output-epoch=1\n";
+            // A line and a command longer than any command, and a line of carriage returns and keys that the seam cuts.
+            stream += std::string(5000, 'x') + "\n";
+            stream += "@" + std::string(5000, 'y') + "\r\n";
+            stream += std::string(3000, '\r') + std::string(3000, 'k') + "\n";
+            // Bytes above 127: a line of them, a command that holds some, and commands of them with `@` behind.
+            stream += high + "\n";
+            stream += "@set-property hmstitcher0 expos" + high.substr(0, 16) + "re=1\r\n";
+            for (int round = 0; round < 40; ++round)
+              stream += "@" + high + std::string(round * 7 % 90, '@') +
+                  (round % 3 == 0       ? "\r"
+                       : round % 3 == 1 ? "\n"
+                                        : "\r\n");
+            stream += "q\n";
+            return stream;
+          };
+          const std::string mixed = a_mixed_stream_with_no_epoch();
           const Row rows[] = {
               {"a command of 4,080 bytes, a carriage return, then the epoch's command (a review's line)",
                "@" + std::string(4080, 'x') + "\r" + set + "\n",
@@ -1489,6 +1524,9 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
               {"lines behind the kept end: a seek, a key, a pause and a stop",
                set + "\n@seek 1 2\nh\n@process-pause 3\nq\n",
                set.size()},
+              // No epoch's command: the gate keeps nothing, and the seam hands on what it was given, byte
+              // for byte.
+              {"a long mixed stream with no epoch's command", mixed, mixed.size()},
               {"a line of five thousand bytes with no epoch", std::string(5000, 'x') + "\n", 5001},
               {"a command of five thousand bytes, which the application drops",
                "@" + std::string(5000, 'x') + "\n",
@@ -1556,7 +1594,9 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       const std::string what = "the input's seam and a graph that reads a rink mask";
       // A graph with a stand-in for its stitcher and one for its mask's reader, each with what leaves it taken
       // and let go, made as the application makes one: its two words at the graph's sinks, the launch's start
-      // in the stitcher's settings, then the sources.
+      // in the stitcher's settings, then the sources. With `reads` false the graph has no mask's reader, as a
+      // pass of a mask's preparation has none. A pass is known by its mark in the game's settings, which stand
+      // here for the pipeline's document the application writes the mark into.
       struct Graph {
         std::shared_ptr<HmApp> context;
         turned_test::Stand* stitcher = nullptr;
@@ -1580,14 +1620,14 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
         gst_pad_set_active(taker, TRUE);
         return taker;
       };
-      const auto make = [&](const std::string& game, Record record, const std::string& saved) {
+      const auto make = [&](const std::string& game, Record record, const std::string& saved, bool reads = true) {
         Graph graph;
         set_render_playback_realtime(FALSE, record == Record::kPlays ? FALSE : TRUE);
         graph.context = Context(games, game, chapters, saved);
         application.stage_contexts[0] = {graph.context};
         // From a nanosecond into the recording a graph that calibrates is made again; from its beginning it
-        // is kept.
-        if (record == Record::kPrepares)
+        // is kept. A pass is retired whatever its start.
+        if (record == Record::kPrepares && saved.find("mask-preparation") == std::string::npos)
           graph.context->config.hmsticher_config.private_properties.push_back({kStart, "1"});
         graph.stitcher = reinterpret_cast<turned_test::Stand*>(
             gst_object_ref_sink(g_object_new(turned_test::stand_get_type(), nullptr)));
@@ -1603,13 +1643,15 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
             gst_element_set_state(GST_ELEMENT(graph.stitcher), GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS &&
                 gst_element_set_state(GST_ELEMENT(graph.reader), GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
             what + ": the stand-ins play");
-        graph.context->config.dsfieldmask_config.enable = TRUE;
-        g_strlcpy(
-            graph.context->config.dsfieldmask_config.detection_mask_file,
-            (games / game / "_hockeymon" / "rink_mask_0.png").c_str(),
-            sizeof(graph.context->config.dsfieldmask_config.detection_mask_file));
+        if (reads) {
+          graph.context->config.dsfieldmask_config.enable = TRUE;
+          g_strlcpy(
+              graph.context->config.dsfieldmask_config.detection_mask_file,
+              (games / game / "_hockeymon" / "rink_mask_0.png").c_str(),
+              sizeof(graph.context->config.dsfieldmask_config.detection_mask_file));
+          graph.context->pipeline.dsfieldmask_bin.elem_dsfieldmask = GST_ELEMENT(graph.reader);
+        }
         graph.context->pipeline.hmstitcher_bin.elem_hmstitcher = GST_ELEMENT(graph.stitcher);
-        graph.context->pipeline.dsfieldmask_bin.elem_dsfieldmask = GST_ELEMENT(graph.reader);
         NvDsSrcParentBin& bin = graph.context->pipeline.multi_src_bin;
         SilentButForTheMux(what, [&] {
           Expect(
@@ -1687,6 +1729,15 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
           Expect(signalled.load() == 10, what + ": ten signals reached their handler while the end was kept");
           Expect(kept, what + ": and a thousand polls around them took nothing: the seam waits in no call");
           begin(graph);
+          // The graph's first event puts its watch into the bin's record a moment before the run is given it:
+          // for that moment the record's own watch answers, and the end stays kept.
+          const auto watch = turned::OfTheRun();
+          Expect(watch != nullptr, what + ": the graph's first event begins its watch");
+          turned::EndForTheRun(watch);
+          Expect(
+              !turned::OfTheRun() && epoch::AskTheRun().unread && bytes_taken().empty(),
+              what + ": where the run has not been given its watch yet, the bin's record answers with it");
+          turned::KeepForTheRun(watch);
           GstBuffer* frame = Frame(&launched);
           GST_BUFFER_PTS(frame) = 0;
           gst_pad_chain(graph.stitcher->sink, frame);
@@ -1721,6 +1772,109 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
         Expect(
             shaped && waited >= 400 && said == epoch::Gate::HandedOnAtTheDeadline(waited) + "\n",
             what + ": with the gate's one line, which says a wait of the deadline or more: " + said);
+        unmake(graph);
+      }
+      {
+        // The game's saved mask, which the rule's third clause asks about: the stitcher holds an epoch that
+        // no frame names yet, and a frame is unread where the game's saved mask is that epoch's output's. The
+        // sources' side reads that from the settings of the game the mask's reader is given
+        // (`rink.stitched_output_generation`) and hands the reading to the watch it makes.
+        const std::string third = what + ": an epoch that no frame names yet";
+        Graph graph = make("epoch-saved", Record::kPlays, "");
+        const fs::path settings = games / "epoch-saved" / "_hockeymon" / "config.yaml";
+        const auto save = [&](const std::string& output) {
+          YAML::Node root;
+          if (!output.empty())
+            root["rink"]["stitched_output_generation"] = output;
+          std::ofstream(settings) << root << "\n";
+        };
+        Silent(third, [&] {
+          begin(graph);
+          GstBuffer* frame = Frame(&launched);
+          GST_BUFFER_PTS(frame) = 0;
+          gst_pad_chain(graph.stitcher->sink, frame);
+          gst_pad_chain(graph.reader->sink, Frame(&launched));
+          Expect(!epoch::AskTheRun().unread, third + ": the run's first frame has read");
+          g_object_set(graph.stitcher, "stitched-output-epoch", Epoch(5, "a1", "0,0,0,0,0,0,0,0").c_str(), nullptr);
+          save(OutputOf(5));
+          Expect(
+              epoch::AskTheRun().unread,
+              third + ": the game's saved mask is that epoch's output's, so its first frame is about to leave");
+          save(OutputOf(7));
+          Expect(
+              !epoch::AskTheRun().unread, third + ": the game's saved mask is another output's: nothing is waited for");
+          save("");
+          Expect(!epoch::AskTheRun().unread, third + ": the game's settings name no saved output");
+          fs::remove(settings);
+          Expect(!epoch::AskTheRun().unread, third + ": the game has no settings");
+        });
+        unmake(graph);
+      }
+      {
+        // A calibration's passes: a mask of a selected time is made in graphs of their own, the alignment's
+        // and then the mask's, each retired and neither with a mask's reader. A pass is a graph that
+        // calibrates by its record: the run answers that a frame is unread for as long as the pass is there,
+        // whatever leaves its stitcher, and the command's end is kept across the passes until the graph
+        // that plays has handed its first frame past its reader.
+        const std::string passes = "an epoch's command across a calibration's passes";
+        const std::string mark = "pipeline:\n  hmstitcher:\n    private-properties:\n      mask-preparation: 1\n";
+        (void)!write(ends[1], input.data(), input.size());
+        for (int pass = 0; pass < 2; ++pass) {
+          Graph graph = make("epoch-pass", Record::kPrepares, mark, /*reads=*/false);
+          Silent(passes + ": a pass", [&] {
+            Expect(epoch::AskTheRun().unread, passes + ": a pass, which reads no mask, answers that a frame is unread");
+            Expect(
+                bytes_taken() == (pass == 0 ? command_text : std::string()),
+                passes + ": the command's end is kept in a pass");
+            begin(graph);
+            GstBuffer* frame = Frame(&launched);
+            GST_BUFFER_PTS(frame) = 0;
+            gst_pad_chain(graph.stitcher->sink, frame);
+            Expect(
+                epoch::AskTheRun().unread && bytes_taken().empty(),
+                passes + ": and behind its stitcher's output too, for as long as the pass is there");
+          });
+          unmake(graph);
+        }
+        Graph playing = make("refused", Record::kPlays, "");
+        Silent(passes + ": the graph that plays", [&] {
+          Expect(
+              epoch::AskTheRun().unread && bytes_taken().empty(),
+              passes + ": the wait goes on in the graph that plays, built and with no event yet");
+          begin(playing);
+          GstBuffer* frame = Frame(&launched);
+          GST_BUFFER_PTS(frame) = 0;
+          gst_pad_chain(playing.stitcher->sink, frame);
+          Expect(bytes_taken().empty(), passes + ": and while that graph's first frame is on its way to its reader");
+          gst_pad_chain(playing.reader->sink, Frame(&launched));
+          Expect(
+              bytes_taken() == "\nq\n",
+              passes + ": when that frame has left the reader the command's end is handed on, and the stop behind it");
+        });
+        unmake(playing);
+      }
+      {
+        // The deadline in a pass: the wait keeps its deadline in a graph that calibrates, and an epoch whose
+        // wait runs out there is handed on into the pass, with the gate's line.
+        const std::string late = "an epoch's command at its deadline in a pass";
+        Graph graph = make(
+            "epoch-pass-deadline",
+            Record::kPrepares,
+            "runtime:\n  amd:\n    operation_timeout_ms: 400\npipeline:\n  hmstitcher:\n    private-properties:\n"
+            "      mask-preparation: 1\n",
+            /*reads=*/false);
+        (void)!write(ends[1], input.data(), input.size());
+        Silent(late + ": before the deadline", [&] {
+          Expect(bytes_taken() == command_text, late + ": before the deadline the command's end is kept");
+        });
+        g_usleep(450000);
+        std::string rest;
+        const std::string said = Says(late, [&] { rest = bytes_taken(); });
+        Expect(rest == "\nq\n", late + ": at the deadline the end is handed on into the pass, and the stop behind it");
+        Expect(
+            said.rfind("The AMD application gives its stitcher an epoch that waited ", 0) == 0 &&
+                said.find(" at the operation's deadline (runtime.amd.operation_timeout_ms)\n") != std::string::npos,
+            late + ": with the gate's line: " + said);
         unmake(graph);
       }
       {

@@ -342,7 +342,8 @@ std::unique_ptr<TurnedOutput> TurnedOutput::Watch(GstElement* stitcher, Parts pa
 }
 
 TurnedOutput::~TurnedOutput() {
-  // A watch is made with the element, both pads, both probes and the notification, or it is not made.
+  // A watch is made with the element, its two pads, their two probes and the notification, or it is not
+  // made; one with a reader has the reader's pad and a third probe, below.
   g_signal_handler_disconnect(stitcher_, notification_);
   gst_pad_remove_probe(sink_, sink_probe_);
   gst_object_unref(sink_);

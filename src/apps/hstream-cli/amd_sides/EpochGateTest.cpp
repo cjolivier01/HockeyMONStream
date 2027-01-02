@@ -331,7 +331,8 @@ void TestTheGate() {
                 "The AMD application gives its stitcher an epoch that waited 2000 ms for a frame to read its rink "
                 "mask, at the operation's deadline (runtime.amd.operation_timeout_ms)",
         "with its one line: " + (run.said.empty() ? std::string("(nothing)") : run.said[0]));
-    Expect(Gate::HandedOnAtTheDeadline(2000) == run.said[0], "which is the gate's own sentence");
+    Expect(
+        run.said.size() == 1 && Gate::HandedOnAtTheDeadline(2000) == run.said[0], "which is the gate's own sentence");
   }
   {
     // A run that says no deadline keeps nothing: nothing waits without an end.
@@ -350,6 +351,38 @@ void TestTheGate() {
     seam.Write(kEpochLine);
     Expect(seam.Poll() == kEpochLine, "a gate that is given no run hands an epoch's command on");
   }
+}
+
+// A long stream of what the launch's input holds beside an epoch's command: keys, commands, lines longer than
+// any command, both line ends, bytes above 127. (amd_playing_sides_test hands the same through the seam
+// itself.)
+std::string AMixedStreamWithNoEpoch() {
+  std::string high;
+  for (int byte = 128; byte < 256; ++byte)
+    high.push_back(static_cast<char>(byte));
+  std::string stream;
+  // Keys, a line each and several on a line, with each line end.
+  stream += "h\np\nr\nhprz\r\n";
+  // Commands that give no epoch, ended by a line feed, by a carriage return and by both.
+  stream += "@seek 60000000000 4\n@process-pause 3\r@process-resume 3\r\n";
+  stream += "@set-property hmstitcher0 exposure=1.25\n";
+  stream += "@set-properties hmstitcher0 shadow-lift=2;hmstitcher0 exposure=1\r";
+  stream += "@inspect-pipeline 7 0 1\n";
+  // What is nearly an epoch's command: another element's property, another property, no `@`.
+  stream += "@set-property playcropper0 stitched-output-epoch=1\n";
+  stream += "@set-property hmstitcher0 stitched-output-epochs=1\n";
+  stream += "set-property hmstitcher0 stitched-output-epoch=1\n";
+  // A line and a command longer than any command, and a line of carriage returns and keys that the seam cuts.
+  stream += std::string(5000, 'x') + "\n";
+  stream += "@" + std::string(5000, 'y') + "\r\n";
+  stream += std::string(3000, '\r') + std::string(3000, 'k') + "\n";
+  // Bytes above 127: a line of them, a command that holds some, and commands of them with `@` behind.
+  stream += high + "\n";
+  stream += "@set-property hmstitcher0 expos" + high.substr(0, 16) + "re=1\r\n";
+  for (int round = 0; round < 40; ++round)
+    stream += "@" + high + std::string(round * 7 % 90, '@') + (round % 3 == 0 ? "\r" : round % 3 == 1 ? "\n" : "\r\n");
+  stream += "q\n";
+  return stream;
 }
 
 // The input as the application reads it, whatever the pieces it is handed on in. The seam hands a line on at
@@ -447,6 +480,20 @@ void TestTheInputAsTheApplicationReadsIt() {
     Expect(AsTheApplicationReads(seam.taken).size() == 2, what + ": the application has ended both");
   }
   {
+    // A long mixed stream with no epoch's command, while the run says a frame is unread: handed on byte for
+    // byte, and the gate keeps nothing and asks the run nothing.
+    Run run;
+    run.answer = {true, 30000000};
+    Gate gate(run.ForTheGate());
+    Seam seam(&gate);
+    const std::string stream = AMixedStreamWithNoEpoch();
+    Expect(stream.size() > 20000 && !TheApplicationHasAnEpoch(stream), "the mixed stream holds no epoch's command");
+    seam.Write(stream);
+    Expect(seam.Poll() == stream, "a long mixed stream with no epoch's command is handed on byte for byte");
+    Expect(seam.Poll().empty() && seam.at == stream.size(), "in one poll: the gate kept nothing of it");
+    Expect(run.asked == 0 && run.said.empty(), "and the run was asked nothing for it");
+  }
+  {
     // Lines with no epoch, however long: handed on as they come, and the run is asked nothing.
     Run run;
     run.answer = {true, 30000000};
@@ -488,6 +535,17 @@ int Times(const std::string& code, const std::string& part) {
     ++times;
   return times;
 }
+
+// The handler's trim, which each of the three parsers calls: blanks and tabs, and nothing else.
+const char kTrim[] = R"(std::string trim_ascii(std::string value) {
+  const auto first = value.find_first_not_of(" \t");
+  if (first == std::string::npos) {
+    return "";
+  }
+  const auto last = value.find_last_not_of(" \t");
+  return value.substr(first, last - first + 1);
+}
+)";
 
 const char kSetProperty[] = R"(bool parse_runtime_set_property(
     const std::string& line,
@@ -644,6 +702,68 @@ const char kPoll[] = R"(  char c = 0;
     return TRUE;
 )";
 
+// The poll between its read of a byte and the key `@`: what it does with a byte that is no command's. One key
+// takes the byte behind it for its own (`c`, with the sample's tiled display on: the next byte is the
+// selection's, whatever it is), which is why the gate asks of every `@` and not of the first alone.
+const char kKeys[] = R"(  g_print("\n");
+
+  if (config_selection_active_) {
+    config_selection_active_ = false;
+    if (c >= '0' && c <= '9') {
+      rcfg_ = c - '0';
+      if (rcfg_ < app_ctx.size()) {
+        g_print("--selecting config  %d--\n", rcfg_);
+      } else {
+        g_print("--selected config file %d out of bound, reenter\n", rcfg_);
+        rcfg_ = 0;
+      }
+    } else {
+      g_print("--config selection cancelled--\n");
+    }
+    return TRUE;
+  }
+
+  gint source_id = -1;
+  GstElement* tiler = (app_ctx[rcfg_]) ? app_ctx[rcfg_]->pipeline.tiled_display_bin.tiler : nullptr;
+  if (app_ctx[rcfg_] && app_ctx[rcfg_]->config.tiled_display_config.enable && tiler) {
+    g_object_get(G_OBJECT(tiler), "show-source", &source_id, nullptr);
+    if (selecting_) {
+      if (!rrowsel_) {
+        if (c >= '0' && c <= '9') {
+          rrow_ = c - '0';
+          if (rrow_ < app_ctx[rcfg_]->config.tiled_display_config.rows) {
+            g_print("--selecting source  row %d--\n", rrow_);
+            rrowsel_ = TRUE;
+          } else {
+            g_print("--selected source  row %d out of bound, reenter\n", rrow_);
+          }
+        }
+      } else {
+        if (c >= '0' && c <= '9') {
+          unsigned int tile_num_columns = app_ctx[rcfg_]->config.tiled_display_config.columns;
+          rcol_ = c - '0';
+          if (rcol_ < tile_num_columns) {
+            selecting_ = FALSE;
+            rrowsel_ = FALSE;
+            source_id = tile_num_columns * rrow_ + rcol_;
+            g_print("--selecting source  col %d sou=%d--\n", rcol_, source_id);
+            if (source_id >= (gint)app_ctx[rcfg_]->config.num_source_sub_bins)
+              source_id = -1;
+            else {
+              app_ctx[rcfg_]->show_bbox_text = TRUE;
+              app_ctx[rcfg_]->active_source_index = source_id;
+              g_object_set(G_OBJECT(tiler), "show-source", source_id, nullptr);
+            }
+          } else {
+            g_print("--selected source  col %d out of bound, reenter\n", rcol_);
+          }
+        }
+      }
+    }
+  }
+  switch (c) {
+)";
+
 const char kCommandKey[] = R"(    case '@':
       runtime_command_active_ = true;
       runtime_command_buffer_.clear();
@@ -719,6 +839,7 @@ void TestTheApplicationsText(const char* application, const char* allowlist) {
   Expect(!code.empty(), std::string("the application's source is read: ") + application);
   Expect(!list.empty(), std::string("the list of live properties is read: ") + allowlist);
   const std::pair<const char*, const char*> held[] = {
+      {"the trim the three parsers call: blanks and tabs alone (trim_ascii)", kTrim},
       {"the single form's parser (parse_runtime_set_property)", kSetProperty},
       {"the group form's parser (parse_runtime_set_properties)", kSetProperties},
       {"the Pipeline tab's parser (parse_inspector_command)", kInspectorCommand},
@@ -728,6 +849,9 @@ void TestTheApplicationsText(const char* application, const char* allowlist) {
        kReadLine},
       {"the one place the application takes a byte of its input (read_stdin_char)", kReadChar},
       {"the poll: a byte is asked for at every tick, in a command or outside one (event_thread_func)", kPoll},
+      {"what the poll does with a byte that is no command's, a key that takes the next byte among it "
+       "(event_thread_func)",
+       kKeys},
       {"a command begins at an `@` (event_thread_func)", kCommandKey},
       {"the handler's question for the group form, ahead of the single one's (handle_runtime_command_line)",
        kDispatchGroup},
@@ -738,6 +862,28 @@ void TestTheApplicationsText(const char* application, const char* allowlist) {
   Expect(
       Times(list, WithoutSpace(kAllowlist)) == 1,
       "the list of live properties is the one the rows were written against");
+  // The poll is held whole from its first line to the key `@`: the three texts stand one behind the other.
+  Expect(
+      Times(code, WithoutSpace(kPoll) + WithoutSpace(kKeys) + WithoutSpace(kCommandKey)) == 1,
+      "the poll's three texts stand one behind the other: nothing reads a byte between them");
+  // The places that set a property while a graph runs, and the ones that name the epoch's property: a new
+  // one, as a new command that sets the stitcher's epoch would be, is read here first. Counted in the
+  // application's file: the two setters' definitions and calls (the handler's two text forms, the Pipeline
+  // tab's, the browser's rotation, the replay into a pipeline made again), and the property's name (the
+  // browser's rotation, the setters' own rules for it, the replay's order, and the corners that are given as
+  // the epoch's own, which sets the property without a setter).
+  Expect(
+      Times(code, "set_element_property_runtime(") == 4,
+      "the application defines set_element_property_runtime and calls it in three places: " +
+          std::to_string(Times(code, "set_element_property_runtime(")));
+  Expect(
+      Times(code, "set_element_properties_runtime(") == 5,
+      "the application defines set_element_properties_runtime and calls it in four places: " +
+          std::to_string(Times(code, "set_element_properties_runtime(")));
+  Expect(
+      Times(code, "\"stitched-output-epoch\"") == 10,
+      "the application names the epoch's property in ten places: " +
+          std::to_string(Times(code, "\"stitched-output-epoch\"")));
   // Both forms ask the list before anything is set, with the names as the command wrote them.
   Expect(
       Times(

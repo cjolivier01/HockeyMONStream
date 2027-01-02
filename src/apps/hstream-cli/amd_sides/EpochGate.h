@@ -17,9 +17,13 @@
 // application's set on AMD is the launch's input: the application is handed its input a byte at a time
 // (hm::application::TakeCommandByte, Startup.cpp), and it acts on a command when it reads the command's end.
 // So the end of a command that gives the stitcher an epoch is kept there while such a frame is on its way,
-// and handed on when none is: the stitcher is given an epoch only once no frame has its mask still to read,
-// which is the AMD launcher's rule (program/StreamingProgram.cpp, admit_rotation), and the command's
-// acknowledgment waits with it, as the launcher's does.
+// and handed on when none is: a command gives the stitcher an epoch only once no frame has its mask still to
+// read, which is the AMD launcher's rule (program/StreamingProgram.cpp, admit_rotation), and the command's
+// acknowledgment waits with it, as the launcher's does. Two things give the stitcher an epoch all the same:
+// a command whose wait has run to its deadline (below), and the application itself, which sets the property
+// in two places that are no command and pass no gate: where it gives a recorded epoch back to a pipeline it
+// makes again (reapply_runtime_properties; AskTheRun, below) and where it gives the corners chosen on a
+// turned output as that epoch's own (give_stitcher_scoreboard_corners).
 //
 // What a kept end means for the input. The application has the command's text and not its end, so it has
 // no command yet; what stands behind that end waits with it, in its order: nothing is reordered or dropped.
