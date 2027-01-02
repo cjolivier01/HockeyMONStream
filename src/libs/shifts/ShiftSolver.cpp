@@ -459,9 +459,9 @@ absl::StatusOr<SolveResult> SolveToList(
   // game time, and a stretch or a period whose two ends are one millisecond then is in none, as a shift of
   // which nothing is left is in none. The decoders are not given it either: to them it would be play, and a
   // period, like another, and the list would hold the shifts of a run whose play it does not state. A scan
-  // writes none that short. A game time cuts one: where the run's origin is no whole millisecond, a solve
-  // from the game time the list states for a whistle, or up to the one it states for a puck drop, leaves a
-  // piece shorter than a millisecond of the play beside it.
+  // writes none that short. A game time can cut one: where the run's origin is no whole millisecond, a solve
+  // from the game time the list states for a whistle, or up to the one it states for a puck drop, can leave
+  // a piece shorter than a millisecond of the play beside it, and of a period that ends or begins there.
   const auto unstated = [&](const auto& piece) { return clock->Ms(piece.end_ns) <= clock->Ms(piece.start_ns); };
   if (std::any_of(evidence->play.begin(), evidence->play.end(), unstated) ||
       std::any_of(evidence->periods.begin(), evidence->periods.end(), unstated)) {
