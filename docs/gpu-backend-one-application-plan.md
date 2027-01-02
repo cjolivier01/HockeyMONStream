@@ -45470,8 +45470,9 @@ over from a later output or from the stream's end leaving the stitcher, and
 with every batch passed over neither comes: the source's count of its pairs
 does not close, it sends no end, and the application stops when it has given
 the stream's end its five seconds. Into the sink that discards that run ended
-well, with status 0 and without its last record, in the one launch that
-played it. It is the state of unit 30c's listed epoch of an authorization
+well, with status 0 and without its last record, in each of the three
+launches that played it, two on the Radeon 780M and one on the Radeon RX 9060
+XT. It is the state of unit 30c's listed epoch of an authorization
 that a newer one superseded, which no launch had played; with an archive on
 the line none has, and the unit mends nothing of it.
 
@@ -45624,7 +45625,10 @@ mask; and the epoch whose authorization was taken back was answered, two
 frames were played, the mask was refused 5 ms into its pass with no run of
 the model, and the Stop ended the run with status 0, `Display-only pipeline
 did not post EOS before shutdown; stopping without output finalization` and
-no last record. By the launcher: `epoch_waits` passed in 22.2 s, its record
+no last record. The case's first form had asked there for the record of the
+pairs the run dropped, and failed once by the unit's own application, in that
+launch, which said none: the case holds what the launch showed. By the
+launcher: `epoch_waits` passed in 22.2 s, its record
 saying that the epoch was checked for 1,446 ms and waited 1,831 ms, two
 frames ahead of the turn, 20 pairs in both archives; `at_start` and
 `unselected_at_start` passed. By master's application with the unit's cases
@@ -45671,17 +45675,18 @@ master `9f13b8abe`. Under ROCm, with no GPU in reach, the package's
 device-free tests were run by the build tool on an x86-64 host, 180 rules of
 which a ROCm build leaves 46 out. At the unit's code before its last three
 commits 133 of the 134 passed, and the rotation's twin failed one expectation
-of its 139 invocations, the row told above; at the head all 134 passed, the
-twin with its 140 invocations among them. The unit's three C++ tests on the
-780M's host: `amd_epoch_gate_test` 143 checks, `amd_turned_output_test` 166,
-`amd_playing_sides_test` 9,320, none failed. The twin, by hand in a container
-with no GPU: 140 invocations and no failed expectation. The ROCm build of the
-package with its 79 manual rules that are not NVIDIA's, on the 780M's host:
-2,551 actions, none failed. The twin's row of a mask under an open page,
-which the unit mends, was played twenty times each way beside an x86-64
-host's compiles: with the stand-in before the mend 19 of 20 were refused in
-the row's words and one by the earlier assertion, as in the set; with the
-mend 20 of 20. No timed reading was made: a frame's path gains one probe.
+of its 139 invocations, the row told above; at its last commit all 134
+passed, the twin with its 140 invocations among them. The unit's three C++
+tests on the 780M's host: `amd_epoch_gate_test` 143 checks,
+`amd_turned_output_test` 166, `amd_playing_sides_test` 9,320, none failed.
+The twin, by hand in a container with no GPU: 140 invocations and no failed
+expectation. The ROCm build of the package with its 79 manual rules that are
+not NVIDIA's, on the 780M's host: 2,551 actions, none failed. The twin's row
+of a mask under an open page, which the unit mends, was played twenty times
+each way beside an x86-64 host's compiles: with the stand-in before the mend
+19 of 20 were refused in the row's words and one by the earlier assertion, as
+in the set; with the mend 20 of 20. No timed reading was made: a frame's path
+gains one probe.
 
 **What changed in other text.** Sentences of other units' text that this unit
 makes false, each by the smallest edit. In [unit
