@@ -320,8 +320,9 @@ int Correct(const std::vector<std::string>& words) {
         if (!same)
           if (const auto saved = shifts::PrintCorrectionsForSave(shown->corrections, tree); !saved.ok())
             return Fail(saved.status());
-        // Nothing is written, so the lock is given back before anything is printed: a reader who takes no
-        // line holds this command, and no other command that changes the game with it.
+        // Nothing is written, so the lock is given back before the result is printed: a reader of the standard
+        // output who takes no line holds this command, and no other command that changes the game with it. The
+        // notes of the list and of the sheet have gone to the standard error by then, under the lock.
         lock->reset();
         // What is said of a sheet that writes nothing is the command's result: it goes through the tool's
         // writer of one (Commands.h), which fails where a write fails and stops where the command is asked to.
