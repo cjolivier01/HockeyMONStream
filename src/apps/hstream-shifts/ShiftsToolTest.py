@@ -4527,7 +4527,8 @@ def corrections(games):
         "the list imported-first says that already: nothing is written\n",
         "hstream-shifts correct:" + TRUST), correct("--player=home:17", "--confirm=2")
     assert path.read_text() == before
-    # It is not him: an off of scope shift. The shift stays in the list, dropped, with its number.
+    # It is not him: an off of scope shift. The shift stays in the list as dropped, here with its number: no
+    # other shift of his overlaps it.
     assert correct("--player", "home:17", "--drop", "4")[:2] == (
         DONE,
         "shift 4 of home:17 in the list imported-first: from 00:02:50.000 to 00:03:20.000 of the game, 30.000 s, "
@@ -4854,8 +4855,9 @@ def corrections(games):
 
     # A time typed for a player is on the clock `list --player` prints the list's shifts on: the digits a person
     # reads off `list --player` are the digits `correct --player` takes, or the command is refused. This list
-    # says where its run begins and names no archive. `list` prints game time and says so, and a typed time is
-    # not counted from the run's origin: without `--clock game` it is refused, as for a list that states no clock.
+    # says where its run begins and names no archive. `list --player` prints game time and says so, and a typed
+    # time is not counted from the run's origin: without `--clock game` it is refused, as for a list that states
+    # no clock.
     before = (other / "corrections.json").read_text()
     result, line, span = typed_back(games, clocked, "home:17", 3, "--run=3")
     assert line == "     3  00:01:40.000  00:01:00.000  0.70            detected, for review", line
@@ -4874,8 +4876,8 @@ def corrections(games):
     assert "  00:01:40.000  " not in games.run("list", clocked, "--run", "3", "--player", "home:17").stdout
     assert games.run("correct", clocked, "--undo", "--run", "3").returncode == DONE
 
-    # A list that names its archive and says where it begins, five minutes into the game: `list` prints positions
-    # in that archive, and the digits it prints are taken for such positions.
+    # A list that names its archive and says where it begins, five minutes into the game: `list --player` prints
+    # positions in that archive, and the digits it prints are taken for such positions.
     positioned = games.new()
     statements = positioned / "_hockeymon" / "shifts" / "corrections.json"
     assert games.run("import", positioned, "--name", "first", games.file("shifts.csv", CORRECT_TABLE), "--format",
@@ -4894,8 +4896,9 @@ def corrections(games):
         "home:8: 1 shift, on ice 00:00:30.000\n"), result
     assert games.run("list", positioned, "--player", "home:8").stdout.splitlines()[1:] == [
         "     1  00:05:12.000  00:00:30.000  1.00            added", f"times are positions in {ARCHIVE}"]
-    # The same list without a statement of where its archive begins, as another hand may write one: `list` prints
-    # game time, and a typed time is refused by the archive's name until it is said to be game time.
+    # The same list without a statement of where its archive begins, as another hand may write one: `list
+    # --player` prints game time, and a typed time is refused by the archive's name until it is said to be game
+    # time.
     path_of_list = positioned / "_hockeymon" / "shifts" / "imported-first.json"
     without_start = json.loads(path_of_list.read_text())
     del without_start["clock"]["origin_ns"], without_start["clock"]["origin_source"]

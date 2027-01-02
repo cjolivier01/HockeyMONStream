@@ -440,7 +440,8 @@ void ThroughTheList() {
       Planned(Of("home:44", CorrectionVerb::kConfirm, "1"), game),
       "NOT_FOUND: the list shifts-3 holds no player home:44",
       "a player the list does not hold");
-  // A dropped shift keeps its place, so the numbers after it stay: shift 2 is still the one from 500 to 560.
+  // The dropped shift stays in the list, and no other shift of his overlaps it, so the numbers after it stay:
+  // shift 2 is still the one from 500 to 560.
   game.corrections.statements = PlanCorrection(Of("home:17", CorrectionVerb::kDrop, "1"), game.context)->statements;
   game.Refresh();
   expect(Planned(Of("home:17", CorrectionVerb::kConfirm, "2"), game).find("on home:17 500-560 |") == 0, "After a drop");
