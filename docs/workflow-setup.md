@@ -138,6 +138,11 @@ did not record the server or the published website profiles are missing,
 the wizard asks you to enable the tested computers again. This records the
 server and recreates `web-profiles.json`.
 
+Leave lock files in place. An older controller already running when its lock
+was deleted can keep using the deleted file. Stop that older process before
+rebuilding. An updated controller checks that its lock and configuration
+are still in place before polling work and writing each heartbeat.
+
 ## Shared storage
 
 Defaults live in `workflow.setup` in `configs/baseline.yaml`. The suggested

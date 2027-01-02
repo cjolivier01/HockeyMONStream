@@ -2251,13 +2251,15 @@ int main(int argc, char** argv) {
         saved = self.save()
         self.prepare_recovery(saved)
         directory, journal = execution.generation(self.registry)
-        for damage in ("nodes", "runtime", "test"):
+        for damage in ("nodes", "runtime", "profile", "test"):
             broken = copy.deepcopy(journal)
             profile = broken["configuration"]["profiles"]["gpu"]
             if damage == "nodes":
                 del profile["resources"]["nodes"]
             elif damage == "runtime":
                 profile["runtime"] = None
+            elif damage == "profile":
+                del broken["configuration"]["profiles"]["gpu"]
             else:
                 broken["tests"]["gpu/mini"] = {"profile": "gpu"}
             write_json(directory / "build.json", broken)
@@ -2269,6 +2271,19 @@ int main(int argc, char** argv) {
         test = directory / "tests" / str(uuid4())
         test.mkdir(mode=0o700, parents=True)
         self.assertTrue(setup.progress(self.registry)["has_build"])
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.prepare_recovery(saved)
+        with self.assertRaisesRegex(WorkflowError, "test history"):
+            self.apply_recovery()
+        # A restored pointer to an older, intact generation must not hide a
+        # newer attempt that has already reserved resources.
+        orphan = directory.parent / ("b" * 64) / "tests" / test.name
+        orphan.parent.mkdir(parents=True)
+        test.rename(orphan)
+        write_json(orphan / "registry.json", {
+            "schema": 1, "workflows": {}, "reservations": {"gpu": {}}
+        })
+        self.assertTrue(setup.progress(self.registry)["build_current"])
         with self.assertRaisesRegex(WorkflowError, "test history"):
             self.prepare_recovery(saved)
         with self.assertRaisesRegex(WorkflowError, "test history"):

@@ -416,6 +416,17 @@ def compile_configuration(
     }
 
 
+def generation_id(store, inputs):
+    # Test progress changes in place. The directory name covers the immutable
+    # inputs, including the feature fields introduced after the first builds.
+    return digest({
+        "draft": store,
+        "configuration": inputs["configuration"],
+        "configuration_revision": inputs["configuration_revision"],
+        **{key: inputs[key] for key in ("setup_features", "gpu_supported") if key in inputs},
+    })
+
+
 def build(root, request, prepared=None, repaired_draft=None):
     from .dispatch import installed_launcher
 
@@ -448,27 +459,19 @@ def build(root, request, prepared=None, repaired_draft=None):
     configuration_revision = current_revision(root)
     setup_features = prepared.get("features", []) if prepared else []
     gpu_supported = bool(prepared and prepared.get("gpu_supported") is True)
-    generation = digest(
-        {
-            "draft": store,
-            "configuration": configuration,
-            "configuration_revision": configuration_revision,
-            "setup_features": setup_features,
-            "gpu_supported": gpu_supported,
-        }
-    )
+    inputs = {
+        "schema": 1,
+        "revision": store["revision"],
+        "configuration": configuration,
+        "setup_features": setup_features,
+        "gpu_supported": gpu_supported,
+        "configuration_revision": configuration_revision,
+    }
+    generation = generation_id(store, inputs)
     directory = private_directory(root / "setup-builds" / generation, create=True)
     with locked(directory / "build.lock"):
         record = directory / "build.json"
         existing, contents = setup_document(record)
-        inputs = {
-            "schema": 1,
-            "revision": store["revision"],
-            "configuration": configuration,
-            "setup_features": setup_features,
-            "gpu_supported": gpu_supported,
-            "configuration_revision": configuration_revision,
-        }
         if not usable_build(directory, existing) or any(
             existing.get(key) != value for key, value in inputs.items()
         ):
@@ -556,6 +559,15 @@ def generation(root):
     path = private_directory(root / "setup-builds" / identity)
     saved = read_json(path / "build.json")
     require(usable_build(path, saved), "Missing setup generation data")
+    # A lost profile can leave an otherwise valid configuration. Verify the
+    # full build when the original draft is available. After an edit, earlier
+    # tests still need to be reachable for status and cancellation.
+    store = SetupStore(root).read()
+    if store["revision"] == saved["revision"]:
+        require(
+            generation_id(store, saved) == identity,
+            "The prepared settings changed. Prepare computers again.",
+        )
     return path, saved
 
 
@@ -581,27 +593,27 @@ def check_saved_tests(directory, saved=None):
         )
 
 
+def check_untracked_tests(root, current, saved):
+    # A restored pointer can be well-formed but predate a newer, unfinished
+    # test. Only scan old attempts before changes, never during UI polling.
+    builds = root / "setup-builds"
+    if builds.exists():
+        require(builds.resolve() == builds, "Setup generations cannot contain symlinks")
+        for directory in builds.iterdir():
+            check_saved_tests(directory, saved if directory == current else None)
+
+
 def previous_build(root, *, check_history=True):
     """A dangling preparation pointer must not strand the wizard on Check saved progress."""
+    directory, saved = None, None
     if (root / "setup-build.json").exists():
         try:
             directory, saved = generation(root)
         except (FileNotFoundError, WorkflowError):
             pass
-        else:
-            if check_history:
-                check_saved_tests(directory, saved)
-            return saved
-    if not check_history:
-        return None
-    # An interrupted preparation can be repeated. Do not lose track of
-    # qualification attempts if their journal, not just the pointer, was lost.
-    builds = root / "setup-builds"
-    if builds.exists():
-        require(builds.resolve() == builds, "Setup generations cannot contain symlinks")
-        for directory in builds.iterdir():
-            check_saved_tests(directory)
-    return None
+    if check_history:
+        check_untracked_tests(root, directory, saved)
+    return saved
 
 
 def qualification_checks(saved):
@@ -723,7 +735,7 @@ def start_test(root, request):
     require(type(parallel) is bool, "Choose whether to check all computers")
     with locked(directory / "build.lock"):
         saved = read_json(directory / "build.json")
-        check_saved_tests(directory, saved)
+        check_untracked_tests(root, directory, saved)
         active, complete = {}, set()
         from .setup_checks import is_deferred
 
@@ -1080,7 +1092,7 @@ def activate_stopped(root):
         registry.lock(),
     ):
         saved = read_json(directory / "build.json")
-        check_saved_tests(directory, saved)
+        check_untracked_tests(root, directory, saved)
         require_current_setup(saved)
         require(
             saved["revision"] == SetupStore(root).read()["revision"],
