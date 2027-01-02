@@ -244,6 +244,20 @@ void WhichLook() {
       "a list as it was detected");
   // A player the list holds and who has no shift has no cell; one nobody speaks of is refused.
   same(Cells(list, {}, {"home", "31"}), "", "a player without a shift");
+  // A shift a person joined out of two that have no look says why by both: reads of which the list kept no
+  // look, though the second is a guess; and a look that was cut away, though the second has none. A candidate
+  // with reads and no look says so too.
+  const ShiftList pairs = Detected(
+      {Of("home",
+          "17",
+          {Found(600, 630, 3), Found(640, 670), Found(700, 730, 5, LookAt(705000, 21151, 0.9)), Found(740, 770)},
+          {Maybe(800, 820, 2)})});
+  same(
+      Cells(pairs, {On("home:17", 600, 670), On("home:17", 700, 770), Off("home:17", 700, 710)}),
+      "1 confirmed 600-670 none: read outside the picture\n"
+      "2 confirmed 710-770 none: its look was cut away\n"
+      "c1 candidate 800-820 none: read outside the picture\n",
+      "two joined shifts without a look, and a candidate with reads");
   // Two looks that are as sure, in one shift a person joined: the earlier, which the list holds second (a
   // candidate's, after the shifts').
   const ShiftList as_sure = Detected(
@@ -637,6 +651,23 @@ void Crops() {
       told == std::vector<std::pair<size_t, size_t>>({{0, 2}, {1, 2}, {2, 2}}),
       "The reading says how far it is: nothing of two, one, two");
   expect(crops->size() == 4, "A crop a cell");
+  {
+    Drawn again;
+    std::vector<std::pair<size_t, size_t>> counted;
+    const auto four = ReadStillCrops(
+        {Read(1, 31, {0, 0, 20, 40}),
+         Read(2, 11, {0, 0, 20, 40}),
+         Read(3, 21, {0, 0, 20, 40}),
+         Read(4, 31, {9, 9, 20, 40})},
+        again,
+        settings,
+        {},
+        [&](size_t done, size_t total) { counted.push_back({done, total}); });
+    expect(
+        four.ok() && again.asked == std::vector<int64_t>({10, 20, 30}) &&
+            counted == std::vector<std::pair<size_t, size_t>>({{0, 3}, {1, 3}, {2, 3}, {3, 3}}),
+        "Four cells of three pictures: three are read and counted");
+  }
   // A crop of a region of a cell's size is a copy: its pixel (i, j) is the picture's at the region's.
   const StillCrop& first = (*crops)[0];
   expect(
@@ -849,6 +880,26 @@ void KeyPictures() {
       Around(KeyPicturesAround(every, 5000, cell, settings)),
       "6@8000 7@8500 8@9000 9@9500 10@10000 11@10500* 12@11000 13@11500 14@12000 15@12500 16@13000 17@13500",
       "the key pictures around a shift, its look's among them");
+  // A shift at the archive's beginning: its first picture is among them.
+  StillCell first = Read(1, 2, {100, 120, 20, 40});
+  first.start_ms = 5000;
+  first.end_ms = 6000;
+  same(
+      Around(KeyPicturesAround(every, 5000, first, settings)),
+      "0@5000 1@5500* 2@6000 3@6500 4@7000 5@7500",
+      "the key pictures around a shift at the archive's beginning");
+  {
+    class Broken : public StillPictures {
+     public:
+      absl::StatusOr<media::RgbPicture> Read(int64_t) override {
+        return media::RgbPicture();
+      }
+    } broken;
+    same(
+        Said(ReadKeyPicture({6, 8000, false}, cell, broken, 0).status()),
+        "INTERNAL: the picture that was read is no picture",
+        "a key picture that is no picture");
+  }
   // Only the pictures a decoder can begin on, where not every one is.
   same(
       Around(KeyPicturesAround(Indexed(40, {0, 7, 11, 17, 18, 39}), 5000, cell, settings)),
@@ -1161,6 +1212,12 @@ void Grids() {
       "INVALID_ARGUMENT: the crop of 1 is not a cell's picture: it is 59x80 and a cell is 60x80",
       "a crop of another size");
   wrong = crops;
+  wrong[0].picture.height = 79;
+  same(
+      Said(DrawStillGrid(wrong, grid, settings).status()),
+      "INVALID_ARGUMENT: the crop of 1 is not a cell's picture: it is 60x79 and a cell is 60x80",
+      "a crop of another height");
+  wrong = crops;
   wrong[3].picture.pixels.pop_back();
   expect(absl::IsInvalidArgument(DrawStillGrid(wrong, grid, settings).status()), "A crop that lacks a byte");
   same(
@@ -1365,6 +1422,13 @@ void Archives() {
     return Holds(status, absl::StatusCode::kUnimplemented, part);
   };
   const auto pictures = OpenStillPictures(game / kArchive, *index);
+  if (media::KeyframeReader::DecodesInSoftware(index->codec)) {
+    const auto gone = OpenStillPictures(game / "none.mp4", *index);
+    expect(
+        !gone.ok() && !absl::IsUnimplemented(gone.status()) &&
+            gone.status().message().find("none.mp4") != std::string_view::npos,
+        "An archive that is not there is said by its name: " + Said(gone.status()));
+  }
   if (media::KeyframeReader::DecodesInSoftware(index->codec)) {
     expect(pictures.ok(), "This build decodes: " + Said(pictures.status()));
     expect(CheckStillDecoder().ok(), "And says so before anything is opened");
