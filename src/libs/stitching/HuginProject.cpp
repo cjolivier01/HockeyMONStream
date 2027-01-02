@@ -1,4 +1,5 @@
 #include "hstream/src/libs/stitching/HuginProject.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/stitching/VideoLensMetadata.h"
 
@@ -8,6 +9,7 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -4992,7 +4994,8 @@ absl::Status HuginProject::PromoteArtifacts(const fs::path& experiment_game_dir,
 absl::Status HuginProject::PromoteArtifactsAndConfig(
     const fs::path& experiment_game_dir,
     const fs::path& game_dir,
-    const std::function<absl::StatusOr<std::string>()>& build_config) {
+    const std::function<absl::StatusOr<std::string>()>& build_config,
+    hm::game_operation::Asking* destination_retry) {
   std::error_code error;
   if (fs::equivalent(experiment_game_dir, game_dir, error) && !error)
     return absl::InvalidArgumentError("Stitching experiment source and destination must be different directories");
@@ -5001,27 +5004,35 @@ absl::Status HuginProject::PromoteArtifactsAndConfig(
   // Promotion reads a published source generation; it does not own the source
   // pipeline or authorize recovery/normalization there. Retain all snapshot
   // locks through publication and normalize only the destination's staging copy.
-  auto source_lock = try_lock_canvas_constraint_snapshot(experiment_game_dir);
-  if (!source_lock.ok())
-    return source_lock.status();
-  if (!*source_lock)
-    return absl::UnavailableError("Selected calibration is being updated or requires transaction recovery");
-  auto provenance = ReadCanvasProvenanceLocked(experiment_game_dir);
-  if (!provenance.ok())
-    return provenance.status();
-  const std::optional<size_t> maximum_dimension = provenance->has_value() && (**provenance).max_canvas_dimension > 0
-      ? std::optional<size_t>((**provenance).max_canvas_dimension)
+  std::unique_ptr<CanvasConstraintArtifactLock> source_lock;
+  std::unique_ptr<ArtifactLock> destination_lock;
+  std::optional<CanvasProvenance> provenance;
+  auto asked = std::chrono::steady_clock::now();
+  for (;;) {
+    HM_ASSIGN_OR_RETURN(source_lock, try_lock_canvas_constraint_snapshot(experiment_game_dir));
+    if (!source_lock)
+      return absl::UnavailableError("Selected calibration is being updated or requires transaction recovery");
+    HM_ASSIGN_OR_RETURN(provenance, ReadCanvasProvenanceLocked(experiment_game_dir));
+    auto destination = RecoverAndLock(game_dir, /*wait=*/false);
+    if (destination.ok()) {
+      destination_lock = std::move(*destination);
+      break;
+    }
+    // A background reader can take the game's lock after the operator's click.
+    // Another selection can have the directories in reverse order, so release
+    // the snapshot before waiting and read its provenance anew on each try.
+    source_lock.reset();
+    if (!absl::IsUnavailable(destination.status()) || !hm::game_operation::AskAgain(destination_retry, &asked))
+      return destination.status();
+  }
+  const std::optional<size_t> maximum_dimension = provenance && provenance->max_canvas_dimension > 0
+      ? std::optional<size_t>(provenance->max_canvas_dimension)
       : std::nullopt;
-  const std::optional<size_t> maximum_width = provenance->has_value() && (**provenance).max_output_width > 0
-      ? std::optional<size_t>((**provenance).max_output_width)
+  const std::optional<size_t> maximum_width = provenance && provenance->max_output_width > 0
+      ? std::optional<size_t>(provenance->max_output_width)
       : std::nullopt;
-  const bool content_crop = provenance->has_value() && (**provenance).mapping_backend == MappingBackend::kNona &&
-      (**provenance).projection_framing && (**provenance).projection_framing->auto_crop;
-  // Do not wait while retaining the source locks: another selection can have
-  // the two directories in the opposite order.
-  auto destination_lock = RecoverAndLock(game_dir, /*wait=*/false);
-  if (!destination_lock.ok())
-    return destination_lock.status();
+  const bool content_crop = provenance && provenance->mapping_backend == MappingBackend::kNona &&
+      provenance->projection_framing && provenance->projection_framing->auto_crop;
   auto staging_result = make_staging_directory(game_dir);
   if (!staging_result.ok())
     return staging_result.status();

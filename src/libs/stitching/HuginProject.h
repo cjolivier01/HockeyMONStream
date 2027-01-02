@@ -448,10 +448,13 @@ class HuginProject {
   // interrupted selection as one generation. The source is a read-only locked
   // snapshot: its owner and artifacts are preserved, and pending source
   // transactions must be recovered by their owner before selection can proceed.
+  // With destination_retry, a busy destination can be tried again before
+  // staging. No source lock is held between attempts.
   static absl::Status PromoteArtifactsAndConfig(
       const std::filesystem::path& experiment_game_dir,
       const std::filesystem::path& game_dir,
-      const std::function<absl::StatusOr<std::string>()>& build_config);
+      const std::function<absl::StatusOr<std::string>()>& build_config,
+      hm::game_operation::Asking* destination_retry = nullptr);
 
   // Recover an interrupted durable publication before opening the flat Hugin
   // artifact set from game_dir.

@@ -1,5 +1,6 @@
 #include "src/apps/hstream-ui/StitchingStillPreview.h"
 
+#include "src/apps/hstream-ui/NativePreviewSurface.h"
 #include "src/apps/hstream-ui/StitchingStillImage.h"
 
 #include <QtCore/QEvent>
@@ -111,8 +112,26 @@ void StitchingStillPreview::refresh() {
 
 bool StitchingStillPreview::eventFilter(QObject* watched, QEvent* event) {
   if (watched == parentWidget() && event->type() == QEvent::Resize)
-    setGeometry(parentWidget()->rect());
+    hm::ui::set_native_child_geometry(this, parentWidget()->rect());
   return QWidget::eventFilter(watched, event);
+}
+
+void StitchingStillPreview::showEvent(QShowEvent* event) {
+  // The host may already be at its final size when the decode finishes.
+  hm::ui::set_native_child_geometry(this, parentWidget()->rect());
+  QWidget::showEvent(event);
+}
+
+void StitchingStillPreview::resizeEvent(QResizeEvent* event) {
+  QWidget::resizeEvent(event);
+  if (geometry() == parentWidget()->rect())
+    return;
+  // A delayed native resize can arrive after show. Repair it outside the
+  // resize handler if the image remains visible.
+  QTimer::singleShot(0, this, [this] {
+    if (isVisible() && geometry() != parentWidget()->rect())
+      hm::ui::set_native_child_geometry(this, parentWidget()->rect());
+  });
 }
 
 void StitchingStillPreview::paintEvent(QPaintEvent*) {
