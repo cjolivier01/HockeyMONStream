@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -14,9 +15,29 @@
 
 namespace hm::assets {
 
+// How far a fetch is, for a caller that tells a person while it lasts: the bytes received of the transfer in
+// hand, and the bytes its server states for it, 0 where it states none. `complete` is true once, when every
+// byte is received; `received` and `total` are then what was fetched.
+struct FetchProgress {
+  uint64_t received{0};
+  uint64_t total{0};
+  bool complete{false};
+};
+// Told on the thread that fetches whenever the HTTPS client reports, which is more than once a second, and once
+// when the transfer is complete; never for an asset that is there already.
+using FetchTold = std::function<void(const FetchProgress&)>;
+
 namespace internal {
 absl::Status fsync_asset_parent_directory(const std::filesystem::path& target);
 std::string github_token(std::chrono::milliseconds cli_timeout = std::chrono::seconds(5));
+// What one report of the HTTPS client does: 1, which ends the transfer, where `cancelled` says so or where
+// either function throws; else `told`, where there is one, hears how far the transfer is, and the answer is 0.
+// A count the client gives below zero is told as 0.
+int report_transfer(
+    const std::function<bool()>& cancelled,
+    const FetchTold& told,
+    int64_t total_bytes,
+    int64_t received_bytes);
 } // namespace internal
 
 struct AssetSpec {
@@ -109,6 +130,12 @@ class AssetManager {
       const AssetSpec& spec,
       const Limits& limits = {},
       const std::function<bool()>& cancelled = {});
+  // The same, and `told` hears how far the fetch is while it lasts.
+  static absl::Status EnsureAsset(
+      const AssetSpec& spec,
+      const Limits& limits,
+      const std::function<bool()>& cancelled,
+      const FetchTold& told);
   // Resolves a shared cache directory alias, then ensures its target is inside
   // the approved asset roots. Only the parent is resolved: the asset itself
   // may not be a symlink. Callers must consume the returned verified target,
@@ -117,6 +144,12 @@ class AssetManager {
       const AssetSpec& spec,
       const Limits& limits = {},
       const std::function<bool()>& cancelled = {});
+  // The same, and `told` hears how far the fetch is while it lasts.
+  static absl::StatusOr<AssetSpec> EnsureCacheAsset(
+      const AssetSpec& spec,
+      const Limits& limits,
+      const std::function<bool()>& cancelled,
+      const FetchTold& told);
   // Verifies a cached file with the same canonical target rules, without fetching it.
   static absl::StatusOr<AssetSpec> VerifyCacheAsset(const AssetSpec& spec, const std::function<bool()>& cancelled = {});
   static absl::Status Verify(const std::vector<std::filesystem::path>& configs, const Limits& limits = {});

@@ -8,8 +8,10 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <fcntl.h>
 #include <signal.h>
@@ -573,6 +575,24 @@ int main(int, char**) {
     ok &= expect(
         !cancelled.ok() && absl::IsCancelled(cancelled.status()),
         "shared cache resolution must honor cancellation even when the model is warmed");
+    // An asset that is there is never fetched, so whoever asks how far a fetch is hears nothing of it: not from
+    // the shared cache's function and not from the one for a target of the caller's own.
+    int told_of_a_warm_model = 0;
+    const hm::assets::FetchTold count_what_is_told = [&](const hm::assets::FetchProgress&) { ++told_of_a_warm_model; };
+    auto warm = hm::assets::AssetManager::EnsureCacheAsset(spec, {}, {}, count_what_is_told);
+    ok &= expect(
+        warm.ok() && warm->target == cache / "model.bin" && told_of_a_warm_model == 0 &&
+            !fs::exists(cache / "model.bin.lock"),
+        "a warmed shared model must be returned with nothing told of a fetch");
+    auto direct = spec;
+    direct.target = cache / "model.bin";
+    ok &= expect(
+        hm::assets::AssetManager::EnsureAsset(direct, {}, {}, count_what_is_told).ok() && told_of_a_warm_model == 0,
+        "an asset that is there must be verified with nothing told of a fetch");
+    const auto stopped = hm::assets::AssetManager::EnsureCacheAsset(spec, {}, [] { return true; }, count_what_is_told);
+    ok &= expect(
+        absl::IsCancelled(stopped.status()) && told_of_a_warm_model == 0,
+        "a stop at a warmed model must be honored with nothing told of a fetch");
     auto invalid = spec;
     invalid.url = "http://example.invalid/model.bin";
     auto insecure = hm::assets::AssetManager::EnsureCacheAsset(invalid);
@@ -635,6 +655,48 @@ int main(int, char**) {
       ::unsetenv("HSTREAM_ASSET_ROOTS");
     else
       ::setenv("HSTREAM_ASSET_ROOTS", original_roots.c_str(), 1);
+  }
+  {
+    // One report of the HTTPS client: what `cancelled` says decides whether the transfer goes on, and `told`
+    // hears how far it is, each count as the client gave it.
+    using hm::assets::FetchProgress;
+    using hm::assets::internal::report_transfer;
+    std::vector<FetchProgress> heard;
+    const hm::assets::FetchTold keep = [&](const FetchProgress& progress) { heard.push_back(progress); };
+    int asked = 0;
+    const std::function<bool()> goes_on = [&] {
+      ++asked;
+      return false;
+    };
+    ok &= expect(
+        report_transfer(goes_on, keep, 95708748, 4096) == 0 && asked == 1 && heard.size() == 1 &&
+            heard[0].received == 4096 && heard[0].total == 95708748 && !heard[0].complete,
+        "a report of a transfer that goes on must be told with its two counts and must not end it");
+    ok &= expect(
+        report_transfer({}, keep, 0, 7) == 0 && heard.size() == 2 && heard[1].received == 7 && heard[1].total == 0 &&
+            !heard[1].complete,
+        "a transfer whose server states no length must be told with a total of nought");
+    ok &= expect(
+        report_transfer({}, keep, -1, -5) == 0 && heard.size() == 3 && heard[2].received == 0 && heard[2].total == 0,
+        "a count the client gives below nought must be told as nought");
+    ok &= expect(
+        report_transfer({}, keep, 10, 10) == 0 && heard.size() == 4 && heard[3].received == 10 &&
+            heard[3].total == 10 && !heard[3].complete,
+        "a report at the last byte is not the word that the asset is fetched: only a verified download says that");
+    ok &= expect(
+        report_transfer([] { return true; }, keep, 100, 50) == 1 && heard.size() == 4,
+        "a stop must end the transfer and must be told nothing more");
+    ok &= expect(report_transfer(goes_on, {}, 100, 50) == 0 && asked == 2, "a transfer nobody is told of must go on");
+    ok &= expect(report_transfer({}, {}, 100, 50) == 0, "a transfer with neither function must go on");
+    ok &= expect(
+        report_transfer([]() -> bool { throw std::runtime_error("no answer"); }, keep, 100, 50) == 1 &&
+            heard.size() == 4,
+        "a stop's question that throws must end the transfer: nothing may be thrown through the HTTPS client");
+    ok &= expect(
+        report_transfer(
+            goes_on, [](const FetchProgress&) { throw std::runtime_error("nobody listens"); }, 100, 50) == 1 &&
+            asked == 3,
+        "a teller that throws must end the transfer: nothing may be thrown through the HTTPS client");
   }
   fs::remove_all(root);
   return ok ? 0 : 1;

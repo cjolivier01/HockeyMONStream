@@ -574,15 +574,12 @@ struct DownloadState {
   size_t received;
   size_t maximum;
   std::function<bool()> cancelled;
+  FetchTold told;
 };
 
-int download_progress(void* opaque, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+int download_progress(void* opaque, curl_off_t total, curl_off_t received, curl_off_t, curl_off_t) {
   const auto* state = static_cast<DownloadState*>(opaque);
-  try {
-    return state->cancelled && state->cancelled() ? 1 : 0;
-  } catch (...) {
-    return 1;
-  }
+  return internal::report_transfer(state->cancelled, state->told, total, received);
 }
 
 size_t write_download(char* data, size_t size, size_t count, void* opaque) {
@@ -600,13 +597,14 @@ absl::Status download(
     int file_descriptor,
     size_t maximum,
     size_t* received,
-    const std::function<bool()>& cancelled = {}) {
+    const std::function<bool()>& cancelled = {},
+    const FetchTold& told = {}) {
   FILE* file = ::fdopen(file_descriptor, "wb");
   if (!file) {
     ::close(file_descriptor);
     return absl::InternalError("Unable to create temporary asset stream");
   }
-  DownloadState state{file, 0, maximum, cancelled};
+  DownloadState state{file, 0, maximum, cancelled, told};
   CURL* curl = curl_easy_init();
   if (!curl) {
     std::fclose(file);
@@ -670,7 +668,8 @@ absl::Status ensure_one(
     const Limits& limits,
     size_t* total,
     const std::function<bool()>& cancelled = {},
-    bool selected_target = false) {
+    bool selected_target = false,
+    const FetchTold& told = {}) {
   if (cancelled && cancelled())
     return absl::CancelledError("Asset preparation cancelled");
   auto status = validate_target(spec, selected_target);
@@ -735,13 +734,16 @@ absl::Status ensure_one(
       fs::remove(path, ignored);
     }
   } temporary_cleanup{temporary};
-  std::cout << "Downloading pretrained asset: " << spec.target << '\n';
+  // Flushed: whoever reads this through a pipe is told before the fetch, which can take minutes, not after it.
+  std::cout << "Downloading pretrained asset: " << spec.target << '\n' << std::flush;
   size_t received = 0;
   const size_t remaining = limits.maximum_total_bytes - std::min(*total, limits.maximum_total_bytes);
   // download takes ownership of the descriptor and closes it with its FILE stream.
-  status = download(spec, fd, std::min(limits.maximum_asset_bytes, remaining), &received, cancelled);
+  status = download(spec, fd, std::min(limits.maximum_asset_bytes, remaining), &received, cancelled, told);
   if (!status.ok())
     return status;
+  if (told)
+    told({received, received, true});
   *total += received;
   auto hash = AssetManager::Sha256(temporary, cancelled);
   if (!hash.ok())
@@ -760,6 +762,25 @@ absl::Status ensure_one(
 }
 
 } // namespace
+
+int internal::report_transfer(
+    const std::function<bool()>& cancelled,
+    const FetchTold& told,
+    int64_t total_bytes,
+    int64_t received_bytes) {
+  try {
+    if (cancelled && cancelled())
+      return 1;
+    if (told)
+      told(
+          {received_bytes > 0 ? static_cast<uint64_t>(received_bytes) : 0,
+           total_bytes > 0 ? static_cast<uint64_t>(total_bytes) : 0,
+           false});
+    return 0;
+  } catch (...) {
+    return 1;
+  }
+}
 
 std::string internal::github_token(std::chrono::milliseconds cli_timeout) {
   for (const char* name : {"GH_TOKEN", "GITHUB_TOKEN"}) {
@@ -1089,6 +1110,14 @@ absl::Status AssetManager::EnsureAsset(
     const AssetSpec& spec,
     const Limits& limits,
     const std::function<bool()>& cancelled) {
+  return EnsureAsset(spec, limits, cancelled, {});
+}
+
+absl::Status AssetManager::EnsureAsset(
+    const AssetSpec& spec,
+    const Limits& limits,
+    const std::function<bool()>& cancelled,
+    const FetchTold& told) {
   if (cancelled && cancelled())
     return absl::CancelledError("Asset preparation cancelled");
   if (!spec.target.is_absolute() || spec.target.filename().empty() || spec.url.rfind("https://", 0) != 0 ||
@@ -1100,7 +1129,7 @@ absl::Status AssetManager::EnsureAsset(
   if (initialized != CURLE_OK)
     return absl::InternalError("Unable to initialize HTTPS asset manager");
   size_t total = 0;
-  return ensure_one(spec, limits, &total, cancelled, true);
+  return ensure_one(spec, limits, &total, cancelled, true, told);
 }
 
 namespace {
@@ -1129,10 +1158,18 @@ absl::StatusOr<AssetSpec> AssetManager::EnsureCacheAsset(
     const AssetSpec& spec,
     const Limits& limits,
     const std::function<bool()>& cancelled) {
+  return EnsureCacheAsset(spec, limits, cancelled, {});
+}
+
+absl::StatusOr<AssetSpec> AssetManager::EnsureCacheAsset(
+    const AssetSpec& spec,
+    const Limits& limits,
+    const std::function<bool()>& cancelled,
+    const FetchTold& told) {
   auto verified = resolve_cache_asset(spec, cancelled);
   if (!verified.ok())
     return verified.status();
-  auto status = EnsureAsset(*verified, limits, cancelled);
+  auto status = EnsureAsset(*verified, limits, cancelled, told);
   if (!status.ok())
     return status;
   return verified;
