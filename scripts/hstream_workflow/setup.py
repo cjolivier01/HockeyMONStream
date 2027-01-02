@@ -484,10 +484,17 @@ def setup_helper_problem(helper, server, retry):
             + " ".join(helper.get("text", "").split())[:300]
             + f" Try {retry} again."
         )
+    # A failed preparation with earlier tests resets the wizard's progress
+    # check. It may show that step before offering Prepare again.
+    next_step = (
+        "Then click Check saved progress if shown, followed by Prepare computers."
+        if retry == "Prepare computers"
+        else f"Then click {retry} again."
+    )
     return (
         reason + " From the updated HStream source folder on your computer, run\n"
         + shlex.join(["make", "deploy-light", "NODES=" + server])
-        + "\nThen click " + retry + " again. Your saved choices and test results are kept."
+        + "\n" + next_step + " Your saved choices and test results are kept."
     )
 
 

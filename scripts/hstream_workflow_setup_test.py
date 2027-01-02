@@ -2887,6 +2887,8 @@ int main(int argc, char** argv) {
                 self.assertIn("HStream on ripper needs an update", str(error.exception))
                 self.assertIn("make deploy-light NODES=ripper", str(error.exception))
                 self.assertIn(retry, str(error.exception))
+                if action == "build":
+                    self.assertIn("Check saved progress if shown", str(error.exception))
                 self.assertNotIn("stubby", str(error.exception))
                 invoke.assert_called_once()
                 storage_check.assert_not_called()
