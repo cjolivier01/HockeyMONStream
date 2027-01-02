@@ -1005,8 +1005,10 @@ This is the saved calibration frame, so live color and seam-blend choices may
 look different during playback. No new frame is captured. `StitchingStillPreview`
 checks publication state on a worker and reads a display image bounded to 2048
 pixels per side, using the shared `CalibrationImage` PNG row decoder and a TIFF
-row decoder. Resizing preserves its aspect ratio. A completed reframe can show
-its panorama while its downstream rink-mask/PNG snapshot still needs rebuilding.
+row decoder. The image fits the preview as soon as it appears and stays
+centered at its original aspect ratio as the dialog resizes. A completed
+reframe can show its panorama while its downstream rink-mask/PNG snapshot
+still needs rebuilding.
 
 Clearing the source cancels queued reads and drains only the still reader's
 metadata section, preventing that reader from rejecting an immediate Play as

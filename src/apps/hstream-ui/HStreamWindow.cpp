@@ -109,7 +109,6 @@
 #include <QtGui/QStandardItemModel>
 #include <QtGui/QTextDocument>
 #include <QtGui/QWheelEvent>
-#include <QtGui/QWindow>
 #if QT_CONFIG(xcb)
 #include <QtGui/qguiapplication_platform.h>
 #include <xcb/xcb.h>
@@ -268,17 +267,6 @@ void sync_native_display() {
   if (xcb_connection_t* connection = native_x11_connection())
     std::free(xcb_get_input_focus_reply(connection, xcb_get_input_focus(connection), nullptr));
 #endif
-}
-
-void set_native_child_geometry(QWidget* child, const QRect& geometry) {
-  child->setGeometry(geometry);
-  // QWidget defers native geometry updates while hidden. Keep its existing
-  // QWindow in sync too, so a delayed native resize cannot restore the initial
-  // 100x30 size when a preview tab is shown. QWindow uses logical coordinates.
-  if (QWindow* window = child->windowHandle()) {
-    if (QWidget* parent = child->nativeParentWidget())
-      window->setGeometry(QRect(child->mapTo(parent, QPoint()), child->size()));
-  }
 }
 
 double nonnegative_percentage(const YAML::Node& node) {
@@ -777,7 +765,7 @@ class NativeVideoTarget : public hm::ui::NativePreviewSurface {
  protected:
   void showEvent(QShowEvent* event) override {
     if (QWidget* surface = parentWidget())
-      set_native_child_geometry(this, surface->rect());
+      hm::ui::set_native_child_geometry(this, surface->rect());
     NativePreviewSurface::showEvent(event);
   }
 
@@ -979,8 +967,8 @@ class LetterboxRenderHost : public QWidget {
       focus_button_->hide();
     if (remap_target)
       render_target_->hide();
-    set_native_child_geometry(render_surface_, surface_geometry);
-    set_native_child_geometry(render_target_, target_geometry);
+    hm::ui::set_native_child_geometry(render_surface_, surface_geometry);
+    hm::ui::set_native_child_geometry(render_target_, target_geometry);
     focus_button_->move(button_position);
     if (remap_target) {
       render_target_->show();

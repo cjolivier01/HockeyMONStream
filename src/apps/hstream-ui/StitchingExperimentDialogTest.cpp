@@ -5031,8 +5031,23 @@ void exercise_inspection_during_batch(const QString& game, const QString& root) 
   require(
       !wait_until([&] { return still->isVisible(); }, 1500),
       "The main calibration must not show its saved still during a batch");
+  // The still is a native child on X11. Its previous size can come back
+  // while it is hidden between candidates, without a resize of the host.
+  auto* video = widget<QWidget>(dialog, "stitchExperimentVideo");
+  const QSize previous_size = video->size() / 2;
   table->selectRow(1);
+  still->resize(previous_size);
   require(wait_until(shows_still, 10000), "A finished candidate's saved still must appear during a batch");
+  if (!screenshot_dir.isEmpty())
+    require(dialog.grab().save(screenshot_dir + "/selected-still.png"), "Cannot capture the selected candidate");
+  const auto fills_preview = [&] {
+    return still->geometry() == video->rect() &&
+        (!still->windowHandle() || still->windowHandle()->size() == video->size());
+  };
+  require(fills_preview(), "A selected still must fill its host on first show without resizing the dialog");
+  // A delayed native resize can also arrive just after the image is shown.
+  still->resize(previous_size);
+  require(wait_until(fills_preview, 1000) && shows_still(), "A late resize must not leave a small corner preview");
 
   const QPoint center = table->visualItemRect(table->item(1, 0)).center();
   require(table->indexAt(center).row() == 1, "The ready row must be hit-testable for the double-click check");

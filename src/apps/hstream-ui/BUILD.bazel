@@ -320,7 +320,11 @@ cc_library(
     hdrs = ["StitchingStillPreview.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":stitching_still_image", "@qt//:qt_widgets"],
+    deps = [
+        ":native_preview_surface",
+        ":stitching_still_image",
+        "@qt//:qt_widgets",
+    ],
 )
 
 cc_test(
