@@ -2501,8 +2501,8 @@ int64_t ExpectLooks(
       held += expect_look(
           voted.start, voted.end, shift.start_ms, shift.end_ms, shift.best_look, "shift " + std::to_string(k + 1));
     }
-    // A candidate the list keeps is one of the vote's, in the vote's order: the two are walked together by
-    // their decoders and their reads, since a candidate of which no second lies inside the solve is left out.
+    // A candidate the list keeps is one of the vote's, in the vote's order; one of which no second lies inside the
+    // solve is left out. The count holds that none is left out here, so the two are walked by one index.
     Expect(player->candidates.size() == vote.candidates[i].size(), who + ": his candidates are in the list");
     if (player->candidates.size() != vote.candidates[i].size())
       continue;

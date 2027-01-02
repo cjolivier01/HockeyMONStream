@@ -8,8 +8,8 @@
 // file that names. On its way into GAME/shifts/ the grid is staged under the game's private state, as
 // `_hockeymon/shifts/work/stills.png`, and has left there when it has its name; a command that is killed in
 // between leaves the staged file until the next command that saves a list, the corrections or the roster,
-// writes a player's video or writes a grid, each of which empties that directory first. --out stages in the
-// directory of the file it names, and refuses a file under `_hockeymon`.
+// writes a player's video or writes a grid without --out, each of which empties that directory first. --out
+// stages in the directory of the file it names, and refuses a file under `_hockeymon`.
 #include <sys/stat.h>
 #include <unistd.h>
 

@@ -539,9 +539,9 @@ belongs in no repository.** Under `_hockeymon` it is only staged, and has
 left when it has its name: a command that is killed in between leaves
 `work/stills.png`, the picture or a part of it, until the next command that
 saves a list, the game's corrections or its roster, writes a player's video
-or writes a grid, each of which empties `work/` first. A file that `--out`
-names is staged in that file's own directory, and is refused under
-`_hockeymon`, also where `_hockeymon` is a link to a directory elsewhere.
+or writes a grid without `--out`, each of which empties `work/` first. A file
+that `--out` names is staged in that file's own directory, and is refused
+under `_hockeymon`, also where `_hockeymon` is a link to a directory elsewhere.
 One rule is the directory's and not the inventory's: no PNG under a game
 directory may be named as a video beside it but for its ending, because a
 cleaning step of the Python stitcher removes such a picture with the video's

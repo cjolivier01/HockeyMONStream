@@ -2637,10 +2637,10 @@ name only then: its version is one more than the highest that any entry of
 is stopped leaves nothing staged either. One that is killed leaves
 `work/stills.png`, the picture or a part of it, until the next command that
 saves a list, the corrections or the roster, writes a player's video or
-writes a grid: each of those empties that directory first. `GAME/shifts`
-has to be a directory of the game itself. The game's inventory does not
-list the grid, as it lists no video ("What leaves the videos alone"); it is
-refreshed once, because the command took the lock and staged under the
+writes a grid without `--out`: each of those empties that directory first.
+`GAME/shifts` has to be a directory of the game itself. The game's inventory
+does not list the grid, as it lists no video ("What leaves the videos alone");
+it is refreshed once, because the command took the lock and staged under the
 game's private state.
 
 `--out FILE.png` writes the grid to a file of the person's choosing instead,
