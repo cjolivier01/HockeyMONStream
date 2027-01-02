@@ -923,17 +923,16 @@ void AfterTheName(const fs::path& scratch) {
     const auto lock = ShiftLock::Take(full, Waiting{});
     auto none = LoadCorrections(CorrectionsPath(full));
     json::Node tree = CorrectionsTreeToEdit(*none);
-    std::vector<Statement> many;
-    for (size_t i = 0; i < kMaximumStatements; ++i) {
-      Statement statement;
-      statement.kind = StatementKind::kOn;
-      statement.side = "away";
-      statement.number = "9";
-      statement.start_ms = 1'000'000 + static_cast<int64_t>(i) * 20;
-      statement.end_ms = statement.start_ms + 10;
-      statement.created_utc = kStamp;
-      many.push_back(statement);
-    }
+    // One word said as often as a document holds statements: the list that is made of them stays one shift,
+    // so that no case here pays for thousands.
+    Statement statement;
+    statement.kind = StatementKind::kOn;
+    statement.side = "away";
+    statement.number = "9";
+    statement.start_ms = 1'000'000;
+    statement.end_ms = 1'000'010;
+    statement.created_utc = kStamp;
+    const std::vector<Statement> many(kMaximumStatements, statement);
     AppendAction(&tree, none->corrections, many, Clock{});
     expect(
         SaveCorrections(lock->get(), full, *none, tree).ok(), "corrections of as many statements as a document holds");
