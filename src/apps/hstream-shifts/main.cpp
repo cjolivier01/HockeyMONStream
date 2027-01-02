@@ -1,16 +1,23 @@
-// hstream-shifts: cuts archives, keeps the lists of a game's shifts and, with later commands, finds and
-// corrects them.
+// hstream-shifts: cuts archives, keeps the lists of a game's shifts, cuts a video a player from a list and,
+// with later commands, finds and corrects shifts.
 // docs/shift-videos.md describes what a person does with it.
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cerrno>
 #include <csignal>
+#include <cstring>
+#include <ctime>
 #include <exception>
 #include <initializer_list>
 #include <iostream>
 #include <optional>
+#include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -39,6 +46,11 @@ const Command kCommands[] = {
      "list GAME [--shifts NAME | --run N] [--json]",
      "Prints who has how many shifts in a list of the game, on the ice and in play, and what was left unnamed.",
      List},
+    {"video",
+     "video GAME (--player SIDE:NUMBER ... | --team SIDE) [--shifts NAME | --run N] [--route KIND | --archive FILE]\n"
+     "      [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run] [--game-id ID]",
+     "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.",
+     Video},
 };
 
 volatile sig_atomic_t stop_signal = 0;
@@ -104,6 +116,11 @@ void PrintUsage(std::ostream& out) {
          "130 stopped.\n";
 }
 
+// How long a command whose output is not ready for more of its result waits before it looks for a stop again.
+// A signal ends the wait at once; this is how soon a line `q`, or the end of an input that is followed, is
+// seen.
+constexpr int kStopLookMs = 100;
+
 bool Named(std::initializer_list<const char*> names, const std::string& word) {
   for (const char* name : names)
     if (word == name)
@@ -165,10 +182,87 @@ std::optional<std::string> Arguments::Value(const std::string& name) const {
   return std::nullopt;
 }
 
+std::string NowUtc() {
+  const std::time_t now = std::time(nullptr);
+  struct tm parts {};
+  char text[32] = "";
+  if (::gmtime_r(&now, &parts))
+    std::strftime(text, sizeof(text), "%Y-%m-%dT%H:%M:%SZ", &parts);
+  return text;
+}
+
+std::string GameIdOf(const std::filesystem::path& game, const std::optional<std::string>& stated) {
+  // A game is its directory, and its id the directory's name unless the command says otherwise.
+  const std::filesystem::path normal = game.lexically_normal();
+  const std::string id =
+      stated.value_or((normal.filename().empty() ? normal.parent_path().filename() : normal.filename()).string());
+  if (id.empty() || id == "." || id == "..")
+    throw UsageError{"the game's id cannot be read from its directory: give --game-id"};
+  return id;
+}
+
+int64_t RunNumber(const std::string& text) {
+  int64_t number = 0;
+  bool digits = !text.empty() && text.size() <= 18;
+  for (const char digit : text) {
+    digits = digits && digit >= '0' && digit <= '9';
+    number = number * 10 + (digit - '0');
+  }
+  if (!digits)
+    throw UsageError{"--run is a run's number"};
+  return number;
+}
+
+std::optional<std::chrono::milliseconds> AdmissionPatience(
+    const baseline_config::BaselineConfig& baseline,
+    std::string* fault) {
+  int64_t interval = 0;
+  bool usable = false;
+  try {
+    const YAML::Node workflow = baseline.values["workflow"];
+    const YAML::Node node = workflow.IsMap() ? workflow["poll_interval_ms"] : YAML::Node(YAML::NodeType::Undefined);
+    if (node.IsDefined() && node.IsScalar()) {
+      const std::string& text = node.Scalar();
+      usable = !text.empty() && text.size() <= 5;
+      for (const char digit : text) {
+        usable = usable && digit >= '0' && digit <= '9';
+        interval = interval * 10 + (digit - '0');
+      }
+    }
+  } catch (const YAML::Exception&) {
+    usable = false;
+  }
+  if (!usable || interval < 1 || interval > 60000) {
+    *fault = "workflow.poll_interval_ms of the baseline (" + baseline.path.string() +
+        ") must be a whole number of milliseconds from 1 to 60000";
+    return std::nullopt;
+  }
+  return std::chrono::milliseconds(interval);
+}
+
 bool StopRequested() {
   if (follow_stdin)
     ReadInput();
   return stop_signal != 0 || input_stopped;
+}
+
+absl::Status PrintCommandResult(std::string_view text, const std::string& what) {
+  while (!text.empty()) {
+    if (StopRequested())
+      return absl::CancelledError("stopped before " + what + " was printed to its end");
+    struct pollfd output {};
+    output.fd = STDOUT_FILENO;
+    output.events = POLLOUT;
+    const int ready = ::poll(&output, 1, kStopLookMs);
+    if (ready == 0 || (ready < 0 && errno == EINTR))
+      continue;
+    const ssize_t count = ::write(STDOUT_FILENO, text.data(), std::min<size_t>(text.size(), PIPE_BUF));
+    if (count >= 0)
+      text.remove_prefix(static_cast<size_t>(count));
+    else if (errno != EINTR)
+      return absl::UnknownError("cannot write " + what + " to the standard output: " + std::strerror(errno));
+  }
+  return absl::OkStatus();
 }
 
 bool NoWait() {
@@ -195,14 +289,24 @@ int ExitStatusOf(const absl::Status& status) {
 
 int main(int argc, char** argv) {
   using namespace hm::shifts_tool;
+  // Whoever reads what this run prints may go away, and no run is ended by the signal for that. A command
+  // whose result is a file goes on: its result is that file and its status. What is printed as a result, as
+  // the text of `list`, a dry run of `video` and a usage that was asked for, fails with the write's error
+  // instead (PrintCommandResult).
+  std::signal(SIGPIPE, SIG_IGN);
   const std::vector<std::string> words(argv + 1, argv + argc);
   if (words.empty()) {
     PrintUsage(std::cerr);
     return kUsage;
   }
   if (words[0] == "--help" || words[0] == "-h") {
-    PrintUsage(std::cout);
-    return kDone;
+    // The usage that was asked for is what this run is for: it ends well only when all of it is written.
+    std::ostringstream usage;
+    PrintUsage(usage);
+    const absl::Status printed = PrintCommandResult(usage.str(), "the usage");
+    if (!printed.ok())
+      std::cerr << "hstream-shifts: " + std::string(printed.message()) + "\n";
+    return printed.ok() ? kDone : ExitStatusOf(printed);
   }
   const Command* command = nullptr;
   for (const Command& known : kCommands)
@@ -223,8 +327,11 @@ int main(int argc, char** argv) {
   bool options = true;
   for (size_t i = 1; i < words.size(); ++i) {
     if (options && (words[i] == "--help" || words[i] == "-h")) {
-      std::cout << synopsis + command->summary + "\n";
-      return kDone;
+      // A synopsis that was asked for is the command's result: it ends well only when all of it is written.
+      const absl::Status printed = PrintCommandResult(synopsis + command->summary + "\n", "the usage");
+      if (!printed.ok())
+        complain(std::string(printed.message()));
+      return printed.ok() ? kDone : ExitStatusOf(printed);
     }
     if (options && words[i] == "--follow-stdin") {
       follow_stdin = true;
@@ -243,9 +350,6 @@ int main(int argc, char** argv) {
   sigemptyset(&action.sa_mask);
   sigaction(SIGINT, &action, nullptr);
   sigaction(SIGTERM, &action, nullptr);
-  // Whoever reads this command's output may go away. A command whose result is a file goes on: its result is
-  // that file and its status. `list`, whose result is what it prints, fails with the write's error instead.
-  std::signal(SIGPIPE, SIG_IGN);
   if (!OpenStandardDescriptors()) {
     complain("a standard descriptor is closed and /dev/null cannot be opened in its place");
     return kFailed;

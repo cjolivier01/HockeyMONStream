@@ -560,24 +560,32 @@ void Saves(const fs::path& root) {
       (*lock)->Save("imported-b.json", "{}").ok() && Listed(shifts / "work").empty() &&
           Read(shifts / "imported-a.json") == "{\"second\": 2}\n",
       "A save removes the files and links that were left in the work directory: " + Joined(Listed(shifts / "work")));
-  // A directory there is nothing a save made, and a save removes none: it stays with what it holds. One that
-  // has the name of a document's temporary is in that document's way, and its save fails by the system's word.
-  Write(shifts / "work" / "a-directory" / "inside", "kept");
-  fs::create_directories(shifts / "work" / "imported-c.json.tmp");
+  // A directory there with its files is what an export staged, and a save removes it as well. A directory that
+  // lies deeper is nothing a command made: it stays with what it holds, and so does the directory above it,
+  // without its files. Where that one has the name of a document's temporary it is in that document's way, and
+  // its save fails by the system's word.
+  Write(shifts / "work" / "a-directory" / "inside", "left");
+  fs::create_directories(shifts / "work" / "an-empty-directory");
+  Write(shifts / "work" / "two-deep" / "deeper" / "inside", "kept");
+  Write(shifts / "work" / "two-deep" / "beside", "left");
+  fs::create_directories(shifts / "work" / "imported-c.json.tmp" / "deeper");
   expect(
       (*lock)->Save("imported-b.json", "{\"again\": 3}\n").ok() &&
           Read(shifts / "imported-b.json") == "{\"again\": 3}\n" &&
-          Joined(Listed(shifts / "work")) == "a-directory imported-c.json.tmp" &&
-          Read(shifts / "work" / "a-directory" / "inside") == "kept",
-      "A save leaves a directory of the work directory as it is: " + Joined(Listed(shifts / "work")));
+          Joined(Listed(shifts / "work")) == "imported-c.json.tmp two-deep" &&
+          Joined(Listed(shifts / "work" / "two-deep")) == "deeper" &&
+          Read(shifts / "work" / "two-deep" / "deeper" / "inside") == "kept",
+      "A save removes a directory of the work directory with its files and leaves what lies deeper: " +
+          Joined(Listed(shifts / "work")) + "; " + Joined(Listed(shifts / "work" / "two-deep")));
   const absl::Status in_the_way = (*lock)->Save("imported-c.json", "{}");
   expect(
       Said(in_the_way) ==
               "UNKNOWN: cannot create " + (shifts / "work" / "imported-c.json.tmp").string() + ": File exists" &&
-          !fs::exists(shifts / "imported-c.json") && fs::is_directory(shifts / "work" / "imported-c.json.tmp"),
-      "A directory in a temporary's place fails that document's save: " + Said(in_the_way));
-  fs::remove_all(shifts / "work" / "a-directory");
-  fs::remove(shifts / "work" / "imported-c.json.tmp");
+          !fs::exists(shifts / "imported-c.json") &&
+          fs::is_directory(shifts / "work" / "imported-c.json.tmp" / "deeper"),
+      "A directory in a temporary's place that holds a directory fails that document's save: " + Said(in_the_way));
+  fs::remove_all(shifts / "work" / "two-deep");
+  fs::remove_all(shifts / "work" / "imported-c.json.tmp");
   // A document has a plain name: not the lock's, not the work directory's, no path.
   for (const std::string& name :
        std::vector<std::string>{"", ".lock", ".hidden.json", "work", "sub/list.json", "../config.yaml", "/tmp/x"})

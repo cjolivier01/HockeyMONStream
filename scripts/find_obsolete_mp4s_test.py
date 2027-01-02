@@ -414,6 +414,64 @@ class PlexLinksTest(unittest.TestCase):
         missing.touch()
         self.assertIn('Skipping Plex links', run('--symlink-plex', '--plex-dir', str(missing)).stderr)
 
+    def test_shift_documents_and_player_videos_are_never_listed(self):
+        # Names under a game's two shift directories. hstream-shifts writes lists, its lock and work files
+        # under _hockeymon/shifts/ and each player's videos with their sidecars under shifts/, and it reads
+        # corrections.json there. The other names here, a roster, evidence files, sheets and sheets of
+        # stills, are planned for later commands: no command writes one yet. None of these names is an
+        # export's, a telemetry file's, a config's or a mask's, in a game whose own name holds an export's
+        # words either, so no version of one is ever taken for obsolete: an earlier video stays until its
+        # owner removes it.
+        kept = [self.video(name) for name in (
+            'game/_hockeymon/shifts/shifts-3.json',
+            'game/_hockeymon/shifts/shifts-2.json',
+            'game/_hockeymon/shifts/shifts--trial-8.json',
+            'game/_hockeymon/shifts/imported-scoresheet.json',
+            'game/_hockeymon/shifts/corrections.json',
+            'game/_hockeymon/shifts/roster.json',
+            'game/_hockeymon/shifts/shifts-3.evidence',
+            'game/_hockeymon/shifts/shifts-2.evidence',
+            'game/_hockeymon/shifts/.lock',
+            'game/_hockeymon/shifts/work/export-abc123/video.mp4',
+            'game/shifts/game-shifts-home-17-program_4k-3-v1.mp4',
+            'game/shifts/game-shifts-home-17-program_4k-3-v1.mp4.hstream-shift-video.json',
+            'game/shifts/game-shifts-home-17-program_4k-3-v2.mp4',
+            'game/shifts/game-shifts-home-17-program_4k-3-v2.mp4.hstream-shift-video.json',
+            'game/shifts/game-shifts-home-17-program_4k-2-v1.mp4',
+            'game/shifts/game-shifts-home-17-program_4k-3-review-v1.mp4',
+            'game/shifts/game-shifts-away-u1-tracking-v1.mp4',
+            'game/shifts/game-shifts-home-07-stitched-44288-v12.mp4',
+            'game/shifts/game-shifts-home-17-archive-v1.mp4',
+            'game/shifts/game-sheet-shifts-3-v1.csv',
+            'game/shifts/game-sheet-shifts-3-v2.csv',
+            'game/shifts/game-shifts-home-17-program_4k-3-stills-v1.png',
+            'game/shifts/game-shifts-home-17-program_4k-3-stills-v2.png',
+            'a-tracking_output/shifts/a-tracking_output-shifts-home-17-program_4k-3-v1.mp4',
+            'a-tracking_output/shifts/a-tracking_output-shifts-home-17-program_4k-3-v2.mp4',
+            'b_telemetry-1/shifts/b_telemetry-1-shifts-home-17-program_4k-3-v1.mp4',
+            'b_telemetry-1/shifts/b_telemetry-1-shifts-home-17-program_4k-3-v2.mp4',
+        )]
+        for name in kept:
+            for pattern in (VIDEO_RE, TELEMETRY_RE, CONFIG_BASE_RE, CONFIG_EVENT_RE, MASK_RE):
+                self.assertIsNone(pattern.fullmatch(name.name), name.name)
+        # Beside them, two runs' exports: the older run is what the sweep lists, and nothing else.
+        older = [self.video(f'game/game-{kind}_output-with-audio-2.mp4') for kind in ('program_4k', 'stitched')]
+        older.append(self.video('game/game_telemetry-2.db'))
+        newer = [self.video(f'game/game-{kind}_output-with-audio-3.mp4') for kind in ('program_4k', 'stitched')]
+        newer.append(self.video('game/game_telemetry-3.db'))
+        self.assertEqual(sorted(self.run_cli().stdout.split()),
+                         sorted(str(path.relative_to(self.root)) for path in older))
+        self.assertEqual(self.run_cli('--dry-run').stdout, '')
+        self.run_cli('--clean', '--force')
+        for path in older:
+            self.assertFalse(path.exists(), path)
+        for path in kept + newer:
+            self.assertTrue(path.is_file(), path)
+        # And the pass that links a game's newest Program copy for a media library takes none of them.
+        self.run_cli('--symlink-plex', '--plex-dir', str(self.plex))
+        self.assertEqual(sorted(link.name for link in self.plex.iterdir()), ['game.mp4'])
+        self.assertEqual((self.plex / 'game.mp4').resolve(), newer[0])
+
     def test_an_obsolete_archive_takes_its_origin_sidecar(self):
         self.video('game/program_4k_output-2.mp4')
         kept = self.video('game/program_4k_output-2.mp4.hstream-archive.json')

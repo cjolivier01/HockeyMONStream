@@ -971,6 +971,33 @@ cc_test(
     deps = [":archive_catalog", "//src/libs/recording", "@qt//:qt_core"],
 )
 
+# The function the Highlights export cleans a file's name with, as HighlightsDialog.cpp has it: taken out of
+# that source by its text, so that a test holds it without the dialog, which needs a GPU. A player's shift
+# video is named by the same rule, written a second time without Qt (//src/libs/shifts:videos).
+genrule(
+    name = "safe_file_component_source",
+    srcs = ["HighlightsDialog.cpp"],
+    outs = ["SafeFileComponent.inc"],
+    cmd = "awk '/^QString safeFileComponent\\(QString value\\) \\{$$/ {found = 1} found {print} found && /^}$$/ {exit}' $< > $@ && " +
+          "grep -q '^}$$' $@",
+)
+
+cc_test(
+    name = "safe_file_component_test",
+    size = "small",
+    srcs = [
+        "SafeFileComponentTest.cpp",
+        ":safe_file_component_source",
+    ],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        "//src/libs/shifts:file_component_cases",
+        "//src/libs/shifts:videos",
+        "@qt//:qt_core",
+    ],
+)
+
 cc_test(
     name = "recording_version_combo_test",
     srcs = ["RecordingVersionComboTest.cpp"],
