@@ -9684,14 +9684,18 @@ fetches the rink model: a Stop there, which a termination ended at once, now
 waits out that time. Nothing is claimed then.
 
 Through the desktop window (`HSTREAM_UI_E2E_RINK_MAP_MASK=stop` and
-`=stop-at-claim`), on private copies of a calibrated two-camera game: on an
-RTX 4090 a Stop at the mask stage ended NVIDIA's runner in 1.9 s, and a Stop
-pressed as soon as the run owned the game in 4.9 s, a little over 3 s of
-them before the runner had its handler (3.1 to 3.4 s by the runner's own
-breadcrumbs). On the Radeon 780M the launcher ended in
-2.8 s and in 0.3 s. The game had no owner after any of the four. Asked by a
-termination, at the same mask stage on the RTX 4090, the runner left
-`kind: pipeline` in `_hockeymon/game-operation.yaml`.
+`=stop-at-claim`), on private copies of a calibrated two-camera game, each
+mode was played twice on an RTX 4090: a Stop at the mask stage ended NVIDIA's
+runner in 1.9 s and in 2.3 s, and a Stop pressed as soon as the run owned the
+game in 4.9 s and in 5.7 s. By the runner's own breadcrumbs it had no handler
+for 3.1 to 3.4 s of the first of those and for 4.1 to 4.2 s of the second.
+On the Radeon 780M the launcher ended in 2.8 s and in 0.3 s. The game had no
+owner after any of the six. Asked by a termination, at the same mask stage on
+the RTX 4090, the runner left `kind: pipeline` in
+`_hockeymon/game-operation.yaml`. A run that is left to finish is started the
+same way: played once so on the Radeon 780M, the launcher made the missing
+mask, the editor took it and added the far-board line and the near-board arc,
+and the game had no owner.
 
 What a runner starts before it has its handler inherits the ignored
 interrupt. In a mask run that is the runner itself once more, where it
@@ -9764,9 +9768,9 @@ before); the editor reports it, and the next **Use rink mask** prepares the
 mask.
 
 Limits. The checks used one recording, on the shared NFS home, and the
-desktop window ran under Xvfb. The four stopped runs through the window,
+desktop window ran under Xvfb. The six stopped runs through the window,
 above, ran from a copy of the game's state on each host's own disk, with the
-recordings linked from the shared home, and the RTX 4090's two with Qt's
+recordings linked from the shared home, and the RTX 4090's four with Qt's
 offscreen platform. After a Stop the editor says "Stopped.
 Previous marks are retained." whether the run ended in order or had to be
 terminated or killed, so a run that left the game owned does so without the
