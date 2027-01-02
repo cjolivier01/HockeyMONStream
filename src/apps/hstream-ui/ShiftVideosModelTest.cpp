@@ -1084,11 +1084,37 @@ void SettingsAndStops(const fs::path& scratch, const fs::path& game) {
   expect(PlayerRows(*nameless.second).empty() && ChecksAndWarnings(*nameless.second).empty(), "nothing else is shown");
 }
 
+// ---- Snapshots made by hand: what no read delivers, and what is said of it all the same.
+
+void HandMade() {
+  const std::string no_recording =
+      "This game has no recording that shifts can be detected in: a detection needs the telemetry database of a "
+      "completed run. Play the game with DriveGPT database on.";
+  // Evidence whose run is not known: nothing is said of a run nobody can name.
+  Snapshot evidence;
+  evidence.evidence_name = "shifts-3.evidence";
+  const StateLine of_evidence = StateOf(evidence);
+  expect(of_evidence.state == GameState::kNoRun, "evidence without its run is no state of a run");
+  same(of_evidence.text, no_recording, "and the game is said to have no recording");
+
+  // A recording whose database names no run has nothing a scan takes, whatever archives stand with it.
+  Snapshot unnamed;
+  unnamed.recordings.emplace_back();
+  unnamed.recordings[0].scan_archives = {kArchive4k};
+  unnamed.recording = 0;
+  const StateLine with_archive = StateOf(unnamed);
+  expect(with_archive.state == GameState::kNoRun, "a recording without a run is none a scan takes");
+  same(with_archive.text, no_recording, "with an archive beside it");
+  unnamed.recordings[0].scan_archives.clear();
+  same(StateOf(unnamed).text, no_recording, "and without one");
+}
+
 } // namespace
 
 int main() {
   const fs::path scratch = Scratch("shift-videos-model");
   Sentences();
+  HandMade();
   States(scratch);
   Imports(scratch);
   Selectors(scratch);
