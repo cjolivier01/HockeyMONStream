@@ -907,6 +907,10 @@ print('{"ready":true}')
         self.assertFalse(list(self.registry.glob("setup-storage-*.json")))
 
     def storage_request(self):
+        # Storage-only tests use simulated nodes. Never probe the local SSH config.
+        helper = patch.object(execution, "check_setup_helper")
+        self.addCleanup(helper.stop)
+        helper.start()
         saved = self.save()
         target = self.root / "shared-registry"
         target.mkdir(mode=0o700)
@@ -2821,6 +2825,24 @@ int main(int argc, char** argv) {
             self.assertEqual(path.read_bytes(), b"{")
             path.unlink()
 
+    def test_helper_check_follows_relocated_server_before_probing_storage(self):
+        saved = self.save()
+        target = self.root / "relocated"
+        setup.SetupStore(target).save({**self.draft, "registry": str(target), "server": "new-main"}, None)
+        write_json(self.registry / "setup-location.json", {
+            "source_revision": saved["revision"], "registry": str(target)
+        })
+        with patch.object(
+            execution, "run_readonly", return_value=json.dumps({"ok": False, "code": 2})
+        ) as probe, patch("hstream_workflow.setup_storage.check") as storage_check:
+            with self.assertRaisesRegex(WorkflowError, "make deploy-light NODES=new-main"):
+                execution.remote({
+                    **saved, "action": "build", "registry": str(self.registry), "timeout_seconds": 30
+                })
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0][-2], "new-main")
+        storage_check.assert_not_called()
+
     def test_outdated_server_is_reported_before_any_setup_changes(self):
         saved = self.save()
         self.prepare_recovery(saved)
@@ -2852,14 +2874,14 @@ int main(int argc, char** argv) {
         request = {**saved, "registry": str(self.registry), "timeout_seconds": 30}
         for action, retry in (
             ("build", "Prepare computers"),
-            ("start-test", "Test my computers"),
+            ("start-test", "Continue the test"),
             ("stop-service", "Enable these computers"),
             ("activate", "Enable these computers"),
             ("start-service", "Finish setup"),
         ):
             with self.subTest(action=action), patch.object(
                 execution, "run_readonly", side_effect=probe
-            ) as invoke, patch("hstream_workflow.setup_storage.prepare") as prepare:
+            ) as invoke, patch("hstream_workflow.setup_storage.check") as storage_check:
                 with self.assertRaises(WorkflowError) as error:
                     execution.remote({**request, "action": action})
                 self.assertIn("HStream on ripper needs an update", str(error.exception))
@@ -2867,7 +2889,7 @@ int main(int argc, char** argv) {
                 self.assertIn(retry, str(error.exception))
                 self.assertNotIn("stubby", str(error.exception))
                 invoke.assert_called_once()
-                prepare.assert_not_called()
+                storage_check.assert_not_called()
         self.assertEqual(setup.progress(self.registry), before)
         self.assertEqual(read_json(self.registry / "heartbeat.json"), heartbeat)
         self.assertFalse((self.registry / "config.json").exists())

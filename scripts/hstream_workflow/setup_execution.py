@@ -111,12 +111,12 @@ def remote(request):
         )
     timeout = request["timeout_seconds"]
     positive(timeout, "Setup timeout", 300)
-    # A resumed wizard can jump straight to Enable. Check before preparing
-    # shared storage, admitting a new test or stopping a running service.
+    # A resumed wizard can jump straight to Enable. Check before admitting
+    # a new test or stopping a running service. Prepare checks the resolved
+    # server after following any saved relocation.
     # Keep status and cancellation available across upgrades.
     retry = {
-        "build": "Prepare computers",
-        "start-test": "Test my computers",
+        "start-test": "Continue the test",
         "activate": "Enable these computers",
         "stop-service": "Enable these computers",
         "start-service": "Finish setup",
@@ -133,8 +133,6 @@ def remote(request):
 
         started = time.monotonic()
         request, storage_message = prepare(request)
-        if request["draft"]["server"] != draft["server"]:
-            check_setup_helper(request["draft"]["server"], timeout, retry)
         timeout -= int(time.monotonic() - started)
         require(
             timeout > 0,

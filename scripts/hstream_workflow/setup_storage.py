@@ -165,7 +165,7 @@ print(json.dumps({'retired': saved.get('host') == host_identity()['host'] and no
 
 def prepare(request):
     """Move only editable choices; never move active registries or test history."""
-    from .setup_execution import idle, previous_build, remote
+    from .setup_execution import check_setup_helper, idle, previous_build, remote
     from .state import Registry
 
     root = private_directory(absolute(request["registry"], "Settings folder"))
@@ -179,9 +179,14 @@ def prepare(request):
         return prepare(
             {**request, **restored, "registry": restored["draft"]["registry"]}
         )
+    # A relocated draft may now name a different server. Check only that
+    # installation before writing probes or moving any choices.
+    server = saved["draft"]["server"]
+    require(server, "Enter your main server name and save it first")
+    check_setup_helper(server, request["timeout_seconds"], "Prepare computers")
     computers = sorted(
         {
-            saved["draft"]["server"],
+            server,
             *(
                 node
                 for profile in saved["draft"]["profiles"].values()
