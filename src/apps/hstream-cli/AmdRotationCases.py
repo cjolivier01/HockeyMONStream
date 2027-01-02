@@ -98,7 +98,8 @@ EPOCH_REFUSED = "runtime command failed: hmstitcher0 stitched-output-epoch: "
 # The scoreboard's selector in a run that is turned: a request for its page, the launcher's words for an
 # epoch while the corners are being chosen, and the selector's for a Save at a page under which a rotation was
 # committed: the commit retires the game's corners, so the game's scoreboard is no more the one the page
-# opened on. The cropper's error then ends the run with that sentence.
+# opened on. Such a Save is a selection that was not made: the run says so, with that sentence (NOT_SAVED), and
+# goes on as behind a Cancel.
 RESELECT = "@set-property playcropper0 scoreboard-reselect=1"
 CHOOSING = "the stitched output is not turned while the scoreboard's corners are being chosen"
 # The shared application's answer to one command that holds the request beside another assignment: a command
@@ -109,6 +110,7 @@ SAVE_REFUSED = "The game scoreboard changed. Reopen the selector to review the c
 # The selector's sentence for a Save at a page that opened on another stitched output than the game has now.
 OUTPUT_CHANGED = "Stitched output changed while the scoreboard selector was open; reopen it on the current canvas"
 CANCELLED = "Scoreboard selection cancelled; keeping previous selection"
+NOT_SAVED = "Scoreboard selection not saved: "
 # The selector's word for a draft it proposes itself, on a game that has no saved corners, where its model is
 # on the host.
 SUGGESTED = "Suggested scoreboard corners. Review or adjust them, then save."
@@ -216,8 +218,8 @@ NOT_YET = "The AMD application does not yet support "
 #                  page, the run and the game are as they were (`refused`, with its words). The application's
 #                  handler sets the epoch its command names and asks nobody first (`taken`): the epoch is
 #                  acknowledged under the open page, and the turned output's mask is made behind the page's
-#                  answer, never while the page stands. With the answer: the status, the line and the
-#                  sentence a Save at such a page ends the run with
+#                  answer, never while the page stands. With the answer: the sentence the selector refuses a
+#                  Save at such a page with, behind which the run plays on as behind a Cancel
 #   request_with_epoch
 #                  ONE command that holds the request for the selector and an epoch. The launcher refuses the
 #                  epoch by name, and the command applies nothing (None: `epoch_while_choosing` has its
@@ -262,7 +264,7 @@ ANSWERS = {
         failed_batch="runtime command failed: ",
         stop_in_mask="ends", seek_after="taken", replay_turn="ends", stale_record="masks", another="configurator",
         panorama="drops", stitched_restart=False,
-        epoch_while_choosing=("taken", 13, "ERROR from playcropper0: ", SAVE_REFUSED),
+        epoch_while_choosing=("taken", SAVE_REFUSED),
         request_with_epoch=NO_ROLLBACK,
         request_in_turn=("taken",), corners_next_launch="dropped", corners_handed=("epoch", "untoned"),
         refused_first=dict(
@@ -1722,6 +1724,23 @@ def last_record(log, what):
     return int(complete[0])
 
 
+def not_saved(log, sentence, what, told):
+    """A run behind a Save its selector refused because the game changed under the page: a selection that was
+    not made. The run says so once, with the selector's sentence, and then what it says behind a Cancel; its
+    cropper fails with nothing. Returns where the cropper's line stands."""
+    text = "".join(log)
+    unsaved = [index for index, line in enumerate(log) if NOT_SAVED in line]
+    assert len(unsaved) == 1 and sentence in log[unsaved[0]], (
+        what, "the run did not say once that the selection was not saved, with the selector's sentence", told,
+        text[-5000:])
+    kept = [index for index, line in enumerate(log) if CANCELLED in line]
+    assert len(kept) == 1 and kept[0] > unsaved[0], (
+        what, "the cropper did not go on behind the refused Save as behind a Cancel", told, text[-5000:])
+    failed = [line for line in said(log, "ERROR") if sentence in line or "playcropper0" in line]
+    assert not failed, (what, "the cropper failed behind the refused Save", failed[:2], told)
+    return kept[0]
+
+
 def selector_open(run):
     """A rotation asked for while the scoreboard selector's page is open, with the overlay on.
 
@@ -1735,12 +1754,13 @@ def selector_open(run):
     operator then meets. A CANCEL at the page: the run plays on, on the turned output, with no corners, to a
     Stop in order and its last record; the page is left standing longer than a mask takes first, and
     nothing comes meanwhile. A SAVE at the page, which still stands open behind the epoch's acknowledgment
-    and the desk's commit: the commit has retired the game's corners, the selector refuses the Save in its
-    sentence for a game whose scoreboard changed, and the cropper's error ends the run with no last record.
-    The operator has lost the run. On its way out the run makes and publishes the turned output's mask: the
-    game is left turned, without corners, nothing of the authorization pending, and the desk's claim as it
-    was. The same line launched again plays: its first picture asks for the corners the turn retired, on
-    the output the game is turned to.
+    and the desk's commit: the commit has retired the game's corners, and the selector refuses the Save in
+    its sentence for a game whose scoreboard changed. That is a selection that was not made: the run says
+    so, with the sentence, and goes on as behind the Cancel: the turned output's mask is made behind the
+    page's answer, and the run plays on, on the turned output, with no corners, to a Stop in order and its
+    last record. The game is left turned, without corners, nothing of the authorization pending, and the
+    desk's claim as it was. The same line launched again plays: its first picture asks for the corners the
+    turn retired, on the output the game is turned to.
     """
     game, answer = run.game, run.answers["epoch_while_choosing"]
     corners = yaml.safe_load(CORNERS)
@@ -1784,7 +1804,7 @@ def selector_open(run):
         assert CANCELLED in text, text[-3000:]
         return dict(frames=last_record(log, "a rotation refused under an open selector"), answer="refused")
 
-    _, status, error, sentence = answer
+    _, sentence = answer
     cancel_to = another_angle(game)
     # The desktop's claim on the game, which every run of the invocation is launched under.
     claim = (game.state / "game-operation.yaml").read_bytes()
@@ -1825,10 +1845,10 @@ def selector_open(run):
         played = last_record(log, "a Cancel under a turned output")
         # A Save at the page that still stands open behind the epoch's acknowledgment and the desk's commit.
         # The commit retired the game's corners with the output they were chosen on, so the game's
-        # scoreboard is no more the one the page opened on: the selector refuses the Save in its sentence,
-        # and the cropper's error ends the run with no last record. On its way out the run makes and
-        # publishes the turned output's mask. A run that played on would be stopped ten pairs later, so that
-        # what it did is told.
+        # scoreboard is no more the one the page opened on: the selector refuses the Save in its sentence.
+        # That is a selection that was not made, and the run goes on as behind the Cancel above: it says
+        # that the selection was not saved, with the sentence, makes the turned output's mask behind the
+        # page's answer, and plays on, on the turned output, with no corners, to its Stop.
         run.settle()
         run.write_corners()
         held, at, save_to = game.picture(), game.rotation(), another_angle(game)
@@ -1841,8 +1861,11 @@ def selector_open(run):
             return None
 
         steps = [("HSTREAM_AMD_FRAME sequence=10 ", RESELECT), (SCOREBOARD_SELECTOR.search, under_page(save_to, "w2")),
-                 (line_starting("runtime "), committed("w2", save)), (after_frames(10), "q")]
-        code, log, taken = run.talk(run.live(scoreboard="1"), steps)
+                 (line_starting("runtime "), committed("w2", save)),
+                 (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == save_to, None),
+                 (after_frames(10), "q")]
+        result = run.talk(run.live(scoreboard="1"), steps)
+        code, log, taken = result
         text = "".join(log)
         # What the launch did, whole, with every expectation of it.
         told = dict(save=saved.get("answer"), game_at_the_save=saved.get("before"), status=code, steps=taken,
@@ -1852,28 +1875,26 @@ def selector_open(run):
                     last=COMPLETE.findall(text), rotation=game.rotation(), was=at, to=save_to,
                     pending=game.pending(), corners=game.corners(), mask_changed=game.picture() != held,
                     claimed=game.claimed())
-        assert taken >= len(steps) - 1, ("a Save under a turned output", "stopped at step", told, text[-5000:])
-        assert saved["answer"][0] != 200 and sentence in saved["answer"][1], (
+        assert saved.get("answer") and saved["answer"][0] != 200 and sentence in saved["answer"][1], (
             "The selector's answer to a Save under a turned output", told, text[-5000:])
-        assert code == status and taken == len(steps) - 1, (
+        assert code == 0 and taken == len(steps), (
             "a Save under a turned output", "the run's end", told, text[-5000:])
-        ended = [line for line in said(log, error) if sentence in line]
-        assert ended, ("the cropper's error with the selector's sentence", told, text[-3000:])
-        assert not COMPLETE.search(text), ("A run that a refused Save ended said a last record", told)
-        # What the run leaves. On its way out, behind the cropper's error, it makes and publishes the mask
-        # of the output it was turned to: the game is turned, with that output's mask, without corners, and
-        # nothing of the rotation's authorization is pending.
-        failed = next(index for index, line in enumerate(log) if line.startswith(error) and sentence in line)
+        log = run.played(result, steps, "a Save under a turned output")
+        answered = not_saved(log, sentence, "a Save under a turned output", told)
+        # While the page stood the run made nothing, and behind its answer it makes the mask of the output it
+        # was turned to, once: the game is turned, with that output's mask, without corners, and nothing of
+        # the rotation's authorization is pending.
         made = [index for index, line in enumerate(log) if line.startswith(MASK_MADE)]
-        assert masks_made(log) == 1 and made and made[0] > failed, (
-            "The masks of a run that a refused Save ended", told, made, failed)
+        assert masks_made(log) == 1 and made and made[0] > answered, (
+            "The mask of a run behind a refused Save", told, made, answered)
         assert game.rotation() == save_to and game.picture() != held and not game.pending(), (
             "the output behind a refused Save", told)
         assert game.corners() is None, ("A refused Save left corners", told)
+        refused_played = last_record(log, "a Save under a turned output")
     finally:
         desk.close()
     assert (game.state / "game-operation.yaml").read_bytes() == claim, (
-        "The run a refused Save ended changed the desktop's claim on the game")
+        "The run behind a refused Save changed the desktop's claim on the game")
 
     # The same line launched again: at the rotation the game is turned to, it makes that output's rink mask
     # again before it plays, because a rotation during Play writes no record of the rotation its mask was
@@ -1917,7 +1938,7 @@ def selector_open(run):
     assert game.rotation() == save_to and game.corners() is None and not game.pending(), (
         "The next launch", game.rotation(), game.corners(), game.pending())
     return dict(frames=played, again=last_record(again, "the same line behind a refused Save"), answer="taken",
-                ended=ended[0][:200], status=code, save=saved["answer"], masks_behind_the_error=len(made))
+                refused=refused_played, save=saved["answer"], masks_behind_the_answer=len(made))
 
 
 def epoch_answered(line):
@@ -2265,7 +2286,8 @@ def selected_after_turn(run):
     writes them again for its reference.
 
     The application's case ends with what a Save does at the page that was asked for in the turn, once the
-    turned output's mask is published under it (save_in_the_turn).
+    turned output's mask is published under it (save_in_the_turn): the selector refuses it, and the run plays
+    on with its archive whole.
     """
     game, request = run.game, run.answers["request_in_turn"]
     run.write_corners()
@@ -2397,15 +2419,15 @@ def save_in_the_turn(run):
     """A Save at the page that was asked for while the output is being turned, by a program that takes such
     a request: the selector began on the output the run is leaving, the turned output's mask is published
     under its page, and the operator then saves corners there. The selector refuses the Save, because the
-    stitched output is no more the one its page opened on, and the cropper's error ends the run, which was
-    writing an archive, with no last record. The run leaves the game on the turned output, without corners,
-    and the desk's claim as it was; THE ARCHIVE'S FILE IS THERE AND DOES NOT READ: the run's archive is lost.
-    A later launch of the game plays, refused for nothing the run left.
+    stitched output is no more the one its page opened on. That is a selection that was not made: the run,
+    which is writing an archive, says so with the selector's sentence and plays on, on the turned output,
+    without corners, to a Stop in order and its last record; ITS ARCHIVE IS WHOLE, a picture for each pair
+    the run says. The run leaves the game on the turned output, without corners, and the desk's claim as it
+    was. A later launch of the game plays.
 
     The launcher's operator cannot come to it: the launcher refuses the request while the output is being
-    turned, by name, and its archive is whole, a picture for each pair (the case's first launch holds both
-    of the launcher).
-    Returns what the launch did, with what is left of its archive and what it left where a run works.
+    turned, by name (the case's first launch holds that of the launcher).
+    Returns what the launch did, with what its archive holds and what it left where a run works.
     """
     game = run.game
     run.settle()
@@ -2414,7 +2436,6 @@ def save_in_the_turn(run):
     archive = run.root / "saved-in-the-turn.mp4"
     claim = (game.state / "game-operation.yaml").read_bytes()
     desk, state, saved = run.desk(), {}, {}
-    status, error = run.answers["epoch_while_choosing"][1:3]
     work = Path(run.env["HM_OUTPUT_WORK_DIR"])
 
     def listed(directory):
@@ -2451,18 +2472,20 @@ def save_in_the_turn(run):
         return None
 
     steps = [("HSTREAM_AMD_FRAME sequence=10 ", turn), (run.acknowledged(state, "epoch"), committed),
-             (line_starting("runtime "), None), (page, opened), (masked, save), (after_frames(10), "q")]
+             (line_starting("runtime "), None), (page, opened), (masked, save),
+             (lambda line: CANCELLED in line, None), (after_frames(10), "q")]
     try:
-        code, log, taken = run.talk(run.live("--options=video_out.output_video_path=" + str(archive),
-                                             sinks="ENCODE_FILE", seconds=4, scoreboard="1"), steps, limit=400)
+        result = run.talk(run.live("--options=video_out.output_video_path=" + str(archive),
+                                   sinks="ENCODE_FILE", seconds=4, scoreboard="1"), steps, limit=400)
     finally:
         desk.close()
+    code, log, taken = result
     text = "".join(log)
     left = dict(exists=archive.exists(), bytes=archive.stat().st_size if archive.exists() else None)
     if archive.exists():
         try:
             left["pictures"] = run.reads.archive(archive)["frames"]
-        except Exception as unread:  # An archive that was cut short may not read: said, not held.
+        except Exception as unread:  # An archive that does not read is said, and fails below.
             left["unread"] = str(unread)[:200]
     # What the run left where a run works, and in the game's state, that was not there before it.
     left["work"] = sorted(listed(work) - worked)[:40]
@@ -2471,26 +2494,25 @@ def save_in_the_turn(run):
                 errors=said(log, "ERROR")[:4], masks=masks_made(log), pairs=len(said(log, "HSTREAM_AMD_FRAME ")),
                 last=COMPLETE.findall(text), rotation=game.rotation(), to=to, pending=game.pending(),
                 corners=game.corners(), claimed=game.claimed(), archive=left)
-    assert taken >= len(steps) - 1, ("a Save at the page asked for in the turn", "stopped at step", told, text[-5000:])
-    assert saved["answer"][0] != 200 and OUTPUT_CHANGED in saved["answer"][1], (
+    assert saved.get("answer") and saved["answer"][0] != 200 and OUTPUT_CHANGED in saved["answer"][1], (
         "The selector's answer to a Save at the page asked for in the turn", told, text[-5000:])
-    assert code == status and taken == len(steps) - 1, (
+    assert code == 0 and taken == len(steps), (
         "a Save at the page asked for in the turn", "the run's end", told, text[-5000:])
-    ended = [line for line in said(log, error) if OUTPUT_CHANGED in line]
-    assert ended, ("the cropper's error with the selector's sentence", told, text[-3000:])
-    assert not COMPLETE.search(text), ("A run that a refused Save ended said a last record", told)
+    log = run.played(result, steps, "a Save at the page asked for in the turn")
+    not_saved(log, OUTPUT_CHANGED, "a Save at the page asked for in the turn", told)
+    played = last_record(log, "a Save at the page asked for in the turn")
     assert game.rotation() == to and game.corners() is None and not game.pending(), (
         "the game behind a Save at the page asked for in the turn", told)
     assert (game.state / "game-operation.yaml").read_bytes() == claim, (
-        "The run a refused Save ended changed the desktop's claim on the game")
-    # The archive the run was writing: its file is there, under the name the line gave it, and does not read.
-    assert left["exists"] and left["bytes"], ("The run a refused Save ended left no archive's file", told)
-    assert "unread" in left, ("The archive of a run a refused Save ended reads", told)
+        "The run behind a refused Save changed the desktop's claim on the game")
+    # The archive the run was writing: whole, under the name the line gave it, a picture for each pair.
+    assert left["exists"] and "unread" not in left, ("The archive of a run behind a refused Save does not read", told)
+    assert left["pictures"] == played, (
+        "The archive of a run behind a refused Save does not hold a picture for each pair", played, told)
     # A later launch of the game, its board hidden, a second: it plays. Nothing the run left refuses it.
     later = run.launch(run.live(seconds=1))
-    assert COMPLETE.search(later), ("A launch behind the run a refused Save ended", later[-3000:])
-    return dict(save=saved["answer"], ended=ended[0][:200], status=code, archive=left, masks=masks_made(log),
-                pairs=told["pairs"], later="plays")
+    assert COMPLETE.search(later), ("A launch behind the run of a refused Save", later[-3000:])
+    return dict(save=saved["answer"], frames=played, archive=left, masks=masks_made(log), later="plays")
 
 
 def reading_option(run):

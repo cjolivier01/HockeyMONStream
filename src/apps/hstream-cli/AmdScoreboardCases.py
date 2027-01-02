@@ -163,6 +163,9 @@ UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the 
               "disabled.")
 BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
 SNAPSHOT_CHANGED = "Stitched snapshot changed while the scoreboard selector was open"
+# What a run says behind a Save its selector refused because the game changed under the page, ahead of the
+# selector's sentence: the selection was not made, and the run goes on as behind a Cancel.
+NOT_SAVED = "Scoreboard selection not saved: "
 # What the application's configurator says of a scoreboard's scale that is not positive.
 SCALE = "Scoreboard scale must be finite and positive"
 # What a timed run says when its position has stood for a minute and it ends itself.
@@ -207,9 +210,6 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  of a scoreboard's settings there and plays (`plays`). The application's start-up opens the
 #                  line, and its configurator ends the launch once the game is claimed, with its status and
 #                  its sentence (`ends`, with the status)
-#   save_refused   the status of a run whose Save the selector refused, and how the run names the cropper
-#                  with the selector's sentence: the launcher's own line, the application's error of the
-#                  element
 #   unattended     a launch that would end at its first picture behind the claim: a layout in use on a game
 #                  without corners with nobody to ask, and a bind host the selector turns down. The launcher
 #                  plays to that picture and ends there (`first-picture`, with its status); the application
@@ -302,7 +302,7 @@ ANSWERS = {
         first=1, seek="HSTREAM_SEEK status=failed generation=%d reason=scoreboard-selection\n", setting="refused",
         stale_overlay=("refuses", 1, "belongs to another stitched output"), zeros_overlay="off",
         hidden_scale=("plays",),
-        save_refused=(1, "hstream-cli:"), unattended=("first-picture", 1), at_launch=True, stop_counted=True,
+        unattended=("first-picture", 1), at_launch=True, stop_counted=True,
         timeline=False,
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
         remade=[], completion=[], kept=False,
@@ -316,7 +316,6 @@ ANSWERS = {
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         setting="waits", stale_overlay=("plays",), zeros_overlay="game", hidden_scale=("ends", 3),
-        save_refused=(13, "ERROR from playcropper0:"),
         unattended=("claim", 78), at_launch=False, stop_counted=False, timeline=True,
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
         remade=["Destroy pipeline", "Recreate pipeline"], completion=["rink-mask"], kept=True,
@@ -338,12 +337,11 @@ ANSWERS = {
 
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
 # of its own; a look at a capture; the time every picture ahead of the page has been drawn in; and how long a
-# setting is watched to stay unanswered. The most a launch may take, and the most a run takes to end once
-# its cropper has refused the operator's answer. And how long a page behind a calibration stands open where an
-# operator answers at a person's pace: past the sixty seconds the application's watch gives a timed run that
-# says no progress. A stand-in's test gives its own.
-Pace = namedtuple("Pace", "hold look settle wait patience ends stands", defaults=(90.0,))
-PACE = Pace(hold=32.0, look=2.0, settle=1.0, wait=5.0, patience=900, ends=30.0)
+# setting is watched to stay unanswered. The most a launch may take. And how long a page behind a
+# calibration stands open where an operator answers at a person's pace: past the sixty seconds the
+# application's watch gives a timed run that says no progress. A stand-in's test gives its own.
+Pace = namedtuple("Pace", "hold look settle wait patience stands", defaults=(90.0,))
+PACE = Pace(hold=32.0, look=2.0, settle=1.0, wait=5.0, patience=900)
 
 # How a run's files are read, where a stand-in's test gives readers of its own: an archive's pictures, their
 # size, and that it is whole; which board each picture of an archive shows, among archives of the same pairs
@@ -1555,9 +1553,38 @@ def wait_at_end_case(context, name):
     return dict(frames=len(times))
 
 
+def refused_in_words(case, refusal):
+    """The page's answer to a Save under a snapshot that changed: refused, in the selector's sentence."""
+    code, body = refusal["save"]
+    assert code == 500 and SNAPSHOT_CHANGED in body.decode(errors="replace"), (
+        case.name, "the page took corners for a snapshot that changed, or did not say why", code, body[:300])
+
+
+def unsaved(case, run):
+    """What a run says behind a Save its selector refused because the game changed under the page. The
+    selection was not made: the run says so once, with the selector's sentence, and then what it says behind
+    a Cancel, that it keeps its previous selection; its cropper fails with nothing, nothing is read back as
+    a selection, and the page is not asked for again."""
+    name = case.name
+    log = [line for _, line in run.log]
+    told = [index for index, line in enumerate(log) if NOT_SAVED in line]
+    assert len(told) == 1 and SNAPSHOT_CHANGED in log[told[0]], (
+        name, "the run did not say once that the selection was not saved, with the selector's sentence",
+        [log[index].strip() for index in told], text_of(run)[-2000:])
+    kept = [index for index, line in enumerate(log) if cancelled(line)]
+    assert len(kept) == 1 and kept[0] > told[0], (
+        name, "the cropper did not go on behind the refusal as behind a Cancel", kept, told)
+    failed = [line.strip() for line in log if "playcropper0" in line and SNAPSHOT_CHANGED in line]
+    assert not failed, (name, "the cropper failed with the selector's sentence", failed[:2])
+    assert sum(1 for line in log if PAGE(line)) == 1, (name, "a selection that was not saved was asked for again")
+    assert not any(loaded(line) for line in log), (name, "a refused Save was read back as a selection")
+
+
 def save_refused_case(context, name):
-    """A Save the selector refuses, because the snapshot changed under the page, ends the run with the
-    selector's sentence, said of the cropper as each program says it, and saves nothing."""
+    """A Save the selector refuses, because the snapshot changed under the page, is a selection that was not
+    made, as a cancelled one is. The page answers with the selector's sentence; the run says that the
+    selection was not saved, with that sentence, and plays on to its end without a scoreboard; it saves
+    nothing and does not ask again."""
     case = Case(context, name)
     wall = case.wall()
     case.set_corners(None)
@@ -1570,53 +1597,44 @@ def save_refused_case(context, name):
         os.utime(case.state / "s.png", ns=(now, now))
         refusal["save"] = ask(found, "/save", points=wall)
 
-    run = case.launch(case.line("FAKE", "20"), [(PAGE, stale)])
-    status, names = context.answers["save_refused"]
-    case.ended(run, status, 1)
-    assert refusal["save"][0] == 500, (name, "the page took corners for a snapshot that changed", refusal)
-    failed = [line.strip() for _, line in run.log if SNAPSHOT_CHANGED in line and line.startswith(names)]
-    assert failed and all("playcropper0" in line for line in failed), (
-        name, "the run did not end with the cropper's refusal", text_of(run)[-2000:])
+    run = case.launch(case.line("FAKE", "0.5"), [(PAGE, stale), (cancelled, None)])
+    refused_in_words(case, refusal)
+    times = case.held(run, 2)
+    unsaved(case, run)
     assert case.corners() is None, (name, case.corners())
     case.close(artifacts=("s.png",))
-    return dict(failed=failed[0][:200])
+    return dict(frames=len(times))
 
 
 def save_refused_archive_case(context, name):
     """A Save the selector refuses at a first picture's page, in a run that writes an archive and nothing
-    else. No picture has left the cropper, and its refusal ends its work there. The run ends with the
-    selector's sentence, said of the cropper as each program says it, within the time a run takes to end
-    behind such a refusal; it saves nothing, says no pair and leaves no archive."""
-    case = Case(context, name)
+    else. The run plays on to its end: its archive holds a picture for every pair it says, whole, and none of
+    them shows a board; it saves nothing and does not ask again."""
+    case, reads = Case(context, name), context.reads
     wall = case.wall()
     case.set_corners(None)
     refusal = {}
 
     def stale(process, found):
-        began = time.monotonic()
         code, body = ask(found, "/initial")
         assert code == 200, (name, "the page's draft", code, body[:200])
         now = time.time_ns()
         os.utime(case.state / "s.png", ns=(now, now))
         refusal["save"] = ask(found, "/save", points=wall)
-        refusal["took"] = time.monotonic() - began
 
     path = case.directory / "refused.mp4"
-    run = case.launch(case.line("ENCODE_FILE", "20", output(path)), [(PAGE, stale)])
-    status, names = context.answers["save_refused"]
-    case.ended(run, status, 1)
-    assert refusal["save"][0] == 500, (name, "the page took corners for a snapshot that changed", refusal)
-    failed = [line.strip() for _, line in run.log if SNAPSHOT_CHANGED in line and line.startswith(names)]
-    assert failed and all("playcropper0" in line for line in failed), (
-        name, "the run did not end with the cropper's refusal", text_of(run)[-2000:])
-    behind = run.log[-1][0] - run.taken[0][0] - refusal["took"]
-    assert behind < context.pace.ends, (
-        name, "the run did not end behind its cropper's refusal in time", round(behind, 1), context.pace.ends)
-    assert not pairs_of(run.log), (name, "a pair behind a refused selection", pairs_of(run.log)[:3])
-    assert not path.exists(), (name, "an archive of a run that says no pair")
+    run = case.launch(case.line("ENCODE_FILE", "0.5", output(path)), [(PAGE, stale), (cancelled, None)])
+    refused_in_words(case, refusal)
+    played = len(case.held(run, 2))
+    unsaved(case, run)
+    assert path.exists(), (name, "no archive of a run that played on behind a refused Save", text_of(run)[-2000:])
+    states = reads.shown(path, {"none": case.reference("off", "0.5"), "wall": case.reference("wall", "0.5", wall)})
+    assert len(states) == played, (name, "the archive's pictures and the run's pairs", len(states), played)
+    assert states == ["none"] * played, (name, "a board behind a Save that was refused", states)
+    reads.whole(path, played)
     assert case.corners() is None, (name, case.corners())
     case.close(artifacts=("s.png",))
-    return dict(failed=failed[0][:200], behind_the_refusal=round(behind, 2))
+    return dict(frames=played)
 
 
 def detached_case(context, name):

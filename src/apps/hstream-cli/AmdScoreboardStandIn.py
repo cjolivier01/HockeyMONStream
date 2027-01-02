@@ -577,6 +577,9 @@ class Run:
             message = "Review the corners, then save the selection."
         return dict(message=message, points=points)
 
+    # The selector's sentence for a Save it refuses, which its page answers with.
+    save_refusal = SNAPSHOT_CHANGED
+
     def take(self, points):
         """The page's Save: refused where the snapshot is no longer the one the page opened on."""
         if self.snapshot.stat().st_mtime_ns != self.opened_on and self.fault != "save_taken_stale":
@@ -625,9 +628,15 @@ class Run:
         answer, page, self.page = self.page.answer, self.page, None
         page.close()
         if answer == ("refused",):
-            if self.fault == "refusal_ends_late":
-                time.sleep(self.told.get("late", 3.0))
-            self.fail(SNAPSHOT_CHANGED)
+            if self.fault == "refusal_ends_run":
+                # A faulty program's cropper fails with the selector's sentence, and its run ends with it.
+                self.fail(SNAPSHOT_CHANGED)
+            # A Save refused because the game changed under the page is a selection that was not made: the
+            # selector says so with its sentence, and the cropper goes on as behind a Cancel.
+            if self.fault != "refusal_unsaid":
+                sys.stderr.write("Scoreboard selection not saved: %s\n" % SNAPSHOT_CHANGED)
+                sys.stderr.flush()
+            say("Scoreboard selection cancelled; keeping previous selection\n")
         if answer == ("save",):
             say("Loaded scoreboard perspective polygon from config reload\n")
             if self.fault != "no_commit_record":

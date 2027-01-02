@@ -22,17 +22,15 @@ import tempfile
 import AmdScoreboardCases as cases
 
 RATE = Fraction(60000, 1001)
-# The stand-in's recording: the first pair a little after the start, and a pair every 3 ms. `late` is how long
-# a program whose fault is to end late behind a refusal takes: twice the time the cases give one here.
-RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pace": 0.003, "late": 2.0}
+# The stand-in's recording: the first pair a little after the start, and a pair every 3 ms.
+RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pace": 0.003}
 START = "3"
 CANVAS = (1200, 400)
-# The operator's long look is a third of a second here, a run that has stopped answering is known in two, and
-# a run ends behind its cropper's refusal within one.
-PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30, ends=1.0, stands=0.6)
+# The operator's long look is a third of a second here, and a run that has stopped answering is known in two.
+PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30, stands=0.6)
 # The patience of a play that is to run out of it: several times what a program without a fault takes of
 # the same case, so that a play is refused for its fault and not for a slow host.
-STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8, ends=1.0, stands=0.6)
+STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8, stands=0.6)
 
 GAME = """game:
   videos:
@@ -370,12 +368,23 @@ def main():
                 ("status", "stop_page_archive", True, ("the status",)),
                 ("end_runs_out", "wait_at_end", False, ("the status",)),
                 ("end_runs_out", "wait_at_end", True, ("the status",)),
-                ("save_taken_stale", "save_refused", False, ("the status",)),
-                ("save_taken_stale", "save_refused", True, ("the status",)),
-                ("save_taken_stale", "save_refused_archive", False, ("the status",)),
-                ("save_taken_stale", "save_refused_archive", True, ("the status",)),
-                ("refusal_ends_late", "save_refused_archive", False, ("did not end behind its cropper's refusal",)),
-                ("refusal_ends_late", "save_refused_archive", True, ("did not end behind its cropper's refusal",)),
+                # A Save the selector refuses because the game changed under its page: a selection that was
+                # not made. The run plays on; one whose cropper fails with the selector's sentence, as either
+                # program's did before, ends with its status.
+                ("save_taken_stale", "save_refused", False, ("the page took corners for a snapshot that changed",)),
+                ("save_taken_stale", "save_refused", True, ("the page took corners for a snapshot that changed",)),
+                ("save_taken_stale", "save_refused_archive", False,
+                 ("the page took corners for a snapshot that changed",)),
+                ("save_taken_stale", "save_refused_archive", True,
+                 ("the page took corners for a snapshot that changed",)),
+                ("refusal_ends_run", "save_refused", False, ("the status",)),
+                ("refusal_ends_run", "save_refused", True, ("the status",)),
+                ("refusal_ends_run", "save_refused_archive", False, ("the status",)),
+                ("refusal_ends_run", "save_refused_archive", True, ("the status",)),
+                ("refusal_unsaid", "save_refused", False, ("did not say once that the selection was not saved",)),
+                ("refusal_unsaid", "save_refused", True, ("did not say once that the selection was not saved",)),
+                ("refusal_unsaid", "save_refused_archive", True,
+                 ("did not say once that the selection was not saved",)),
                 ("claim_left", "save_refused_archive", True, ("claimed",)),
                 ("request_twice_answered", "request_at_launch", True, ("the request's answer",)),
                 ("late_input", "request_at_launch", False, ("a request before the first picture",)),

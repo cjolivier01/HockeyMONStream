@@ -765,30 +765,34 @@ class Playback:
                          "  %s/?token=%s\n" % (self.page.origin, self.page.token))
         sys.stderr.flush()
 
+    # A faulty program that writes, with the mask it makes behind a Save its selector refused, the record of
+    # the rotation that mask was made for.
+    records_mask = False
+
     def close_page(self):
-        """The page's answer. A Save the selector refused ends the run by the cropper's error: its status."""
+        """The page's answer. A Save the selector refused because the game changed under its page is a
+        selection that was not made: the run says so with the selector's sentence and goes on as behind a
+        Cancel. A faulty program's cropper fails with that sentence, which ends its run: its status."""
         answer, page, self.page = self.page.answer, self.page, None
         page.close()
         self.closed_a_page = True
-        if answer == ("refused",) and self.fault == "refusal_plays_on":
-            # A faulty program plays on behind a Save its selector refused.
-            say("Scoreboard selection cancelled; keeping previous selection")
-            return None
-        if answer == ("refused",) or (answer == ("cancel",) and self.fault == "cancel_ends"):
-            say("ERROR from playcropper0: " + (getattr(self, "save_refusal", None) or OUTPUT_CHANGED))
-            if self.job is not None and self.fault != "refused_ends_unturned":
+        refusal = getattr(self, "save_refusal", None) or OUTPUT_CHANGED
+        if (answer == ("refused",) and self.fault == "refusal_ends_run") or (
+                answer == ("cancel",) and self.fault == "cancel_ends"):
+            say("ERROR from playcropper0: " + refusal)
+            if self.job is not None:
                 # On its way out the run makes and publishes the mask of the epoch its stitcher was given.
                 self.begin_job()
                 time.sleep(max(0.0, self.finishes - time.monotonic()))
                 self.finish_job()
-                if self.fault == "refused_end_records":
-                    # A faulty program writes, with that mask, the record of the rotation it was made for:
-                    # its next launch at that rotation plays the mask and makes none.
-                    game = self.saved.read()
-                    game.setdefault("stitching", {})["generated_field_mask_post_stitch_rotate_degrees"] = self.given[0]
-                    self.saved.write(game)
             self.cut_archives_short()
             return 13
+        if answer == ("refused",):
+            if self.fault != "refusal_unsaid":
+                say("Scoreboard selection not saved: " + refusal)
+            say("Scoreboard selection cancelled; keeping previous selection")
+            self.records_mask = self.fault == "refused_end_records"
+            return None
         if answer == ("save",):
             say("Loaded scoreboard perspective polygon from config reload")
             # The corners are reported for the stitched output the run is on, with every line of its name.
@@ -888,6 +892,9 @@ class Playback:
             self.untoned = None
         if self.fault == "rotation_saved":
             game.setdefault("stitching", {})["post_stitch_rotate_degrees"] = angle
+        if self.records_mask:
+            # Its next launch at that rotation plays the mask and makes none.
+            game.setdefault("stitching", {})["generated_field_mask_post_stitch_rotate_degrees"] = angle
         self.saved.write(game)
         self.masks += 1
         if not (self.fault == "one_mask" and self.masks > 1):
@@ -1284,13 +1291,10 @@ class Playback:
 
     def cut_archives_short(self):
         """A run that an error ended while it wrote an archive. The application leaves the archive's file as
-        far as it was written, under the name the line gave it: there, and not whole, so nothing reads it. A
-        faulty one finishes the file, or leaves none. The launcher leaves no file under an archive's name."""
+        far as it was written, under the name the line gave it: there, and not whole, so nothing reads it.
+        The launcher leaves no file under an archive's name."""
         launch = self.launch
-        if not self.application or self.fault == "refused_leaves_no_archive":
-            return
-        if self.fault == "refused_finishes_archive":
-            self.write_outputs()
+        if not self.application:
             return
         for sink, key in (("ENCODE_FILE", "video_out.output_video_path"),
                           ("ENCODE_STITCHED_FILE", "pipeline.sink5.output-file")):

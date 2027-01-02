@@ -1098,8 +1098,8 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
     open is the cropper's afterwards, and the placement command moves the board.
 
     `scoreboard_faults` is what goes wrong around the selector. On the streaming runner: an aborted run says
-    that it was aborted, and a run whose selection the selector refuses, because the snapshot changed under the
-    page, ends with the cropper's refusal; neither reports the camera source's interrupted wait. A cropper
+    that it was aborted, and a run whose Save the selector refuses, because the snapshot changed under the
+    page, says that it was not saved and plays on; neither reports the camera source's interrupted wait. A cropper
     setting sent over and over from the launch of a game without corners is refused by name until the page is
     open, and an abort then ends the run. With a selection asked for before that first picture, and declined,
     the first picture's own page follows, and the setting is refused by name across both. A detached run of
@@ -1463,10 +1463,14 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
             case, "an aborted run's status", aborted)
         assert not any(interrupted in line for line in log), (case, "an aborted run reported its source's wait")
 
-        # A selection the selector refuses fails the cropper while the graph stands still behind it. The run
-        # ends with the cropper's refusal: the snapshot the page opened on is no longer the game's.
+        # A Save the selector refuses, because the snapshot the page opened on is no longer the game's, is a
+        # selection that was not made. The page answers with the selector's sentence; the run says that the
+        # selection was not saved, with that sentence, then what it says behind a Cancel, and plays on without
+        # a scoreboard to its Stop: its cropper fails with nothing, and nothing is saved.
         clear_scoreboard_corners(config)
         refusal = {}
+        changed = "Stitched snapshot changed while the scoreboard selector was open"
+        kept = "Scoreboard selection cancelled; keeping previous selection"
 
         def stale(found):
             code, body = selector(found, "/initial")
@@ -1475,13 +1479,21 @@ def scoreboard_selection_case(cli, game, start, directory, case, streaming):
             os.utime(state / "s.png", ns=(now, now))
             refusal["save"] = selector(found, "/save", points=wall)
 
-        log = play("FAKE", "20", [(page, stale)], expected=1, quiet=60)
-        failed = said(log)
-        assert refusal["save"][0] == 500, (case, "the page took corners for a snapshot that changed", refusal)
-        assert len(failed) == 1 and "playcropper0" in failed[0] and (
-            "Stitched snapshot changed while the scoreboard selector was open" in failed[0]), (
-                case, "the run did not end with the cropper's refusal", failed)
-        assert not any(interrupted in line for line in log), (case, "a failed run reported its source's wait")
+        played = frames(10)
+        log = play("FAKE", "20", [(page, stale), (lambda line: kept in line, None), (played, "q")], quiet=60)
+        assert refusal["save"][0] == 500 and changed in refusal["save"][1].decode(errors="replace"), (
+            case, "the page took corners for a snapshot that changed, or did not say why", refusal)
+        assert not said(log), (case, "a run behind a refused Save failed", said(log))
+        unsaved = [index for index, line in enumerate(log) if "Scoreboard selection not saved: " in line]
+        assert len(unsaved) == 1 and changed in log[unsaved[0]], (
+            case, "the run did not say once that the selection was not saved, with the selector's sentence",
+            [log[index].strip() for index in unsaved])
+        went_on = [index for index, line in enumerate(log) if kept in line]
+        assert len(went_on) == 1 and went_on[0] > unsaved[0], (
+            case, "the cropper did not go on behind the refusal as behind a Cancel", went_on, unsaved)
+        assert sum(1 for line in log if page(line)) == 1, (case, "a selection that was not saved was asked for again")
+        assert not any(interrupted in line for line in log), (
+            case, "a run behind a refused Save reported its source's wait")
         assert scoreboard_corners(config) is None, (case, scoreboard_corners(config))
 
         # A game without corners is asked for them at its first picture, and the run knows that from its
