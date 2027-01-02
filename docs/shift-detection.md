@@ -66,6 +66,16 @@ and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`), as 
 Started by itself, `hstream-shifts-scan GAME ...` is the command: the same words, the same lines under the
 tool's name, the same statuses.
 
+The program has a second command. `hstream-shifts stills` cuts a grid of one player's shifts out of an
+archive's key pictures (`docs/shift-videos.md`, "A grid of stills"), which takes the decoder as a scan
+does, so it runs here and not in the tool (`Stills.cpp`). The tool starts the program for it in the same
+way, with one word before the command's own: `--stills`. The program takes that word as its first and no
+other way: no scan takes it, so a game directory of any name, `stills` too, is still a scan's first word.
+Everything above holds for it: where the program is looked for, what it is handed, how a stop reaches it,
+what its end makes of the command. Started by itself, `hstream-shifts-scan --stills GAME --player
+SIDE:NUMBER` is that command. It loads no model: a grid needs the decoder and, to scale, draw and write
+pictures, three libraries of OpenCV, which the program names beside its others.
+
 A package installs the two in one directory, `/opt/hstream/bin`, and names the tool alone in `/usr/bin`: the
 tool finds the program from there whichever name started it (`docs/shift-videos.md`, "Installed from a
 package").
@@ -77,7 +87,10 @@ too: `detect` then ends with status 130 before it suggests or solves (`docs/shif
 shifts"). `solve` and `roster --suggest` read an evidence file and start no program.
 
 On the desktop this page's figures were taken on, the tool names nine shared libraries as needed and the
-system's loader maps 18 objects to start it, in 2 ms; for the program it maps 131, in 19 to 21 ms. On the
+system's loader maps 18 objects to start it, in 2 ms; for the program it mapped 131, in 19 to 21 ms, before
+the program made grids, and maps 146 with the three libraries of OpenCV, in about 20 ms, holding 39 MB where
+it held 31. (With all of the OpenCV libraries the build links elsewhere, the ones that read video among them,
+it mapped 187 objects, took 96 ms and held 286 MB before its first line: the program names the three.) On the
 Jetson the board's libavcodec starts a thread when it is loaded, and a process that may start no thread
 ends there before its first line: with the scan in a program of its own, the tool starts in such a process
 too.
@@ -1995,6 +2008,9 @@ names the evidence and the roster and places the list.
   stitched canvas and in the archive's picture, in whole pixels. It is what a person is shown to see why the shift
   is his. A look of an instant that has no Program camera has no place in the picture and is passed over,
   and no shift has a look where the evidence does not state the picture's size. An inferred shift has none.
+  A candidate has one by the same rule, of the looks that count for its reads, inside its own seconds: most
+  of what a person is shown for review is candidates, and a candidate without a picture can only be watched.
+  In one game 116 of 405 candidates had a read, and each of those has its look; the other 289 have none.
 - **A side's report** (`teams.home`, `teams.away`): what told the side's sweaters from the other's (the
   colour learnt in this game, or the roster alone), how many of its numbers were read at all, the mean chest
   colour of the looks the colour model puts on its side, the numbers found beyond the roster with the looks

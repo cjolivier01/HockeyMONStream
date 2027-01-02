@@ -1,7 +1,7 @@
 # Shift videos
 
 A shift video shows one player's shifts of a game, one after the other. This
-document describes what exists of that, as ten commands of one tool:
+document describes what exists of that, as eleven commands of one tool:
 
 - `hstream-shifts cut` copies time ranges out of a published archive into one
   new MP4.
@@ -29,6 +29,10 @@ document describes what exists of that, as ten commands of one tool:
   program, and then solves it, in the tool.
   `docs/shift-detection.md` describes what a scan and a solve do, how well,
   and what they get wrong.
+- `hstream-shifts stills` writes one picture of a player: a crop for each of
+  his shifts where his number was read, side by side, so that the shift that
+  shows somebody else stands out. It reads pictures as a scan does, and runs
+  in the scan's program.
 
 ## From a finished run to a player's video
 
@@ -96,7 +100,12 @@ reading the evidence took 0.0 s, the solve 0.2 s; peak memory 80.9 MB
 $ hstream-shifts list ~/Videos/game-a
 $ hstream-shifts list ~/Videos/game-a --review 20
 $ hstream-shifts list ~/Videos/game-a --player home:17
+$ hstream-shifts stills ~/Videos/game-a --player home:17
 ```
+
+The last writes one picture of the player, a crop for each of his shifts
+("A grid of stills"): whoever a shift shows instead of him is seen at a
+glance.
 
 **5. Say what is wrong.** A shift that is not his, a candidate that is, a
 stretch he was on the ice ("Correct a list"). A number that did not play, or
@@ -977,7 +986,8 @@ name and passes over members it does not know.
 | `play_source`, `play`, `periods` | where the play came from; the stretches of play as `[start_ms, end_ms]`; the periods as `number`, `start_ms`, `end_ms` |
 | `players` | for each player `side`, `number`, `role` (`goalie`; a skater has none), `shifts` and `candidates` |
 | `players[].shifts[]` | `start_ms`, `end_ms`, `confidence`, `inferred`, and where a source gives them `reads`, `votes`, `posterior` and `best_look`, the surest read inside the shift |
-| `players[].candidates[]` | `start_ms`, `end_ms`, `decoder`, `confidence`, `reads`, `posterior`; at most 256 a player |
+| `players[].candidates[]` | `start_ms`, `end_ms`, `decoder`, `confidence`, `reads`, `posterior`, and `best_look` where the candidate has a read: the surest read inside it, as a shift has its own; at most 256 a player |
+| `best_look` | of a shift or a candidate: `time_ms`, the game time of the read; `sample_id`, the run's sample, which is the picture before it in the list's archive counted from one; `box`, the player's box on the stitched canvas, and `archive_box`, the same box in the pixels of the list's own archive, each as left, top, width, height; `text`, the digits read; `confidence` |
 | `unnamed` | time on the ice nobody was named for: a `side`, or a `number` both sides wear, with `start_ms`, `end_ms`, `reads` and `slots` |
 | `off_roster` | numbers read often that no roster holds: `number`, `side`, `reads` |
 | `warnings` | at most 64 lines a program wrote, 256 characters each |
@@ -1453,7 +1463,9 @@ wait for; and a video that is stopped gives up no more than that.
 One thing to keep out of `GAME/shifts`: a PNG named exactly as a video beside
 it, with `.png` for `.mp4`. A cleaning step of the Python stitcher removes
 such a picture. `video` writes none, and it counts any entry that carries a
-version, a picture too, when it picks the next one.
+version, a picture too, when it picks the next one. `stills` writes its
+grids there under a name no video has, and refuses a name of a person's own
+that is a video's beside it ("A grid of stills").
 
 ### The sidecar
 
@@ -2480,12 +2492,228 @@ held no play; twenty drawn at random held three wrong ones. Of its 411
 candidates 92 were right, 193 wrong, and 126 held no play; of the twenty shown
 first, eight were right, against four or five in twenty drawn at random.
 
+## A grid of stills
+
+```
+hstream-shifts stills GAME --player SIDE:NUMBER [--shifts NAME | --run N]
+    [--out FILE.png] [--game-id ID] [--no-wait] [--follow-stdin]
+```
+
+`stills` writes one picture of one player: a crop for each of his shifts,
+cut out of the archive where his number was read, side by side and numbered
+as `list` numbers them. A shift that shows somebody else stands out on it.
+
+That is the one way a confident wrong name is found. A review of the unsure
+shifts ("What to look at first") does not show a shift that is wrong and
+sure: another player's number misread, one digit of two, a number both sides
+wear. On a grid it is the one crop whose number, or whose sweater, is not
+the others'. The grid is also how two players without a readable number
+are told apart: each shows as himself.
+
+```
+$ hstream-shifts stills ~/Videos/game-a --player home:17
+HSTREAM_SHIFTS stage=stills player=home:17 done=0 total=24
+HSTREAM_SHIFTS stage=stills player=home:17 done=24 total=24
+wrote /home/me/Videos/game-a/shifts/game-a-shifts-home-17-program_4k-3-stills-v1.png: home:17 in the list shifts-3: 18 shifts and 19 candidates; 24 reads; without a look: 13 no read of the number
+the grid is 1482x2486 pixels, 2442481 bytes, cut out of game-a-program_4k_output-with-audio-3.mp4
+```
+
+**The picture shows players, and the players of most games here are
+children.** A grid is written where the person who makes it says, by default
+beside the player's videos, and nowhere else. It is never put into a
+repository, a pull request, an issue or a test: every picture in this
+repository's tests is drawn by the test that uses it.
+
+### What a cell shows
+
+The grid's first line says whose it is and of which list, `home:17
+shifts-3`. Under it the grid has a cell for each of the player's shifts, in
+the list's order and under the list's numbers, the shifts a person dropped
+among them; then a cell for each of his candidates that nobody has answered,
+`c1`, `c2` and so on as `list --player` names them.
+
+A detection keeps, for each shift and each candidate that a read of the
+player's number supports, the surest of those reads (`best_look`, "The
+document"): a picture of the archive and the player's box in it. A cell
+shows that box with a quarter of its larger side around it, so the stick,
+the skates and who stands beside him are in the picture, and the box itself
+outlined. Under the picture stand the cell's name, what became of the shift
+where it is not as it was found (`dropped`, `confirmed`, `added`, `edited`),
+the read's position in the archive, which is what a player shows while the
+archive plays, the digits that were read, and how sure the reader was:
+`5  12:34  17 .99`.
+
+What the corrections made of the list is what the grid shows, as everywhere
+("A game's corrections"):
+
+- A shift shows the surest read the list holds of the player at a time
+  inside the shift as it stands now, whichever of the list's shifts or
+  candidates it was found for. Two shifts a person joined show the surer of
+  their two reads; a candidate a person confirmed is a shift, and shows the
+  candidate's read.
+- A shift a person dropped keeps its cell and its picture, in a red frame:
+  it is what he looked at.
+- **A place.** A shift that was given to the player (`correct --give`) was
+  found for somebody else, and the read the list kept there is of the other's
+  number. The cell shows that picture all the same: it is who the person said
+  this player is. It is marked as no read of his: the box and a frame around
+  the picture are amber where a read's box is green, and the line under it
+  says `place, read SIDE:NUMBER`. The rule is: a shift that stands and has no
+  read of its own shows the surest read the list holds of another player, at
+  a time inside the shift that the player's `on` statements speak for and
+  that the other's `off` statements cover. A player whose sweater shows no
+  number, `u1`, has no read at all, and his grid is made of such places.
+
+A cell without a picture says why, in the picture's place:
+
+| The cell says | Because |
+| --- | --- |
+| `no read of the number` | no read of his number supports the shift, which is a guess, or the candidate |
+| `read outside the picture` | it has reads, and none of them at a moment the archive's picture has a place for |
+| `its look was cut away` | a person took the time of its read out of the shift |
+| `added by hand` | a person added the shift, and the list found nothing there |
+| `imported: no look` | the list is an import's, which holds no reads |
+
+A shift no read supports is looked at in a review file ("Correct a list"),
+which shows its whole length.
+
+### Which pictures are read
+
+A read names a picture of the archive the run was scanned from, and its box
+is in that archive's pixels. So `stills` reads the list's own archive, the
+file `source.archive` names, and no other archive of the run will do: the
+command has no `--archive` and no `--route`. The file has to be the one the
+list knew, by its size, by its number of pictures and by their size;
+otherwise the command says which differs and that it is another file. Each
+read's picture is one key picture, decoded alone, as the scan decoded it.
+
+A player with no picture at all gets no grid: the command says how many
+shifts and candidates he has and why none has a picture, and ends with
+status 65. That is every player of an imported list, a goalie, and a player
+the reader never read.
+
+### The grid's shape
+
+The baseline's `shifts.stills` holds the shape, and no value has a fallback
+in the program:
+
+| Key | Shipped | What it is |
+| --- | --- | --- |
+| `columns` | 6 | the cells a row holds at most; a grid of fewer cells is as wide as its cells |
+| `cell_width`, `cell_height` | 240, 320 | a cell's picture, in pixels. In a 4K copy a skater's box is about 100 by 210 pixels, which such a cell shows with its margin at about the archive's own scale |
+| `caption_height` | 24 | the strip under a cell's picture, and the strip at the grid's top that says whose grid it is and of which list |
+| `gap` | 6 | the pixels between two cells and around the grid |
+| `margin` | 0.25 | how much more than the read's box a crop shows on each side, as a share of the box's larger side |
+| `around_seconds` | 5 | how far before and after a shift its key pictures are offered to whoever steps through them ("For developers") |
+
+With these a grid is 1,482 pixels wide and each row of cells 350 high: the
+grid of a player with 18 shifts and 19 candidates is 1,482 by 2,486. A crop
+is not stretched: the region around the box is widened or heightened to the
+cell's shape. At the picture's edge the region is moved inside the picture,
+so the box is then off the cell's middle.
+
+### Where a grid is written
+
+```
+GAME/shifts/
+  game-a-shifts-home-17-program_4k-3-stills-v1.png
+  game-a-shifts-home-17-program_4k-3-stills-v2.png
+```
+
+The name is the name of the player's video with `stills` where a review
+file has `review`, and `.png` ("Where a video is written and what it is
+called"): no video has that name, and a grid's versions are its own. A
+grid is never replaced: making one again writes the next version, and an
+earlier one stays until its owner removes it.
+
+It is written as a video is. The command looks whether an operation owns the
+game, takes the game's shift lock, looks again, writes the grid whole under
+`_hockeymon/shifts/work/`, synchronizes it and gives it its name only then,
+under the first version no entry of `GAME/shifts` has. A `stills` that is
+stopped or killed before that leaves no grid, and what it left where it
+staged the next shift command removes. `GAME/shifts` has to be a directory
+of the game itself. The game's inventory does not list the grid, as it
+lists no video ("What leaves the videos alone"); it is refreshed once,
+because the command took the lock and staged under the game's private
+state.
+
+`--out FILE.png` writes the grid to a file of the person's choosing instead,
+inside the game or outside it, without the lock, and never over a file that
+is there. For a file inside the game the command first looks whether an
+operation owns the game, as for its own name; for a file elsewhere it does
+not. Refused by name, before a picture is read:
+
+- a name that does not end in `.png`;
+- a file under `GAME/_hockeymon`, which holds what the game keeps;
+- a name that is a video's beside it but for its ending (`.mp4`, `.mkv`,
+  `.m4v`, `.mov`, `.avi`): a cleaning step of the Python stitcher removes
+  the picture that is named as a video, with that video's extracted frames.
+
+### What it costs
+
+Measured on one desktop, on one game's 4K copy (HEVC, 13.5 GB) and a
+detected list of 344 shifts and 405 candidates, each grid made once:
+
+| Player | Cells | With a picture | Grid | From a local disk | From a network share | Peak memory |
+| --- | --- | --- | --- | --- | --- | --- |
+| a two-digit number the reader read well | 18 shifts, 19 candidates | 24: every shift, 6 candidates | 1482x2486, 2.4 MB | 1.3 s | 1.9 s | 201 MB |
+| the number the reader was weakest on | 16 shifts, 18 candidates | 11: 10 shifts, 1 candidate | 1482x2136, 1.3 MB | 0.7 s | 1.1 s | 205 MB |
+| a one-digit number | 14 shifts, 13 candidates | 18: 12 shifts, 6 candidates | 1482x1786, 2.0 MB | 1.0 s | 1.6 s | 206 MB |
+| one shift, given to a player without a number | 1 shift | 1, a place | 252x386, 0.1 MB | 0.1 s | | 133 MB |
+
+A grid reads the archive's index and one key picture a cell, and nothing
+else of the file: afterwards the host held 10 to 13 MB of the 13.5 GB in
+memory. That is about 0.05 s a picture from a local disk, the drawing and
+the PNG counted. The share's times are with nothing of the file in
+the host's memory beforehand; what the file server held of it was not
+measured. The memory is one 4K picture decoded at a time, whatever the
+number of cells.
+
+### Stopping it and what it returns
+
+`stills` stops as the other commands do, on SIGINT, SIGTERM and, with
+`--follow-stdin`, on a line `q` or `quit` and at the end of its input. A stop
+is looked for before each picture and before the grid gets its name: a
+stopped `stills` says `stopped; no grid was written` and leaves none.
+
+| Exit status | Meaning, for `stills` |
+| --- | --- |
+| 0 | the grid is written, and the command said where |
+| 1 | it failed: a file could not be read or written; a step failed after the grid had its name, and the line says that the file is left as it is; the grid is written and the inventory could not be refreshed; or the grid is written and what the command prints of it could not be |
+| 64 | the command line is not one the tool takes |
+| 65 | refused by name: a player none of whose shifts and candidates has a picture; an archive that is another file than the list knew; a read whose picture the archive does not have; corrections that were made on another clock than the list's; an `--out` that exists, is no `.png`, lies under `_hockeymon` or is named as a video beside it; a `GAME/shifts` that is a link or no directory; a game directory whose name gives a file no name |
+| 69 | not there: the game directory, a list, a player the list does not hold, the list's archive, the directory of `--out`; the program `hstream-shifts-scan` beside the tool; and on a build that decodes no picture in software, the decoder |
+| 75 | try again later: an operation owns the game, its admission stayed busy, or `--no-wait` met another shift command's lock |
+| 78 | a key of the baseline's `shifts.stills` or `shifts.correct` is missing or malformed, said by its name, or `workflow.poll_interval_ms` is |
+| 130 | it was stopped: no grid was written, unless the stop came while the command said where the grid is |
+
+### What it cannot do
+
+- **A shift nobody read.** In the game measured above 15 of the 344 shifts
+  and 289 of the 405 candidates have no read of the number, and so no
+  picture: the grid of the player the reader was weakest on has 11 pictures
+  in 34 cells. The review file shows a shift without a read.
+- **One picture a shift**: the read the reader was surest of, which is not
+  always the clearest picture of the player, and it is the box that says
+  who is meant: a teammate can stand nearer the cell's middle than the
+  player himself.
+- **The Jetson.** Its libavcodec decodes on hardware alone, and a grid is
+  made on a desktop: `stills` ends there with status 69 before it opens
+  anything, as `scan` does. A game's home is shared, so the grid of a game a
+  Jetson recorded is made on a desktop that sees it.
+- **A run whose 4K copy is H.264.** A scan does not take such a copy today
+  (`docs/shift-detection.md`), so no list has reads in one.
+- **An imported list**, which has no reads.
+- **Another archive.** The grid is of the archive that was scanned; the
+  master's sharper picture is not used.
+- **No names.** The grid says a side and a number, as every file here.
+
 ## Building it
 
 The tool needs neither a GPU nor Qt. It builds for both GPU backends and on
-the Jetson, where `scan` does not run and `detect` ends as its scan does: a
-scan needs a software decoder, which the Jetson's libavcodec lacks, and says
-so.
+the Jetson, where `scan` and `stills` do not run and `detect` ends as its
+scan does: reading a picture needs a software decoder, which the Jetson's
+libavcodec lacks, and each says so.
 
 ```
 make hstream-shifts
@@ -2497,16 +2725,17 @@ neither a decoder nor a model's runtime. The scan itself is
 `hstream-shifts-scan`, which needs both; `hstream-shifts scan` starts it from
 beside the tool's own file and ends with its status, and `detect` starts it
 the same way for its scan
-(`docs/shift-detection.md`, "A program of its own").
+(`docs/shift-detection.md`, "A program of its own"). `stills` reads pictures
+too and is that program's second command, started the same way.
 `make hstream-shifts` builds the two into one directory, and whoever copies
-the tool elsewhere copies both: without the second, `scan` and `detect` end
-with status 69 and name the file that is missing, and the other commands
-work.
+the tool elsewhere copies both: without the second, `scan`, `detect` and
+`stills` end with status 69 and name the file that is missing, and the other
+commands work.
 
 On an AMD host, for which no package is made,
 `make perf-rocm` builds both with the rest. `import`, `video`, `correct`, `scan`,
-`solve`, `detect`, `sheet`, a `roster` that changes something or suggests, and
-`list`, but for its chapters, read the
+`solve`, `detect`, `sheet`, `stills`, a `roster` that changes something or
+suggests, and `list`, but for its chapters, read the
 bundled `configs/baseline.yaml`, which a build in a checkout finds by itself.
 `scan` also needs the number reader's model, a file of 96 MB that the first
 scan fetches into `~/.hstream/models` (`docs/shift-detection.md`, "How the
@@ -2528,8 +2757,9 @@ An installed tool does what a built one does:
   finds by itself.
 - The scan's program loads the package's own ONNX Runtime, from
   `/opt/hstream/lib`, and the system's libavcodec, libavutil and libswscale,
-  which the package depends on. On the Jetson the decoder is the board's, so
-  `scan` and `detect` end there as they do from a build.
+  which the package depends on, and for `stills` the system's OpenCV, which
+  the package's other programs use. On the Jetson the decoder is the board's,
+  so `scan`, `detect` and `stills` end there as they do from a build.
 - The number reader's model is not in the package. A user's first scan
   fetches it into that user's `~/.hstream/models`, as a scan from a build
   does.
@@ -2593,9 +2823,9 @@ holds the same rules on every host by where each range begins and ends.
   and `PlanSheet` turns what differs, by value, into statements, which it
   then applies through `EffectiveShifts` itself and puts right until each
   player has the time his rows give him. It reads no file and no clock.
-- `ShiftSettings` resolves the baseline's `shifts.video`, `shifts.correct`
-  and `shifts.review` blocks, each key refused by its name where it is missing
-  or malformed.
+- `ShiftSettings` resolves the baseline's `shifts.video`, `shifts.correct`,
+  `shifts.review` and `shifts.stills` blocks, each key refused by its name
+  where it is missing or malformed.
 - `ShiftCorrections` is the corrections document: its reader, its rules, the
   rule of a competing save, the comparison of two clocks, and the edits a
   correcting command makes to the document's tree (`AppendAction`,
@@ -2618,6 +2848,26 @@ holds the same rules on every host by where each range begins and ends.
   pictures a cut can begin on, and stages, cuts and publishes the video with
   its sidecar. It also lists a game's videos by their sidecars and says
   whether a cut made now would write one again as it is (`IsCurrentCut`).
+- `ShiftStills` makes the pictures of a player's shifts, for the command, for
+  a window and for a job, in four steps a caller takes one at a time.
+  `PlanStills` says which look each cell shows, or why it shows none, from
+  the list, the corrections and what `EffectiveShifts` gave; it is pure and
+  reads no file. `ReadStillCrops` reads each look's key picture and cuts the
+  cell's region out of it, a picture shared by two cells once and one
+  picture in memory at a time, asking before each whether it is to stop:
+  about 0.05 s a picture of a 4K copy on a desktop. `KeyPicturesAround` lists the
+  archive's key pictures from `around_seconds` before a shift to as long
+  after it, from the index alone, and `ReadKeyPicture` reads one of them
+  whole, scaled to a longest side, with the look's box where it is the look's
+  own picture: what a person steps through when one still is not enough.
+  `DrawStillGrid` and `EncodeStillPng` make the grid. The pictures come
+  through `StillPictures`, which `OpenStillPictures` gives over the
+  key-frame reader and a test over pictures it draws. `CheckStillArchive`
+  holds an archive to the list's own, and `CheckStillDecoder` says, before
+  anything is opened, whether this build decodes at all. The library is a
+  target of its own, `//src/libs/shifts:stills`: it links the key-frame
+  reader and three libraries of OpenCV, and nothing links it but what makes
+  pictures.
 
 `src/libs/recording/PublishedArchives.{h,cpp}` reads a game's published
 archives without Qt: the grammar of an archive's name, the sidecar, the list
@@ -2660,7 +2910,31 @@ scan's made-up run, where the host can scan it: without a roster, with one,
 with the run and the game's id it hands to its scan, with what it can
 meet once the scan is done, and stopped while the real program scans; on a
 build that decodes no picture it holds `detect` to the scan's refusal.
-`Sheet.cpp` has `sheet` and what
+`Stills.cpp` has `stills`, in the scan's program: the command's words and
+statuses over the library's four steps, and the grid's way into the game.
+`//src/apps/hstream-shifts:shifts_stills_tool_test` (`ShiftsStillsToolTest.py`,
+with its games and helpers from `ShiftsToolTest.py`) runs the built tool for
+it: on an archive the host's ffmpeg encodes from pictures the test draws and
+a list written by hand, it reads each grid back pixel by pixel (the cells'
+places, the boxes' colours, the drawn player inside his box), and holds the
+default name and its versions, `--out` and what it refuses, a shift that was
+given through the real `correct --give`, the lock, an owner, a stop before
+the grid has its name, each exit status, and, with a library preloaded that
+answers for a libavcodec without a decoder, the refusal of a build that
+decodes nothing, before anything is opened. On a host whose ffmpeg encodes
+no H.264 or whose build decodes none it says `SKIPPED` for the cases that
+read pictures. The library's `shift_stills_test` needs no encoder: its
+pictures are drawn by formula behind `StillPictures` and its archive is
+written by hand, so every case runs on every host: which look a cell shows
+for each kind of shift and of correction, a place, each reason for no
+picture, the region at each edge of a picture, a stop between two pictures,
+the grid's size for one cell, a full row and a full row and one, a drawn
+grid's pixels at the ground, in each cell, on a read's and a place's box
+and on the frames, what each caption says, the PNG read back, an archive
+that is not the list's in each way, and the grid's names. `shift_stills_no_decoder_test` is the same
+cases in a program whose libavcodec lists no decoder, for the two refusals a
+build without a software decoder gives. `shift_still_settings_test` holds
+the `shifts.stills` keys. `Sheet.cpp` has `sheet` and what
 `correct --sheet` asks of a sheet: the file read, and its statements as the
 one correction `Correct.cpp` then shows, or saves as it saves a verb's.
 `//src/apps/hstream-shifts:shifts_sheet_tool_test` (`ShiftsSheetToolTest.py`,

@@ -13,7 +13,7 @@ The application does not delete those historical files.
 game/
   original recordings or cam1/, cam2/, ...
   published MP4s, telemetry databases, portable archive sidecars
-  shifts/                players' shift videos and sheets of shifts, which the inventory does not list
+  shifts/                players' shift videos, sheets of shifts and grids of stills, which the inventory does not list
   _hockeymon/
     manifest.json
     .manifest.lock
@@ -517,6 +517,30 @@ sheet is not kept. So the command refuses to write one directly into the
 game directory or anywhere under `_hockeymon`, also where `--out` names the
 place. Its name ends in `-v<digits>.csv`, which is no run's number and no
 name the sweep of superseded exports takes (`find_obsolete_mp4s_test`).
+
+`hstream-shifts stills` writes a third kind of file there, a grid of
+stills: one PNG of one player, a crop for each of his shifts
+(`shifts/ShiftStills.*`, `docs/shift-videos.md`, "A grid of stills"):
+
+```text
+<game>/shifts/
+  <game>-shifts-home-17-program_4k-3-stills-v1.png
+```
+
+The name is a player's video's with the form `stills`, which no video has,
+and `.png`. A grid is written as a video is: under the shift lock, staged
+as `_hockeymon/shifts/work/stills.png`, synchronized, and hard-linked into
+`<game>/shifts/` under a version no entry there has, without replacing a
+file. Nothing registers it, for a video's reason, and the command refreshes
+the inventory once for what it touched of the private state. **The picture
+shows players, who in most games here are children: it is written there or
+where its maker names a file, never under `_hockeymon`, and it belongs in no
+repository.** One rule is the directory's and not the inventory's: no PNG
+under a game directory may be named as a video beside it but for its ending,
+because a cleaning step of the Python stitcher removes such a picture with
+the video's extracted frames. A grid's own name is never one, and the
+command refuses a name of a person's choosing that is (`shift_stills_test`,
+`find_obsolete_mp4s_test`).
 
 ## A staged game's input links and a calibration's own record
 
