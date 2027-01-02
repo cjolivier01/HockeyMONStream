@@ -24,12 +24,13 @@
 namespace hm::shifts {
 
 // One progress line: `HSTREAM_SHIFTS stage=STAGE[ player=SIDE:NUMBER] done=N total=M[ seconds=S]`. `done` of
-// `total` is what the stage counts: bytes for a copy, instants or samples for a scan, steps for a solve.
+// `total` is what the stage counts: bytes for a copy, instants or samples for a scan, steps for a solve,
+// pictures for a grid of stills.
 struct ProgressLine {
   // What is being done: a small letter, then up to 31 small letters, digits, `_` and `-`. The commands say
   // telemetry, scan, solve, video, cut, publish, discard and stills.
   std::string stage;
-  // Whose video, where the line is of one player's.
+  // Whose video or grid of stills, where the line is of one player's.
   std::optional<PlayerKey> player;
   uint64_t done = 0, total = 0;
   // How long the step has lasted, in whole seconds, where the line says so: a step that has nothing to count
