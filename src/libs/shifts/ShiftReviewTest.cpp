@@ -169,6 +169,52 @@ void WhichShifts() {
       ForReview(shift, all, ReviewSettings{0, 1}), "A shift without a read is for review also where a video takes it");
 }
 
+void WhichAnswered() {
+  // What a person has answered: a shift he dropped, added, confirmed or lengthened.
+  struct Row {
+    const char* what;
+    ShiftState state;
+    int64_t said_on_ms;
+    bool answered;
+  };
+  const Row rows[] = {
+      {"A detection's shift nobody spoke of", ShiftState::kDetected, 0, false},
+      {"An import's", ShiftState::kImported, 0, false},
+      {"A dropped shift", ShiftState::kDropped, 0, true},
+      {"An added one", ShiftState::kAdded, 60000, true},
+      {"A confirmed one", ShiftState::kConfirmed, 60000, true},
+      {"A shift a person lengthened", ShiftState::kEdited, 1000, true},
+      {"By a millisecond too", ShiftState::kEdited, 1, true},
+      {"A shift that was only cut is as it was found", ShiftState::kEdited, 0, false},
+  };
+  for (const Row& row : rows) {
+    EffectiveShift shift;
+    shift.state = row.state;
+    shift.said_on_ms = row.said_on_ms;
+    expect(Answered(shift) == row.answered, row.what);
+  }
+  // Whatever a detection said of it, an answered shift is not shown for review.
+  for (const ShiftState state :
+       {ShiftState::kDetected,
+        ShiftState::kImported,
+        ShiftState::kAdded,
+        ShiftState::kConfirmed,
+        ShiftState::kEdited,
+        ShiftState::kDropped})
+    for (const bool inferred : {false, true})
+      for (const double confidence : {0.0, 0.79, 1.0})
+        for (const int64_t said_on_ms : {int64_t{0}, int64_t{1}}) {
+          EffectiveShift shift;
+          shift.state = state;
+          shift.inferred = inferred;
+          shift.confidence = confidence;
+          shift.said_on_ms = said_on_ms;
+          expect(
+              !Answered(shift) || !ForReview(shift, Video(), kReview),
+              std::string("an answered shift is not for review: ") + ShiftStateName(state));
+        }
+}
+
 std::string Open(const Player& listed, const EffectivePlayer& player) {
   std::string text;
   for (const NumberedCandidate& open : OpenCandidates(listed, player))
@@ -457,6 +503,7 @@ void Same() {
 
 int main() {
   WhichShifts();
+  WhichAnswered();
   Candidates();
   Orders();
   Summaries();

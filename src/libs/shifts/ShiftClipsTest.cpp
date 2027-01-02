@@ -474,6 +474,73 @@ void Inclusion_() {
   expect(!InPlayersVideo(shift, video), "A dropped shift is in no video");
 }
 
+// Why a video leaves a shift out: a value for each state, and never another answer than `InPlayersVideo`'s.
+void Reasons() {
+  same(LeftOutName(LeftOut::kInVideo), "", "a shift the video holds has no reason");
+  same(LeftOutName(LeftOut::kDropped), "dropped", "a dropped shift");
+  same(LeftOutName(LeftOut::kNoRead), "no-read", "a shift without a read");
+  same(LeftOutName(LeftOut::kUnsure), "unsure", "an unsure shift");
+
+  const VideoSettings video = Video();
+  const auto why = [&](ShiftState state, double confidence, bool inferred, int64_t said_on_ms = 0) {
+    EffectiveShift shift;
+    shift.state = state;
+    shift.confidence = confidence;
+    shift.inferred = inferred;
+    shift.said_on_ms = said_on_ms;
+    return std::string(LeftOutName(WhyLeftOut(shift, video)));
+  };
+  for (const ShiftState found : {ShiftState::kDetected, ShiftState::kImported}) {
+    same(why(found, 0.5, false), "", "a shift at the least confidence is in the video");
+    same(why(found, 0.499, false), "unsure", "one below it is left out as unsure");
+    same(why(found, 1, true), "no-read", "one without a read is left out for the read, however sure");
+    same(why(found, 0.1, true), "no-read", "one without a read that is unsure too is left out for the read");
+  }
+  for (const ShiftState spoken : {ShiftState::kAdded, ShiftState::kConfirmed}) {
+    same(why(spoken, 0, true), "", "a shift a person spoke for is in the video, whatever the detection said");
+  }
+  same(why(ShiftState::kEdited, 0, true, 1), "", "an edited shift with an on in it is in the video");
+  same(why(ShiftState::kEdited, 0.2, false), "unsure", "an edited shift without one goes by the detection's rule");
+  same(why(ShiftState::kEdited, 0.9, true), "no-read", "by its read as well");
+  same(why(ShiftState::kEdited, 0.9, false), "", "and is in the video where that rule takes it");
+  same(why(ShiftState::kDropped, 1, false, 60000), "dropped", "a dropped shift is dropped, whatever else it is");
+  same(why(ShiftState::kDropped, 0, true), "dropped", "also one that is unsure and has no read");
+
+  // A video that takes shifts without a read leaves none out for the read.
+  VideoSettings with_inferred = video;
+  with_inferred.include_inferred = true;
+  EffectiveShift guess;
+  guess.state = ShiftState::kDetected;
+  guess.inferred = true;
+  guess.confidence = 0.9;
+  expect(WhyLeftOut(guess, with_inferred) == LeftOut::kInVideo, "a sure guess is in a video that takes guesses");
+  guess.confidence = 0.2;
+  expect(WhyLeftOut(guess, with_inferred) == LeftOut::kUnsure, "an unsure guess is left out there as unsure");
+
+  // Every state, with and without a read, at every confidence around the least and with and without an `on`:
+  // the reason is none exactly where the video holds the shift.
+  for (const VideoSettings& settings : {video, with_inferred})
+    for (const ShiftState state :
+         {ShiftState::kDetected,
+          ShiftState::kImported,
+          ShiftState::kAdded,
+          ShiftState::kConfirmed,
+          ShiftState::kEdited,
+          ShiftState::kDropped})
+      for (const bool inferred : {false, true})
+        for (const double confidence : {0.0, 0.499, 0.5, 1.0})
+          for (const int64_t said_on_ms : {int64_t{0}, int64_t{1}}) {
+            EffectiveShift shift;
+            shift.state = state;
+            shift.confidence = confidence;
+            shift.inferred = inferred;
+            shift.said_on_ms = said_on_ms;
+            expect(
+                (WhyLeftOut(shift, settings) == LeftOut::kInVideo) == InPlayersVideo(shift, settings),
+                std::string("the reason and the inclusion agree for a shift that is ") + ShiftStateName(state));
+          }
+}
+
 void Titles() {
   ShiftList list =
       List({{100, 150}, {700, 760, 0.41}, {1300, 1360}, {2000, 2060}}, {{100, 150}, {700, 760}, {1300, 1360}});
@@ -707,6 +774,7 @@ int main() {
   Archive();
   ClipBounds();
   Inclusion_();
+  Reasons();
   Titles();
   ReviewFiles();
   Hash();

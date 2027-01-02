@@ -49,6 +49,22 @@ bool ForReview(const EffectiveShift& shift, const VideoSettings& video, const Re
   return !InPlayersVideo(shift, video) || shift.inferred || shift.confidence < review.below;
 }
 
+bool Answered(const EffectiveShift& shift) {
+  switch (shift.state) {
+    case ShiftState::kDropped:
+    case ShiftState::kAdded:
+    case ShiftState::kConfirmed:
+      return true;
+    case ShiftState::kEdited:
+      // A person who lengthened a shift has looked at it.
+      return shift.said_on_ms > 0;
+    case ShiftState::kDetected:
+    case ShiftState::kImported:
+      break;
+  }
+  return false;
+}
+
 std::vector<NumberedCandidate> OpenCandidates(const Player& listed, const EffectivePlayer& player) {
   // The time somebody has spoken of, or that a shift holds anyway.
   std::vector<Span> answered = player.off_time;

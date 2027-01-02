@@ -22,6 +22,11 @@ inline constexpr int kSkatersOnTheIce = 5;
 // leaves it out, it is less sure than `shifts.review.below`, or no read of the number supports it.
 bool ForReview(const EffectiveShift& shift, const VideoSettings& video, const ReviewSettings& review);
 
+// Whether a person has answered a shift: he dropped it, added it, confirmed it, or lengthened it with an `on`.
+// A shift that was only cut shorter is not answered: it is judged as it was found. An answered shift is never
+// for review.
+bool Answered(const EffectiveShift& shift);
+
 // A candidate of the list: what exactly one of a detector's decoders shows, and its vote therefore drops.
 // It is no shift. Its number is its place among the player's candidates in the list, from 1, written `c3`:
 // no statement moves it.

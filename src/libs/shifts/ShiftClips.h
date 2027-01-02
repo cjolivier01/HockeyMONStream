@@ -51,6 +51,15 @@ enum class Inclusion {
 // `minimum_confidence`. Never a dropped one.
 bool InPlayersVideo(const EffectiveShift& shift, const VideoSettings& settings);
 
+// Why a player's video does not hold a shift, for whatever shows a shift with the reason: nothing, since it
+// holds it; a person dropped it; no read of the number supports it, and a video takes no such shift; or it is
+// less sure than a video takes. A shift that no read supports and that is also less sure is left out for the
+// read. `WhyLeftOut` answers `kInVideo` exactly where `InPlayersVideo` answers yes.
+enum class LeftOut { kInVideo, kDropped, kNoRead, kUnsure };
+LeftOut WhyLeftOut(const EffectiveShift& shift, const VideoSettings& settings);
+// The reason as a document writes it: nothing for a shift the video holds, else dropped | no-read | unsure.
+const char* LeftOutName(LeftOut why);
+
 // The archive a video is cut from, on the game's clock.
 struct ArchiveTimes {
   int64_t start_ms = 0; // game time of the archive's position zero

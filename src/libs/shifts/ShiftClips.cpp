@@ -95,6 +95,31 @@ bool InPlayersVideo(const EffectiveShift& shift, const VideoSettings& settings) 
   return (settings.include_inferred || !shift.inferred) && shift.confidence >= settings.minimum_confidence;
 }
 
+LeftOut WhyLeftOut(const EffectiveShift& shift, const VideoSettings& settings) {
+  if (InPlayersVideo(shift, settings))
+    return LeftOut::kInVideo;
+  if (shift.state == ShiftState::kDropped)
+    return LeftOut::kDropped;
+  // What is left failed the last line of `InPlayersVideo`: a shift without a read where a video takes none,
+  // or one that is less sure than a video takes. The read is said first: a person can confirm either, and
+  // a shift no read supports is a guess however sure its number.
+  return !settings.include_inferred && shift.inferred ? LeftOut::kNoRead : LeftOut::kUnsure;
+}
+
+const char* LeftOutName(LeftOut why) {
+  switch (why) {
+    case LeftOut::kDropped:
+      return "dropped";
+    case LeftOut::kNoRead:
+      return "no-read";
+    case LeftOut::kUnsure:
+      return "unsure";
+    case LeftOut::kInVideo:
+      break;
+  }
+  return "";
+}
+
 ClipPlan PlanClips(
     const EffectivePlayer& player,
     const ShiftList& list,
