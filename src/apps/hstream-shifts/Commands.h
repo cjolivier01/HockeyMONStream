@@ -15,8 +15,8 @@
 
 // hstream-shifts, the command-line tool for shift videos. Each command is one source file; main.cpp
 // names them, and Commands.cpp reads what every command takes, watches for a stop and runs the command.
-// The tool is two programs: hstream-shifts, and hstream-shifts-scan, which is the `scan` command alone
-// (ScanMain.cpp) and is started by the tool.
+// The tool is two programs: hstream-shifts, and hstream-shifts-scan, which is the `scan` and the `stills`
+// commands (ScanMain.cpp) and is started by the tool.
 namespace hm::shifts_tool {
 
 // One table of exit statuses for every command, so that a caller can tell "try again" from "wrong".
@@ -152,7 +152,9 @@ int RunScanProgram(const std::vector<std::string>& arguments);
 // second one of the scan's program (ScanMain.cpp). `Stills` is the command, in that program; `RunStillsProgram`
 // is the tool's `stills`, which starts the program as `RunScanProgram` does, with `kStillsWord` before the
 // command's words: the program's first word then, which no scan takes, so that a game directory of any name
-// is still a scan's.
+// is still a scan's. A scan's words are handed to the program as they are, so `RunScanProgram` refuses the
+// word as the first of them, a UsageError in the words a scan has for an option it does not take: the tool's
+// `scan --stills ...` is no `stills`.
 inline constexpr char kStillsSynopsis[] =
     "stills GAME --player SIDE:NUMBER [--shifts NAME | --run N] [--out FILE.png] [--game-id ID]";
 inline constexpr char kStillsSummary[] =

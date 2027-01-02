@@ -268,8 +268,9 @@ cc_binary(
 # ffmpeg encodes from pictures drawn in the test and a list written by hand; the grid read back pixel by
 # pixel, its name and version, `--out`, a shift that was given, the lock, an owner, a stop, each exit status.
 # The command is the scan's program's, started through the tool. The cases that read pictures need this
-# host's ffmpeg to encode and this build to decode; where either cannot, the test says SKIPPED and holds what
-# `stills` refuses. A source of its own that takes its games and its helpers from ShiftsToolTest.py.
+# host's ffmpeg to encode and this build to decode; where either cannot, the test runs its case of the
+# command lines and says SKIPPED: every other case is left out there, the ones that read no picture among
+# them. A source of its own that takes its games and its helpers from ShiftsToolTest.py.
 py_test(
     name = "shifts_stills_tool_test",
     size = "medium",

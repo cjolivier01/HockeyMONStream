@@ -2519,8 +2519,10 @@ the grid is 1482x2486 pixels, 2442481 bytes, cut out of game-a-program_4k_output
 ```
 
 **The picture shows players, and the players of most games here are
-children.** A grid is written where the person who makes it says, by default
-beside the player's videos, and nowhere else. It is never put into a
+children.** Where a grid goes is for the person who makes it to say: by
+default beside the player's videos. On its way there it is staged under the
+game's private state, and has left when it has its name ("Where a grid is
+written" says what a command that is killed leaves). It is never put into a
 repository, a pull request, an issue or a test: every picture in this
 repository's tests is drawn by the test that uses it.
 
@@ -2628,14 +2630,18 @@ earlier one stays until its owner removes it.
 
 It is written as a video is. The command looks whether an operation owns the
 game, takes the game's shift lock, looks again, writes the grid whole under
-`_hockeymon/shifts/work/`, synchronizes it and gives it its name only then,
-under the first version no entry of `GAME/shifts` has. A `stills` that is
-stopped or killed before that leaves no grid, and what it left where it
-staged the next shift command removes. `GAME/shifts` has to be a directory
-of the game itself. The game's inventory does not list the grid, as it
-lists no video ("What leaves the videos alone"); it is refreshed once,
-because the command took the lock and staged under the game's private
-state.
+`_hockeymon/shifts/work/`, as `stills.png`, synchronizes it and gives it its
+name only then: its version is one more than the highest that any entry of
+`GAME/shifts` has under that name. The staged file is then removed. A
+`stills` that is stopped or killed before the name leaves no grid. One that
+is stopped leaves nothing staged either. One that is killed leaves
+`work/stills.png`, the picture or a part of it, until the next command that
+saves a list, the corrections or the roster, writes a player's video or
+writes a grid: each of those empties that directory first. `GAME/shifts`
+has to be a directory of the game itself. The game's inventory does not
+list the grid, as it lists no video ("What leaves the videos alone"); it is
+refreshed once, because the command took the lock and staged under the
+game's private state.
 
 `--out FILE.png` writes the grid to a file of the person's choosing instead,
 inside the game or outside it, without the lock, and never over a file that
@@ -2644,7 +2650,9 @@ operation owns the game, as for its own name; for a file elsewhere it does
 not. Refused by name, before a picture is read:
 
 - a name that does not end in `.png`;
-- a file under `GAME/_hockeymon`, which holds what the game keeps;
+- a file under `GAME/_hockeymon`, which holds what the game keeps, by
+  whatever path it is named: through `..`, through a link into it, and, where
+  `_hockeymon` is itself a link, in the directory that link leads to;
 - a name that is a video's beside it but for its ending (`.mp4`, `.mkv`,
   `.m4v`, `.mov`, `.avi`): a cleaning step of the Python stitcher removes
   the picture that is named as a video, with that video's extracted frames.
@@ -2698,9 +2706,11 @@ stopped `stills` says `stopped; no grid was written` and leaves none.
   who is meant: a teammate can stand nearer the cell's middle than the
   player himself.
 - **The Jetson.** Its libavcodec decodes on hardware alone, and a grid is
-  made on a desktop: `stills` ends there with status 69 before it opens
-  anything, as `scan` does. A game's home is shared, so the grid of a game a
-  Jetson recorded is made on a desktop that sees it.
+  made on a desktop: `stills` ends there with status 69, the status `scan`
+  ends with there, before it reads anything of the game; its command line
+  and the baseline are read first, and a fault of either is said instead. A
+  game's home is shared, so the grid of a game a Jetson recorded is made on
+  a desktop that sees it.
 - **A run whose 4K copy is H.264.** Such a copy's table lists too few of its
   key pictures for a scan, which refuses an archive that gives it fewer looks
   a second than it needs (`docs/shift-detection.md`, "What it refuses, and
@@ -2994,7 +3004,8 @@ with the run and the game's id it hands to its scan, with what it can
 meet once the scan is done, and stopped while the real program scans; on a
 build that decodes no picture it holds `detect` to the scan's refusal.
 `Stills.cpp` has `stills`, in the scan's program: the command's words and
-statuses over the library's four steps, and the grid's way into the game.
+statuses over three of the library's four steps (it steps through no key
+pictures), and the grid's way into the game.
 `//src/apps/hstream-shifts:shifts_stills_tool_test` (`ShiftsStillsToolTest.py`,
 with its games and helpers from `ShiftsToolTest.py`) runs the built tool for
 it: on an archive the host's ffmpeg encodes from pictures the test draws and
@@ -3002,11 +3013,13 @@ a list written by hand, it reads each grid back pixel by pixel (the cells'
 places, the boxes' colours, the drawn player inside his box), and holds the
 default name and its versions, `--out` and what it refuses, a shift that was
 given through the real `correct --give`, the lock, an owner, a stop before
-the grid has its name, each exit status, and, with a library preloaded that
-answers for a libavcodec without a decoder, the refusal of a build that
-decodes nothing, before anything is opened. On a host whose ffmpeg encodes
-no H.264 or whose build decodes none it says `SKIPPED` for the cases that
-read pictures. The library's `shift_stills_test` needs no encoder: its
+the grid has its name, each exit status, that the tool's `scan` takes no
+`--stills`, and, with a library preloaded that answers for a libavcodec
+without a decoder, the refusal of a build that decodes nothing: whatever
+the game is, and behind a baseline that lacks a key. On a host whose ffmpeg
+encodes no H.264 or whose build decodes none it runs its case of the command
+lines and says `SKIPPED`: every other case is left out there, the ones that
+read no picture among them. The library's `shift_stills_test` needs no encoder: its
 pictures are drawn by formula behind `StillPictures` and its archive is
 written by hand, so every case runs on every host: which look a cell shows
 for each kind of shift and of correction, a place, each reason for no

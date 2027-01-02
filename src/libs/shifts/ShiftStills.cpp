@@ -916,8 +916,8 @@ absl::StatusOr<std::filesystem::path> PublishGameStills(
     return status;
   }
 
-  // Published under the first version no entry of the directory has, without replacing a file: a name that
-  // appears meanwhile is passed over.
+  // Published under one more than the highest version an entry of the directory carries under this prefix,
+  // without replacing a file: a name that appears meanwhile is passed over.
   std::string name;
   int64_t version = HighestVersion(Entries(grids), prefix);
   for (int attempt = 0; name.empty(); ++attempt) {
@@ -954,9 +954,11 @@ absl::Status CheckStillsOutput(const std::filesystem::path& game, const std::fil
   const fs::path named = file.has_parent_path() ? file.parent_path() : fs::path(".");
   if (!fs::is_directory(named, error))
     return absl::NotFoundError(file.string() + " cannot be written: " + named.string() + " is not a directory");
-  // Under the game's private state every file is one the game keeps, and a picture of players is none.
+  // Under the game's private state every file is one the game keeps, and a picture of players is none. Both
+  // directories are taken where they lead: the file's through every link, and the private state too, which a
+  // game can hold as a link to a directory elsewhere.
   const fs::path directory = fs::weakly_canonical(named, error);
-  const fs::path state = fs::weakly_canonical(game, error) / "_hockeymon";
+  const fs::path state = fs::weakly_canonical(game / "_hockeymon", error);
   const fs::path relative = directory.lexically_relative(state);
   if (!relative.empty() && *relative.begin() != "..")
     return absl::InvalidArgumentError(

@@ -4,8 +4,12 @@
 // decoder: the command is a command of the program hstream-shifts-scan (ScanMain.cpp), which the tool starts
 // (ScanProgram.cpp). docs/shift-videos.md, "A grid of stills".
 //
-// The picture shows children. It is written where the person says: by default into GAME/shifts/, never into
-// the game's private state.
+// The picture shows children. Where it goes is the person's to say: by default GAME/shifts/, with --out the
+// file that names. On its way into GAME/shifts/ the grid is staged under the game's private state, as
+// `_hockeymon/shifts/work/stills.png`, and has left there when it has its name; a command that is killed in
+// between leaves the staged file until the next command that saves a list, the corrections or the roster,
+// writes a player's video or writes a grid, each of which empties that directory first. --out stages in the
+// directory of the file it names, and refuses a file under `_hockeymon`.
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -158,7 +162,8 @@ int Stills(const std::vector<std::string>& words) {
   }
   request.correct = *correct;
 
-  // Whether this build decodes pictures at all is known before anything is opened.
+  // Whether this build decodes pictures at all is asked before anything of the game is read: the command line
+  // and the baseline are read by then, and a fault of either is said first.
   if (const absl::Status decoder = shifts::CheckStillDecoder(); !decoder.ok())
     return Fail(decoder);
 

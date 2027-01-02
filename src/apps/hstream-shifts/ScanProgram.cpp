@@ -172,6 +172,12 @@ int RunProgram(
 } // namespace
 
 int RunScanProgram(const std::vector<std::string>& arguments) {
+  // A scan's words are the program's own, so the first of them is the program's first word where neither of
+  // the two switches stands before it, and the program reads `kStillsWord` there as its other command. No
+  // scan takes that word: it is refused here in the words the scan has for it in every other place, and no
+  // program is started.
+  if (!arguments.empty() && arguments[0] == kStillsWord)
+    throw UsageError{std::string("unknown option ") + kStillsWord};
   return RunProgram("scan", "the scan is a program of its own", {}, arguments);
 }
 

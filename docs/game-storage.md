@@ -531,16 +531,23 @@ The name is a player's video's with the form `stills`, which no video has,
 and `.png`. A grid is written as a video is: under the shift lock, staged
 as `_hockeymon/shifts/work/stills.png`, synchronized, and hard-linked into
 `<game>/shifts/` under a version no entry there has, without replacing a
-file. Nothing registers it, for a video's reason, and the command refreshes
-the inventory once for what it touched of the private state. **The picture
-shows players, who in most games here are children: it is written there or
-where its maker names a file, never under `_hockeymon`, and it belongs in no
-repository.** One rule is the directory's and not the inventory's: no PNG
-under a game directory may be named as a video beside it but for its ending,
-because a cleaning step of the Python stitcher removes such a picture with
-the video's extracted frames. A grid's own name is never one, and the
-command refuses a name of a person's choosing that is (`shift_stills_test`,
-`find_obsolete_mp4s_test`).
+file; the staged file is then removed. Nothing registers it, for a video's
+reason, and the command refreshes the inventory once for what it touched of
+the private state. **The picture shows players, who in most games here are
+children: its place is `<game>/shifts/` or the file its maker names, and it
+belongs in no repository.** Under `_hockeymon` it is only staged, and has
+left when it has its name: a command that is killed in between leaves
+`work/stills.png`, the picture or a part of it, until the next command that
+saves a list, the game's corrections or its roster, writes a player's video
+or writes a grid, each of which empties `work/` first. A file that `--out`
+names is staged in that file's own directory, and is refused under
+`_hockeymon`, also where `_hockeymon` is a link to a directory elsewhere.
+One rule is the directory's and not the inventory's: no PNG under a game
+directory may be named as a video beside it but for its ending, because a
+cleaning step of the Python stitcher removes such a picture with the video's
+extracted frames. A grid's own name is never one, and the command refuses a
+name of a person's choosing that is (`shift_stills_test`); the sweep of
+superseded exports takes no grid's name either (`find_obsolete_mp4s_test`).
 
 ## A staged game's input links and a calibration's own record
 

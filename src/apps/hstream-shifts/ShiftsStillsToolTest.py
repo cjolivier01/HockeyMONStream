@@ -13,10 +13,12 @@ what the inventory lists; each exit status the command can give; and a baseline 
 decoder: started through the tool and by the program itself, and refused by the program's name where the tool
 stands without it.
 
-A build whose libavcodec decodes no picture in software, the Jetson's, refuses `stills` before it opens
-anything. Where the build has a decoder, a library preloaded into the program stands in for such a
-libavcodec (NoSoftwareDecoderShim.c), and the refusal is held all the same. The cases that read pictures say
-SKIPPED on a build that decodes none, and on a host whose ffmpeg encodes no H.264.
+A build whose libavcodec decodes no picture in software, the Jetson's, refuses `stills` before it reads
+anything of the game, once its command line and the baseline are read. Where the build has a decoder, a
+library preloaded into the program stands in for such a libavcodec (NoSoftwareDecoderShim.c), and the refusal
+and its place behind the baseline are held all the same. On a build that decodes none, and on a host whose
+ffmpeg encodes no H.264, the test says SKIPPED once `usage` has run: every other case is left out there, the
+ones that read no picture among them. On such a build the refusal's own sentence is held before that.
 
 Every game, player and number is made up.
 """
@@ -369,6 +371,11 @@ def a_grid(made):
     result = made.run(game, "--player", "home:17", "--shifts", "imported-first")
     assert (result.returncode, said(result)) == (
         MISSING, ["hstream-shifts stills: the game has no list imported-first"]), result
+    # The command's words behind the tool's `scan` and the program's word are a scan's command line, which no
+    # scan takes: no grid is written for them (`usage` holds what is said).
+    result = made.games.run("scan", "--stills", game, "--player", "home:17")
+    assert (result.returncode, result.stdout) == (USAGE, ""), result
+    assert len(os.listdir(grids)) == 9, os.listdir(grids)
     return game
 
 
@@ -600,6 +607,15 @@ def usage(made):
     # A word of the tool's own goes to the command: the two switches every command takes.
     result = by_itself("--stills", "--no-wait", game, "--player", "home:31", "--follow-stdin")
     assert result.returncode in (MISSING, STOPPED) and said(result)[0].startswith("hstream-shifts stills: "), result
+    # The tool's own `scan` is no way to this command. A scan's words are handed to the program as they are,
+    # so the word as the first of them would be the program's first: the tool refuses it there in the words a
+    # scan has for an option it does not take, as the program does wherever else the word stands.
+    scan_usage = f"Usage: hstream-shifts {base.SCAN} [--no-wait] [--follow-stdin]\n"
+    for words in (("--stills", game, "--player", "home:31"), ("--stills",),
+                  ("--no-wait", "--stills", game, "--player", "home:31"), (game, "--stills")):
+        result = made.games.run("scan", *words)
+        assert (result.returncode, result.stdout) == (USAGE, ""), (words, result)
+        assert result.stderr == "hstream-shifts scan: unknown option --stills\n" + scan_usage, (words, result.stderr)
 
     # The tool without the program beside it: refused by the program's name, with the status of something
     # that is missing; its synopsis is still the tool's to print.
@@ -810,8 +826,9 @@ def configuration(made, game):
 
 
 def no_decoder(made, game):
-    """A build that decodes no picture in software refuses before it opens anything, as a scan does: a library
-    that stands in for the Jetson's libavcodec is preloaded into the program."""
+    """A build that decodes no picture in software refuses before it reads anything of the game, with the
+    status a scan ends with there: a library that stands in for the Jetson's libavcodec is preloaded into the
+    program."""
     assert NO_DECODER.is_file(), f"{NO_DECODER} is not built: the test's data names it"
     environment = {**made.games.environment(None), "LD_PRELOAD": str(NO_DECODER)}
     refusal = ("hstream-shifts stills: this build cannot decode an archive's pictures: libavcodec here has no "
@@ -827,6 +844,14 @@ def no_decoder(made, game):
     result = subprocess.run([str(made.games.tool), "stills", str(game)], env=environment, text=True,
                             capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
     assert result.returncode == USAGE, result
+    config = made.games.config(base.changed((made.games.shipped / "baseline.yaml").read_text(),
+                                            ("shifts", "stills", "columns"), None))
+    result = subprocess.run([str(made.games.tool), "stills", str(game), "--player", "home:17"],
+                            env={**environment, "HM_CONFIG_ROOT": str(config)}, text=True, capture_output=True,
+                            timeout=60, stdin=subprocess.DEVNULL)
+    assert (result.returncode, result.stdout) == (CONFIGURATION, ""), result
+    assert said(result) == ["hstream-shifts stills: shifts.stills.columns is missing (the baseline is "
+                            f"{config / 'baseline.yaml'})"], said(result)
 
 
 def main(tool, maker, baseline, schema):
@@ -839,7 +864,8 @@ def main(tool, maker, baseline, schema):
         assert made.program.is_file(), f"{made.program} is not built beside the tool: the tool's data names it"
         usage(made)
         # Whether this build decodes pictures in software at all: the Jetson's does not, and refuses by name
-        # before it opens anything. An x86-64 host's libavcodec has such a decoder: a refusal there is wrong.
+        # before it reads anything of a game. An x86-64 host's libavcodec has such a decoder: a refusal there is
+        # wrong.
         probe = made.run(root / "no-game", "--player", "home:17")
         if probe.returncode == MISSING and "this build cannot decode an archive's pictures" in probe.stderr:
             assert platform.machine() != "x86_64" and probe.stdout == "", (platform.machine(), probe)
@@ -847,12 +873,12 @@ def main(tool, maker, baseline, schema):
             assert line.startswith("hstream-shifts stills: this build cannot decode an archive's pictures: libavcodec "
                                    "here has no software decoder for H.264 or for HEVC (") and (
                                        line + "\n").endswith(")" + NOT_HERE), line
-            print("SKIPPED: this build decodes no picture in software, so `stills` refuses by name before it opens "
-                  "anything: the cases that read pictures did not run")
+            print("SKIPPED: this build decodes no picture in software, so `stills` refuses by name before it reads "
+                  "anything of a game: of the cases, `usage` alone ran")
             return
         if made.archive is None:
-            print("SKIPPED: this host's ffmpeg encodes no H.264 from the pictures the test draws: the cases that read "
-                  "pictures did not run")
+            print("SKIPPED: this host's ffmpeg encodes no H.264 from the pictures the test draws: of the cases, "
+                  "`usage` alone ran")
             return
         game = a_grid(made)
         other_players(made, game)

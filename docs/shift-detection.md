@@ -35,19 +35,22 @@ scan lists when it ends). The command is `src/apps/hstream-shifts/Scan.cpp`. Non
 
 A scan needs a software decoder for the archive's codec, and the Jetson's libavcodec has hardware decoders
 alone. There `scan` ends with status 69 before its pass over the telemetry, and says that a scan reads
-published files and runs on a desktop that holds the game. The tool's commands that scan nothing work there.
+published files and runs on a desktop that holds the game. The tool's commands that decode no picture work
+there. `stills` decodes pictures as a scan does, and ends with status 69 there too (`docs/shift-videos.md`,
+"A grid of stills").
 
 ### A program of its own
 
 `hstream-shifts scan` does not scan in the tool's own process. A scan decodes pictures and runs the number
-reader, and no other command needs the libraries that takes: libavcodec and ONNX Runtime, with what those
-load in turn. So the scan is a second program, `hstream-shifts-scan` (`ScanMain.cpp`), built with the tool
+reader, which takes libavcodec and ONNX Runtime, with what those load in turn. No other command needs the
+second, and of the others `stills` alone needs the first (below). So the scan is a second program,
+`hstream-shifts-scan` (`ScanMain.cpp`), built with the tool
 and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`), as `detect` does for its scan:
 
 - The tool looks for the program beside its own file, which it asks the system for. It does not search
   `PATH` and does not go by the directory it was started in. Where the program is not there, `scan` ends
-  with status 69 and names the file it looked for, and so does `detect`; every other command is what it
-  was.
+  with status 69 and names the file it looked for, and so do `detect` and `stills`; every other command is
+  what it was.
 - The program gets the command's words, with `--no-wait` and `--follow-stdin` as the command was given
   them, and the tool's standard input, output and error. Every line of a scan is the program's, and it is
   the program that reads the standard input under `--follow-stdin`.
@@ -71,10 +74,14 @@ archive's key pictures (`docs/shift-videos.md`, "A grid of stills"), which takes
 does, so it runs here and not in the tool (`Stills.cpp`). The tool starts the program for it in the same
 way, with one word before the command's own: `--stills`. The program takes that word as its first and no
 other way: no scan takes it, so a game directory of any name, `stills` too, is still a scan's first word.
-Everything above holds for it: where the program is looked for, what it is handed, how a stop reaches it,
-what its end makes of the command. Started by itself, `hstream-shifts-scan --stills GAME --player
+Everything above holds for `stills`: where the program is looked for, what it is handed, how a stop reaches
+it, what its end makes of the command. Started by itself, `hstream-shifts-scan --stills GAME --player
 SIDE:NUMBER` is that command. It loads no model: a grid needs the decoder and, to scale, draw and write
 pictures, three libraries of OpenCV, which the program names beside its others.
+
+The tool's `scan` is no second way to a grid. It hands its words to the program as they are, so a first word
+`--stills` would reach the program as its first. The tool refuses the word there itself, in the words the
+program has for it in every other place, `unknown option --stills` and status 64, and starts nothing.
 
 A package installs the two in one directory, `/opt/hstream/bin`, and names the tool alone in `/usr/bin`: the
 tool finds the program from there whichever name started it (`docs/shift-videos.md`, "Installed from a

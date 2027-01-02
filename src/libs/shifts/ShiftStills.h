@@ -33,7 +33,9 @@
 // on the CPU: the library that holds this is linked by who asks for pictures, and by nothing else.
 // docs/shift-videos.md, "A grid of stills".
 //
-// The pictures show children. Nothing here writes one anywhere but where its caller says.
+// The pictures show children. One function here writes a picture to a disk, `PublishGameStills`: the grid its
+// caller hands it, into the game its caller names, under the game's private state while it is staged and
+// under its name in GAME/shifts/ afterwards.
 namespace hm::shifts {
 
 // ---- Which look a shift has. Nothing here reads a file.
@@ -290,13 +292,16 @@ struct StillsPublication {
   // Called with the name the grid is about to get, before it gets it.
   std::function<void(const std::string& file_name)> before_publish;
 };
-// Writes a grid into GAME/shifts/ under the first version no entry there has, without replacing a file,
-// and answers its path. Under the game's shift lock, as a player's video is written: the game is asked for an
-// owner; what a dead command left under `_hockeymon/shifts/work/` is removed; the bytes are written there,
-// synchronized, and linked into GAME/shifts, which is made where it is not there and refused where it is a
-// symbolic link, no directory, or on another filesystem than the game's private state. Cancelled, and
-// nothing published, where it is stopped before that. A failure after the grid has its name says that it
-// stands and is left. Nothing is registered in the game's inventory: the caller refreshes it, as after a
+// Writes a grid into GAME/shifts/ under one more than the highest version an entry there carries under the
+// prefix (`HighestVersion`), without replacing a file, and answers its path. Under the game's shift lock, as
+// a player's video is written: the game is asked for an owner; what a dead command left under
+// `_hockeymon/shifts/work/` is removed; the bytes are written there as `stills.png`, synchronized, and linked
+// into GAME/shifts, which is made where it is not there and refused where it is a symbolic link, no
+// directory, or on another filesystem than the game's private state; the staged file is then removed. So a
+// grid stands under the private state while it is written, and a process that is killed meanwhile leaves it
+// there until the next command that opens `work/` under the lock. Cancelled, and nothing published or left
+// staged, where it is stopped before the grid has its name. A failure after the grid has its name says that
+// it stands and is left. Nothing is registered in the game's inventory: the caller refreshes it, as after a
 // video.
 absl::StatusOr<std::filesystem::path> PublishGameStills(
     const std::filesystem::path& game,
@@ -305,9 +310,11 @@ absl::StatusOr<std::filesystem::path> PublishGameStills(
     const StillsPublication& how);
 
 // Whether a picture may be written to a file a person names. InvalidArgument for a name that does not end in
-// `.png`; for a file in the game's private state, which holds what the game keeps; and for a name whose stem
-// is that of a video file beside it (`.mp4`, `.mkv`, `.m4v`, `.mov`, `.avi`): another program's cleaning of
-// a game directory removes the picture of a video's stem. NotFound for a directory that is not there.
+// `.png`; for a file in the game's private state, which holds what the game keeps, whatever path names it
+// (through `..`, through a link into it, and where the game's `_hockeymon` is itself a link, in the directory
+// that link leads to); and for a name whose stem is that of a video file beside it (`.mp4`, `.mkv`, `.m4v`,
+// `.mov`, `.avi`): another program's cleaning of a game directory removes the picture of a video's stem.
+// NotFound for a directory that is not there.
 absl::Status CheckStillsOutput(const std::filesystem::path& game, const std::filesystem::path& file);
 
 } // namespace hm::shifts

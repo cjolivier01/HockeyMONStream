@@ -267,6 +267,14 @@ void WhichLook() {
           {Maybe(500, 530, 2, LookAt(510000, 15301, 0.9))})});
   same(
       Cells(as_sure, {On("home:17", 500, 560)}), "1 confirmed 500-560 read 15301 0.90\n", "two looks that are as sure");
+  // The earlier one decides between two that are as sure, and between no others: the same two with the
+  // candidate's look the less sure show the shift's, which is the later one and the one the list holds first.
+  ShiftList less_sure = as_sure;
+  less_sure.players[0].candidates[0].best_look->confidence = 0.8;
+  same(
+      Cells(less_sure, {On("home:17", 500, 560)}),
+      "1 confirmed 500-560 read 16201 0.90\n",
+      "an earlier look that is less sure");
   same(Cells(list, {}, {"away", "9"}), "NOT_FOUND: the list holds no player away:9", "a player nobody speaks of");
 
   // What a statement makes of the first shift, whose look lies at second 20; the rest of the list stays.
@@ -460,11 +468,29 @@ void Places() {
   ShiftList unread = own;
   unread.players[0].shifts[0] = Found(500, 560);
   same(Cells(unread, all), "1 confirmed 500-560 place 16501 of home:29\n", "the surer of two places");
+  // The surer one, not the earlier and not the one the list holds last: here the two looks have changed
+  // players, so the surer is the later one and stands first in the list.
+  ShiftList surer_first = unread;
+  surer_first.players[1].shifts[0].best_look = LookAt(530000, 16501, 0.99, "23");
+  surer_first.players[2].shifts[0].best_look = LookAt(510000, 15301, 0.91, "29");
+  same(
+      Cells(surer_first, all),
+      "1 confirmed 500-560 place 16501 of home:23\n",
+      "the surer of two places, which the list holds first and which is the later one");
   // A dropped shift of his shows no place: nobody says he was there.
   same(
       Cells(unread, {Drop("home:23", 500, 560), On("home:17", 500, 560), Drop("home:17", 500, 560)}),
       "1 dropped 500-560 none: no read of the number\n",
       "a dropped shift has no place");
+  // Nor does it where a later `on` of his own stands inside it and is too short to take the drop back. At
+  // the other's look his last word is then an `on`, and the shift is dropped all the same: it shows no
+  // place, and the time the `on` covers is a shift of its own, which shows it.
+  same(
+      Cells(
+          unread,
+          {Drop("home:23", 500, 560), Drop("home:29", 500, 560), Drop("home:17", 500, 560), On("home:17", 525, 540)}),
+      "1 dropped 500-560 none: no read of the number\n2 confirmed 525-540 place 16501 of home:29\n",
+      "a dropped shift with an on inside it has no place");
 }
 
 void Imports() {
@@ -587,6 +613,10 @@ void Regions() {
   StillSettings tight = settings;
   tight.margin = 0;
   same(Region(StillCropRegion({100, 120, 20, 40}, 320, 240, tight)), "95,120 30x40", "no margin");
+  // A square box is wider than a cell's shape, three to four, and narrower than four to three: the side
+  // that lacks is the height, and the region keeps the whole width of the box and its margin.
+  same(Region(StillCropRegion({100, 100, 40, 40}, 320, 240, settings)), "80,67 80x107", "a square box");
+  same(Region(StillCropRegion({100, 100, 40, 40}, 320, 240, tight)), "100,93 40x53", "a square box, no margin");
   // At an edge the region is moved inside the picture: the box is then off its middle.
   same(Region(StillCropRegion({0, 0, 20, 40}, 320, 240, settings)), "0,0 60x80", "a box in the upper left corner");
   same(
@@ -1063,7 +1093,7 @@ void Grids() {
       "100000000 at most: smaller cells make one (shifts.stills.cell_width, shifts.stills.cell_height)",
       "a grid that is too large");
   huge.columns = 1;
-  // One column of such cells is 1,032 pixels wide: 92 rows are 99,531,240 pixels, and 93 are 100,612,776.
+  // One column of such cells is 1,032 pixels wide: 92 rows are 99,530,208 pixels, and 93 are 100,611,744.
   expect(StillGridShapeOf(92, huge).ok(), "A grid just under the most pixels");
   expect(!StillGridShapeOf(93, huge).ok(), "And one just over it");
 
@@ -1660,11 +1690,20 @@ void Published() {
       written.ok() && written->filename() == prefix + "-v5.png",
       "A grid after names that are taken: " + Said(written.status()));
   // A name that appears between the look at the directory and the link is passed over, and not replaced.
-  std::vector<std::string> tried;
+  // While the grid waits for its name it is staged under the game's private state: it is the one file of
+  // `work/` there, whole, and the directory of the players' files holds what it held before.
+  std::vector<std::string> tried, staged;
+  std::string held = Tree(grids);
   how.before_publish = [&](const std::string& name) {
     tried.push_back(name);
-    if (tried.size() == 1)
+    staged.push_back(
+        "work holds [" + Tree(state / "shifts" / "work") + "], which is [" +
+        Slurp(state / "shifts" / "work" / "stills.png") + "]; shifts " +
+        (Tree(grids) == held ? "is as it was" : "holds [" + Tree(grids) + "]"));
+    if (tried.size() == 1) {
       Spit(grids / name, "a grid that came first");
+      held = Tree(grids);
+    }
   };
   written = PublishGameStills(game, prefix, png, how);
   expect(
@@ -1672,6 +1711,12 @@ void Published() {
           tried == std::vector<std::string>({prefix + "-v6.png", prefix + "-v7.png"}),
       "A name that was taken meanwhile: " + Said(written.status()));
   same(Slurp(grids / (prefix + "-v6.png")), "a grid that came first", "the grid that came first is not replaced");
+  const std::string under_work = "work holds [stills.png], which is [" + png + "]; shifts is as it was";
+  same(
+      staged.size() == 2 ? staged[0] + "\n" + staged[1] : std::to_string(staged.size()) + " names were tried",
+      under_work + "\n" + under_work,
+      "where a grid is staged before each name it tries");
+  same(Tree(state / "shifts" / "work"), "", "and it has left there when it has its name");
   how.before_publish = nullptr;
   // A file that a command that died left where a grid is staged goes with the next one.
   Spit(state / "shifts" / "work" / "stills.png", "left by a command that died");
@@ -1801,6 +1846,29 @@ void Outputs() {
   // A directory whose name begins as the private state's is none of it.
   fs::create_directory(game / "_hockeymon2");
   same(check(game / "_hockeymon2" / "grid.png"), "OK", "a directory that is named nearly as the private state");
+  // A game whose private state is itself a link to a directory elsewhere: what lies in that directory lies in
+  // the game's private state, whether the link names it or the directory's own path does.
+  const fs::path linked = NewGame();
+  const fs::path led_to = linked.parent_path() / "state-elsewhere";
+  fs::create_directories(led_to / "shifts");
+  fs::create_directory_symlink(led_to, linked / "_hockeymon");
+  const std::string kept_there =
+      " lies in the game's private state, which holds what the game keeps: a grid of stills goes under " +
+      (linked / "shifts").string() + ", which is where it is written without --out, or outside the game";
+  for (const fs::path& file :
+       {linked / "_hockeymon" / "grid.png",
+        linked / "_hockeymon" / "shifts" / "grid.png",
+        led_to / "grid.png",
+        led_to / "shifts" / "grid.png"})
+    same(
+        Said(CheckStillsOutput(linked, file)),
+        "INVALID_ARGUMENT: " + file.string() + kept_there,
+        "a picture in a private state that is a link");
+  same(Said(CheckStillsOutput(linked, linked / "grid.png")), "OK", "a picture in the game whose state is a link");
+  same(
+      Said(CheckStillsOutput(linked, linked.parent_path() / "grid.png")),
+      "OK",
+      "a picture beside the directory that link leads to");
   // The stem of a video beside it, by each ending another program's cleaning takes for a video's, in small and
   // in capital letters.
   for (const char* video : {"clip.mp4", "clip.mkv", "clip.m4v", "clip.mov", "clip.avi", "clip.MP4", "clip.Mov"}) {
