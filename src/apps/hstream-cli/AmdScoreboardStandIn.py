@@ -577,6 +577,11 @@ class Run:
             message = "Review the corners, then save the selection."
         return dict(message=message, points=points)
 
+    # The selector's sentence for a Save it refuses, which its page answers with.
+    save_refusal = SNAPSHOT_CHANGED
+    # Whether the run's selector refused a Save: a faulty program's pictures and archive are then not the run's.
+    refused_a_save = False
+
     def take(self, points):
         """The page's Save: refused where the snapshot is no longer the one the page opened on."""
         if self.snapshot.stat().st_mtime_ns != self.opened_on and self.fault != "save_taken_stale":
@@ -625,9 +630,32 @@ class Run:
         answer, page, self.page = self.page.answer, self.page, None
         page.close()
         if answer == ("refused",):
-            if self.fault == "refusal_ends_late":
-                time.sleep(self.told.get("late", 3.0))
-            self.fail(SNAPSHOT_CHANGED)
+            if self.fault == "refusal_ends_run":
+                # A faulty program's cropper fails with the selector's sentence, and its run ends with it.
+                self.fail(SNAPSHOT_CHANGED)
+            self.refused_a_save = True
+            if self.fault == "refusal_says_failure":
+                # A faulty program's cropper says its failure with the selector's sentence, and plays on.
+                sys.stderr.write("playcropper0: %s\n" % SNAPSHOT_CHANGED)
+                sys.stderr.flush()
+            if self.fault == "refusal_cancel_first":
+                # A faulty program says that it keeps its selection ahead of why.
+                say("Scoreboard selection cancelled; keeping previous selection\n")
+            # A Save refused because the game changed under the page is a selection that was not made: the
+            # selector says so with its sentence, and the cropper goes on as behind a Cancel.
+            if self.fault != "refusal_unsaid":
+                sys.stderr.write("Scoreboard selection not saved: %s\n" % SNAPSHOT_CHANGED)
+                sys.stderr.flush()
+            if self.fault != "refusal_cancel_first":
+                say("Scoreboard selection cancelled; keeping previous selection\n")
+            if self.fault == "refusal_reads_back":
+                # A faulty program reads a selection back behind the refusal.
+                say("Loaded scoreboard perspective polygon from config reload\n")
+            if self.fault == "refusal_asks_again":
+                # A faulty program asks for the selection again behind the refusal: a page's address once more.
+                sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
+                                 "  %s/?token=%s\n" % (page.origin, page.token))
+                sys.stderr.flush()
         if answer == ("save",):
             say("Loaded scoreboard perspective polygon from config reload\n")
             if self.fault != "no_commit_record":
@@ -847,8 +875,12 @@ class Run:
         display = self.setting("rink.scoreboard.display") or "real"
         # The launcher's default runner draws a board of its own size: no picture of the shared graph's.
         graph = "default runner:" if self.default_runner else ""
+        board = "%s%s@%s" % (graph, json.dumps(corners), self.position) if drawn else None
+        if self.refused_a_save and self.fault == "refused_draws_board":
+            # A faulty program draws a board at the corners of the Save its selector refused.
+            board = "the corners of a refused Save@%s" % self.position
         self.pictures.append(dict(
-            board="%s%s@%s" % (graph, json.dumps(corners), self.position) if drawn else None,
+            board=board,
             panel=drawn and display in ("both", "generated") and self.fault != "no_panel",
             stray=self.fault == "board_elsewhere"))
         if "RENDER" in self.sinks and not self.ready_said:
@@ -877,12 +909,19 @@ class Run:
         if self.turned and not self.panorama and self.fault == "turn_restores_corners":
             # A faulty program gives the game back, at its end, the corners its turn retired.
             harness.write_scoreboard_corners(self.config, self.retired)
-        if "ENCODE_FILE" in self.sinks and self.pictures:
+        # A faulty program behind a refused Save: no archive, one a picture short, or one it did not close.
+        faulty = self.fault if self.refused_a_save else None
+        if "ENCODE_FILE" in self.sinks and self.pictures and faulty != "refused_no_archive":
             # An archive's output opens at its first picture: a run that hands none on writes none.
             path = Path(self.options.get("video_out.output_video_path") or
                         Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name / "program.mp4")
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(dict(frames=self.pictures, width=3840, height=2160)))
+            pictures = self.pictures[:-1] if faulty == "refused_archive_short" else self.pictures
+            archive = dict(frames=pictures, width=3840, height=2160)
+            if faulty == "refused_archive_open":
+                # An archive that says it was not closed: every other archive of a stand-in is whole.
+                archive["closed"] = False
+            path.write_text(json.dumps(archive))
             if self.fault == "archive_twice":
                 # One launch writes one archive.
                 path.with_name("program-again.mp4").write_text(path.read_text())

@@ -691,6 +691,36 @@ int main() {
       has(with_status.reported_cause, "the file ended early") &&
           !has(without_notices.reported_cause, "the file ended early"),
       "The reader notice fixture would not show a notice taken for the cause");
+  // A Save at the scoreboard selector's page that fails ahead of its write ends the selection and not the run,
+  // and the selector says so on stderr in one line that names no status code (ScoreboardSelector::Run; its own
+  // test holds the line's words). A calibration that fails later in that run is reported as without the line:
+  // for a Save that lost to a change of the game, and for the other sentences the selector's test saves under.
+  const std::string refused_save =
+      "The game scoreboard changed. Reopen the selector to review the current layout and corners.";
+  for (const std::string& sentence :
+       {refused_save,
+        std::string("Run stitching calibration for this game before selecting its scoreboard"),
+        std::string("Stitched snapshot is missing: /games/example/_hockeymon/s.png"),
+        std::string("Unable to open game config lock: Is a directory"),
+        std::string(
+            "Unable to update scoreboard config: yaml-cpp: error at line 2, column 1: end of sequence "
+            "not found"),
+        std::string("Transaction directory remains nonempty after cleanup: .hstream-rink-leftover")}) {
+    const auto with_selection = later_failure({"Scoreboard selection not saved: " + sentence});
+    check(
+        with_selection.evidence == without_notices.evidence &&
+            with_selection.reported_cause == without_notices.reported_cause &&
+            with_selection.category == without_notices.category &&
+            with_selection.rendered_text == without_notices.rendered_text,
+        ("A scoreboard selection that was not saved changed the report of a later failure: " + sentence).c_str());
+  }
+  // The same refusal as the cropper's error said it before, with its status code, is taken for the cause.
+  const auto with_refusal =
+      later_failure({"ERROR from playcropper0: Video preparation failed: ABORTED: " + refused_save});
+  check(
+      has(with_refusal.reported_cause, "The game scoreboard changed") &&
+          !has(without_notices.reported_cause, "The game scoreboard changed"),
+      "The selection fixture would not show a refused Save taken for the cause");
   // A rotation during Play. The playing stitcher makes each turned output's rink mask and announces nothing of a
   // calibration for it: its log has the stitcher's own lines and the timing records. A run that had two turns and
   // then fails, whatever made it fail, had no calibration. Stitchers before that printed the calibration's records

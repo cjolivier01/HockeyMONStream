@@ -150,18 +150,27 @@ FAULTS = (
     ("unowned_other", "saved_unowned", "launcher", ("the status",), None),
     ("unowned_other", "saved_unowned", "one", ("the status",), None),
     # A rotation asked for while the scoreboard selector's page is open: the launcher refuses the epoch by
-    # name; the application takes it, a Cancel then plays on and a Save is refused by the selector, which
-    # ends the run.
+    # name; the application takes it, a Cancel then plays on, and a Save is refused by the selector, behind
+    # which the run plays on too: one whose cropper fails with the selector's sentence, as the application's
+    # did before, ends there.
     ("epoch_under_page", "selector_open", "launcher", ("stopped at step",), 3),
     ("epoch_refused_choosing", "selector_open", "one", ("An epoch under an open page was not taken",), None),
     ("save_taken_turned", "selector_open", "one", ("The selector's answer to a Save under a turned output",), None),
     ("save_refused_otherwise", "selector_open", "one",
      ("The selector's answer to a Save under a turned output",), None),
-    ("refusal_plays_on", "selector_open", "one", ("a Save under a turned output", "the run's end"), None),
+    ("refusal_ends_run", "selector_open", "one", ("a Save under a turned output", "the run's end"), None),
+    ("refusal_unsaid", "selector_open", "one",
+     ("a Save under a turned output", "did not say once that the selection was not saved"), None),
+    # What else the run behind that refused Save is held to: it says that it keeps its selection behind why,
+    # its cropper says no failure, and the turned output's mask is made once, behind what it says.
+    ("refusal_cancel_first", "selector_open", "one",
+     ("a Save under a turned output", "did not go on behind the refused Save as behind a Cancel"), None),
+    ("refusal_says_failure", "selector_open", "one",
+     ("a Save under a turned output", "the cropper failed behind the refused Save"), None),
+    ("refused_mask_first", "selector_open", "one", ("The mask of a run behind a refused Save",), None),
     ("mask_under_page", "selector_open", "one", ("The run made a mask or a pair while the page stood open",), None),
-    ("refused_ends_unturned", "selector_open", "one", ("The masks of a run that a refused Save ended",), None),
     # The same line launched again makes the turned output's mask again, by its configurator's record, which
-    # the run that a refused Save ended did not write.
+    # the run behind a refused Save did not write with the mask it made.
     ("refused_end_records", "selector_open", "one", ("The mask of the launch behind a refused Save",), None),
     ("cancel_ends", "selector_open", "one", ("a Cancel under a turned output", "stopped at step"), None),
     ("cancel_ends", "selector_open", "launcher", ("a rotation under an open selector", "stopped at step"), None),
@@ -188,13 +197,17 @@ FAULTS = (
     # An application whose page waits for the turn: this test's stand-in holds its mask until the case has
     # met the page, so the run stands; a program that makes its mask by itself shows the turned output there.
     ("request_waits_turn", "selected_after_turn", "one", ("a selection after a rotation", "stopped at step"), 3),
-    ("refusal_plays_on", "selected_after_turn", "one",
+    # A Save at that page is refused, and the run plays on with its archive whole: one that the cropper's
+    # error ends leaves its archive cut short.
+    ("refusal_ends_run", "selected_after_turn", "one",
      ("a Save at the page asked for in the turn", "the run's end"), None),
-    # The archive a run was writing when a refused Save ended it: its file is there and does not read.
-    ("refused_finishes_archive", "selected_after_turn", "one",
-     ("The archive of a run a refused Save ended reads",), None),
-    ("refused_leaves_no_archive", "selected_after_turn", "one",
-     ("The run a refused Save ended left no archive's file",), None),
+    ("refusal_unsaid", "selected_after_turn", "one",
+     ("a Save at the page asked for in the turn", "did not say once that the selection was not saved"), None),
+    # The archive the run goes on writing behind that refused Save reads, and holds a picture for each pair.
+    ("refused_archive_unread", "selected_after_turn", "one",
+     ("The archive of a run behind a refused Save does not read",), None),
+    ("refused_archive_short", "selected_after_turn", "one",
+     ("The archive of a run behind a refused Save does not hold a picture for each pair",), None),
     # Corners chosen on a turned output, in the run that turned it.
     ("request_in_turn", "selected_after_turn", "launcher", ("stopped at step",), 3),
     ("still_unturned", "selected_after_turn", "launcher",

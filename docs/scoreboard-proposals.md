@@ -118,6 +118,134 @@ three-view search directly, including when the game already has saved corners:
 bazel-bin/src/libs/stitching/scoreboard_proposal_test MODEL.onnx GAME/_hockeymon/s.png cuda selector
 ```
 
+## A Save under a changed game
+
+A page opens on one state of the game: its alignment, its stitched output, the
+snapshot the page shows and the saved scoreboard. Save compares each with the
+game under the game's locks before it writes anything, and refuses where one
+is no longer the page's, in a sentence that says which:
+
+- `Stitching artifacts changed while the scoreboard selector was open; reopen
+  it on the current canvas`
+- `The game scoreboard changed. Reopen the selector to review the current
+  layout and corners.`
+- `Stitched output changed while the scoreboard selector was open; reopen it
+  on the current canvas`
+- `Configured stitched output no longer matches the current rotation or canvas
+  dimensions`
+- `Stitched snapshot changed while the scoreboard selector was open; reopen it
+  on the current canvas`
+
+A rotation of the stitched output during Play is the plain way to one: its
+commit retires the corners a page opened on, and the turned output's rink mask
+publishes another output and another snapshot under a page that was asked for
+while the mask was being made. On AMD the one application keeps an epoch's
+command at its input while a frame still has its rink mask to read from the
+game (`amd_sides/EpochGate.h`): another question than whether a selection is
+pending, which the application's handler still asks of no epoch, so a rotation
+comes to such a page there as before.
+
+Such a refusal is the save's `ABORTED` status: it lost to a change of the
+game. A save can fail ahead of its write in other ways: the game no longer
+names a stitched output (`FAILED_PRECONDITION`, "Run stitching calibration for
+this game before selecting its scoreboard"), its snapshot is gone
+(`NOT_FOUND`), a lock cannot be taken, the settings do not read. The desktop
+comes to the first two by plain actions. **Save Preset** is offered while the
+window's own run plays, and with a Rotation control that was moved during Play
+it takes the stitched output's name, the rink masks and the snapshot out of
+the game, under that run. So Play, move Rotation, **Select scoreboard**,
+**Save Preset** while the page is being prepared, and then Save in the dialog
+is such a Save.
+
+Every check of a save stands ahead of its one write of the settings, their
+publication. A Save at the page that fails ahead of that write, whatever its
+status, ends the selection and not the run that asked for it.
+`ScoreboardSelector::Run` answers the page with the failure's sentence (HTTP
+500), writes one line to standard error, `Scoreboard selection not saved:` and
+the sentence, and returns `CANCELLED`. The play cropper takes that as it takes
+a Cancel: it says `Scoreboard selection cancelled; keeping previous
+selection`, keeps the corners it had, and the stream plays on. Before this,
+each such Save was the cropper's error and ended the run, and an archive the
+run was writing was left unfinished.
+
+Two failures of a Save are still the selector's own and end the run with the
+cropper's error:
+
+- The write's. The publication ends with the refresh of the game's inventory,
+  behind the rename that puts the settings in place, so a failure there leaves
+  the corners saved and the status an error.
+- A Save refused because the game is no longer the run's to change. Every lock
+  of a game first asks the game operation for the game, and is refused where
+  the game is another owner's (`Game is owned by ...`) or where a recovery
+  revoked this process's authorization. Where a lock's take fails, the
+  selector asks the game operation the same question itself and goes by its
+  answer, not by a sentence's text. A run that has lost its game is not made
+  to play on.
+
+The page's thirty minutes (`DEADLINE_EXCEEDED`) end the run too, and so does a
+page that cannot be opened.
+
+"Not the run" is said of the Save's answer. A cropper that holds no corners,
+as at a first picture's page, reads the game's settings again within a second,
+and any failure of that read but "no corners yet" is its own error: a lock
+that still cannot be taken, or settings that still do not parse, end the run
+there, a second behind "keeping previous selection".
+
+What an operator sees, by the desktop's and the web supervisor's code; neither
+was run with such a Save. The desktop's dialog shows "Could not save" with the
+sentence until the run's line arrives, which closes it at once. The footer
+then reads "Selection cancelled. Previous scoreboard selection kept.", and the
+runtime log holds the selector's line with the sentence. Behind a rotation the
+footer does not stay so: the turned output's first picture makes the cropper
+say `Scoreboard overlay disabled by configured sentinel`, which the window
+takes for a selection's end whenever a selector was opened in the run, and the
+footer reads "Scoreboard selection saved." from then on, behind a Save that
+was refused and with no board on the picture. That reading is the window's as
+it was, and is not changed here. In the browser the Save's action fails: with
+the sentence where the supervisor posts to the page itself, and with "Native
+editor rejected the request" in a session behind a native runtime worker,
+which posts for the supervisor and does not read the page's answer. In both
+the controls are ready again once the application reports that the selection
+has ended. **Select scoreboard** then opens a page on the game as it is, where
+the game still has what a page needs.
+
+A selection that was not made is not asked for again by the cropper, at a
+first picture's page as little as after a Cancel there. A run whose operator
+has no button to ask with, such as a managed run or an exported job that waits
+at its first picture's page, therefore plays on without a board where it ended
+with an error before. The page's sentence and the line on standard error are
+what say so.
+
+What this does not reach:
+
+- A page that cannot be opened. Behind that Save Preset the game names no
+  stitched output and has no snapshot, and **Select scoreboard** then fails in
+  the cropper before any page ("Cannot publish a scoreboard snapshot without a
+  current stitched-output generation"): the run ends. Three clicks: move
+  Rotation during Play, Save Preset, Select scoreboard. The cause is the
+  desktop's Save Preset, which invalidates a game its own run is playing.
+- A Save that is taken and whose corners are retired a moment later, as by a
+  rotation's commit between the Save's publication and the reads that follow
+  it: the selector's caller and the cropper read the corners the Save wrote,
+  find none, and that is the cropper's error.
+- A rotation under an open page of a game that holds no corners, then Save.
+  That Save is taken, not refused, and the game keeps, on the turned output,
+  corners that were chosen on the output the run left. The run itself drops
+  them at the turned output's first frame; a later launch that goes by the
+  output's name may draw them.
+- The page's answer reaches the page only inside the client's time, ten
+  seconds by default, counted from the client's connection. A Save that
+  waited longer than that for a lock is answered to a client that has gone,
+  and the run's line alone says why.
+
+`scoreboard_selector_test` holds each failure ahead of the write through `Run`
+and its page (the five sentences, two of the three its helpers have, a lock's
+recovery, what that Save Preset leaves, the name or the snapshot gone, a lock
+that cannot be taken, settings that do not read), the write's failure on
+either side of its rename, the two refusals of a game that is no longer the
+run's, and a page that cannot be opened. `playcropper_refused_save_test` holds
+the cropper through a refused Save and the request after it.
+
 ## Reading the selected display
 
 Program can read scores, clocks, period, shots and penalty slots from the
