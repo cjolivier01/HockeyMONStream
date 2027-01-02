@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -232,6 +233,153 @@ int child_quiet_exit() {
   while (::read(STDIN_FILENO, &byte, 1) < 0 && errno == EINTR) {
   }
   ::_exit(3);
+}
+
+// What SIGINT does to this process as it stands: ignored, the default, or a handler of its own.
+const char* interrupt_disposition() {
+  struct sigaction now{};
+  ::sigaction(SIGINT, nullptr, &now);
+  return now.sa_handler == SIG_IGN ? "ignored" : now.sa_handler == SIG_DFL ? "default" : "handled";
+}
+
+volatile sig_atomic_t child_interrupts = 0;
+volatile sig_atomic_t child_terminated = 0;
+
+void handle(int number, void (*handler)(int)) {
+  struct sigaction action{};
+  action.sa_handler = handler;
+  ::sigemptyset(&action.sa_mask);
+  ::sigaction(number, &action, nullptr);
+}
+
+// --child-interrupt MODE: a command that holds something, as a run that has claimed a game does. It says
+// how it was started, "started PID GROUP PARENT DISPOSITION" with what SIGINT did to it then, and goes on
+// as MODE says. Left alone it goes after 30 s.
+//   orderly   handles SIGINT from its start: takes 300 ms, says "released" and exits 130
+//   late      has no handler until 1.5 s after the file MARK is there (its caller makes it when it
+//             cancels), says "handler" when it has one, then as orderly
+//   counts    handles SIGINT from its start, goes on for 2.5 s behind the first, says how many came and
+//             exits 130
+//   deaf      ignores SIGINT; at SIGTERM says "terminated" and exits 143
+//   stubborn  ignores both
+//   leaves    as orderly, after it has started a helper in its group that keeps this command's output
+//             open, ignores SIGINT as the command's start gave it and goes at SIGTERM, or after 30 s
+int child_interrupt(const std::string& mode, const std::string& mark) {
+  ::alarm(30);
+  std::cout << "started " << ::getpid() << ' ' << ::getpgrp() << ' ' << ::getppid() << ' ' << interrupt_disposition()
+            << std::endl;
+  const auto nap = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+  const auto count = +[](int) { child_interrupts = child_interrupts + 1; };
+  if (mode == "leaves") {
+    const pid_t helper = ::fork();
+    if (helper < 0)
+      return 5;
+    if (helper == 0) {
+      ::alarm(30);
+      ::signal(SIGINT, SIG_IGN);
+      for (;;)
+        ::pause();
+    }
+    handle(SIGINT, count);
+  }
+  if (mode == "late") {
+    // What the start gave holds until here: the default ends this process at an interrupt, as it
+    // ends a run that has claimed and has not reached its loop. The wait begins at the caller's
+    // cancellation, so the first interrupt comes before the handler however busy the host is.
+    while (!fs::exists(mark))
+      nap(10);
+    const auto ready = Clock::now() + std::chrono::milliseconds(1500);
+    while (Clock::now() < ready)
+      nap(10);
+    handle(SIGINT, count);
+    std::cout << "handler" << std::endl;
+  } else if (mode == "orderly" || mode == "counts") {
+    handle(SIGINT, count);
+  } else if (mode != "leaves") {
+    ::signal(SIGINT, SIG_IGN);
+    if (mode == "stubborn")
+      ::signal(SIGTERM, SIG_IGN);
+    else
+      handle(SIGTERM, +[](int) { child_terminated = 1; });
+  }
+  while (!child_interrupts && !child_terminated)
+    nap(10);
+  if (child_terminated) {
+    std::cout << "terminated" << std::endl;
+    return 143;
+  }
+  if (mode == "counts") {
+    nap(2500);
+    std::cout << "interrupts " << child_interrupts << std::endl;
+  } else {
+    nap(300);
+  }
+  std::cout << "released" << std::endl;
+  return 130;
+}
+
+// --child-arguments ARGUMENT...: its own name and each argument, a line each, in hexadecimal.
+int child_arguments(int argc, char** argv) {
+  const auto hex = [](const char* text) {
+    std::string result;
+    char digits[3];
+    for (const char* byte = text; *byte; ++byte) {
+      std::snprintf(digits, sizeof(digits), "%02x", static_cast<unsigned char>(*byte));
+      result += digits;
+    }
+    return result.empty() ? std::string("-") : result;
+  };
+  std::cout << hex(argv[0]) << '\n';
+  for (int index = 2; index < argc; ++index)
+    std::cout << hex(argv[index]) << '\n';
+  return 0;
+}
+
+// --child-variables NAME...: each named variable of the environment, "NAME=VALUE" with the value in
+// hexadecimal, or "NAME unset".
+int child_variables(int argc, char** argv) {
+  for (int index = 2; index < argc; ++index) {
+    const char* value = std::getenv(argv[index]);
+    if (!value) {
+      std::cout << argv[index] << " unset\n";
+      continue;
+    }
+    std::cout << argv[index] << '=';
+    char digits[3];
+    for (const char* byte = value; *byte; ++byte) {
+      std::snprintf(digits, sizeof(digits), "%02x", static_cast<unsigned char>(*byte));
+      std::cout << digits;
+    }
+    std::cout << '\n';
+  }
+  return 0;
+}
+
+// --child-disposition: what SIGINT does to this process.
+int child_disposition() {
+  std::cout << interrupt_disposition() << '\n';
+  return 0;
+}
+
+// --child-helpers: starts a helper before it has a handler for SIGINT and one behind it, and says what
+// SIGINT does to each: "before DISPOSITION", "after DISPOSITION".
+int child_helpers() {
+  const auto helper = [](const char* when) {
+    std::string said = "none";
+    const int code = hm::run_command(
+        {fs::read_symlink("/proc/self/exe").string(), "--child-disposition"},
+        {},
+        {},
+        [&](const std::string&, const std::string& line) {
+          if (!line.empty())
+            said = line;
+        });
+    std::cout << when << ' ' << (code == 0 ? said : "failed") << std::endl;
+  };
+  helper("before");
+  handle(SIGINT, +[](int) {});
+  helper("after");
+  return 0;
 }
 
 bool test_output_and_exit_code() {
@@ -755,6 +903,340 @@ bool test_kill_delay() {
   return ok;
 }
 
+// A command that ends an interrupt in order and dies of a termination with what it holds is first
+// asked by an interrupt, for the time its caller names. It is started with the interrupt ignored and
+// the interrupt is repeated, so that one that comes before the command has its handler is lost and a
+// later one is taken. A caller that names no such time starts and cancels its command as before.
+bool test_interrupt_first(const fs::path& scratch) {
+  using std::chrono::milliseconds;
+  bool ok = true;
+  // One run of a command, cancelled once it has said how it was started. What it took is counted
+  // from the cancellation, which also makes the file `mark`, for a command that waits for it.
+  const fs::path mark = scratch / "cancelled";
+  const auto cancelled_command =
+      [&mark](const std::vector<std::string>& command, milliseconds kill_after, milliseconds interrupt_for) {
+        Run result;
+        bool cancelled = false;
+        Clock::time_point requested;
+        fs::remove(mark);
+        result.code = hm::run_command(
+            command,
+            {},
+            kPath,
+            [&](const std::string&, const std::string& line) {
+              if (!line.empty())
+                result.out.push_back(line);
+            },
+            [&] {
+              if (!cancelled && !result.out.empty()) {
+                cancelled = true;
+                requested = Clock::now();
+                std::ofstream(mark) << "cancelled\n";
+              }
+              return cancelled;
+            },
+            kill_after,
+            interrupt_for);
+        result.ms = cancelled ? milliseconds_since(requested) : -1.0;
+        return result;
+      };
+  // This binary as the command, in one of the modes of --child-interrupt.
+  const auto cancelled_run = [&](const std::string& mode, milliseconds kill_after, milliseconds interrupt_for) {
+    return cancelled_command({self(), "--child-interrupt", mode, mark.string()}, kill_after, interrupt_for);
+  };
+  const auto has = [](const Run& result, const std::string& line) {
+    return std::find(result.out.begin(), result.out.end(), line) != result.out.end();
+  };
+  // "started PID GROUP PARENT DISPOSITION"
+  struct Started {
+    long pid = -1, group = -2, parent = -3;
+    std::string disposition;
+  };
+  const auto started = [](const Run& result) {
+    Started value;
+    char disposition[16] = "";
+    if (!result.out.empty())
+      std::sscanf(
+          result.out.front().c_str(), "started %ld %ld %ld %15s", &value.pid, &value.group, &value.parent, disposition);
+    value.disposition = disposition;
+    return value;
+  };
+  const milliseconds ten_seconds(10000);
+
+  // It ends in order at the interrupt: its own exit code, and the call returns when it has ended.
+  const Run orderly = cancelled_run("orderly", ten_seconds, ten_seconds);
+  ok = expect(
+           orderly.code == 130 && has(orderly, "released") && orderly.ms >= 300.0 && orderly.ms < 5000.0,
+           "a command that ends an interrupt in order is asked by one and ends its own way: " + describe(orderly)) &&
+      ok;
+  // The shell that ignored the interrupt became the command: it is this process's own child and leads
+  // the group the cancellation signals.
+  const Started first = started(orderly);
+  ok = expect(
+           first.pid > 0 && first.pid == first.group && first.parent == ::getpid() && first.disposition == "ignored",
+           "that command is the process that was started, in its own group, with the interrupt ignored: " +
+               describe(orderly)) &&
+      ok;
+  // The caller that names no time for an interrupt: the command has the default, as before, and is
+  // asked by a termination, for which this one has no handler.
+  const Run plain = cancelled_run("orderly", ten_seconds, milliseconds(0));
+  const Started plainly = started(plain);
+  ok = expect(
+           plain.code == -1 && !has(plain, "released") && plainly.disposition == "default" &&
+               plainly.pid == plainly.group && plainly.parent == ::getpid() && plain.ms < 5000.0,
+           "without a time for an interrupt the command is started as before and asked by a termination: " +
+               describe(plain)) &&
+      ok;
+
+  // No handler yet when the first interrupt comes: it is lost, and a later one is taken.
+  const Run late = cancelled_run("late", ten_seconds, ten_seconds);
+  ok = expect(
+           late.code == 130 && has(late, "handler") && has(late, "released") && late.ms >= 1000.0 && late.ms < 8000.0,
+           "an interrupt that comes before the command has its handler does not end it, and a repeat is taken: " +
+               describe(late)) &&
+      ok;
+  // The interrupt is repeated, about once a second, to a command that has not ended.
+  const Run counts = cancelled_run("counts", ten_seconds, ten_seconds);
+  int interrupts = -1;
+  for (const auto& line : counts.out)
+    std::sscanf(line.c_str(), "interrupts %d", &interrupts);
+  ok = expect(
+           counts.code == 130 && interrupts >= 2 && interrupts <= 4,
+           "the interrupt is repeated about once a second while the command goes on: " + describe(counts)) &&
+      ok;
+
+  // It ignores the interrupt: the termination comes when the interrupt's time is over, not before.
+  const Run deaf = cancelled_run("deaf", ten_seconds, milliseconds(1500));
+  ok = expect(
+           deaf.code == 143 && has(deaf, "terminated") && deaf.ms >= 1500.0 && deaf.ms < 8000.0,
+           "a command that ignores the interrupt is asked by a termination after the interrupt's time: " +
+               describe(deaf)) &&
+      ok;
+  // It ignores both: killed when both times are over.
+  const Run stubborn = cancelled_run("stubborn", milliseconds(1500), milliseconds(1000));
+  ok = expect(
+           stubborn.code == -1 && stubborn.ms >= 2500.0 && stubborn.ms < 9000.0,
+           "a command that ignores both is killed after the interrupt's time and the termination's: " +
+               describe(stubborn)) &&
+      ok;
+
+  // The interrupt goes to the command's group. A wrapper that starts the program which holds something
+  // and waits for it ignores the interrupt, as it was started; the program takes it.
+  const Run wrapped = cancelled_command(
+      {"/bin/sh", "-c", "\"$0\" --child-interrupt orderly; exit $?", self()}, ten_seconds, ten_seconds);
+  ok = expect(
+           wrapped.code == 130 && has(wrapped, "released") && wrapped.ms >= 300.0 && wrapped.ms < 5000.0,
+           "the interrupt goes to the command's whole group, so a program that a wrapper started takes it: " +
+               describe(wrapped)) &&
+      ok;
+
+  // It ends in order and leaves a helper in its group that ignores the interrupt and keeps the output
+  // open. The interrupt's time is the command's: what it left is terminated at once.
+  const Run leaves = cancelled_run("leaves", ten_seconds, ten_seconds);
+  ok = expect(
+           leaves.code == 130 && has(leaves, "released") && leaves.ms >= 300.0 && leaves.ms < 5000.0,
+           "what a command that ended in order left in its group is terminated at once: " + describe(leaves)) &&
+      ok;
+
+  // The shell reads none of the arguments: each arrives as it was given.
+  const std::vector<std::string> odd{
+      "with a space",
+      "a \"double\" quote",
+      "it's single",
+      "two\nlines",
+      "-leading-dash",
+      "--",
+      "",
+      "$HOME",
+      "back\\slash",
+      "*",
+      "semi;colon",
+      "tab\there",
+      "`date`",
+      "$(id)"};
+  const auto echoed = [&](milliseconds interrupt_for) {
+    std::vector<std::string> command{self(), "--child-arguments"};
+    command.insert(command.end(), odd.begin(), odd.end());
+    Run result;
+    result.code = hm::run_command(
+        command,
+        {},
+        kPath,
+        [&](const std::string&, const std::string& line) { result.out.push_back(line); },
+        never,
+        ten_seconds,
+        interrupt_for);
+    return result;
+  };
+  const auto hex = [](const std::string& text) {
+    std::string result;
+    char digits[3];
+    for (const unsigned char byte : text) {
+      std::snprintf(digits, sizeof(digits), "%02x", byte);
+      result += digits;
+    }
+    return result.empty() ? std::string("-") : result;
+  };
+  Lines expected{hex(self())};
+  for (const auto& argument : odd)
+    expected.push_back(hex(argument));
+  const Run through_shell = echoed(ten_seconds);
+  const Run direct = echoed(milliseconds(0));
+  ok = expect(
+           through_shell.code == 0 && through_shell.out == expected,
+           "the arguments of a command that is asked by an interrupt arrive unquoted and unsplit: " +
+               describe(through_shell)) &&
+      ok;
+  ok = expect(direct.code == 0 && direct.out == expected, "as they do without: " + describe(direct)) && ok;
+
+  // Nor does the shell read the environment: a variable whose name is a shell's arrives with the value
+  // it was given, whatever its text. (A name that is none, as an exported bash function's, is left out
+  // by dash and kept by bash; no row holds either.)
+  const Environment given{
+      {"PATH", "/usr/bin:/bin"}, {"PLAIN", "1"}, {"EMPTY", ""}, {"ODD", "it's \"two\"\nlines $HOME `id` *; #"}};
+  const auto variables = [&](milliseconds interrupt_for) {
+    Run result;
+    result.code = hm::run_command(
+        {self(), "--child-variables", "PLAIN", "EMPTY", "ODD", "ABSENT"},
+        {},
+        given,
+        [&](const std::string&, const std::string& line) { result.out.push_back(line); },
+        never,
+        ten_seconds,
+        interrupt_for);
+    return result;
+  };
+  const Lines arrived{"PLAIN=" + hex("1"), "EMPTY=", "ODD=" + hex(given.at("ODD")), "ABSENT unset"};
+  const Run shell_variables = variables(ten_seconds);
+  const Run direct_variables = variables(milliseconds(0));
+  ok = expect(
+           shell_variables.code == 0 && shell_variables.out == arrived,
+           "the environment of a command that is asked by an interrupt arrives as it was given: " +
+               describe(shell_variables)) &&
+      ok;
+  ok = expect(
+           direct_variables.code == 0 && direct_variables.out == arrived,
+           "as it does without: " + describe(direct_variables)) &&
+      ok;
+
+  // What the command starts before it has a handler of its own inherits the ignored interrupt, and
+  // what it starts behind one has the default again.
+  Run helpers;
+  helpers.code = hm::run_command(
+      {self(), "--child-helpers"},
+      {},
+      kPath,
+      [&](const std::string&, const std::string& line) { helpers.out.push_back(line); },
+      never,
+      ten_seconds,
+      ten_seconds);
+  ok = expect(
+           helpers.code == 0 && helpers.out == Lines{"before ignored", "after default"},
+           "a helper started before the command's handler ignores the interrupt, one started behind it does not: " +
+               describe(helpers)) &&
+      ok;
+
+  // The shell that is to start the command cannot be started: an argument longer than the kernel takes
+  // for one string. Nothing is started, with the shell or without, and the line names the shell.
+  const fs::path marker = scratch / "started-without-the-shell";
+  const fs::path marks = scratch / "marks";
+  std::ofstream(marks) << "#!/bin/sh\n: > '" << marker.string() << "'\n";
+  fs::permissions(marks, fs::perms::owner_all);
+  for (const bool interrupted : {true, false}) {
+    Run refused;
+    const std::string complaint = own_stderr([&] {
+      refused.code = hm::run_command(
+          {marks.string(), std::string(200000, 'x')},
+          scratch.string(),
+          kPath,
+          [&](const std::string& error, const std::string& line) {
+            if (!line.empty())
+              refused.out.push_back(line);
+            if (!error.empty())
+              refused.err.push_back(error);
+          },
+          never,
+          ten_seconds,
+          interrupted ? ten_seconds : std::chrono::milliseconds(0));
+    });
+    ok = expect(
+             refused.code == 127 && refused.out.empty() &&
+                 refused.err == Lines{interrupted ? "execve failed: /bin/sh" : "execve failed"} && complaint.empty() &&
+                 !fs::exists(marker),
+             std::string("a start the kernel refuses, ") +
+                 (interrupted
+                      ? "asked by an interrupt first: the shell is named and the command is not started without it: "
+                      : "asked by a termination: ") +
+                 describe(refused) + " stderr[" + complaint + "]") &&
+        ok;
+  }
+
+  // A name without a slash is a file of the working directory here too, and PATH is not searched.
+  const fs::path tool = scratch / "tool";
+  std::ofstream(tool) << "#!/bin/sh\necho \"ran as $0\"\n";
+  fs::permissions(tool, fs::perms::owner_all);
+  const auto named = [&](const std::string& name, milliseconds interrupt_for = milliseconds(10000)) {
+    Run result;
+    result.code = hm::run_command(
+        {name},
+        scratch.string(),
+        kPath,
+        [&](const std::string& error, const std::string& line) {
+          if (!line.empty())
+            result.out.push_back(line);
+          if (!error.empty())
+            result.err.push_back(error);
+        },
+        never,
+        ten_seconds,
+        interrupt_for);
+    return result;
+  };
+  const Run local = named("tool");
+  ok = expect(
+           local.code == 0 && local.out == Lines{"ran as ./tool"},
+           "a name without a slash is the working directory's file: " + describe(local)) &&
+      ok;
+  // The start without the shell runs the same file: posix_spawn() searches no PATH either.
+  const Run spawned = named("tool", milliseconds(0));
+  ok = expect(
+           spawned.code == 0 && spawned.out == Lines{"ran as tool"},
+           "as it is without a time for an interrupt, where no shell starts it: " + describe(spawned)) &&
+      ok;
+  const Run bare = named("true");
+  ok = expect(
+           (bare.code == 126 || bare.code == 127) && bare.out.empty() && !bare.err.empty(),
+           "and is not looked for in PATH, which has a `true`: the shell says that it cannot run it: " +
+               describe(bare)) &&
+      ok;
+  // An executable text file with no interpreter line, which execve() refuses and no shell is tried
+  // for without a time for an interrupt: the shell that starts the command runs it as a script.
+  const fs::path script = scratch / "no-line";
+  std::ofstream(script) << "echo \"run by the shell\"\n";
+  fs::permissions(script, fs::perms::owner_all);
+  const Run scripted = named(script.string());
+  ok = expect(
+           scripted.code == 0 && scripted.out == Lines{"run by the shell"},
+           "an executable text file without an interpreter line is run by the shell as a script: " +
+               describe(scripted)) &&
+      ok;
+  // A name that begins with a dash is no option of the shell's `exec`, with a slash in it or without.
+  fs::copy_file(tool, scratch / "-tool");
+  fs::create_directories(scratch / "-odd place");
+  fs::copy_file(tool, scratch / "-odd place" / "tool");
+  const Run dashed = named("-tool");
+  ok = expect(
+           dashed.code == 0 && dashed.out == Lines{"ran as ./-tool"},
+           "a name that begins with a dash is the working directory's file: " + describe(dashed)) &&
+      ok;
+  const Run below = named("-odd place/tool");
+  ok = expect(
+           below.code == 0 && below.out == Lines{"ran as ./-odd place/tool"},
+           "and so is one below a directory whose name begins with a dash: " + describe(below)) &&
+      ok;
+  return ok;
+}
+
 // Calls from several threads at once keep their own output and exit code.
 bool test_concurrent_callers() {
   std::atomic<int> failures{0};
@@ -873,6 +1355,16 @@ int main(int argc, char** argv) {
     return child_group();
   if (mode == "--child-quiet-exit")
     return child_quiet_exit();
+  if (mode == "--child-interrupt")
+    return child_interrupt(argc > 2 ? argv[2] : "", argc > 3 ? argv[3] : "");
+  if (mode == "--child-variables")
+    return child_variables(argc, argv);
+  if (mode == "--child-arguments")
+    return child_arguments(argc, argv);
+  if (mode == "--child-disposition")
+    return child_disposition();
+  if (mode == "--child-helpers")
+    return child_helpers();
   if (mode == "--benchmark")
     return benchmark(argc, argv);
 
@@ -902,6 +1394,7 @@ int main(int argc, char** argv) {
   ok = test_grandchild_holds_streams() && ok;
   ok = test_cancellation() && ok;
   ok = test_kill_delay() && ok;
+  ok = test_interrupt_first(scratch) && ok;
   ok = test_concurrent_callers() && ok;
   ok = expect(
            fork_handlers == 0,

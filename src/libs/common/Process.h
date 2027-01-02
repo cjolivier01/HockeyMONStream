@@ -56,6 +56,37 @@ int run_command(
  * The cancelled group gets SIGTERM and, if any of it is still there `kill_after` later, SIGKILL.
  * The call returns as soon as the command and its output have ended, so the whole of `kill_after`
  * is spent only on a command that does not end. The command's standard input is the caller's.
+ *
+ * `interrupt_for`, where it is more than zero and the command can be cancelled, is for a command
+ * that ends an interrupt in order and does not end a termination so: one that gives back what it
+ * holds at SIGINT and dies with it at SIGTERM. Its cancelled group first gets SIGINT, and SIGINT
+ * again every second. SIGTERM follows when the command is still there `interrupt_for` after the
+ * first SIGINT, or as soon as the command has ended and left some of its group behind, and
+ * `kill_after` runs from that SIGTERM.
+ *
+ * Such a command is started with SIGINT ignored. A program installs its handler when it is ready
+ * to end in order, and an interrupt that came before that would end it by the signal's default
+ * action, with what it holds. Ignored, that interrupt is lost, and a later one of the repeats is
+ * taken. posix_spawn() can give a child a signal's default or a blocked one, not an ignored one,
+ * so the command is started by `/bin/sh -c 'trap "" INT; exec "$0" "$@"'` with the command as
+ * `$0` and its arguments as `"$@"`: the shell becomes the command, in the same process and process
+ * group, and no argument is quoted, split or read by the shell. What this form changes, and only
+ * this form:
+ *  - Whatever the command starts before it installs a handler of its own inherits the ignored
+ *    interrupt; what it starts afterwards has the default again, as after any exec.
+ *  - An executable named without a slash, or by a name that begins with a dash, is given to the
+ *    shell as `./NAME`: still that file of the working directory and no PATH search, and the
+ *    command sees that as its own name.
+ *  - The command's environment is the shell's: each variable as it was given, but that `PWD` is
+ *    the working directory, that bash adds `SHLVL`, and that dash leaves out a variable whose name
+ *    is not a shell's, such as an exported bash function.
+ *  - A command that cannot be run is the shell's to report: its own line on standard error and
+ *    status 126 or 127, with no "execve failed" line; and a text file that execve() refuses is
+ *    run by the shell as a script.
+ *  - Where `/bin/sh` itself cannot be started, nothing is started: the call reads as a child that
+ *    wrote "execve failed: /bin/sh" and exited 127. The command is never started without the shell.
+ * With `interrupt_for` zero, or with no `is_cancelled`, the command is started and cancelled
+ * exactly as without it: no shell, and SIGTERM first.
  */
 int run_command(
     const std::vector<std::string>& cmd,
@@ -63,7 +94,8 @@ int run_command(
     const std::map<std::string, std::string>& env,
     std::function<void(const std::string&, const std::string&)> callback,
     const std::function<bool()>& is_cancelled,
-    std::chrono::milliseconds kill_after);
+    std::chrono::milliseconds kill_after,
+    std::chrono::milliseconds interrupt_for = std::chrono::milliseconds(0));
 
 std::optional<std::string> findExecutable(const std::string& executable, const std::vector<std::string>& envVars);
 std::vector<std::string> splitPaths(const std::string& paths);
