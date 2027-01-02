@@ -403,7 +403,7 @@ def sheet_usage(games, maker):
     assert not (game / "shifts").exists()
 
     # Every value `sheet` uses is the baseline's: the kinds of archive, and how a statement is applied. How long
-    # a busy game is asked again is read only where the sheet is written into the game.
+    # a busy game is asked again is read only where the command chooses the place, without --out.
     out = games.root / "configured.csv"
     for block, key in (("video", "routes"), ("correct", "drop_share"), ("correct", "minimum_piece_seconds"),
                        ("review", "below")):
