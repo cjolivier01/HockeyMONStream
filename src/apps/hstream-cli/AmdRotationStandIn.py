@@ -23,11 +23,16 @@ in its own words, lets a mask finish behind a Stop, and makes the mask of a laun
 a calibration it reserves. The application sets the epoch its command names, gives its stitcher back the
 epoch it had and ends the run by name where the run replays a recording, refuses a seek while a turn is
 pending in the application's words, ends a run that is stopped in a mask, and has its configurator drop a
-saved output of another rotation, on the panorama's line too.
+saved output of another rotation, on the panorama's line too. It keeps a command that gives its stitcher an
+epoch at its input, with the lines behind it, while a frame is on its way that still has its rink mask to
+read from the game: the run's first, and the first of a changed output; and hands it on at the run's
+deadline for an operation at the latest, with one line that says so.
 
 ROTATION_STAND_IN is JSON: `role` (`launcher`, `one` or `desk`), `fault` (a name or null), `pace` (seconds
-between two pairs), `mask` (seconds a rotation's mask takes), and `input` (a file: a run keeps there every
-line of its input).
+between two pairs), `mask` (seconds a rotation's mask takes), `mask_before_page` (an application whose
+stitcher comes to a pair with a kept epoch before the first picture's page holds it: the mask is made while
+that page's selection begins, and the page is announced behind it; no fault), and `input` (a file: a run
+keeps there every line of its input).
 """
 
 import json
@@ -57,6 +62,18 @@ FRAME_NS = 16683333
 TURNED_UNDER_A_REPLAY = ("The stitched output is not turned while a recording is replayed: its detections are of "
                          "the output it was recorded from")
 ALIGNMENT = "the stand-in's alignment\n"
+# The application's gate for an epoch's command (amd_sides/EpochGate.h): the line it says where the command
+# has waited the run's deadline for an operation for a frame to read its rink mask; and the mask reader's
+# error for a frame of the output the run was launched on that finds another output's mask saved, which ends
+# the run.
+KEPT_TO_THE_DEADLINE = ("The AMD application gives its stitcher an epoch that waited %d ms for a frame to read its "
+                        "rink mask, at the operation's deadline (runtime.amd.operation_timeout_ms)")
+MASK_OF_ANOTHER_OUTPUT = ("ERROR from dsfieldmask0: FAILED_PRECONDITION: Field mask does not match the current "
+                          "stitched-output generation")
+# The stitcher's line for a mask whose publication another authorization owns, as its worker says it; and the
+# application's where a run that writes no archive is stopped and its stream's end does not come.
+SUPERSEDED = "Field-mask publication superseded"
+NO_END_OF_STREAM = "Display-only pipeline did not post EOS before shutdown; stopping without output finalization"
 # The scoreboard's selector in a run that is turned: the launcher's words for an epoch while the corners are
 # being chosen and for a request while the output is being turned; the selector's for a Save at a page
 # that opened on another stitched output than the run is on, and for one at a page the game's scoreboard
@@ -624,6 +641,18 @@ class Playback:
         self.awaits_input = os.environ.get("ROTATION_INPUT_AT_READY") == "1"
         self.heard = threading.Event()
         self.commands = queue.Queue()
+        # The line that stands first in the run's input, where it is kept, and since when: the application
+        # keeps a command that gives its stitcher an epoch, and the lines behind it, until the mask's reader
+        # holds the mask of the output the run is on. `read_output` is the angle of the last picture that
+        # reached the reader: none before the run's first.
+        self.head, self.kept_since, self.read_output = [], None, None
+        # The run's first frame was inside the stitcher when its epoch came, and is played on the launch's
+        # output ahead of the turn; and a frame of that output that finds the turned output's mask saved, at
+        # a reader that stands behind the stitched archive's queue, which ends the run.
+        self.first_owed, self.reader_fails = False, False
+        # `mask_before_page` (a program that is told so, and no fault): the output the first picture's
+        # selection began on, while the page it opens is still to be announced.
+        self.selecting = None
         threading.Thread(target=self.read, daemon=True).start()
         limit = float(launch.values.get("time-limit", "0.25"))
         self.limit = max(1, int(math.ceil(limit * 60)))
@@ -754,6 +783,8 @@ class Playback:
 
     def open_page(self):
         self.requested = self.first_page = False
+        # The picture the cropper asks over has been through the mask's reader.
+        self.read_output = self.angle
         self.page_output = (self.angle, self.authorization)
         self.page_corners = self.corners()
         # The selector shows the snapshot it began on, whatever becomes of the game's under its page; and a
@@ -838,11 +869,12 @@ class Playback:
             self.angle, self.authorization = angle, authorization
             self.geometry(angle, authorization)
             return
-        if (self.application and authorization and self.first_page and self.page is None and
-                self.fault != "page_behind_start_turn"):
-            # The turned output's epoch carries corners of its own, none, and the application's cropper takes
-            # them for a board that is switched off: the first picture's page, which the launch owed, is
-            # asked of nobody. A faulty one asks it behind the turned output's mask.
+        if self.application and authorization and self.first_page and self.page is None and self.selecting is None:
+            # An application's stitcher that is given an epoch ahead of the run's first picture, which only
+            # one without its gate is: the turned output's epoch carries corners of its own, none, and the
+            # cropper takes them for a board that is switched off, so the first picture's page, which the
+            # launch owed, is asked of nobody. With the gate the epoch's command is kept until that picture
+            # has reached the cropper: its page is open by then, or its selection has begun.
             self.first_page = False
         if self.job is None and not self.dropping:
             self.start_job()
@@ -873,7 +905,10 @@ class Playback:
         rink = game.setdefault("rink", {})
         self.job = None
         if authorization and rink.get("stitched_output_pending_authorization_id") != authorization:
-            say("Field-mask publication superseded")
+            if self.fault == "taken_back_infers":
+                # A faulty stitcher runs the model before it asks whose publication it is.
+                say("HSTREAM_TIMING scope=calibration step=rink-infer ms=%d" % int(self.launch.mask_seconds * 1000))
+            say(SUPERSEDED)
             # The stitcher drops the pairs it is given until a newer epoch reaches it.
             self.dropping, self.refused = True, (angle, authorization)
             if self.given != self.refused:
@@ -890,6 +925,7 @@ class Playback:
             game.setdefault("stitching", {})["post_stitch_rotate_degrees"] = angle
         self.saved.write(game)
         self.masks += 1
+        say("HSTREAM_TIMING scope=calibration step=rink-infer ms=%d" % int(self.launch.mask_seconds * 1000))
         if not (self.fault == "one_mask" and self.masks > 1):
             say("Rink-mask inference/publication: elapsed-ms=%d status=OK" % int(self.launch.mask_seconds * 1000))
         self.angle, self.authorization = angle, authorization
@@ -899,10 +935,77 @@ class Playback:
         if self.given != (angle, authorization):
             self.start_job()
 
+    def committed_under_the_page(self):
+        """Whether the faulty mask that is made under an open page is published now: once the desk has
+        committed the rotation, which retires the game's corners. A publication ahead of that commit would
+        retire the authorization first, the commit would then retire no corners, and a case would refuse
+        this fault for the corners it finds and not for the mask under the page: which of the two it said
+        went by how soon the desk answered. A rotation nobody commits is published ten seconds behind its
+        mask's own time."""
+        if (self.saved.read().get("rink") or {}).get(RETIRED):
+            return True
+        return time.monotonic() >= self.finishes + 10
+
     def drop_pairs(self, count=3):
         self.pair += count
         if self.fault != "drop_uncounted":
             self.dropped += count
+
+    # The application's gate for an epoch's command.
+    @staticmethod
+    def gives_an_epoch(line):
+        return line.startswith(("@set-properties ", "@set-property ")) and "hmstitcher0 stitched-output-epoch=" in line
+
+    def unread(self):
+        """Whether a frame is on its way that still has its rink mask to read from the game: the run's first,
+        and the first of a changed output. A turn whose mask is still being made, or was superseded, is not
+        waited for; stitched playback reads no mask, and a run that replays a recording ends where its epoch
+        is set."""
+        if self.launch.panorama or self.launch.replays or self.job is not None or self.dropping:
+            return False
+        return self.read_output != self.angle
+
+    def next_command(self):
+        """The line of the run's input that is acted on next; queue.Empty where none is yet. The application
+        keeps a line that gives its stitcher an epoch while a frame has its mask to read, and the lines
+        behind it with it, and hands it on at the run's deadline for an operation with its one line."""
+        if not self.head:
+            self.head.append(self.commands.get_nowait())
+        line = self.head[0]
+        if (self.application and line is not None and self.gives_an_epoch(line) and self.fault == "epoch_at_once"
+                and self.unread() and "ENCODE_STITCHED_FILE" in self.launch.sinks):
+            # A faulty application has no gate: its stitcher is given the epoch while the run's first frame
+            # is on its way through the stitched archive's queue, and that frame finds the turned output's
+            # mask saved. Without that queue the worker carries the frame itself, and the run is turned
+            # ahead of its first pair, as a run was before the gate where its command came ahead of that
+            # pair.
+            self.reader_fails = True
+        if (self.application and line is not None and self.gives_an_epoch(line) and self.fault == "answer_at_once"
+                and self.unread()):
+            # A faulty application has no gate either, in a run whose first frame comes to the game's
+            # artifacts ahead of the stitcher's worker: the frame reads its own mask, the run turns behind
+            # it, and nothing but the answer's time says that the epoch did not wait.
+            self.first_owed = self.frames == 0
+        if (self.application and line is not None and self.gives_an_epoch(line) and
+                self.fault not in ("epoch_at_once", "answer_at_once")):
+            if self.unread():
+                now = time.monotonic()
+                if self.kept_since is None:
+                    self.kept_since = now
+                if now - self.kept_since < self.timeout:
+                    raise queue.Empty
+                if self.fault != "deadline_unsaid":
+                    sys.stderr.write(KEPT_TO_THE_DEADLINE % int((now - self.kept_since) * 1000) + "\n")
+                    sys.stderr.flush()
+                # Handed on with the frame unread: it is played on the launch's output where the stitcher's
+                # worker carries it to the reader itself, and finds the turned output's mask where the
+                # stitched archive's queue stands between the two.
+                if "ENCODE_STITCHED_FILE" in self.launch.sinks:
+                    self.reader_fails = True
+                else:
+                    self.first_owed = self.frames == 0
+            self.kept_since = None
+        return self.head.pop()
 
     # The commands.
     def refuse_epoch(self, words):
@@ -943,6 +1046,8 @@ class Playback:
                     return False
                 time.sleep(0.01)
             waited = time.monotonic() - asked
+            # The frame the epoch waited for is played on the launch's output ahead of the turn.
+            self.first_owed = waited > 0 and self.frames == 0
         if self.fault != "admitted_missing":
             say("HSTREAM_AMD_ROTATION status=admitted degrees=%g authorization=%s checked-ms=3 waited-ms=%d" % (
                 angle, authorization or "none", int(waited * 1000)))
@@ -1160,6 +1265,9 @@ class Playback:
         if not self.application:
             say(SHARED_GRAPH)
             say("HSTREAM_AMD_PREPARATION state=ready")
+        else:
+            # The application's record of its first batch, said when that batch leaves the sources.
+            say("HSTREAM_TIMING scope=startup step=first-batch ms=1")
         if "RENDER" in launch.sinks:
             # The launcher shows Program's channel under its first selection; the application's route owner
             # selects the channel the launch names, and the first picture comes under its second.
@@ -1185,7 +1293,7 @@ class Playback:
             # The desktop's commands, each answered where it is read.
             try:
                 while True:
-                    line = self.commands.get_nowait()
+                    line = self.next_command()
                     if line is None:
                         break
                     if (self.page is not None and self.page.answer is not None and
@@ -1221,17 +1329,32 @@ class Playback:
                         time.monotonic() - self.requested_at > 0.05):
                 if self.first_page and self.awaits_input and not self.heard.wait(10):
                     return 1
-                if self.first_page and self.awaits_input and not self.commands.empty():
+                if self.first_page and self.awaits_input and not self.head and not self.commands.empty():
+                    continue
+                if (self.first_page and self.application and launch.told.get("mask_before_page") and
+                        self.selecting is None and self.head):
+                    # The stitcher's worker has a thread of its own. Where it comes to a pair with the epoch
+                    # before the first picture's page holds it, the mask is made while that picture's
+                    # selection begins, on the output the run was launched on, and the selector, which waits
+                    # for the game's artifacts, announces its page behind the mask's publication. The picture
+                    # has been through the mask's reader: the epoch's command is handed on.
+                    self.selecting = (self.angle, self.authorization, self.corners())
+                    self.read_output = self.angle
                     continue
                 self.open_page()
+                if self.selecting is not None:
+                    # The page is of the output its selection began on.
+                    self.page_output, self.page_corners, self.selecting = self.selecting[:2], self.selecting[2], None
             if self.page is not None:
                 # The cropper holds its picture until the page is answered, and nothing comes meanwhile: the
                 # application's stitcher, which was given an epoch under the page, makes the turned output's
-                # mask behind the page's answer. A faulty one makes it while the page stands. A mask that was
-                # being made when the page opened is finished under it.
+                # mask behind the page's answer. A faulty one makes it while the page stands, and publishes
+                # it there once the desk has committed the rotation (committed_under_the_page). A mask that
+                # was being made when the page opened is finished under it.
                 if self.job is not None and (self.page_job or self.fault == "mask_under_page"):
                     self.begin_job()
-                    if time.monotonic() >= self.finishes and not self.stands:
+                    if time.monotonic() >= self.finishes and not self.stands and (
+                            self.page_job or self.committed_under_the_page()):
                         self.finish_job()
                 if self.page.answer is None:
                     time.sleep(0.005)
@@ -1240,10 +1363,18 @@ class Playback:
                 if ended is not None:
                     return ended
                 continue
-            if self.job is not None:
+            # The frame that was inside the stitcher when the run's epoch came is played ahead of the turn.
+            first_ahead = self.first_owed and self.frames == 0 and not self.paused
+            if self.job is not None and not first_ahead:
                 self.begin_job()
                 if time.monotonic() >= self.finishes and not self.stands:
                     self.finish_job()
+                    if self.reader_fails:
+                        # The run's first frame waited at the game's artifacts for the mask's whole pass, and
+                        # finds the turned output's mask saved: the reader's error ends the run.
+                        say(MASK_OF_ANOTHER_OUTPUT)
+                        self.cut_archives_short()
+                        return 1
                 elif self.paused and self.fault == "paused_takes_frame":
                     say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (self.frames, self.pair * FRAME_NS))
                 time.sleep(0.005)
@@ -1261,6 +1392,8 @@ class Playback:
                 time.sleep(0.005)
                 continue
             say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (self.frames, self.pair * FRAME_NS))
+            # The picture has been through the mask's reader, on the output the run is on.
+            self.read_output, self.first_owed = self.angle, False
             self.times.append(self.pair * FRAME_NS)
             self.order.append(self.geometries[-1][0])
             corners = self.corners() if self.overlay and self.frames >= self.saved_at else None
@@ -1273,6 +1406,16 @@ class Playback:
             status = self.stopped_in_a_mask()
             if status == 13:
                 return status
+        if stopping and self.application and self.dropping and self.given == self.refused:
+            # A Stop while the stitcher passes every batch over and no newer epoch has reached it: no output
+            # says that those batches will not come, so the source's count of its pairs does not close and
+            # the stream's end does not come. The application gives it five seconds and stops; into the sink
+            # that discards that is a run that ends well, with no last record. (With an archive on the line
+            # no launch has played it, and this stand-in does not say what the application would.)
+            assert launch.sinks == ["FAKE"], ("a Stop behind a superseded publication is played into the "
+                                               "sink that discards alone", launch.sinks)
+            say(NO_END_OF_STREAM)
+            return 0
         self.write_outputs()
         if self.dropped:
             say("HSTREAM_AMD_ROTATION status=dropped pairs=%d" % self.dropped)

@@ -86,6 +86,23 @@ FAULTS = (
     ("one_mask", "same_again", "launcher", ("the masks made",), None),
     # The launcher's gate at the run's start, and its two waits behind a Stop.
     ("no_gate", "at_start", "launcher", ("The epoch did not wait for the run's first frame",), None),
+    # An epoch waits for the run's first frame to have its rink mask, in either program. The launcher that has
+    # no gate turns the run ahead of that frame; the application that has none gives its stitcher the epoch at
+    # once, and the first frame, on its way through the stitched archive's queue, finds the turned output's
+    # mask saved: the run ends by the mask reader's error. (`at_start` has the same launch without the delay
+    # that makes the order certain: a stand-in's first frame is there before its case's command, so that case
+    # takes either stand-in, as it takes either card.)
+    ("no_gate", "epoch_waits", "launcher", ("The run was turned ahead of its first frame",), None),
+    ("epoch_at_once", "epoch_waits", "one", ("an epoch that waits for the run's first frame", "stopped at step"), None),
+    # The same application where the first frame came to the game's artifacts ahead of the stitcher's worker
+    # and read its own mask: the run turns behind it, and in that launch only the answer's time says that
+    # nothing waited. (The case's second launch would refuse it too, by the deadline's line.)
+    ("answer_at_once", "epoch_waits", "one", ("The epoch's answer did not wait",), None),
+    # The application's deadline for a command it keeps: handed on with its one line.
+    ("deadline_unsaid", "epoch_waits", "one", ("the deadline's line",), None),
+    # An epoch whose authorization was taken back while its command waited: the stitcher refuses the mask
+    # before the model runs.
+    ("taken_back_infers", "epoch_waits", "one", ("the mask's inference ran",), None),
     ("mask_timed", "end_deadline", "launcher", ("The wait for the mask had a deadline",), None),
     ("drain_untimed", "end_deadline", "launcher", ("was not reported",), None),
     ("capture_waits", "captured_in_mask", "launcher", ("The capture",), None),
@@ -161,9 +178,10 @@ FAULTS = (
      ("An epoch ahead of the first picture of a game without corners was not refused by name",), None),
     ("epoch_refused_choosing", "unselected_at_start", "one",
      ("An epoch ahead of the first picture of a game without corners was not taken",), None),
-    # The application turns first and asks nobody at the first picture: one that asks behind the turned
-    # output's mask stands at a page nobody answers.
-    ("page_behind_start_turn", "unselected_at_start", "one",
+    # The application keeps the epoch for the run's first frame, which reaches the cropper on the output the
+    # run was launched on: its first picture's page opens, and the epoch is taken under it. One that gives its
+    # stitcher the epoch at once turns first and asks nobody there: the case stands at a page that never opens.
+    ("epoch_at_once", "unselected_at_start", "one",
      ("a rotation at the start of a game without corners", "stopped at step"), 3),
     ("save_taken_turned", "selected_after_turn", "one",
      ("The selector's answer to a Save at the page asked for in the turn",), None),
@@ -330,8 +348,8 @@ def main():
             # Whose calibration the game's is: saved under an owner by the launcher, and not by the application.
             expect(run.owned == (role != "one"), "the %s's role: the game's state is saved under an owner: %s" % (
                 role, run.owned))
-        expect(len(module.CASES) == 38 and len(module.LIVE) == 28,
-               "thirty-eight cases, twenty-eight of them during Play")
+        expect(len(module.CASES) == 39 and len(module.LIVE) == 29,
+               "thirty-nine cases, twenty-nine of them during Play")
         # A selector that has its model proposes corners for a game without any: the cases that look at such
         # a page's draft take a suggestion as they take none.
         for role in ("launcher", "one"):
@@ -340,6 +358,13 @@ def main():
             failed, error = quietly(lambda: module.play(run, names))
             expect(error is None and not failed,
                    "the %s's role with a selector that proposes: %s" % (role, str(failed or error)[:900]))
+        # An application whose stitcher's worker comes to a pair with the epoch before the first picture's
+        # page holds it: the turned output's mask is made while that page's selection begins, and the page is
+        # announced behind it. The case takes that order as it takes the mask behind the page's answer.
+        run, _ = invocation("one", quiet=30, mask_before_page=True)
+        failed, error = quietly(lambda: module.play(run, ["unselected_at_start"]))
+        expect(error is None and not failed,
+               "the application's role where the mask is made ahead of the first page: %s" % str(failed or error)[:900])
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["end_deadline"],
                "one case is not played by one role")
         # A case that is not a role's, named by hand, says why.

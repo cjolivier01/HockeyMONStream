@@ -3,8 +3,12 @@
 // batches on or drops them, and frames that name their output as the stitcher's do. What an epoch makes
 // pending and which frame ends it; from which epoch the batches that will not come are counted; the
 // tracker's two events ahead of the first frame behind dropped batches; a flush; the run's record; a turn
-// under a replay; and a watch that ends. No stitcher and no GPU.
-// docs/gpu-backend-one-application-plan.md, unit 30c.
+// under a replay; and a watch that ends. And, with a stand-in for where the mask's reader hands its frames
+// on, whether a frame is on its way that still has its rink mask to read from the game (Unread, unit 30p):
+// the run's first frame, the first frame of a changed output, a turn that is given and not yet played with
+// its mask published or not, a flush, the stream's end, a run that replays, a graph without a reader and
+// a graph whose stitcher takes batches and hands none on. No stitcher and no GPU.
+// docs/gpu-backend-one-application-plan.md, unit 30c; the reader, unit 30p.
 #include <gst-nvevent.h>
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -673,6 +677,311 @@ void TestTheRunsWatch() {
   Expect(played.generation.empty() && !played.pending, "and the run names no output of its own again");
 }
 
+// ---- A frame that still has its rink mask to read (unit 30p) ----
+
+// A stand-in for where the mask's reader hands its frames on: a pad that a frame leaves the reader by, and
+// one that takes what left and keeps nothing.
+struct Reader {
+  GstPad* out = gst_pad_new("src", GST_PAD_SRC);
+  GstPad* into = gst_pad_new("sink", GST_PAD_SINK);
+
+  Reader() {
+    gst_pad_set_chain_function(into, [](GstPad*, GstObject*, GstBuffer* buffer) {
+      gst_buffer_unref(buffer);
+      return GST_FLOW_OK;
+    });
+    gst_pad_set_event_function(into, [](GstPad*, GstObject*, GstEvent* event) -> gboolean {
+      gst_event_unref(event);
+      return TRUE;
+    });
+    g_assert_true(gst_pad_set_active(into, TRUE) && gst_pad_set_active(out, TRUE));
+    g_assert_cmpint(gst_pad_link(out, into), ==, GST_PAD_LINK_OK);
+    Begin();
+  }
+  Reader(const Reader&) = delete;
+  Reader& operator=(const Reader&) = delete;
+  ~Reader() {
+    for (GstPad* pad : {out, into}) {
+      gst_pad_set_active(pad, FALSE);
+      gst_object_unref(pad);
+    }
+  }
+  void Begin() {
+    GstSegment segment;
+    gst_segment_init(&segment, GST_FORMAT_TIME);
+    GstCaps* caps = gst_caps_new_empty_simple("video/x-raw");
+    gst_pad_push_event(out, gst_event_new_stream_start("turned-output-test-reader"));
+    gst_pad_push_event(out, gst_event_new_caps(caps));
+    gst_pad_push_event(out, gst_event_new_segment(&segment));
+    gst_caps_unref(caps);
+  }
+  // A frame of `output` leaves the reader: it has that output's mask.
+  void Read(const Output& output) {
+    g_assert_cmpint(gst_pad_push(out, Frame(&output)), ==, GST_FLOW_OK);
+  }
+  // The stream's end leaves the reader.
+  void End() {
+    gst_pad_push_event(out, gst_event_new_eos());
+  }
+  // A flush passes the reader, and a new run of frames begins.
+  void Flush() {
+    gst_pad_push_event(out, gst_event_new_flush_start());
+    gst_pad_push_event(out, gst_event_new_flush_stop(TRUE));
+    Begin();
+  }
+};
+
+// A watch of `graph` with `reader` as the mask's reader; `saved` is the output the game's saved mask is of.
+std::unique_ptr<TurnedOutput> WatchWithAReader(Graph& graph, Reader& reader, std::string* saved = nullptr) {
+  TurnedOutput::Parts parts = graph.Parts();
+  parts.reader = reader.out;
+  if (saved)
+    parts.saved_output = [saved] { return *saved; };
+  return TurnedOutput::Watch(GST_ELEMENT(graph.stand), std::move(parts));
+}
+
+void TestUnread() {
+  const Output turned{OutputOf(5), "a1"};
+  // A graph that reads no mask, as a stitched playback's: nothing is ever unread.
+  {
+    Graph graph;
+    auto watch = graph.Watch();
+    Expect(!watch->Unread(), "a graph without a reader has no frame with a mask to read, before anything flows");
+    graph.Push(kLaunch);
+    Expect(!watch->Unread(), "nor when its first frame has left the stitcher");
+    graph.Give(Epoch(5, "a1"));
+    graph.Push(turned);
+    Expect(!watch->Unread(), "nor behind a turn");
+    Expect(watch->OperationUs() == 0, "and a watch that is given no deadline says none");
+  }
+  // The run's first frame: unread from the watch's first moment until a frame has left the reader.
+  {
+    Graph graph;
+    Reader reader;
+    TurnedOutput::Parts parts = graph.Parts();
+    parts.reader = reader.out;
+    parts.operation_us = 30000000;
+    auto watch = TurnedOutput::Watch(GST_ELEMENT(graph.stand), std::move(parts));
+    Expect(watch->OperationUs() == 30000000, "the watch says the deadline it was given");
+    Expect(watch->Unread(), "before the first pair the run's first frame has its mask to read");
+    // A pair inside the stitcher: taken and not handed on yet.
+    graph.stand->drops = TRUE;
+    g_assert_cmpint(gst_pad_push(graph.feeder, Frame(&kLaunch)), ==, GST_FLOW_OK);
+    graph.stand->drops = FALSE;
+    Expect(watch->Unread(), "with a pair inside the stitcher it has");
+    graph.Push(kLaunch);
+    Expect(watch->Unread(), "on its way from the stitcher to the reader it has");
+    graph.Push(kLaunch);
+    Expect(watch->Unread(), "and a second frame behind it changes nothing");
+    reader.Read(kLaunch);
+    Expect(!watch->Unread(), "when it has left the reader, no frame has a mask to read");
+    // The frames behind the first of an output: the reader holds their mask.
+    graph.Push(kLaunch);
+    Expect(!watch->Unread(), "a frame behind the first of its output has none to read, on its way");
+    reader.Read(kLaunch);
+    reader.Read(kLaunch);
+    Expect(!watch->Unread(), "nor when it has left the reader");
+    // A frame that names no output leaves the reader: it says nothing of a mask.
+    g_assert_cmpint(gst_pad_push(reader.out, Frame(nullptr)), ==, GST_FLOW_OK);
+    Expect(!watch->Unread(), "a buffer that names no output changes nothing at the reader");
+  }
+  {
+    // The same at a reader whose first buffer names no output: it has read no mask. No frame has left the
+    // stitcher here, so that the answer rests on what has left the reader and on nothing else.
+    Graph graph;
+    Reader reader;
+    auto watch = WatchWithAReader(graph, reader);
+    g_assert_cmpint(gst_pad_push(reader.out, Frame(nullptr)), ==, GST_FLOW_OK);
+    Expect(watch->Unread(), "a buffer that names no output is no frame that has read its mask");
+    reader.Read(kLaunch);
+    Expect(!watch->Unread(), "the frame that names its output is");
+  }
+  // A turn given and not yet played, and the first frame of the changed output.
+  {
+    Graph graph;
+    Reader reader;
+    std::string saved = kLaunch.generation;
+    auto watch = WatchWithAReader(graph, reader, &saved);
+    graph.Push(kLaunch);
+    reader.Read(kLaunch);
+    // The stitcher is given the epoch: its mask is being made, and the game's saved mask is the old output's.
+    graph.Give(Epoch(5, "a1"));
+    Expect(watch->Pending(), "the turn is pending");
+    Expect(!watch->Unread(), "a turn whose mask is not published is not waited for: a newer epoch supersedes it");
+    // A frame of the output the run is leaving goes on its way meanwhile: the reader holds its mask.
+    graph.Push(kLaunch);
+    Expect(!watch->Unread(), "a frame of the output the run is leaving has no mask to read");
+    // The mask is published: the saved mask is the turned output's, and its first frame is about to leave.
+    saved = turned.generation;
+    Expect(watch->Unread(), "once the turned output's mask is the saved one, its first frame is about to leave");
+    graph.Push(turned);
+    Expect(!watch->Pending(), "the turned output's first frame ends the turn");
+    Expect(watch->Unread(), "and has its mask to read on its way to the reader");
+    // A frame of the old output that was ahead of it leaves the reader first.
+    reader.Read(kLaunch);
+    Expect(watch->Unread(), "a frame of the old output at the reader is not the one that is waited for");
+    graph.Push(turned);
+    Expect(watch->Unread(), "nor is a second frame of the turned output leaving the stitcher");
+    reader.Read(turned);
+    Expect(!watch->Unread(), "the turned output's first frame at the reader is");
+    reader.Read(turned);
+    Expect(!watch->Unread(), "and the frames behind it have nothing to read");
+
+    // The same output under another authorization is the picture it was: the reader holds its mask.
+    graph.Give(Epoch(5, "a2"));
+    Expect(
+        watch->Pending() && watch->Unread(),
+        "the same angle under a new authorization waits for a frame that names it");
+    graph.Push(Output{OutputOf(5), "a2"});
+    Expect(!watch->Pending() && !watch->Unread(), "and then for nothing: the reader holds that output's mask");
+
+    // A turn back to an output whose mask was saved earlier is no turn to the saved one: its mask is made.
+    graph.Give(Epoch(2, "back"));
+    Expect(!watch->Unread(), "a turn back to an output whose mask is not the saved one is not waited for");
+    saved = kLaunch.generation;
+    Expect(watch->Unread(), "until its mask is the saved one again");
+    graph.Push(Output{OutputOf(2), "back"});
+    Expect(watch->Unread(), "and its first frame is on its way");
+    reader.Read(Output{OutputOf(2), "back"});
+    Expect(!watch->Unread(), "and has read");
+
+    // An epoch that turns the run to the saved output itself makes no mask: its first frame is waited for
+    // from the moment it is given.
+    graph.Give(Epoch(5, "a3"));
+    saved = turned.generation;
+    graph.Push(Output{OutputOf(5), "a3"});
+    reader.Read(Output{OutputOf(5), "a3"});
+    Expect(!watch->Unread(), "the run is on the saved output and the reader holds it");
+    graph.Give(Epoch(5, "a4"));
+    Expect(watch->Unread(), "an epoch of the saved output's own angle waits for the frame that names it");
+    graph.Push(Output{OutputOf(5), "a4"});
+    Expect(!watch->Unread(), "which has no mask to read");
+
+    // A superseded epoch: the newer one is what is asked about.
+    graph.Give(Epoch(7, "b1"));
+    graph.Give(Epoch(8, "b2"));
+    saved = OutputOf(7);
+    Expect(!watch->Unread(), "a saved mask of a superseded epoch's output is not the pending epoch's");
+    saved = OutputOf(8);
+    Expect(watch->Unread(), "the newest epoch's is");
+    // The game names no saved output, or one that does not read: nothing is known to be published.
+    saved.clear();
+    Expect(!watch->Unread(), "a game that names no saved output has published none");
+    saved = "no output's name";
+    Expect(!watch->Unread(), "nor has one whose saved output does not read");
+  }
+  {
+    // A watch that is told nothing of the game takes a given epoch's mask for not published.
+    Graph graph;
+    Reader reader;
+    auto watch = WatchWithAReader(graph, reader);
+    graph.Push(kLaunch);
+    reader.Read(kLaunch);
+    graph.Give(Epoch(5, "a1"));
+    Expect(
+        watch->Pending() && !watch->Unread(),
+        "without the game's saved output a turn that is pending is not waited for");
+    graph.Push(turned);
+    Expect(watch->Unread(), "its first frame is, once it has left the stitcher");
+    reader.Read(turned);
+    Expect(!watch->Unread(), "until it has left the reader");
+  }
+  // A flush, as a seek's: the frame that was on its way is gone, and the reader keeps the mask it has.
+  {
+    Graph graph;
+    Reader reader;
+    auto watch = WatchWithAReader(graph, reader);
+    graph.Push(kLaunch);
+    reader.Read(kLaunch);
+    graph.Push(kLaunch);
+    graph.Flush(0);
+    reader.Flush();
+    Expect(!watch->Unread(), "behind a flush the reader still holds the mask of the output the run is on");
+    // A turned output's first frame that a flush took: the first frame behind the flush has the mask to read.
+    graph.Give(Epoch(5, "a1"));
+    graph.Push(turned);
+    Expect(watch->Unread(), "the turned output's first frame is on its way");
+    graph.Flush(0);
+    reader.Flush();
+    Expect(watch->Unread(), "a flush that takes it leaves the mask to the first frame behind the flush");
+    graph.Push(turned);
+    reader.Read(turned);
+    Expect(!watch->Unread(), "which reads it");
+  }
+  // The stream's end at the reader: nothing reads a mask behind it.
+  {
+    Graph graph;
+    Reader reader;
+    auto watch = WatchWithAReader(graph, reader);
+    Expect(watch->Unread(), "a stream that has not ended has its first frame to read");
+    reader.End();
+    Expect(!watch->Unread(), "behind the stream's end at the reader nothing has a mask to read");
+    // A flush's end begins a stream again.
+    reader.Flush();
+    Expect(watch->Unread(), "a flush behind the end begins a stream whose first frame has");
+  }
+  // A run that replays a recording: the watch ends such a run where the epoch is set, and keeps none back.
+  {
+    Graph graph;
+    Reader reader;
+    TurnedOutput::Parts parts = graph.Parts();
+    parts.reader = reader.out;
+    parts.replays_at = 2;
+    auto watch = TurnedOutput::Watch(GST_ELEMENT(graph.stand), std::move(parts));
+    Expect(!watch->Unread(), "a run that replays a recording has no frame an epoch waits for, before its first frame");
+    graph.Push(kLaunch);
+    Expect(!watch->Unread(), "nor with it on its way");
+  }
+  // A graph that calibrates and is kept: the batches its stitcher takes and does not hand on are no frames,
+  // and the first frame behind them is the one that has its mask to read.
+  {
+    Graph graph;
+    Reader reader;
+    auto watch = WatchWithAReader(graph, reader);
+    graph.Drop(kLaunch, 4);
+    Expect(watch->Unread(), "while the stitcher takes batches and hands none on, the first frame has its mask to read");
+    graph.Push(kLaunch);
+    Expect(watch->Unread(), "the first frame behind them is on its way");
+    reader.Read(kLaunch);
+    Expect(!watch->Unread(), "and reads");
+  }
+  // A watch that ends takes the reader's probe with it, and lets the pad go.
+  {
+    Graph graph;
+    Reader reader;
+    auto watch = WatchWithAReader(graph, reader);
+    watch.reset();
+    reader.Read(kLaunch);
+    auto second = WatchWithAReader(graph, reader);
+    Expect(second->Unread(), "a second watch at the same reader begins with nothing read");
+    reader.Read(kLaunch);
+    graph.Push(kLaunch);
+    Expect(!second->Unread(), "and follows it from there");
+  }
+}
+
+// A frame leaves the reader on one thread while the question is asked on another.
+void TestUnreadOnTwoThreads() {
+  Graph graph;
+  Reader reader;
+  std::string saved = kLaunch.generation;
+  auto watch = WatchWithAReader(graph, reader, &saved);
+  std::atomic<bool> go{true};
+  std::thread asker([&] {
+    for (int asked = 0; asked < 20000; ++asked)
+      (void)watch->Unread();
+    go = false;
+  });
+  uint64_t frames = 0;
+  while (go) {
+    g_assert_cmpint(gst_pad_push(graph.feeder, Frame(&kLaunch)), ==, GST_FLOW_OK);
+    reader.Read(kLaunch);
+    ++frames;
+  }
+  asker.join();
+  Expect(!watch->Unread() && frames > 0, "a run whose frames have read has none to wait for");
+}
+
 // An epoch is given on one thread while frames leave on another.
 void TestTwoThreads() {
   Graph graph;
@@ -710,6 +1019,8 @@ int main(int argc, char** argv) {
   TestAReplay();
   TestTheWatchsLife();
   TestTheRunsWatch();
+  TestUnread();
+  TestUnreadOnTwoThreads();
   TestTwoThreads();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
