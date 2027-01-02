@@ -264,19 +264,35 @@ void handle(int number, void (*handler)(int)) {
 //   stubborn  ignores both
 //   leaves    as orderly, after it has started a helper in its group that keeps this command's output
 //             open, ignores SIGINT as the command's start gave it and goes at SIGTERM, or after 30 s
+//   leaves-apart  as leaves, but the helper has closed this command's output and makes the file
+//             MARK.left when it is terminated, and the command closes its own output half a second
+//             before it goes, so that its caller has read the end of both streams when it reaps it
 int child_interrupt(const std::string& mode, const std::string& mark) {
   ::alarm(30);
   std::cout << "started " << ::getpid() << ' ' << ::getpgrp() << ' ' << ::getppid() << ' ' << interrupt_disposition()
             << std::endl;
   const auto nap = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
   const auto count = +[](int) { child_interrupts = child_interrupts + 1; };
-  if (mode == "leaves") {
+  if (mode == "leaves" || mode == "leaves-apart") {
     const pid_t helper = ::fork();
     if (helper < 0)
       return 5;
     if (helper == 0) {
       ::alarm(30);
       ::signal(SIGINT, SIG_IGN);
+      if (mode == "leaves-apart") {
+        static std::string left;
+        left = mark + ".left";
+        const auto noted = +[](int) {
+          const int file = ::open(left.c_str(), O_WRONLY | O_CREAT, 0600);
+          if (file >= 0)
+            ::close(file);
+          ::_exit(0);
+        };
+        handle(SIGTERM, noted);
+        ::close(STDOUT_FILENO);
+        ::close(STDERR_FILENO);
+      }
       for (;;)
         ::pause();
     }
@@ -295,7 +311,7 @@ int child_interrupt(const std::string& mode, const std::string& mark) {
     std::cout << "handler" << std::endl;
   } else if (mode == "orderly" || mode == "counts") {
     handle(SIGINT, count);
-  } else if (mode != "leaves") {
+  } else if (mode != "leaves" && mode != "leaves-apart") {
     ::signal(SIGINT, SIG_IGN);
     if (mode == "stubborn")
       ::signal(SIGTERM, SIG_IGN);
@@ -315,6 +331,11 @@ int child_interrupt(const std::string& mode, const std::string& mark) {
     nap(300);
   }
   std::cout << "released" << std::endl;
+  if (mode == "leaves-apart") {
+    ::close(STDOUT_FILENO);
+    ::close(STDERR_FILENO);
+    nap(500);
+  }
   return 130;
 }
 
@@ -1036,6 +1057,23 @@ bool test_interrupt_first(const fs::path& scratch) {
   ok = expect(
            leaves.code == 130 && has(leaves, "released") && leaves.ms >= 300.0 && leaves.ms < 5000.0,
            "what a command that ended in order left in its group is terminated at once: " + describe(leaves)) &&
+      ok;
+  // The same with a helper that holds neither of the command's streams, which have both ended when
+  // the command is reaped: that is another way out of the caller's wait, and what the command left is
+  // terminated there too, as the termination at the cancellation reached it before there was an
+  // interrupt's time. The helper makes a file when it is terminated; left alone it goes after 30 s
+  // and makes none.
+  const fs::path left = mark.string() + ".left";
+  fs::remove(left);
+  const Run apart = cancelled_run("leaves-apart", ten_seconds, ten_seconds);
+  const auto looked = Clock::now();
+  while (!fs::exists(left) && milliseconds_since(looked) < 5000.0)
+    std::this_thread::sleep_for(milliseconds(10));
+  ok = expect(
+           apart.code == 130 && has(apart, "released") && fs::exists(left),
+           "what a command that ended in order left in its group is terminated though it holds none of the "
+           "command's output: " +
+               describe(apart)) &&
       ok;
 
   // The shell reads none of the arguments: each arrives as it was given.

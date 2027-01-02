@@ -247,8 +247,13 @@ int run(
     }
     // The child is reaped and both streams have ended: nothing is left, and
     // the select() below would sleep a whole tick over it.
-    if (child_exited && !stdout_open && !stderr_open)
+    if (child_exited && !stdout_open && !stderr_open) {
+      // This pass reaped a command that had been asked by interrupts alone. What it left in its
+      // group gets the termination here, as it gets it below where a stream is still open.
+      if (cancellation_requested && !cancellation_terminated)
+        signal_group(SIGTERM, "kill(SIGTERM)");
       break;
+    }
     if (!cancellation_requested && is_cancelled && is_cancelled()) {
       cancellation_requested = true;
       cancellation_started = std::chrono::steady_clock::now();
