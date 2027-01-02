@@ -5,6 +5,7 @@
 
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
+#include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/RewrittenTime.h"
 #include "hstream/src/libs/common/StatusMacros.h"
 #include "hstream/src/libs/common/utils.h"
@@ -1633,8 +1634,20 @@ absl::Status PromoteStitchingExperiment(
     const fs::path& game_directory,
     const std::optional<StitchingExperimentBlend>& blend,
     bool record_game_inputs) {
+  // Give a reader of the main game one admission poll to finish. Only
+  // destination lock acquisition can retry, never the publication itself.
+  const auto baseline = hm::baseline_config::load();
+  if (!baseline.ok())
+    return baseline.status();
+  const auto workflow = baseline->values["workflow"];
+  const int poll_ms = workflow && workflow.IsMap() ? workflow["poll_interval_ms"].as<int>(0) : 0;
+  if (poll_ms <= 0)
+    return absl::InvalidArgumentError("Expected a positive workflow.poll_interval_ms in the baseline");
+  hm::game_operation::Asking retry{std::chrono::milliseconds(poll_ms), {}};
   return hm::stitching::HuginProject::PromoteArtifactsAndConfig(
-      experiment.game_directory, game_directory, [&]() -> absl::StatusOr<std::string> {
+      experiment.game_directory,
+      game_directory,
+      [&]() -> absl::StatusOr<std::string> {
         try {
           const YAML::Node source = YAML::LoadFile((experiment.game_directory / "_hockeymon/config.yaml").string());
           const YAML::Node calibration = source["hstream_ui"]["stitching_calibration"];
@@ -1661,7 +1674,8 @@ absl::Status PromoteStitchingExperiment(
           return absl::InvalidArgumentError("Invalid promoted frame inspection: " + std::string(error.what()));
         }
         return selected;
-      });
+      },
+      &retry);
 }
 
 absl::StatusOr<std::string> BuildStitchingExperimentSelectionConfig(

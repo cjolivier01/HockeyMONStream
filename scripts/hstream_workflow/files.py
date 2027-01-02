@@ -123,6 +123,10 @@ def read_bytes(path, maximum=MAX_PLAN_BYTES):
 
 
 def read_json(path, maximum=MAX_PLAN_BYTES):
+    return decode_json(read_bytes(path, maximum))
+
+
+def decode_json(contents):
     try:
 
         def unique(pairs):
@@ -133,7 +137,7 @@ def read_json(path, maximum=MAX_PLAN_BYTES):
             return result
 
         value = json.loads(
-            read_bytes(path, maximum),
+            contents,
             object_pairs_hook=unique,
             parse_constant=lambda _: (_ for _ in ()).throw(
                 ValueError("Non-finite JSON")

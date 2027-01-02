@@ -2345,9 +2345,27 @@ bool test_readonly_source_promotion(const std::filesystem::path& root) {
   const auto seam_bytes = read_binary_file(seam_path);
   const auto seam_time = fs::last_write_time(seam_path);
   const auto config_bytes = read_binary_file(saved_state(source) / "config.yaml");
-  auto promoted = HuginProject::PromoteArtifactsAndConfig(source, destination, [&]() -> absl::StatusOr<std::string> {
+  // Hold a real main-game snapshot until the first refusal. The candidate
+  // must be free while waiting, even for a selection in the reverse direction.
+  auto reader = hm::stitching::try_lock_canvas_constraint_snapshot(destination);
+  if (!expect(reader.ok() && *reader, "main game reader must acquire its snapshot"))
+    return false;
+  bool source_free = false;
+  const auto release_reader = [&] {
+    auto snapshot = hm::stitching::try_lock_canvas_constraint_snapshot(source);
+    source_free = snapshot.ok() && *snapshot;
+    reader->reset();
+    return false;
+  };
+  operation::Asking retry{std::chrono::seconds(5), release_reader};
+  int builds = 0;
+  const auto build = [&]() -> absl::StatusOr<std::string> {
+    ++builds;
     return read_text_file(saved_state(source) / "config.yaml");
-  });
+  };
+  const auto promoted = HuginProject::PromoteArtifactsAndConfig(source, destination, build, &retry);
+  if (!expect(source_free && builds == 1, "promotion must release the candidate between tries and publish once"))
+    return false;
   if (!expect(
           promoted.ok() && cv::imread((saved_state(destination) / "seam_file.png").string()).size() == seam.size() &&
               read_binary_file(seam_path) == seam_bytes && fs::last_write_time(seam_path) == seam_time &&
@@ -2372,8 +2390,16 @@ bool test_readonly_source_promotion(const std::filesystem::path& root) {
     if (!expect(writer >= 0 && ::flock(writer, LOCK_EX | LOCK_NB) == 0, "writer fixture must lock artifacts"))
       return false;
     const auto busy = HuginProject::PromoteArtifacts(source, destination);
+    operation::Asking bounded{std::chrono::milliseconds(25), {}};
+    const auto refused = HuginProject::PromoteArtifactsAndConfig(source, destination, build, &bounded);
     ::close(writer);
     if (!expect(absl::IsUnavailable(busy), "an active publication must reject promotion without waiting"))
+      return false;
+    const bool waited = bounded.refused >= bounded.patience;
+    if (!expect(
+            absl::IsUnavailable(refused) && builds == 1 && waited == (game == destination) &&
+                read_binary_file(saved_state(destination) / "stitching_generation_id") == destination_generation,
+            "only a busy destination may be retried and it must still block publication at the limit"))
       return false;
   }
   {
