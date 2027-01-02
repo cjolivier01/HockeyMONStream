@@ -10,7 +10,7 @@ from uuid import uuid4
 from .files import locked, private_directory, read_json, write_json
 from .setup_progress import emit
 from .schema import WorkflowError, positive, require
-from .setup import SetupStore, absolute, run_readonly
+from .setup import SetupStore, absolute, legacy_controller, run_readonly, setup_document
 
 # This bootstrap needs only Python, not a launcher in the folder being tested.
 # A reply file proves writes are shared too; matching path names are insufficient.
@@ -107,30 +107,26 @@ def recovered(root):
         visited.add(root)
         saved = SetupStore(root).read()
         location = root / "setup-location.json"
-        if not location.exists():
+        value, _ = setup_document(location)
+        if (
+            not value
+            or value.get("source_revision") != saved["revision"]
+            or not saved["draft"]
+        ):
             return saved
-        value = read_json(location)
-        if value["source_revision"] != saved["revision"]:
+        if not value.get("registry"):
             return saved
         root = absolute(value["registry"], "Shared settings folder")
-        require(
-            SetupStore(root).read()["draft"] is not None,
-            "The relocated setup draft is missing: " + str(root),
-        )
+        if not (root / "setup.json").exists():
+            return saved
 
 
 def require_retired_controller(root, server, timeout):
     """Older controllers lack the service lock; check their PID on their host."""
     heartbeat = root / "heartbeat.json"
-    if not heartbeat.exists():
+    identity = legacy_controller(root)
+    if identity is None:
         return
-    identity = read_json(heartbeat)
-    require(
-        identity.get("boot_id")
-        and type(identity.get("pid")) is int
-        and type(identity.get("start_time")) is int,
-        "The previous controller has no verifiable process identity",
-    )
     # Reuse the controller's exact host/boot/PID check without depending on a
     # launcher or Python package in the folder that is being relocated.
     script = Path(__file__).with_name("processes.py").read_text() + """
@@ -160,7 +156,7 @@ print(json.dumps({'retired': saved.get('host') == host_identity()['host'] and no
 
 def prepare(request):
     """Move only editable choices; never move active registries or test history."""
-    from .setup_execution import generation, idle, remote
+    from .setup_execution import idle, previous_build, remote
     from .state import Registry
 
     root = private_directory(absolute(request["registry"], "Settings folder"))
@@ -200,7 +196,7 @@ def prepare(request):
         not check(target, computers, timeout, parallel),
         "The suggested settings folder is not shared by every selected computer. Choose storage mounted at the same path across the cluster.",
     )
-    previous = generation(root)[1] if (root / "setup-build.json").exists() else None
+    previous = previous_build(root)
     if previous and previous["tests"]:
         status = remote({**request, "action": "test-status", "tick": False})
         require(
@@ -216,7 +212,7 @@ def prepare(request):
             recovered(root) == saved,
             "Setup moved while checking storage. Recover the saved setup before building again.",
         )
-        current = generation(root)[1] if (root / "setup-build.json").exists() else None
+        current = previous_build(root)
         require(
             current == previous,
             "Sample tests changed while checking storage. Resume/check tests before rebuilding.",

@@ -5,6 +5,7 @@ submit work or change services, and successful discovery is not qualification.
 """
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -14,11 +15,18 @@ import tempfile
 import time
 from pathlib import Path
 
-from .files import locked, private_directory, read_json, write_json
+from .files import (
+    decode_json,
+    locked,
+    private_directory,
+    read_bytes,
+    read_json,
+    sync_directory,
+    write_json,
+)
 from .profiles import load_config
 from .setup_progress import forward
-from .schema import WorkflowError, digest, identifier, positive, require, text
-
+from .schema import DIGEST, WorkflowError, digest, identifier, positive, require, text
 
 def absolute(value, field):
     text(value, field)
@@ -122,19 +130,83 @@ def validate_draft(value):
     return copy.deepcopy(value)
 
 
+def setup_document(path):
+    """Read optional setup metadata. Never turn an I/O or path error into missing data."""
+    try:
+        contents = read_bytes(path)
+    except FileNotFoundError:
+        return None, None
+    try:
+        return decode_json(contents), contents
+    except WorkflowError:
+        return None, contents
+
+
+def preserve(path, contents):
+    """Keep the exact original bytes before replacing damaged settings under lock."""
+    backup = path.with_name(
+        path.stem + "-before-" + hashlib.sha256(contents).hexdigest() + ".json"
+    )
+    try:
+        os.link(path, backup, follow_symlinks=False)
+        sync_directory(path.parent)
+    except FileExistsError:
+        pass
+    require(
+        read_bytes(backup) == contents,
+        "The saved settings changed during recovery. Reopen setup.",
+    )
+
+
+def activation(root):
+    return setup_document(root / "setup-active.json")[0] or {}
+
+
+def legacy_controller(root):
+    """Call with controller-service.lock held. Only pre-lock services need a PID check."""
+    heartbeat, _ = setup_document(root / "heartbeat.json")
+    # The lifetime lock and configuration_digest first shipped together.
+    # A modern heartbeat can outlive the entire configuration on shared storage.
+    if not heartbeat or DIGEST.fullmatch(
+        str(heartbeat.get("configuration_digest", ""))
+    ):
+        return None
+    if not (
+        heartbeat.get("host")
+        and heartbeat.get("boot_id")
+        and type(heartbeat.get("pid")) is int
+        and type(heartbeat.get("start_time")) is int
+    ):
+        return None
+    return heartbeat
+
+
 class SetupStore:
     """Compare-and-swap drafts: an old dialog cannot overwrite a newer edit."""
 
     def __init__(self, registry):
         self.root = absolute(str(registry), "Settings folder")
 
-    def read(self):
+    def read(self, *, replacing=False):
         private_directory(self.root)
         path = self.root / "setup.json"
-        if not path.exists():
-            return {"draft": None, "revision": None}
-        value = read_json(path)
-        return {"draft": validate_draft(value), "revision": digest(value)}
+        value, contents = setup_document(path)
+        if contents is not None:
+            try:
+                draft = validate_draft(value)
+                require(
+                    Path(draft["registry"]) == self.root,
+                    "Setup belongs to a different folder",
+                )
+                return {"draft": draft, "revision": digest(draft)}
+            except (WorkflowError, TypeError) as error:
+                if not replacing:
+                    raise WorkflowError(
+                        "The saved draft is damaged. Enter the main server and click Find my computers. "
+                        "Saving your choices will keep a backup of the damaged draft."
+                    ) from error
+                preserve(path, contents)
+        return {"draft": None, "revision": None}
 
     def save(self, value, expected):
         value = validate_draft(value)
@@ -145,7 +217,7 @@ class SetupStore:
         private_directory(self.root, create=True)
         with locked(self.root / "setup.lock"):
             require(
-                self.read()["revision"] == expected,
+                self.read(replacing=expected is None)["revision"] == expected,
                 "These settings changed in another window. Reload them before saving.",
             )
             write_json(self.root / "setup.json", value)
@@ -156,8 +228,10 @@ def import_configuration(registry, server):
     """Expose editable fields even when a legacy runtime no longer validates."""
     root = private_directory(registry)
     config = read_json(root / "config.json")
-    if not server and (root / "heartbeat.json").exists():
-        server = read_json(root / "heartbeat.json").get("host", "")
+    if not server:
+        active = activation(root)
+        if active.get("configuration_revision") == digest(config):
+            server = active.get("controller_host", "")
     require(
         config.get("schema") == 1 and isinstance(config.get("profiles"), dict),
         "This folder does not contain HStream cluster settings",
@@ -503,11 +577,10 @@ def inspect_registry(registry, timeout, draft=None):
             not (Path(registry) / "setup-test-only.json").exists(),
             "This is a test folder. Use the main settings folder after applying the tested setup.",
         )
+        active = activation(Path(registry))
         if draft is not None:
             expected = import_configuration(registry, draft["server"])["draft"]
             chosen = validate_draft(draft)
-            active_path = Path(registry) / "setup-active.json"
-            active = read_json(active_path) if active_path.exists() else {}
             # An applied revision binds the user's original installation aliases
             # to the canonical, qualified runtime pins. Do not resolve aliases
             # anew on a possibly different desktop OS.
@@ -541,6 +614,15 @@ def inspect_registry(registry, timeout, draft=None):
             }
         )
         heartbeat = read_json(Path(registry) / "heartbeat.json")
+        if active.get("configuration_revision") == digest(config) and active.get(
+            "controller_host"
+        ):
+            require(
+                heartbeat.get("host") == active["controller_host"],
+                "Waiting for the HStream controller on "
+                + active["controller_host"]
+                + ".",
+            )
         require(
             heartbeat.get("configuration_digest") == digest(config),
             "The controller has not loaded these settings. Restart it on the main server, then check again.",
@@ -565,7 +647,7 @@ def inspect_registry(registry, timeout, draft=None):
                 + str(heartbeat.get("host", "unknown server")),
             }
         )
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, TypeError) as error:
         checks.append(
             {"name": "Cluster readiness", "ok": False, "message": readable_error(error)}
         )
@@ -578,12 +660,12 @@ def inspect_registry(registry, timeout, draft=None):
 
 def progress(root):
     """Advisory button prerequisites from saved files, never job admission."""
-    from .setup_execution import current_revision, generation
+    from .setup_execution import current_revision, previous_build
     from .setup_runtime import has_current_preparation
 
     state = {
         "revision": None,
-        "has_build": (root / "setup-build.json").exists(),
+        "has_build": False,
         "build_current": False,
         "applied": False,
         "installed": (root / "config.json").exists(),
@@ -594,8 +676,9 @@ def progress(root):
         saved = SetupStore(root).read()
         state["revision"] = saved["revision"]
         built_revision = None
-        if state["has_build"]:
-            _, built = generation(root)
+        built = previous_build(root)
+        if built is not None:
+            state["has_build"] = True
             state["program_available"] = has_program_pool(built["configuration"])
             state["build_current"] = (
                 bool(saved["draft"])
@@ -604,19 +687,27 @@ def progress(root):
             )
             if bool(saved["draft"]) and built["revision"] == saved["revision"]:
                 built_revision = digest(built["configuration"])
-        if (root / "setup-active.json").exists():
-            active = read_json(root / "setup-active.json")
+        active = activation(root)
+        installed = current_revision(root)
+        if active:
             state["applied"] = (
                 bool(saved["draft"])
-                and (not state["has_build"] or state["build_current"])
-                and active["revision"] == saved["revision"]
-                and active["configuration_revision"] == current_revision(root)
+                and state["build_current"]
+                and active.get("revision") == saved["revision"]
+                and installed is not None
+                and active.get("configuration_revision") == installed
                 and (
                     built_revision is None
                     or active.get("built_revision", active["configuration_revision"])
                     == built_revision
                 )
             )
+        if (
+            built
+            and not state["applied"]
+            and installed not in (built.get("configuration_revision"), built_revision)
+        ):
+            state["build_current"] = False
     except (OSError, ValueError, KeyError, TypeError) as error:
         state["error"] = readable_error(error)
     return state
@@ -663,7 +754,25 @@ def _handle_request(request):
             request["draft"], request["revision"]
         )
     if action == "import":
-        return import_configuration(request["registry"], request["server"])
+        try:
+            imported = import_configuration(request["registry"], request["server"])
+        except (
+            FileNotFoundError,
+            KeyError,
+            TypeError,
+            AttributeError,
+            WorkflowError,
+        ) as error:
+            raise WorkflowError(
+                "No usable saved settings were found. Enter the main server and click Find my computers "
+                "to create settings in this folder."
+            ) from error
+        require(
+            imported["draft"]["server"],
+            "Enter the main server name and click Continue saved setup to use the saved computers, "
+            "or click Find my computers to choose them again.",
+        )
+        return imported
     if action in {
         "build",
         "start-test",

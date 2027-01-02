@@ -242,9 +242,12 @@ Native preview widgets share `NativePreviewSurface`: while an external sink owns
 - `WorkflowSetupDialog.*` and `scripts/hstream_workflow/setup*.py` own resumable
   cluster configuration. `setup_storage.py` verifies shared reads/writes before
   deploying helpers and recovers relocated drafts without moving active history.
-  `setup_runtime.py` prepares immutable shared copies of
-  installed node packages and splits mixed builds without multiplying pool limits.
-  It checks experiment-reader capabilities before a new test can claim its recording.
+  `setup_runtime.py` checks deployed packages and experiment-reader capabilities
+  before a new test can claim its recording. It groups compatible computers
+  without multiplying pool limits. `setup_execution.py` records the
+  main server in `setup-active.json` and scopes the managed user service to
+  that host. `controller.py` holds the service lock and stops if the lock or
+  configuration is replaced. A leftover heartbeat never selects the server.
   Drafts never enable execution. Private test registries
   admit only qualification graphs; each selected node must pass native stages
   and cleanup before activation. Keep the site-admin browser editor and generated

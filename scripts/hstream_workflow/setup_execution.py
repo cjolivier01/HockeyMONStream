@@ -6,6 +6,7 @@ Closing the editor does not revoke ownership or erase test evidence.
 """
 
 import copy
+import hashlib
 import json
 import os
 import platform
@@ -29,7 +30,16 @@ from .files import (
 )
 from .profiles import DEFAULT_FIELDS, controller_files, load_config
 from .schema import WorkflowError, digest, positive, require, validate_plan
-from .setup import SetupStore, absolute, run_readonly, validate_draft
+from .setup import (
+    SetupStore,
+    absolute,
+    activation,
+    legacy_controller,
+    preserve,
+    run_readonly,
+    setup_document,
+    validate_draft,
+)
 from .setup_progress import failure_detail
 from .setup_progress import summary as test_summary
 
@@ -43,8 +53,8 @@ GPU = [
 ]
 
 
-def publish_file(path, data, mode):
-    """Install complete bytes exclusively; interruptions never publish a prefix."""
+def publish_file(path, data, mode, *, replace=None):
+    """Install a complete file, upgrading only a recognized managed unit."""
     descriptor, temporary = tempfile.mkstemp(prefix=".setup-", dir=path.parent)
     try:
         with os.fdopen(descriptor, "wb") as output:
@@ -52,10 +62,17 @@ def publish_file(path, data, mode):
             output.write(data)
             output.flush()
             os.fsync(output.fileno())
-        os.link(temporary, path, follow_symlinks=False)
+        if replace is None:
+            os.link(temporary, path, follow_symlinks=False)
+        else:
+            require(
+                read_bytes(path) == replace,
+                "The controller service changed during setup.",
+            )
+            os.replace(temporary, path)
         sync_directory(path.parent)
     finally:
-        os.unlink(temporary)
+        Path(temporary).unlink(missing_ok=True)
 
 
 def remote(request):
@@ -406,7 +423,7 @@ def build(root, request, prepared=None, repaired_draft=None):
         store["revision"] == request["revision"],
         "Setup choices changed. Save and build them again.",
     )
-    if (root / "setup-build.json").exists():
+    if previous_build(root) is not None:
         previous = qualification_status(root, tick=False)
         require(
             all(row.get("finished", True) for row in previous["tests"]),
@@ -441,7 +458,12 @@ def build(root, request, prepared=None, repaired_draft=None):
     )
     directory = private_directory(root / "setup-builds" / generation, create=True)
     with locked(directory / "build.lock"):
-        if not (directory / "build.json").exists():
+        record = directory / "build.json"
+        existing, contents = setup_document(record)
+        if not usable_build(existing):
+            check_saved_tests(directory)
+            if contents is not None:
+                preserve(record, contents)
             # A lost response or interrupted write can leave part of this
             # deterministic generation. Reuse only matching immutable inputs.
             for name, value in {
@@ -458,7 +480,7 @@ def build(root, request, prepared=None, repaired_draft=None):
                     write_json(path, value, exclusive=True)
             load_config(directory)
             write_json(
-                directory / "build.json",
+                record,
                 {
                     "schema": 1,
                     "revision": store["revision"],
@@ -469,7 +491,7 @@ def build(root, request, prepared=None, repaired_draft=None):
                     "tests": {},
                     "host": socket.gethostname(),
                 },
-                exclusive=True,
+                exclusive=contents is None,
             )
         # Validate the complete generation before committing repaired choices.
         # Concurrent edits win over a slow runtime preparation.
@@ -488,18 +510,64 @@ def build(root, request, prepared=None, repaired_draft=None):
     }
 
 
+def usable_build(saved):
+    return (
+        saved is not None
+        and saved.get("schema") == 1
+        and isinstance(saved.get("revision"), str)
+        and isinstance(saved.get("tests"), dict)
+        and isinstance(saved.get("configuration"), dict)
+        and isinstance(saved["configuration"].get("profiles"), dict)
+    )
+
+
 def generation(root):
     require(
         (root / "setup-build.json").exists(),
         "Build the setup before testing or applying it. Click Save and build registry. If that step reported a problem, correct it first.",
     )
-    identity = read_json(root / "setup-build.json")["generation"]
+    identity = read_json(root / "setup-build.json").get("generation")
     require(
         isinstance(identity, str) and re.fullmatch("[a-f0-9]{64}", identity),
         "Invalid setup generation",
     )
     path = private_directory(root / "setup-builds" / identity)
-    return path, read_json(path / "build.json")
+    saved = read_json(path / "build.json")
+    require(usable_build(saved), "Missing setup generation data")
+    return path, saved
+
+
+def check_saved_tests(directory):
+    """When preparation metadata is missing, keep completed test folders intact."""
+    from .state import Registry
+
+    tests = directory / "tests"
+    if not tests.exists():
+        return
+    require(tests.resolve() == tests, "Test history cannot contain symlinks")
+    for test in tests.iterdir():
+        ledger = Registry(test).read()
+        require(
+            set(ledger["workflows"]) == {test.name} and not idle(test),
+            "Check the saved test history before rebuilding: " + str(test),
+        )
+
+
+def previous_build(root):
+    """A dangling preparation pointer must not strand the wizard on Check saved progress."""
+    if (root / "setup-build.json").exists():
+        try:
+            return generation(root)[1]
+        except (FileNotFoundError, WorkflowError):
+            pass
+    # An interrupted preparation can be repeated. Do not lose track of
+    # qualification attempts if their journal, not just the pointer, was lost.
+    builds = root / "setup-builds"
+    if builds.exists():
+        require(builds.resolve() == builds, "Setup generations cannot contain symlinks")
+        for directory in builds.iterdir():
+            check_saved_tests(directory)
+    return None
 
 
 def qualification_checks(saved):
@@ -904,11 +972,13 @@ def qualification_status(root, *, tick, program=False):
 
 
 def current_revision(root):
-    return (
-        digest(read_json(root / "config.json"))
-        if (root / "config.json").exists()
-        else None
-    )
+    value, contents = setup_document(root / "config.json")
+    if contents is None:
+        return None
+    # Still compare-and-swap a truncated config against the bytes Prepare saw.
+    if value is None:
+        return "damaged-" + hashlib.sha256(contents).hexdigest()
+    return digest(value)
 
 
 def idle(root):
@@ -1041,8 +1111,7 @@ def activate_stopped(root):
                 )
         target_revision = digest(configuration)
         previous = current_revision(root)
-        own_activation = root / "setup-active.json"
-        active = read_json(own_activation) if own_activation.exists() else {}
+        active = activation(root)
         same_build = (
             active.get("revision") == saved["revision"]
             and active.get("built_revision") == digest(saved["configuration"])
@@ -1065,33 +1134,31 @@ def activate_stopped(root):
                 preflight_runtime(profile, verified)
         # Older services do not hold controller-service.lock. Heartbeat age is
         # not retirement proof: an idle or paused process can still resume.
-        heartbeat = root / "heartbeat.json"
-        if heartbeat.exists():
+        identity = legacy_controller(root)
+        if identity is not None:
             from .processes import host_identity, same_process
 
-            identity = read_json(heartbeat)
             require(
-                identity.get("host") == host_identity()["host"],
+                previous is None or identity.get("host") == host_identity()["host"],
                 "Apply settings on the previous controller's server after stopping it: "
                 + str(identity.get("host", "unknown")),
-            )
-            require(
-                identity.get("boot_id")
-                and isinstance(identity.get("pid"), int)
-                and isinstance(identity.get("start_time"), int),
-                "The previous controller has no verifiable process identity",
             )
             require(
                 not same_process(identity),
                 "Stop the existing HStream controller service on the main server before applying. A stale heartbeat does not mean the process stopped.",
             )
-        if (root / "config.json").exists() and current_revision(
-            root
-        ) != target_revision:
-            backup = root / ("config-before-" + previous + ".json")
-            if not backup.exists():
-                write_json(backup, read_json(root / "config.json"), exclusive=True)
+        if previous is not None and previous != target_revision:
+            config_path = root / "config.json"
+            if previous.startswith("damaged-"):
+                preserve(config_path, read_bytes(config_path))
+            else:
+                backup = root / ("config-before-" + previous + ".json")
+                if not backup.exists():
+                    write_json(backup, read_json(config_path), exclusive=True)
         registry.archive_missing(missing)
+        # Readiness must come from the service that starts after activation,
+        # even if we rebuilt exactly the same settings.
+        (root / "heartbeat.json").unlink(missing_ok=True)
         write_json(root / "config.json", configuration)
         write_json(
             root / "web-profiles.json",
@@ -1107,6 +1174,7 @@ def activate_stopped(root):
         write_json(
             root / "setup-active.json",
             {
+                "controller_host": socket.gethostname(),
                 "revision": saved["revision"],
                 "configuration_revision": current_revision(root),
                 "built_revision": digest(saved["configuration"]),
@@ -1116,6 +1184,54 @@ def activate_stopped(root):
         "applied": True,
         "message": "Cluster settings saved. Start the controller on the main server to use them.",
     }
+
+
+def service_content(root, launcher, host):
+    # systemd uses percent specifiers even inside quoted arguments.
+    def quote(value):
+        return (
+            '"'
+            + str(value)
+            .replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("%", "%%")
+            .replace("$", "$$")
+            + '"'
+        )
+
+    condition = "ConditionHost=" + host + "\n" if host else ""
+    return (
+        "# HStream registry: " + json.dumps(str(root)) + "\n"
+        "[Unit]\nDescription=HStream experiment controller\nAfter=network-online.target\n"
+        + condition
+        + "\n[Service]\n"
+        "Type=simple\nUMask=0077\nKillMode=process\nRestart=on-failure\nExecStart="
+        + quote(launcher)
+        + " serve --registry "
+        + quote(root)
+        + "\nWorkingDirectory="
+        + str(launcher.parent).replace("%", "%%")
+        + "\n\n[Install]\nWantedBy=default.target\n"
+    ).encode()
+
+
+def managed_unit(root, path):
+    # An old deployment path may no longer exist. Match the full generated
+    # unit without executing or resolving anything named in it.
+    previous = read_bytes(path)
+    host = re.search(rb"^ConditionHost=([A-Za-z0-9_.-]+)$", previous, re.MULTILINE)
+    directory = re.search(rb"^WorkingDirectory=(/[^\n]*)$", previous, re.MULTILINE)
+    require(
+        directory
+        and previous
+        == service_content(
+            root,
+            Path(directory[1].decode().replace("%%", "%")) / "hstream-workflow",
+            host[1].decode() if host else None,
+        ),
+        "The controller service has local changes. Check " + str(path),
+    )
+    return previous
 
 
 def start_service(root, timeout):
@@ -1130,43 +1246,24 @@ def start_service(root, timeout):
         active["configuration_revision"] == current_revision(root),
         "Apply tested settings before starting the managed controller",
     )
-    config = load_config(root)
-    launcher = installed_launcher(config)
+    host = socket.gethostname()
+    require(
+        active.get("controller_host", host) == host
+        and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", host),
+        "Apply the tested settings on this main server before starting the controller.",
+    )
+    launcher = installed_launcher(load_config(root))
     unit = "hstream-workflow-" + digest(str(root))[:16] + ".service"
     directory = private_directory(Path.home() / ".config/systemd/user", create=True)
-
-    # systemd uses percent specifiers even inside quoted arguments.
-    def quote(value):
-        return (
-            '"'
-            + str(value)
-            .replace("\\", "\\\\")
-            .replace('"', '\\"')
-            .replace("%", "%%")
-            .replace("$", "$$")
-            + '"'
-        )
-
-    content = (
-        "# HStream registry: " + json.dumps(str(root)) + "\n"
-        "[Unit]\nDescription=HStream experiment controller\nAfter=network-online.target\n\n[Service]\n"
-        "Type=simple\nUMask=0077\nKillMode=process\nRestart=on-failure\nExecStart="
-        + quote(launcher)
-        + " serve --registry "
-        + quote(root)
-        + "\nWorkingDirectory="
-        + str(launcher.parent).replace("%", "%%")
-        + "\n\n[Install]\nWantedBy=default.target\n"
-    )
+    content = service_content(root, launcher, host)
     path = directory / unit
     if path.exists():
-        require(
-            read_bytes(path).decode() == content,
-            "Stop and remove the old managed user service file before starting the updated controller: "
-            + str(path),
-        )
+        previous = managed_unit(root, path)
+        if previous != content:
+            # A deleted registry can leave its old enabled unit in the shared home.
+            publish_file(path, content, 0o600, replace=previous)
     else:
-        publish_file(path, content.encode(), 0o600)
+        publish_file(path, content, 0o600)
     run_readonly(["systemctl", "--user", "daemon-reload"], timeout)
     run_readonly(["systemctl", "--user", "enable", "--now", unit], timeout)
     return {
@@ -1183,7 +1280,12 @@ def stop_service(root, timeout):
         unit = "hstream-workflow-" + digest(str(root))[:16] + ".service"
         managed = Path.home() / ".config/systemd/user" / unit
         if managed.exists():
+            previous = managed_unit(root, managed)
             run_readonly(["systemctl", "--user", "disable", "--now", unit], timeout)
+            require(
+                read_bytes(managed) == previous,
+                "The controller service changed during setup.",
+            )
             managed.unlink()
         # The existing system service is outside this editor's ownership. Show
         # the exact action rather than replacing an administrator's unit.
@@ -1220,7 +1322,7 @@ def execute_locked(root, request):
             store["revision"] == request["revision"],
             "Setup choices changed. Recover the saved setup before building again.",
         )
-        if (root / "setup-build.json").exists():
+        if previous_build(root) is not None:
             status = qualification_status(root, tick=False)
             require(
                 all(row.get("finished", True) for row in status["tests"]),

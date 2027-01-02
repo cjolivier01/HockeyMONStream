@@ -1436,16 +1436,39 @@ class Controller:
 
 def serve(registry, once=False):
     root = private_directory(registry)
-    with locked(root / "controller-service.lock", blocking=False):
-        _serve_locked(root, once)
+    lock = root / "controller-service.lock"
+    with locked(lock, blocking=False) as descriptor:
+        config = root / "config.json"
+        original = config.lstat()
+        held = os.fstat(descriptor)
+
+        def check_registry():
+            # A lock on an unlinked file does not protect the replacement.
+            require(
+                os.path.samestat(held, lock.lstat())
+                and os.path.samestat(original, config.lstat()),
+                "The controller's registry was replaced. Restart the service.",
+            )
+
+        _serve_locked(root, once, check_registry)
 
 
-def _serve_locked(registry, once):
+def _serve_locked(registry, once, check_registry):
     controller = Controller(registry)
+    # A user manager on another computer can still have the old, unrestricted
+    # unit cached after setup replaced its file in a shared home.
+    active = registry / "setup-active.json"
+    if active.exists():
+        host = read_json(active).get("controller_host")
+        require(
+            not host or host == host_identity()["host"],
+            f"Start this controller on {host}.",
+        )
     stopped = threading.Event()
     errors = []
 
     def heartbeat():
+        check_registry()
         write_json(
             controller.registry.root / "heartbeat.json",
             {
@@ -1470,6 +1493,7 @@ def _serve_locked(registry, once):
     writer.start()
     try:
         while True:
+            check_registry()
             controller.tick_all()
             if errors:
                 raise errors[0]

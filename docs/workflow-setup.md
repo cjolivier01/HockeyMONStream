@@ -29,14 +29,16 @@ stitching calibration, preserving its own original chapter timeline and Pause/Se
 controls while the operator finds the Program start.
 
 
-Open **Stitching Experiments → Workflow → Set up my cluster**. Setup shows one
+## Set up computers from Stitching Experiments
+
+Open **Stitching Experiments → Workflow → Set up my cluster…**. Setup shows one
 screen at a time with Back and one main action. The desktop uses the recording
 already open in the experiment dialog. Advanced settings stay collapsed.
 
 1. **Connect.** Enter the main server name, such as `ripper`, and choose
    **Find my computers**. This checks the connection and the existing scheduler.
    Failed checks stay on this screen with their explanation. An existing saved
-   setup is recovered automatically; **Continue saved setup** can retry recovery.
+   setup is recovered automatically. **Continue saved setup** can retry recovery.
 2. **Computers.** Tick the computers to use. Available and busy computers are
    labeled in plain language. **Search again** refreshes discovery. Continue saves
    the choices; advanced job settings retain editable profiles and resource limits.
@@ -100,6 +102,39 @@ not force-release ownership or treat a connection check as qualification.
 The technical log and individual build/test/service actions remain available
 under collapsed details for diagnosis. Editing tested choices requires preparation
 and testing again; recovery resumes the saved step without submitting a new test.
+
+## Rebuild in the original folder
+
+While a local batch runs, **Set up my cluster…** is disabled. Wait for the
+batch to finish and stop any running preview. On **Workflow**, the button
+beside **Execution profile** works even when the profile list is disabled.
+
+If the settings folder disappeared or contains only a heartbeat and lock
+files, keep the same folder. Type the main server name, choose **Find my
+computers**, select the computers and click **Continue**. This recreates the
+folder and saves a draft. Follow **Prepare computers**, **Test my computers**,
+**Enable these computers** and **Use these computers**. A heartbeat records
+where a process ran. It never selects the main server.
+
+If only the draft is missing, enter the server name and choose **Continue saved
+setup** to import the installed profiles. If the draft cannot be read, **Find
+my computers** lets you choose again. Saving preserves the damaged draft under
+`setup-before-*.json`. Applying tested settings preserves a damaged configuration
+under `config-before-*.json`. A missing preparation can be repeated when there
+are no unresolved test records. Rebuilding settings does not reconstruct lost
+job history. Reservations, recording ownership and unfinished checks still
+protect work in progress.
+
+The desktop and the Studio administrator use the same setup helper. Upgrade
+the helper on the main server as well as on the computer running setup.
+Enabling writes a user service with `ConditionHost` set to the main server's
+hostname. This matters when several computers mount the same home directory
+and read the same enabled service at login. Setup can upgrade an earlier
+generated unit left behind after deleting the registry. The controller also
+checks the host recorded by activation in `setup-active.json` in case a user
+service manager still has the old unit loaded.
+
+## Shared storage
 
 Defaults live in `workflow.setup` in `configs/baseline.yaml`. The suggested
 registry is `~/hstream-workflows/registry`; keep it on durable shared
@@ -247,9 +282,13 @@ ordinary Controller plans, game ownership, reservations, receipts and retirement
 `setup-test-only.json` prevents normal profile selection and publication in test
 registries. Activation requires every node's successful retired test, unchanged
 draft/configuration revisions, valid runtime choices and an idle registry.
-The controller holds a service lock for its lifetime so activation cannot race
-startup. Older services must have a verifiably retired process on the main server;
-a stale heartbeat alone never permits replacing their configuration. Interrupted
+The controller holds a service lock for its lifetime and checks that its lock
+and configuration are still in place before publishing a heartbeat or polling
+for work. Services that include a configuration digest in their heartbeat
+have this lock. Setup can replace their leftover heartbeat once it obtains
+the lock and checks the registry for jobs. For a controller predating this
+lock, setup still checks the process identity before replacing an installed
+configuration. Interrupted
 builds reuse only matching immutable generation inputs.
 
 Qt runs the helper asynchronously. Browser GETs are cache-only; explicit admin
