@@ -4105,8 +4105,9 @@ launch at another rotation turns either by the saved output's name.
 
 **During Play.** The application's handler sets the stitcher's
 `stitched-output-epoch` where the desktop's command names it and asks nothing
-of it first, as on NVIDIA; on AMD the command's line can wait at the launch's
-input before the handler has it (below, "An epoch's command waits"). Given an
+of it first, as on NVIDIA; on AMD the command's end can wait at the launch's
+input, so that the handler has no command yet (below, "An epoch's command
+waits"). Given an
 epoch of another output, the stitcher's worker makes that output's rink mask
 before a frame of it leaves, and publishes it under the epoch's
 authorization. The AMD sides learn of a turn from a watch at the stitcher
@@ -4162,11 +4163,13 @@ epoch only once no such frame is on its way ([when the stitcher is given an
 epoch](#when-the-stitcher-is-given-an-epoch)). The application's set is the
 shared handler's, and the worker reads its epoch with no lock, once a pair,
 so nothing that learns of an epoch where it is set can keep it from the next
-pair. What stands before that set on AMD is the launch's input, which hands a
-command on when its line has ended (`hm::application::TakeCommandByte`). So a
-line that gives the stitcher an epoch is kept there, whole, while the watch
+pair. What stands before that set on AMD is the launch's input, which the
+application is handed a byte at a time (`hm::application::TakeCommandByte`)
+and acts on where it reads a command's end. So the end of a command that
+gives the stitcher an epoch is kept there while the run
 answers that such a frame is on its way (`TurnedOutput::Unread`; the gate is
-`amd_sides/EpochGate.h`), and the command's acknowledgment waits with it, as
+`amd_sides/EpochGate.h`): the application has the command's text and no
+command, and the command's acknowledgment waits with its end, as
 the launcher's does:
 
 - *Which frames.* Until a frame has left the reader: the run's first frame
@@ -4184,37 +4187,108 @@ the launcher's does:
   Nothing is waited for in a graph without a reader (a stitched playback), in
   a run that replays a recording (the watch ends such a run where the epoch
   is set) or behind the stream's end.
+  Beside the first frame of a run, the side waits in two places where the
+  launcher does not, each on the cautious side. After a seek whose flush took
+  a changed output's first frame it waits from the flush on, the launcher
+  from the first pair behind the seek. And an epoch of the saved output's own
+  angle under another authorization is waited for until a frame names it,
+  where the launcher asks that the output be another than the completed one
+  and does not wait: a frame's interval in Play, and the deadline where no
+  frame can leave the stitcher.
+- *A graph that calibrates.* The application records what a command set and
+  gives the record back to a pipeline it makes again
+  (`reapply_runtime_properties`), a recorded epoch first, behind no gate and
+  beside that pipeline's first pair. On AMD the one pipeline it makes again
+  is a calibration's: a seek replaces the sources alone, and the timed
+  re-creation is refused. So while the run's graph is one that calibrates,
+  what leaves that graph's reader does not end the wait, and the wait goes on
+  across the remake until the graph that plays has handed its first frame
+  past its reader: an epoch that comes late in a calibration is not set in
+  the graph that is retired, is not recorded, and is set once, behind the
+  playing graph's first frame. Which graph calibrates is the record its
+  sources began it with (`amd_sides/CalibrationRecord.h`): one that is
+  retired for its calibration, for as long as it is there; one that is kept,
+  until its stitcher's first output. Not the calibration phase the stitcher
+  says: a rotation's mask in a graph that plays is such a phase too, and a
+  newer epoch supersedes it. And never by whether the graph has a reader: a
+  pass of a mask of a selected time has none. The way into the record that
+  this closes, an epoch handed on once the calibrating graph's first frame
+  had left its reader, is by the code and was not played: a poll has to fall
+  between that frame's leaving the reader and the remake's start, some ten to
+  twenty milliseconds of a forty-millisecond tick, and in three timings and
+  four launches without the rule none reached it. The rows hold it
+  (`amd_playing_sides_test`: the run's answer by record, and the seam across a
+  remake and across passes).
 - *What the watch reads for it.* One probe more, at the pad where the mask's
   reader hands its frames on: the output each frame names, from the frame's
   metadata, kept under one short lock, and the stream's end. That probe is
   what a frame pays for the rule. The game's saved output
   (`rink.stitched_output_generation`) is read under the configuration's lock,
-  and only when an epoch's line is asked about while the stitcher holds an
-  epoch no frame names yet.
-- *What is kept.* The line, whole, and the lines behind it with it, in the
-  order they came: nothing is reordered or dropped. The application's poll
+  on the application's main thread, and only when the end of an epoch's
+  command is asked about while the stitcher holds an epoch no frame names
+  yet: at every tick at which that kept end is asked about, where the
+  launcher reads it once a command.
+- *What is kept.* The command's end: the line feed or carriage return at
+  which the application would act on it. The application has the command's
+  text and no command. What stands before the command on its line, keys or a
+  command that gives no epoch, is handed on as it comes; what stands behind
+  the kept end waits with it, in the order it came: nothing is reordered or
+  dropped. The input is asked about byte by byte, as the application reads
+  it. A command ends at a carriage return as at a line feed. A line longer
+  than any command is handed on in pieces that need not end where a command
+  does, so a command can begin in one piece and end in the next. And every
+  `@` since the last line's end is asked as a command's beginning, 4,096
+  bytes back at most: a key can take the byte behind it for its own, and a
+  command dropped for its length leaves the application among keys in the
+  middle of a line. The application's poll
   asks the input for a byte at every tick of its timer, 40 ms, with new input
-  or without, so a kept line is asked about again at every tick. A stop by
-  signal is no line and is not kept.
-- *Which lines.* A command that sets the stitcher's property, read as the
+  or without, so a kept end is asked about again at every tick. A stop by
+  signal is no input and is not kept.
+- *Which commands.* A command that sets the stitcher's property, read as the
   application's handler parses one: `@set-property`, `@set-properties` with
   the epoch as any of its assignments, and the Pipeline tab's
   `@inspect-set-property`, the property in each spelling GObject finds it by.
   That is more than sets an epoch today. Only the first two set one, and only
   under the exact names `hmstitcher0` and `stitched-output-epoch`: the
   handler's list of live properties compares names exactly, and the Pipeline
-  tab's command refuses every text property. A line of another form that is
-  kept is refused by the handler a little later; a form the side does not
-  read is handed on as it was before the rule.
+  tab's command refuses every text property. A command of another form whose
+  end is kept is refused by the handler a little later; a form the side does
+  not read is handed on as it was before the rule.
 - *The deadline.* The wait has the run's time for an operation
   (`runtime.amd.operation_timeout_ms`), on the wall's clock and not on the
   clock that stands while nothing can come out: the key or command that would
-  end a pause stands behind the kept line. Behind the deadline the line is
+  end a pause stands behind the kept end. Behind the deadline the end is
   handed on as it would have been without the wait, with one line on the
   standard error (`The AMD application gives its stitcher an epoch that
   waited N ms for a frame to read its rink mask, at the operation's deadline
   (runtime.amd.operation_timeout_ms)`). The launcher refuses such an epoch by
   name; a command's refusal is the shared handler's to give, not a side's.
+- *The deadline in a graph that calibrates.* The wait has its deadline there
+  too, and an epoch whose wait runs out while its graph still calibrates is
+  set as its command names it, and the calibration then takes the epoch's
+  output for its own. Behind a calibration's restart the application gives
+  the record back to the pipeline it makes again, in the remake and ahead of
+  or behind that pipeline's first pair. Behind a pass it makes the next graph
+  with new contexts (`replace_stage_contexts`) and gives nothing back: an
+  epoch handed on into a pass at the deadline is acknowledged, set on the
+  pass's stitcher and recorded, and is not given to the graph that plays (by
+  the code, not played; master's behaviour, and NVIDIA's too). The first was
+  played. One launch showed it on the Radeon 780M (a first-frame mask made in
+  the line's own graph from a later start, both archives, an operation's time
+  of two seconds, the authorization written at the program's first line). The
+  calibration's own mask was refused under the authorization (`Rink-mask
+  inference/publication: elapsed-ms=2 status=ABORTED: A live stitched-output
+  authorization owns artifact publication`). The deadline's line came after
+  2,004 ms and the epoch was set. The calibration made the epoch's output's
+  mask and ended on it. The `runtime property` line was said a second time
+  inside the remake, ahead of the new graph's first pair, and the run played
+  turned from its first frame: nothing of the output it was launched on was
+  played. That is the one run whose first frame is not played on the launch's
+  output. The other side of that race, the record given back behind the new
+  graph's first pair, is by the code and was not played. It is the shared
+  application's replay, which is no command, and it was so before the rule; a
+  typed command reaches it, and the window has stopped such a run after its
+  three seconds.
 
 What an operator at the desktop meets. The window gives a command's
 acknowledgment three seconds (`hstream_ui.runtime_controls.ack_timeout_ms`);
@@ -4224,21 +4298,33 @@ interrupt, and takes its authorization back once the run has ended
 since the reader holds its output's mask, but for an epoch that comes while
 the first frame of an output the run has just turned to is on its way to the
 reader: a frame's way through the detector. At a run's start the wait is the
-first frame's way to the reader. A Rotation moved while a first Play still
-calibrates in the graph it keeps is not acknowledged within the window's
+first frame's way to the reader, and the window's three seconds run against
+it: the acknowledgment of a Rotation moved in the seconds before a run's
+first frame waits for that frame (`at_start` on the Radeon 780M answered 5.9
+to 6.7 s behind the send with the rule, and 4.5 to 4.7 s without it, by
+master's sources in a tree that is not on master), and the window stops a run
+whose acknowledgment takes more than three seconds, with an interrupt and no
+publication. A Rotation moved while a Play still calibrates waits for the
+graph that plays and for its first frame's way to the reader: moved within
+the window's three seconds of the calibration's end it is set once, behind
+that frame; moved earlier it is not acknowledged within those
 three seconds, and the window stops that run; the calibration is made again
 at the next Play. The launcher, which calibrates in passes, reads no command
 until its playback starts, so the same three seconds stop that run too. A
 game without corners that is turned as its run starts is asked for its
 corners at its first picture, which reaches the cropper on the output the run
-was launched on, with no pair completed before that page. The stitcher's
+was launched on, with no pair completed before that page (but for an epoch
+whose wait runs to its deadline ahead of that picture, which is set as before
+the rule and was not played). The stitcher's
 worker has a thread of its own, so the turned output's mask is made behind
 the page's answer where the page held the worker first, and ahead of the
 page's announcement where the worker came to a pair with the epoch first; the
 selector waits for the game's artifacts and then announces its page behind
-the mask's publication. A Cancel plays on turned either way. A Save at a page
-announced so is not played: that page began on the output the run has left,
-which the selector refuses ([a scoreboard in the one
+the mask's publication. Where the worker came to such a pair between the
+page's announcement and the page's hold of it, the mask is made under the
+open page, which nothing has played. A Cancel plays on turned in each. A Save
+at a page announced so is not played: that page began on the output the run
+has left, which the selector refuses ([a scoreboard in the one
 application](#a-scoreboard-in-the-one-application)). Before the rule the
 application asked nobody there where its first command came ahead of its
 first pair, as on the 780M; where the pair came first it already opened the
@@ -4280,11 +4366,13 @@ What differs from the launcher, and is kept:
   how long it waited; an epoch that is there before the run's first pair it
   gives at once, and that run's first frame is the turned output's; where the
   wait outlasts an operation's time it refuses the epoch by name. The
-  application keeps the command's line at its input and says nothing of a
+  application keeps the command's end at its input and says nothing of a
   wait that ends in time; it lets no epoch through ahead of its first frame,
   so a run turned as it starts plays that frame on the output it was launched
-  on; and at the operation's deadline it hands the command on as it would
+  on; and at the operation's deadline it hands the command's end on as it would
   have been without the wait, with one line that says so.
+  One run does not play its first frame on the launch's output: one whose
+  epoch's wait runs out while its graph still calibrates (above).
 
 - An epoch the game does not back, one during a pause of the process and one
   that is not the last assignment of its command: the launcher refuses each
@@ -4344,15 +4432,19 @@ the application on a game the launcher calibrated, with
 `amd_turned_launch_test` holds the start-up's reading of a turn to the
 configurator's own function, `amd_turned_output_test` the watch to a stand-in
 stitcher and a stand-in for the mask's reader, `amd_preview_rink_masks_test`
-the Rink layer's masks, and `amd_epoch_gate_test` the lines that give the
-stitcher an epoch, the gate, and the text of the application's handler those
-lines were read from. The case `epoch_waits` holds the rule where `at_start`
+the Rink layer's masks, and `amd_epoch_gate_test` the commands that give the
+stitcher an epoch, the gate, the input as the application reads it, and the
+text of the application's handler those were read from;
+`amd_playing_sides_test` plays the same input through the seam itself, with a
+frame on its way to a stand-in reader, and across a calibration's remake. The
+case `epoch_waits` holds the rule where `at_start`
 leaves it to the card. It holds the run's first frame back at each read of
-the saved mask, a second and a half inside the stitcher and as long at the
+the saved mask, three and a half seconds inside the stitcher and as long at the
 reader, with both archives on, and sends the epoch while that frame's pair is
 inside the stitcher: 0.3 s behind the launcher's `ready` record, or behind
 the application's record of its first batch. The epoch's answer has to wait
-for the frame's two reads, no sooner than two seconds behind the send, and
+for the frame's reads, no sooner than two seconds behind the send, which
+leaves a desk or the case's own reading 4.7 s to be late in, and
 the run has to play its first frame on the output it was launched on and turn
 behind it, once. A program without the rule answers within a tick, on any
 card. What its run does behind that answer is the hazard's own race, and the
