@@ -2112,12 +2112,16 @@ bool hm::application::TakeCommandByte(char* out) {
   static constexpr size_t kLongestLine = 4096;
   static std::string line, ended;
   static size_t next = 0;
-  // A line that gives the stitcher an epoch is kept, whole, while a frame is on its way that still has its
-  // rink mask to read from the game (unit 30p, EpochGate.h): the application sets an epoch where its
-  // command names it and asks no side first, and this is where the side stands before that. The lines
-  // behind a kept one wait with it, in their order. The application's poll asks for a byte at every tick
-  // of its timer, with new input or without (PipelineApp.cpp, event_thread_func), so a kept line is asked
-  // about again at every tick; the gate hands it on at the run's deadline for an operation at the latest.
+  // The end of a command that gives the stitcher an epoch is kept while a frame is on its way that still has
+  // its rink mask to read from the game (unit 30p, EpochGate.h): the application sets an epoch where its
+  // command names it and asks no side first, it acts on a command where it reads the command's end, and
+  // this is where the side stands before that. The gate is asked of every byte, as the application will
+  // read it: a command ends at a line feed or at a carriage return, in the middle of an input's line too,
+  // and a line that is cut for its length can hold a command's beginning in one piece and its end in the
+  // next. What stands behind a kept end waits with it, in its order. The application's poll asks for a byte
+  // at every tick of its timer, with new input or without (PipelineApp.cpp, event_thread_func), so a kept
+  // end is asked about again at every tick; the gate hands it on at the run's deadline for an operation at
+  // the latest.
   static amd::epoch::Gate gate(
       {amd::epoch::AskTheRun,
        [] { return static_cast<int64_t>(g_get_monotonic_time()); },
@@ -2136,8 +2140,7 @@ bool hm::application::TakeCommandByte(char* out) {
     if (ended.empty())
       return false;
   }
-  // Asked of a line before its first byte is handed on, and of no line a byte of which has been.
-  if (next == 0 && !gate.HandsOn(ended))
+  if (!gate.HandsOn(ended[next]))
     return false;
   *out = ended[next++];
   return true;

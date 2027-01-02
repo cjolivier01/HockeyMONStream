@@ -1,11 +1,13 @@
 // The gate an epoch's command waits at on AMD (EpochGate.h): which lines of the launch's input give the
 // stitcher an epoch, form by form, as the application's handler reads them, and which give none; the gate,
-// which hands on every other line, keeps an epoch's while the run says a frame has its mask still to read,
-// hands it on when the run says none has, and at the run's deadline with its line; and the application's own
-// text of what the recognizer and the gate were written against, read from PipelineApp.cpp and
-// RuntimePropertyAllowlist.h: the three parsers, the list of live properties, the Pipeline tab's rule for a
-// property it may set, the handler's order, and the poll that asks the seam for a byte at every tick. No
-// graph and no GPU.
+// which hands on every byte but the end of an epoch's command, keeps that end while the run says a frame has
+// its mask still to read, hands it on when the run says none has, and at the run's deadline with its line;
+// the input as the application reads it, a byte at a time, whatever the pieces it is handed on in (a command
+// ends at a line feed or at a carriage return, a line longer than any command is cut without its end); and
+// the application's own text of what the recognizer and the gate were written against, read from
+// PipelineApp.cpp and RuntimePropertyAllowlist.h: the three parsers, the list of live properties, the
+// Pipeline tab's rule for a property it may set, the handler's order, the reading of a command's line, and
+// the poll that asks the seam for a byte at every tick. No graph and no GPU.
 // docs/gpu-backend-one-application-plan.md, unit 30p.
 #include <glib.h>
 
@@ -95,6 +97,20 @@ void TestTheFormsThatGiveAnEpoch() {
       {"underscores for both", "@set-properties hmstitcher0 stitched_output_epoch=" + std::string(kValue) + "\n"},
       {"the Pipeline tab's form", Inspected("stitched-output-epoch")},
       {"the Pipeline tab's form with underscores", Inspected("stitched_output_epoch")},
+      // More than the application reads: the seam does not know at which `@` the application began its
+      // command, so every `@` since the last line's end is asked as a command's beginning.
+      {"two `@`: the second could begin the command", "@@set-property " + epoch + "\n"},
+      {"an `@` in another command's value", "@set-property hmstitcher0 exposure=1@set-property " + epoch + "\n"},
+      {"an `@` behind a command that is too long, which the application reads as keys from there",
+       "@" + std::string(5000, 'x') + "@set-property " + epoch + "\n"},
+      // A command ends at a carriage return as at a line feed: in the middle of a line, and with no line
+      // feed behind it.
+      {"a command that a carriage return ends, with more of the line behind it", "@set-property " + epoch + "\rq"},
+      {"a command that a carriage return ends, and nothing behind it", "@set-property " + epoch + "\r"},
+      {"carriage returns as keys before the command", std::string(4090, '\r') + "@set-property " + epoch + "\n"},
+      // The longest command the application takes: 4,096 bytes behind its `@`.
+      {"a command of 4,096 bytes",
+       "@set-property " + epoch + std::string(4096 - std::string("set-property " + epoch).size(), ' ') + "\n"},
   };
   for (const auto& [what, line] : rows)
     Expect(GivesTheStitcherAnEpoch(line), std::string("gives the stitcher an epoch: ") + what);
@@ -125,7 +141,12 @@ void TestTheLinesThatGiveNone() {
        "@set-property dsplaytracker0 runtime-tuning-config-file=/tmp/" + epoch + "\n"},
       // What the handler does not read as the command, it does not act on.
       {"no `@` before the command", "set-property " + epoch + "\n"},
-      {"two `@`", "@@set-property " + epoch + "\n"},
+      // A line's end between the `@` and the command: the `@` began a command that ended there.
+      {"a carriage return between the `@` and the command's word", "@\rset-property " + epoch + "\n"},
+      {"a line feed inside the command's word", "@set-pro\nperty " + epoch + "\n"},
+      // A command that is longer than the application takes is dropped, and is no command.
+      {"a command of 4,097 bytes",
+       "@set-property " + epoch + std::string(4097 - std::string("set-property " + epoch).size(), ' ') + "\n"},
       {"a word that only begins as the command's", "@set-property-now " + epoch + "\n"},
       {"the group's word run into another", "@set-propertiesx " + epoch + "\n"},
       {"the command's word alone", "@set-property\n"},
@@ -149,6 +170,8 @@ void TestTheLinesThatGiveNone() {
            Base64(kValue) + "\n"},
       // A line longer than any command is handed on as it stands.
       {"a line of five thousand bytes", std::string(5000, 'x')},
+      {"a line of five thousand bytes with its end", std::string(5000, 'x') + "\n"},
+      {"a command of five thousand bytes", "@" + std::string(5000, 'x') + "\n"},
   };
   for (const auto& [what, line] : rows)
     Expect(!GivesTheStitcherAnEpoch(line), std::string("gives the stitcher no epoch: ") + what);
@@ -171,7 +194,67 @@ struct Run {
   }
 };
 
+const char kEpochText[] = "@set-properties hmstitcher0 stitched-output-epoch=2:u315:0,0,0,0,0,0,0,0";
 const char kEpochLine[] = "@set-properties hmstitcher0 stitched-output-epoch=2:u315:0,0,0,0,0,0,0,0\n";
+
+// The input's seam as the gate sees it: the bytes that wait, handed on in their order, each asked of the
+// gate before it is (TakeCommandByte, Startup.cpp).
+struct Seam {
+  explicit Seam(Gate* gate) : gate(gate) {}
+  void Write(const std::string& bytes) {
+    waiting += bytes;
+  }
+  // One poll of the application's: every byte the gate hands on now.
+  std::string Poll() {
+    std::string handed;
+    while (at < waiting.size() && gate->HandsOn(waiting[at]))
+      handed.push_back(waiting[at++]);
+    taken += handed;
+    return handed;
+  }
+  Gate* gate;
+  std::string waiting, taken;
+  size_t at = 0;
+};
+
+// The commands the application ends, handed `taken` a byte at a time: keys to an `@`, a command to the next
+// line feed or carriage return, 4,096 bytes of a command at most (event_thread_func and
+// read_runtime_command_line, whose text is held below).
+std::vector<std::string> AsTheApplicationReads(const std::string& taken) {
+  std::vector<std::string> commands;
+  std::string buffer;
+  bool active = false;
+  for (const char c : taken) {
+    if (!active) {
+      if (c == '@') {
+        active = true;
+        buffer.clear();
+      }
+      continue;
+    }
+    if (c == '\n' || c == '\r') {
+      commands.push_back(buffer);
+      buffer.clear();
+      active = false;
+      continue;
+    }
+    if (buffer.size() >= 4096) {
+      buffer.clear();
+      active = false;
+      continue;
+    }
+    buffer.push_back(c);
+  }
+  return commands;
+}
+
+// Whether the application, handed `taken`, has ended a command that gives the stitcher an epoch.
+bool TheApplicationHasAnEpoch(const std::string& taken) {
+  for (const std::string& command : AsTheApplicationReads(taken))
+    if (GivesTheStitcherAnEpoch("@" + command + "\n"))
+      return true;
+  return false;
+}
 
 void TestTheGate() {
   {
@@ -179,52 +262,69 @@ void TestTheGate() {
     Run run;
     run.answer = {true, 30000000};
     Gate gate(run.ForTheGate());
-    for (const char* line : {"q\n", "@seek 1 2\n", "@set-property hmstitcher0 exposure=1\n", "\n"})
-      Expect(gate.HandsOn(line), std::string("a line that gives no epoch is handed on: ") + line);
+    Seam seam(&gate);
+    for (const char* line : {"q\n", "@seek 1 2\n", "@set-property hmstitcher0 exposure=1\n", "\n", "\r\n"}) {
+      seam.Write(line);
+      Expect(seam.Poll() == line, std::string("a line that gives no epoch is handed on: ") + line);
+    }
     Expect(run.asked == 0 && run.said.empty(), "and the run is asked nothing for it");
   }
   {
-    // An epoch's line with no frame unread: handed on at once.
+    // An epoch's command with no frame unread: handed on at once, its end with it.
     Run run;
     run.answer = {false, 30000000};
     Gate gate(run.ForTheGate());
-    Expect(gate.HandsOn(kEpochLine), "an epoch's line is handed on where no frame has its mask to read");
-    Expect(run.asked == 1 && run.said.empty(), "the run is asked once, and nothing is said");
+    Seam seam(&gate);
+    seam.Write(kEpochLine);
+    Expect(seam.Poll() == kEpochLine, "an epoch's command is handed on where no frame has its mask to read");
+    Expect(run.asked == 1 && run.said.empty(), "the run is asked once, at the command's end, and nothing is said");
   }
   {
-    // Kept while a frame is unread, however often it is asked about; handed on when none is.
+    // Kept while a frame is unread, however often it is asked about; handed on when none is. What is kept
+    // is the command's end: the application has the command's text and no command.
     Run run;
     run.answer = {true, 30000000};
     Gate gate(run.ForTheGate());
-    for (int tick = 0; tick < 50; ++tick) {
-      Expect(!gate.HandsOn(kEpochLine), "an epoch's line is kept while a frame has its mask to read");
+    Seam seam(&gate);
+    seam.Write(std::string(kEpochLine) + "q\n");
+    Expect(seam.Poll() == kEpochText, "the text of an epoch's command is handed on, and its end is kept");
+    Expect(run.asked == 1, "the run is asked at the command's end");
+    run.now_us += 40000;
+    for (int tick = 1; tick < 50; ++tick) {
+      Expect(seam.Poll().empty(), "the end of an epoch's command is kept while a frame has its mask to read");
       run.now_us += 40000;
     }
     Expect(run.asked == 50, "the run is asked at every tick");
+    Expect(!TheApplicationHasAnEpoch(seam.taken), "and the application has ended no command meanwhile");
     run.answer.unread = false;
-    Expect(gate.HandsOn(kEpochLine), "and handed on when the frame has read");
+    Expect(seam.Poll() == "\nq\n", "the end is handed on when the frame has read, and the line behind it after it");
+    Expect(TheApplicationHasAnEpoch(seam.taken), "so the application has the epoch's command now");
     Expect(run.said.empty(), "with nothing said: the deadline was not met");
-    // The next epoch's line begins a wait of its own.
+    // The next epoch's command begins a wait of its own.
     run.answer.unread = true;
     run.now_us += 29000000;
-    Expect(!gate.HandsOn(kEpochLine), "the next epoch's line is kept for its own frame");
+    seam.Write(kEpochLine);
+    Expect(seam.Poll() == kEpochText, "the next epoch's command is kept for its own frame");
     run.now_us += 29000000;
-    Expect(!gate.HandsOn(kEpochLine), "and its wait began when it was first asked about, not with the line before it");
+    Expect(
+        seam.Poll().empty(), "and its wait began when its end was first asked about, not with the command before it");
     run.now_us += 1000000;
-    Expect(gate.HandsOn(kEpochLine), "until the deadline, counted from then");
+    Expect(seam.Poll() == "\n", "until the deadline, counted from then");
     Expect(run.said.size() == 1, "and the deadline's line is said once");
   }
   {
-    // The deadline: the operation's time, counted from the first time the line is asked about.
+    // The deadline: the operation's time, counted from the first time the command's end is asked about.
     Run run;
     run.answer = {true, 2000000};
     Gate gate(run.ForTheGate());
-    Expect(!gate.HandsOn(kEpochLine), "kept at first");
+    Seam seam(&gate);
+    seam.Write(kEpochLine);
+    Expect(seam.Poll() == kEpochText, "kept at first");
     run.now_us += 1999999;
-    Expect(!gate.HandsOn(kEpochLine), "kept a microsecond short of the deadline");
+    Expect(seam.Poll().empty(), "kept a microsecond short of the deadline");
     Expect(run.said.empty(), "nothing is said before the deadline");
     run.now_us += 1;
-    Expect(gate.HandsOn(kEpochLine), "handed on at the deadline");
+    Expect(seam.Poll() == "\n", "handed on at the deadline");
     Expect(
         run.said.size() == 1 &&
             run.said[0] ==
@@ -238,26 +338,131 @@ void TestTheGate() {
     Run run;
     run.answer = {true, 0};
     Gate gate(run.ForTheGate());
-    Expect(gate.HandsOn(kEpochLine), "a run that names no deadline keeps no line");
+    Seam seam(&gate);
+    seam.Write(kEpochLine);
+    Expect(seam.Poll() == kEpochLine, "a run that names no deadline keeps no command");
     Expect(run.said.empty(), "and says nothing");
   }
   {
-    // A kept line that is followed by a line without an epoch: the gate is asked about the kept one alone,
-    // and a line it handed on earlier does not leave a wait behind.
+    // A gate with nothing to ask hands every byte on.
+    Gate gate({});
+    Seam seam(&gate);
+    seam.Write(kEpochLine);
+    Expect(seam.Poll() == kEpochLine, "a gate that is given no run hands an epoch's command on");
+  }
+}
+
+// The input as the application reads it, whatever the pieces it is handed on in. The seam hands a line on at
+// its line feed, and a line longer than any command at 4,097 bytes without its end; the application ends a
+// command at a carriage return too, and joins what it is handed. So an epoch's command can end in the middle
+// of a piece, or begin in one piece and end in the next: its end is kept wherever it stands.
+void TestTheInputAsTheApplicationReadsIt() {
+  const std::string set = std::string(kEpochText);
+  struct Row {
+    const char* what;
+    std::string input;
+    // What is handed on while a frame is unread, and what then.
+    std::string while_unread, then;
+  };
+  const Row rows[] = {
+      // A review's two lines (pull request 885): the seam cuts each at 4,097 bytes, inside the epoch's
+      // command, and no piece of either holds that command whole.
+      {"a command of 4,080 bytes, a carriage return, then the epoch's command",
+       "@" + std::string(4080, 'x') + "\r" + set + "\n",
+       "@" + std::string(4080, 'x') + "\r" + set,
+       "\n"},
+      {"4,090 carriage returns as keys, then the epoch's command: the seam's cut stands in the command's word",
+       std::string(4090, '\r') + set + "\n",
+       std::string(4090, '\r') + set,
+       "\n"},
+      {"the seam's cut behind the command's `@`",
+       std::string(4096, '\r') + set + "\n",
+       std::string(4096, '\r') + set,
+       "\n"},
+      {"the seam's cut before the command's end",
+       std::string(4097 - set.size(), '\r') + set + "\n",
+       std::string(4097 - set.size(), '\r') + set,
+       "\n"},
+      // A carriage return alone ends a command: what stands behind it on the line waits with it.
+      {"a carriage return as the command's end, and a stop behind it on the line", set + "\rq\n", set, "\rq\n"},
+      {"a carriage return as the command's end, in a line the seam cuts behind it",
+       set + "\r" + std::string(5000, 'x') + "\n",
+       set,
+       "\r" + std::string(5000, 'x') + "\n"},
+      // What stands before the command on its line is handed on: keys, and a command that gives no epoch.
+      {"keys before the command", "hh" + set + "\n", "hh" + set, "\n"},
+      {"a command that gives no epoch before it, ended by a carriage return",
+       "@seek 1 2\r" + set + "\n",
+       "@seek 1 2\r" + set,
+       "\n"},
+      // Behind a command that is too long the application reads keys again, and an `@` begins a command.
+      {"the epoch's command behind one that is too long",
+       "@" + std::string(5000, 'x') + set + "\n",
+       "@" + std::string(5000, 'x') + set,
+       "\n"},
+  };
+  for (const Row& row : rows) {
+    const std::string what = std::string("the input as the application reads it: ") + row.what;
     Run run;
-    run.answer = {true, 1000000};
+    run.answer = {true, 30000000};
     Gate gate(run.ForTheGate());
-    Expect(!gate.HandsOn(kEpochLine), "kept");
-    run.now_us += 900000;
-    Expect(gate.HandsOn("q\n"), "a line that gives no epoch is handed on, asked about in between");
-    Expect(!gate.HandsOn(kEpochLine), "and an epoch's line asked about behind it begins its wait anew");
-    run.now_us += 900000;
-    Expect(!gate.HandsOn(kEpochLine), "so it is still kept where the first wait's deadline would have passed");
+    Seam seam(&gate);
+    seam.Write(row.input);
+    std::string handed;
+    for (int poll = 0; poll < 4; ++poll) {
+      handed += seam.Poll();
+      run.now_us += 40000;
+    }
+    Expect(handed == row.while_unread, what + ": what is handed on while a frame is unread");
+    Expect(!TheApplicationHasAnEpoch(handed), what + ": the application has ended no epoch's command");
+    Expect(run.asked == 4, what + ": the run is asked once a poll, at the command's end");
+    run.answer.unread = false;
+    Expect(seam.Poll() == row.then, what + ": the end is handed on when the frame has read, and what stood behind it");
+    Expect(seam.taken == row.input, what + ": every byte was handed on, in its order");
+    Expect(TheApplicationHasAnEpoch(seam.taken), what + ": and the application has the epoch's command");
+    Expect(run.said.empty(), what + ": nothing is said");
   }
   {
-    // A gate with nothing to ask hands every line on.
-    Gate gate({});
-    Expect(gate.HandsOn(kEpochLine), "a gate that is given no run hands an epoch's line on");
+    // Two epochs' commands on one line: each end is asked about by itself, so the run's answer for the second
+    // is the one of the moment the application would read it, and not the first's.
+    const std::string what = "two epochs' commands on one line";
+    int asked = 0;
+    bool unread = true;
+    Gate gate(
+        {[&] {
+           ++asked;
+           return Answer{asked > 1 && unread, 30000000};
+         },
+         [] { return int64_t{1000}; },
+         [](const std::string&) {}});
+    Seam seam(&gate);
+    seam.Write(set + "\r" + set + "\n");
+    Expect(
+        seam.Poll() == set + "\r" + set,
+        what + ": the first is handed on with its end, where no frame is unread; the second's end is kept");
+    Expect(asked == 2, what + ": the run was asked at each command's end");
+    Expect(AsTheApplicationReads(seam.taken).size() == 1, what + ": the application has ended one command");
+    unread = false;
+    Expect(seam.Poll() == "\n", what + ": the second's end is handed on when its frame has read");
+    Expect(AsTheApplicationReads(seam.taken).size() == 2, what + ": the application has ended both");
+  }
+  {
+    // Lines with no epoch, however long: handed on as they come, and the run is asked nothing.
+    Run run;
+    run.answer = {true, 30000000};
+    Gate gate(run.ForTheGate());
+    Seam seam(&gate);
+    const std::string lines[] = {
+        std::string(5000, 'x') + "\n",
+        "@" + std::string(5000, 'x') + "\n",
+        std::string(9000, '\r') + "q\n",
+        "@set-property hmstitcher0 exposure=1\r" + std::string(4200, 'h') + "\n",
+    };
+    for (const std::string& line : lines) {
+      seam.Write(line);
+      Expect(seam.Poll() == line, "a long line with no epoch is handed on as it comes: " + std::to_string(line.size()));
+    }
+    Expect(run.asked == 0 && run.said.empty(), "and the run is asked nothing for such a line");
   }
 }
 
@@ -575,6 +780,7 @@ int main(int argc, char** argv) {
   TestTheFormsThatGiveAnEpoch();
   TestTheLinesThatGiveNone();
   TestTheGate();
+  TestTheInputAsTheApplicationReadsIt();
   TestTheApplicationsText(argv[1], argv[2]);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

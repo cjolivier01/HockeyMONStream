@@ -13,6 +13,14 @@ namespace {
 
 constexpr std::string_view kStitcher = "hmstitcher0";
 constexpr std::string_view kEpoch = "stitched-output-epoch";
+// The longest command the application takes: its buffer holds this many bytes of one, and a command is
+// dropped where one byte more would follow them (PipelineApp.cpp, read_runtime_command_line).
+constexpr size_t kLongestCommand = 4096;
+
+// The two bytes the application ends a command at.
+bool EndsALine(char byte) {
+  return byte == '\n' || byte == '\r';
+}
 
 // A text without the blanks and tabs at its two ends, as the application's handler trims one (trim_ascii).
 std::string_view Trimmed(std::string_view text) {
@@ -111,20 +119,37 @@ bool CommandGivesAnEpoch(std::string_view command) {
 
 } // namespace
 
-bool GivesTheStitcherAnEpoch(std::string_view line) {
-  // A command runs from an `@` to the next line feed or carriage return, and what stands before the `@` in
-  // its stretch is keys.
-  for (size_t at = 0; at <= line.size();) {
-    size_t end = line.find_first_of("\r\n", at);
-    if (end == std::string_view::npos)
-      end = line.size();
-    const std::string_view stretch = line.substr(at, end - at);
-    const size_t begins = stretch.find('@');
-    if (begins != std::string_view::npos && CommandGivesAnEpoch(stretch.substr(begins + 1)))
+bool Reading::AnEpochsCommandEndsNext() const {
+  // Every `@` since the last line's end can be where the application began a command: what stands behind
+  // it is that command's text. The oldest that is kept has a command's length behind it at most.
+  const std::string_view handed = since_the_end_;
+  for (size_t at = handed.find('@'); at != std::string_view::npos; at = handed.find('@', at + 1))
+    if (CommandGivesAnEpoch(handed.substr(at + 1)))
       return true;
-    at = end + 1;
-  }
   return false;
+}
+
+void Reading::HandedOn(char byte) {
+  if (EndsALine(byte)) {
+    since_the_end_.clear();
+    return;
+  }
+  since_the_end_.push_back(byte);
+  // An `@` with more than a command's length behind it begins no command that is still to end: the
+  // application dropped that command for its length.
+  if (since_the_end_.size() > kLongestCommand + 1)
+    since_the_end_.erase(0, since_the_end_.size() - (kLongestCommand + 1));
+}
+
+bool GivesTheStitcherAnEpoch(std::string_view text) {
+  Reading reading;
+  for (const char byte : text) {
+    if (EndsALine(byte) && reading.AnEpochsCommandEndsNext())
+      return true;
+    reading.HandedOn(byte);
+  }
+  // The last line, where it has no end.
+  return reading.AnEpochsCommandEndsNext();
 }
 
 Gate::Gate(Run run) : run_(std::move(run)) {}
@@ -134,27 +159,26 @@ std::string Gate::HandedOnAtTheDeadline(int64_t waited_ms) {
       " ms for a frame to read its rink mask, at the operation's deadline (runtime.amd.operation_timeout_ms)";
 }
 
-bool Gate::HandsOn(std::string_view line) {
-  if (!GivesTheStitcherAnEpoch(line)) {
-    kept_ = false;
-    return true;
+bool Gate::HandsOn(char byte) {
+  // The application acts on a command where it reads the command's end: that byte alone is ever kept.
+  const bool ends_an_epochs_command = EndsALine(byte) && reading_.AnEpochsCommandEndsNext();
+  if (ends_an_epochs_command) {
+    const Answer answer = run_.ask ? run_.ask() : Answer();
+    if (answer.unread && answer.operation_us > 0) {
+      const int64_t now = run_.now_us ? run_.now_us() : 0;
+      if (!kept_) {
+        kept_ = true;
+        since_us_ = now;
+      }
+      if (now - since_us_ < answer.operation_us)
+        return false;
+      // The deadline: the end is handed on as it would have been without the gate.
+      if (run_.say)
+        run_.say(HandedOnAtTheDeadline((now - since_us_) / 1000));
+    }
   }
-  const Answer answer = run_.ask ? run_.ask() : Answer();
-  if (!answer.unread || answer.operation_us <= 0) {
-    kept_ = false;
-    return true;
-  }
-  const int64_t now = run_.now_us ? run_.now_us() : 0;
-  if (!kept_) {
-    kept_ = true;
-    since_us_ = now;
-  }
-  if (now - since_us_ < answer.operation_us)
-    return false;
-  // The deadline: the line is handed on as it would have been without the gate.
-  if (run_.say)
-    run_.say(HandedOnAtTheDeadline((now - since_us_) / 1000));
   kept_ = false;
+  reading_.HandedOn(byte);
   return true;
 }
 

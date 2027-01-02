@@ -14,27 +14,55 @@
 // as the game's saved one; a frame that still has its own output's mask to read from the game then finds
 // another's, and the run ends (TurnedOutput.h, Unread). The worker reads its epoch with no lock, so nothing
 // that learns of an epoch where it is set can keep it from the next pair. What stands before the
-// application's set on AMD is the launch's input: a command is handed to the application when its line has
-// ended (hm::application::TakeCommandByte, Startup.cpp). So a line that gives the stitcher an epoch is kept
-// there, whole, while such a frame is on its way, and handed on when none is: the stitcher is given an
-// epoch only once no frame has its mask still to read, which is the AMD launcher's rule
-// (program/StreamingProgram.cpp, admit_rotation), and the command's acknowledgment waits with it, as the
-// launcher's does.
+// application's set on AMD is the launch's input: the application is handed its input a byte at a time
+// (hm::application::TakeCommandByte, Startup.cpp), and it acts on a command when it reads the command's end.
+// So the end of a command that gives the stitcher an epoch is kept there while such a frame is on its way,
+// and handed on when none is: the stitcher is given an epoch only once no frame has its mask still to read,
+// which is the AMD launcher's rule (program/StreamingProgram.cpp, admit_rotation), and the command's
+// acknowledgment waits with it, as the launcher's does.
 //
-// What a kept line means for the input. The lines behind it wait with it, in their order: nothing is
-// reordered or dropped. The application's poll asks for a byte at every tick of its timer, with new input
-// or without (PipelineApp.cpp, event_thread_func), so a kept line is asked about again at every tick. A
-// stop by signal is no command and is not kept. The wait has the run's deadline for an operation
+// What a kept end means for the input. The application has the command's text and not its end, so it has
+// no command yet; what stands behind that end waits with it, in its order: nothing is reordered or dropped.
+// The application's poll asks for a byte at every tick of its timer, with new input or without
+// (PipelineApp.cpp, event_thread_func), so a kept end is asked about again at every tick. A stop by signal
+// is no command and is not kept. The wait has the run's deadline for an operation
 // (`runtime.amd.operation_timeout_ms`), on the wall's clock, since what would end a pause stands behind
-// the kept line: behind it the line is handed on as without the gate, with one line that says so.
+// the kept end: behind it the end is handed on as without the gate, with one line that says so.
 // docs/gpu-backend-one-application-plan.md, unit 30p.
 namespace hm::application::amd::epoch {
 
-// Whether a line of the launch's input, as the application reads it, holds a command that gives the
-// stitcher an epoch. `line` is the input's line with or without its end.
+// The application's reading of its input, as far as it has been handed on.
 //
-// The application reads a line's bytes as keys until an `@`, which begins a command that runs to the next
-// line feed or carriage return; so one line of the input can hold several commands, and each is asked.
+// The application reads its input a byte at a time (PipelineApp.cpp, event_thread_func and
+// read_runtime_command_line). Outside a command a byte is a key, and an `@` begins a command. A command runs
+// to the next line feed or carriage return, where the application acts on it, and is dropped where it would
+// be longer than 4,096 bytes: what follows is read as keys again. So a command the application ends is what
+// stands between an `@` and the first line feed or carriage return behind it, 4,096 bytes at most, and the
+// seam cannot know which `@` it was: a key can take the byte behind it for its own (the sample's tiled
+// display does), and a command that was dropped for its length leaves the application among keys in the
+// middle of a line. So every `@` that was handed on since the last line's end is asked as a command's
+// beginning, which is the application's reading or more than it.
+//
+// The input is handed on in pieces that need not end where a command does: a line longer than any command
+// is cut without its end (TakeCommandByte), and a command can end at a carriage return in the middle of a
+// piece. So this goes by the bytes and not by the pieces.
+class Reading {
+ public:
+  // Whether a command that gives the stitcher an epoch ends if the application is handed a line feed or a
+  // carriage return next: one of the `@` it was handed since the last line's end begins such a command.
+  bool AnEpochsCommandEndsNext() const;
+  // `byte` is handed on.
+  void HandedOn(char byte);
+
+ private:
+  // What was handed on since the last line's end: the last bytes of it, an `@` and a command's length.
+  std::string since_the_end_;
+};
+
+// Whether a text of the launch's input, read from outside a command, holds a command that gives the
+// stitcher an epoch: whether the application, handed `text` a byte at a time, would end one. `text` is one
+// line or several, and its last line is asked with or without its end.
+//
 // A command gives the stitcher an epoch in one of three forms, read as the application's handler parses
 // them (PipelineApp.cpp, parse_runtime_set_property, parse_runtime_set_properties, parse_inspector_command):
 //   set-property ELEMENT PROPERTY=VALUE
@@ -66,8 +94,8 @@ struct Answer {
 // (Sources.cpp: the sources' side knows the graph before its first event.)
 Answer AskTheRun();
 
-// The gate itself: what the input's seam asks of each line that has ended, before it hands its first byte
-// on. Not synchronized: the application's main thread alone asks it.
+// The gate itself: what the input's seam asks of each byte before it hands it on. Not synchronized: the
+// application's main thread alone asks it.
 class Gate {
  public:
   // What the gate asks and says. `ask` is AskTheRun, `now_us` a monotonic clock in microseconds, and `say`
@@ -79,18 +107,21 @@ class Gate {
   };
   explicit Gate(Run run);
 
-  // Whether the line that stands first in the input is handed on now. A line that gives the stitcher no
-  // epoch always is. One that does is kept while the run answers that a frame is unread, from the first
-  // time it is asked about until the run's deadline has passed; it is then handed on with `say`'s line.
-  // Asked again for a kept line at every poll; a line that was handed on is not asked about again.
-  bool HandsOn(std::string_view line);
+  // Whether `byte`, the next of the launch's input, is handed on now. Every byte is but one: a line feed or
+  // a carriage return that ends a command that gives the stitcher an epoch (Reading) is kept while the run
+  // answers that a frame is unread, from the first time it is asked about until the run's deadline has
+  // passed; it is then handed on with `say`'s line. Asked again for a kept byte at every poll, and for the
+  // byte behind one that was handed on: each byte is asked about until it is handed on, and not again.
+  bool HandsOn(char byte);
 
   // The line the gate says where the deadline hands an epoch on, `waited_ms` being how long it was kept.
   static std::string HandedOnAtTheDeadline(int64_t waited_ms);
 
  private:
   Run run_;
-  // The line that is kept has been since this time; nothing is kept where `kept_` is false.
+  // What the application has been handed.
+  Reading reading_;
+  // The end that is kept has been since this time; nothing is kept where `kept_` is false.
   bool kept_ = false;
   int64_t since_us_ = 0;
 };
