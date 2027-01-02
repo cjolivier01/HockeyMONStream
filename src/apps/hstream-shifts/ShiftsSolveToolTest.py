@@ -626,6 +626,44 @@ def solve_by_files(made):
             assert (result.returncode, result.stderr) == (DONE, ""), (origin, option, result)
             assert solved(json.loads(twin_out.read_text())) == solved(listed), (
                 origin, option, "the solve of the twin", base.shifts_of(listed))
+
+    # A period that goes on beyond the game time is cut there, and the piece is then play inside a period: given
+    # it, decoder L would take it for a stretch of that period. The made-up game's one period, from the first
+    # puck drop to the last whistle, at the origin a sixth of a millisecond below a millisecond: a solve up to a
+    # puck drop as the list states it cuts the period a sixth of a millisecond after that puck drop on the run's
+    # clock and leaves as much of the stretch the puck drop begins, and the twin's cut lies at the puck drop
+    # itself. Nothing of the evidence lies after either cut, so with the piece out the solve is the solve of the
+    # twin. Up to the second puck drop and up to the third.
+    origin = 171337833333
+    rounded = (origin + 500000) // 1000000 * 1000000
+    framed, twin = (
+        write_evidence(made.root / f"{name}-one-period.evidence", made.game, made.archive, **{
+            "origin.ns": str(begins), "origin.source": "launch.first-sample-time-ns"})
+        for name, begins in (("framed", origin), ("twin", rounded)))
+    out, twin_out = made.root / "framed-one-period.json", made.root / "twin-one-period.json"
+    result = made.games.run("solve", "--evidence", framed, "--roster", roster, "--out", out)
+    assert result.returncode == DONE and result.stderr == "", result
+    whole = json.loads(out.read_text())
+    first_drop, last_whistle = whole["play"][0][0], whole["play"][-1][1]
+    assert len(whole["play"]) == 3 and whole["periods"] == [
+        {"number": 1, "start_ms": first_drop, "end_ms": last_whistle}], (whole["play"], whole["periods"])
+    for drop in (1, 2):
+        at = whole["play"][drop][0]
+        # What each cut holds of the stretch the puck drop begins, on the run's clock: the twin's nothing.
+        assert [at * 1000000 - begins + FIRST_SAMPLE_MS * 1000000 - stretches[drop][0]
+                for begins in (origin, rounded)] == [166667, 0], (drop, at)
+        result = made.games.run("solve", "--evidence", framed, "--roster", roster, "--out", out,
+                                "--to", game_time(at))
+        assert (result.returncode, result.stderr) == (DONE, ""), (drop, result)
+        listed = json.loads(out.read_text())
+        assert listed["play"] == whole["play"][:drop] and 0 < shifts_in(listed) < 30, (drop, listed["play"])
+        # The period up to the game time, which is the puck drop as the list states it.
+        assert listed["periods"] == [{"number": 1, "start_ms": first_drop, "end_ms": at}], (drop, listed["periods"])
+        result = made.games.run("solve", "--evidence", twin, "--roster", roster, "--out", twin_out,
+                                "--to", game_time(at))
+        assert (result.returncode, result.stderr) == (DONE, ""), (drop, result)
+        assert solved(json.loads(twin_out.read_text())) == solved(listed), (
+            drop, "the solve of the twin of one period", base.shifts_of(listed))
     return document
 
 

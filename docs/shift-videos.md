@@ -2286,6 +2286,8 @@ says it held against the kernel's count, a list that cannot be written, an
 evidence that changes while a solve reads it, a solve from a whistle and up
 to a puck drop as the list of a run states them whose origin is no whole
 millisecond, beside the solve of the same evidence at the whole millisecond,
+where the whistle and the puck drop bound two periods and, up to a puck
+drop, where one period goes on beyond it,
 a solve that waits for the shift lock and one that is stopped, a side nobody
 typed, a typed side of a goalie alone, what
 `roster --suggest` prints and refuses, and then

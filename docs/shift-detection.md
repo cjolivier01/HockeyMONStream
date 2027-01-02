@@ -2303,9 +2303,14 @@ All on made-up numbers.
   a sixth of a millisecond above a millisecond and one a sixth below: the piece of play, and the period,
   whose two ends are one millisecond then are in no list, and the solver is not given them. The whistle
   ends a period there and the puck drop begins one, and each of the four solves is the list of the run's
-  twin, the same evidence at the whole millisecond its game times round to, but for the origin. Evidence
+  twin, the same evidence at the whole millisecond its game times round to, but for the origin. Where one
+  period holds all the play and the origin lies a sixth below, a solve up to a puck drop cuts that period
+  and leaves the piece of play inside it, where decoder L would take it for a stretch of the period: the
+  solve up to each puck drop but the first is the list of the twin too. Evidence
   cut by hand that ends with such a piece of play, which is all of its second period, is solved whole as the
-  same evidence without the two, and so with the piece of play alone and with the period alone
+  same evidence without the two, and so with the piece of play alone and with the period alone; and the
+  same cut of the evidence with one period over all its play, which ends with the piece inside that
+  period, as the same evidence without the piece
   (`WhatNoListStates`). It holds the list of a roster that marks a worn
   number as not dressed to the list of the roster without that number, but for the roster's hash. And it
   holds a typed side whose numbers do not say which sweaters are its: a typed number of each team that is

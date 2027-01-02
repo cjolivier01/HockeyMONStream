@@ -2765,6 +2765,63 @@ void BetweenTwoGameTimes() {
           what + ": up to the puck drop, the solve of its twin: " + std::to_string(ShiftsOf(before)) + " shifts, and " +
               std::to_string(ShiftsOf(before_twin)) + " of the twin");
     }
+    // A period that goes on beyond the game time is cut there, and the piece is then play inside a period.
+    // Given it, decoder L would take it for a stretch of that period and walk the stoppage before it as one
+    // that ends with a faceoff. One period over all the play here, as the made-up game has it, at the origin
+    // a sixth of a millisecond below a millisecond: a solve up to a puck drop as the list states it cuts the
+    // period a sixth of a millisecond after that puck drop on the run's clock and leaves as much of the
+    // stretch the puck drop begins, and the twin's cut lies at the puck drop itself. Nothing of the evidence
+    // lies after either cut, where decoder P counts a period's last seconds, and the period holds the same
+    // stretches of play on both, so with the piece out the solve of the run is the solve of its twin. Up to
+    // each puck drop but the first.
+    {
+      const int64_t origin = 171'337'833'333;
+      const std::string what = "A run of one period that begins at " + std::to_string(origin) + " ns of the game";
+      Evidence framed = evidence;
+      framed.meta["origin.ns"] = std::to_string(origin);
+      framed.meta["origin.source"] = "launch.first-sample-time-ns";
+      Evidence twin = framed;
+      twin.meta["origin.ns"] = std::to_string((origin + 500'000) / 1'000'000 * 1'000'000);
+      const ShiftList whole = Take(SolveToList(framed, roster, baseline, model, Request()), what).list;
+      const bool one = framed.play.size() >= 4 && framed.periods.size() == 1 &&
+          framed.periods[0].start_ns == framed.play.front().start_ns &&
+          framed.periods[0].end_ns == framed.play.back().end_ns && whole.play &&
+          whole.play->size() == framed.play.size() && whole.periods.size() == 1 && ValidateShiftList(whole).ok();
+      Expect(one, what + ": one period over its four stretches of play or more, and the whole run's list");
+      if (one) {
+        const std::vector<Span>& stated = *whole.play;
+        const SolveClock clock = Take(SolveClockOf(framed, std::nullopt), what + ": the clock");
+        const SolveClock twin_clock = Take(SolveClockOf(twin, std::nullopt), what + ": its twin's clock");
+        int64_t shifts = 0;
+        for (size_t drop = 1; drop < stated.size(); ++drop) {
+          const std::string at = what + ", up to puck drop " + std::to_string(drop + 1);
+          SolveRequest to = Request();
+          to.to_ms = stated[drop].start_ms;
+          // What each cut holds of the stretch the puck drop begins, on the run's clock.
+          const int64_t after_the_drop =
+              *to.to_ms * 1000000 - clock.origin_ns + clock.first_sample_ns - framed.play[drop].start_ns;
+          const int64_t after_the_twins =
+              *to.to_ms * 1000000 - twin_clock.origin_ns + twin_clock.first_sample_ns - twin.play[drop].start_ns;
+          Expect(
+              after_the_drop == 166'667 && after_the_twins == 0,
+              at + ": the cut holds a sixth of a millisecond of the play after it, and the twin's cut none: " +
+                  std::to_string(after_the_drop) + " ns and " + std::to_string(after_the_twins) + " ns");
+          const ShiftList before = Take(SolveToList(framed, roster, baseline, model, to), at).list;
+          Expect(ValidateShiftList(before).ok(), at + ", a list: " + ValidateShiftList(before).ToString());
+          Expect(
+              before.play && stretches(*before.play, stated, 0, drop) &&
+                  one_period(before.periods, Period{1, whole.periods[0].start_ms, *to.to_ms}),
+              at + ": the play before it, and the period up to it");
+          const ShiftList before_twin = Take(SolveToList(twin, roster, baseline, model, to), at + ": its twin").list;
+          Expect(
+              TextAtTheOriginOf(before_twin, before) == Take(PrintShiftList(before), at + ": the list's text"),
+              at + ": the solve of its twin: " + std::to_string(ShiftsOf(before)) + " shifts, and " +
+                  std::to_string(ShiftsOf(before_twin)) + " of the twin");
+          shifts += ShiftsOf(before);
+        }
+        Expect(shifts > 40, what + ": and the shifts of its solves: " + std::to_string(shifts));
+      }
+    }
   }
 }
 
@@ -3512,7 +3569,8 @@ void TheEvidenceBetweenTwoGameTimes() {
 // begins the second period, where the run's origin lies a sixth of a millisecond below a millisecond: it ends
 // with a sixth of a millisecond of play, which is all of the second period it holds. Solved whole, it gives
 // the list of the same evidence without the two; and so with the piece of play alone, and with the period
-// alone.
+// alone. Then the same cut of the evidence with one period over all its play, where the piece lies in a
+// period that holds the play before it: solved whole, the list of the same evidence without the piece.
 void WhatNoListStates() {
   const Roster roster = RosterOf(kHome, kAway);
   Evidence framed = Scanned("two_lines");
@@ -3564,6 +3622,51 @@ void WhatNoListStates() {
             std::to_string(ShiftsOf(solved->list)) + " shifts, and " + std::to_string(ShiftsOf(reference)) +
             " without it");
   }
+
+  // And a piece of play in a period that holds the play before it, which is what a game time leaves where a
+  // period goes on beyond it. One period over all the play, cut by hand at the same place: the evidence ends
+  // with the piece of play, and its period ends there with it. Given the piece, decoder L would take it for
+  // a stretch of that period and walk the stoppage before it as one that ends with a faceoff. Solved whole,
+  // the evidence gives the list of the same evidence without the piece.
+  Evidence one_period = framed;
+  one_period.periods = {{1, one_period.play.front().start_ns, one_period.play.back().end_ns}};
+  const Evidence in_a_period = CutByHand(one_period, std::numeric_limits<int64_t>::min(), drop_ns);
+  const bool ends_with_it = in_a_period.play.size() == 3 && in_a_period.periods.size() == 1 &&
+      in_a_period.play[2].end_ns - in_a_period.play[2].start_ns == 166'667 &&
+      in_a_period.periods[0].start_ns == in_a_period.play[0].start_ns &&
+      in_a_period.periods[0].end_ns == in_a_period.play[2].end_ns;
+  Expect(
+      ends_with_it,
+      "What no list states: the evidence of one period cut by hand ends with 166,667 ns of play, and its period with "
+      "them");
+  if (!ends_with_it)
+    return;
+  Evidence before_the_piece = in_a_period;
+  before_the_piece.play.pop_back();
+  const ShiftList rest =
+      Take(SolveToList(before_the_piece, roster, baseline, model, Request()), "What no list states: one period").list;
+  Expect(
+      rest.play && rest.play->size() == 2 && rest.periods.size() == 1 && rest.periods[0].end_ms == clock.Ms(drop_ns) &&
+          ShiftsOf(rest) > 10 && rest.warnings.empty(),
+      "What no list states: the evidence of one period without the piece is a run of two stretches in a period "
+      "that goes on to the puck drop, and its shifts");
+  const auto in_it = SolveToList(in_a_period, roster, baseline, model, Request());
+  Expect(
+      in_it.ok(),
+      "Evidence that holds a piece of play shorter than a millisecond in a period: " + in_it.status().ToString());
+  if (!in_it.ok())
+    return;
+  const absl::Status valid = ValidateShiftList(in_it->list);
+  Expect(
+      valid.ok(),
+      "Evidence that holds a piece of play shorter than a millisecond in a period, a list: " + valid.ToString());
+  if (!valid.ok())
+    return;
+  Expect(
+      Take(PrintShiftList(in_it->list), "a list's text") == Take(PrintShiftList(rest), "a list's text"),
+      "Evidence that holds a piece of play shorter than a millisecond in a period that holds the play before it is "
+      "solved as the evidence without it: " +
+          std::to_string(ShiftsOf(in_it->list)) + " shifts, and " + std::to_string(ShiftsOf(rest)) + " without it");
 }
 
 // A look's box in a picture of `width` by `height` as the list's writer works it out, once more by hand, a
