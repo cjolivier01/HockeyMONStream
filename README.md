@@ -311,10 +311,11 @@ ice. A list names a player by a side and a number and has no member for a
 person's name.
 
 `hstream-shifts video GAME --player home:17` cuts that player's video from a
-list: the clips of his shifts, copied out of the run's 4K archive into
-`GAME/shifts/` with a chapter a shift. `--team home` cuts a whole side and
-`--dry-run` prints the plan, its bytes and the free space without writing. A
-skater's video of a one-hour game is 6 to 42 minutes and 1 to 9 GB.
+list: the clips of his shifts, copied out of an archive of the list's run, the
+4K copy where the run has one, into `GAME/shifts/` with a chapter a shift.
+`--team home` cuts every player of that side who has a shift, but its goalies,
+and `--dry-run` prints the plan, its bytes and the free space without writing.
+A skater's video of a one-hour game is 6 to 42 minutes and 1 to 9 GB.
 
 ## Side-by-side video comparisons
 

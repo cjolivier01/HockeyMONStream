@@ -16,7 +16,7 @@
 // A game's corrections: what a person said of who was on the ice, one JSON document a game,
 // `_hockeymon/shifts/corrections.json`. A statement is a span of game time for one player. It names no shift,
 // no run and no tracker, so it holds for every list of the game: `EffectiveShifts` applies the statements
-// whenever a list is read. docs/shift-videos.md describes the document member by member.
+// whenever a list is read for a video. docs/shift-videos.md describes the document member by member.
 //
 // A player is a side and the number worn. No member holds a person's name or a text a person typed.
 namespace hm::shifts {

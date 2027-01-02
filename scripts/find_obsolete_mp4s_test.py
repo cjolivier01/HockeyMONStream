@@ -415,11 +415,13 @@ class PlexLinksTest(unittest.TestCase):
         self.assertIn('Skipping Plex links', run('--symlink-plex', '--plex-dir', str(missing)).stderr)
 
     def test_shift_documents_and_player_videos_are_never_listed(self):
-        # What hstream-shifts keeps in a game: lists, corrections, a roster, evidence and work files under
-        # _hockeymon/shifts/, and each player's videos with their sidecars under shifts/, beside sheets and
-        # sheets of stills. None of their names is an export's, a telemetry file's, a config's or a mask's,
-        # in a game whose own name holds an export's words either, so no version of one is ever taken for
-        # obsolete: an earlier video stays until its owner removes it.
+        # Names under a game's two shift directories. hstream-shifts writes lists, its lock and work files
+        # under _hockeymon/shifts/ and each player's videos with their sidecars under shifts/, and it reads
+        # corrections.json there. The other names here, a roster, evidence files, sheets and sheets of
+        # stills, are planned for later commands: no command writes one yet. None of these names is an
+        # export's, a telemetry file's, a config's or a mask's, in a game whose own name holds an export's
+        # words either, so no version of one is ever taken for obsolete: an earlier video stays until its
+        # owner removes it.
         kept = [self.video(name) for name in (
             'game/_hockeymon/shifts/shifts-3.json',
             'game/_hockeymon/shifts/shifts-2.json',
