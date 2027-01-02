@@ -122,15 +122,17 @@ menu says the same when the pointer rests on the entry while the entry
 beside it says nothing, and a click opens nothing; for a game with one they
 are on, with the button's ordinary help. The window fits 1440 pixels with
 the button; at its least width the button is hidden exactly where the
-action bar gives its place less than the button's width, and in a window
-with room it stands between **Highlights…** and **Playback start**, in
-their row and of their height. A click opens the dialog of the selected
+action bar has less room between **Highlights…** and **Playback start**
+than the button's width, and in a window with room it stands there, in
+their row, of their height and the bar's spacing after **Highlights…**. A click opens the dialog of the selected
 game, not modal, and leaves Play and the window's buttons as they were; a
 second click and the menu's entry raise that dialog and open no second
 one; selecting another game closes it; and a dialog a person closed is not
 shown again by the next click, which opens one anew.
-`HSTREAM_UI_SHIFT_VIDEOS_SCREENSHOT=FILE.png` writes a picture of the window
-with the button on, and `FILE-narrow.png` of the window at its least width.
+`HSTREAM_UI_SHIFT_VIDEOS_SCREENSHOT=FILE.png` writes three pictures of the
+game with an archive: `FILE.png` of the window 1680 pixels wide, where the
+button shows, `FILE-narrow.png` of the window at its least width and
+`FILE-menu.png` of the open **Tools** menu.
 The dialog itself has two tests of its own, which need
 no display: `//src/apps/hstream-ui:shift_videos_model_test` for what it
 shows, on games made in a temporary directory, and

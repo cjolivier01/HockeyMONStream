@@ -4716,9 +4716,10 @@ bool test_shift_videos_button() {
   auto* start = require_child<QPushButton>(&window, "startPipelineButton");
   auto* entry = require_child<QAction>(&window, "menuAction_shiftVideosButton");
   auto* highlights_entry = require_child<QAction>(&window, "menuAction_highlightsButton");
-  auto* place = require_child<QWidget>(&window, "shiftVideosButtonPlace");
+  auto* experiments = require_child<QPushButton>(&window, "cameraExperimentsButton");
+  auto* stitching = require_child<QPushButton>(&window, "stitchingExperimentsButton");
   auto* playback_start = require_child<QLabel>(&window, "playbackStartTimeLabel");
-  if (!button || !highlights || !start || !entry || !highlights_entry || !place || !playback_start)
+  if (!button || !highlights || !start || !entry || !highlights_entry || !experiments || !stitching || !playback_start)
     return false;
   const auto dialogs = [&] {
     QList<QDialog*> open;
@@ -4790,15 +4791,23 @@ bool test_shift_videos_button() {
     return false;
 
   // The action bar shows the button after Highlights while it has room for it, and hides it while it has
-  // none: the window is no wider for the button, and fits the 1440 pixels it has to. At its least width the
-  // bar has no room on the hosts this was measured on; a host where it has keeps the button.
+  // none. The button is in no layout, so the window is no wider for it: it fits the 1440 pixels it has to.
+  // At its least width the bar has no room on the hosts this was measured on; a host where it has keeps the
+  // button there.
   const int wanted = button->sizeHint().width();
   const int least = window.minimumSizeHint().width();
   const QSize before_resize = window.size();
+  // The bar's spacing, and what it leaves between Highlights and Playback start less that spacing twice.
+  const auto spacing = [&] { return stitching->x() - (experiments->x() + experiments->width()); };
+  const auto room = [&] {
+    return playback_start->x() - spacing() - (highlights->x() + highlights->width() + spacing());
+  };
   window.resize(least, 900);
   QApplication::processEvents();
-  const int narrow_place = place->width();
+  const int narrow_room = room();
   const bool narrow_shown = button->isVisible();
+  std::cerr << "Shift videos: the window's least width is " << least << ", the button's " << wanted
+            << ", and the bar has " << narrow_room << " for it there\n";
   // Pictures: FILE.png of a window with room, FILE-narrow.png at its least width, FILE-menu.png of the menu.
   const QString picture = qEnvironmentVariable("HSTREAM_UI_SHIFT_VIDEOS_SCREENSHOT");
   const QString picture_stem = picture.endsWith(".png") ? picture.left(picture.size() - 4) : QString();
@@ -4807,19 +4816,17 @@ bool test_shift_videos_button() {
     return false;
   window.resize(least + 2 * wanted, 900);
   QApplication::processEvents();
-  const QPoint shown_at = button->mapTo(&window, QPoint(0, 0));
-  const QPoint highlights_at = highlights->mapTo(&window, QPoint(0, 0));
-  const QPoint playback_at = playback_start->mapTo(&window, QPoint(0, 0));
   if (!expect(
           least <= 1440, "The window must fit 1440 pixels with the Shift videos button: " + std::to_string(least)) ||
       !expect(
-          narrow_shown == (narrow_place >= wanted),
-          "The Shift videos button must be hidden while the action bar has no room for it: the bar gives it " +
-              std::to_string(narrow_place) + " of " + std::to_string(wanted)) ||
+          narrow_shown == (narrow_room >= wanted),
+          "The Shift videos button must be hidden while the action bar has no room for it: the bar has " +
+              std::to_string(narrow_room) + " for its " + std::to_string(wanted)) ||
       !expect(
-          button->isVisible() && place->width() >= wanted && button->size() == QSize(wanted, highlights->height()) &&
-              shown_at.y() == highlights_at.y() && shown_at.x() > highlights_at.x() + highlights->width() &&
-              shown_at.x() + button->width() < playback_at.x(),
+          button->isVisible() && room() >= wanted && button->parentWidget() == highlights->parentWidget() &&
+              button->size() == QSize(wanted, highlights->height()) && button->y() == highlights->y() &&
+              button->x() == highlights->x() + highlights->width() + spacing() &&
+              button->x() + button->width() + spacing() <= playback_start->x(),
           "A window with room must show Shift videos after Highlights and before Playback start"))
     return false;
   if (!picture_stem.isEmpty()) {

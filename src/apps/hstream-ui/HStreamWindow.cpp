@@ -572,44 +572,53 @@ class EnabledChangeFilter : public QObject {
   std::function<void()> changed_;
 };
 
-// A place in a row of buttons for one that the row shows only while it has room for it. The place is the
-// row's stretch: it asks for no width, at least and at best, and takes what the row has left, so every other
-// widget of the row stands where it stood at every width, and a window that has to fit a narrow screen is no
-// wider for the button. While the place is narrower than the button, the button is hidden, so that a key
+// Shows a button in the room a row of widgets has left between two of them, and hides it while that room is
+// narrower than the button with the row's spacing on either side. The button is in no layout: the row is
+// laid out as it is without the button, so a window that has to fit a narrow screen is no wider for it and
+// every widget of the row stands where it stood. While it has no room the button is hidden, so that a key
 // cannot reach what nobody sees; its menu entry, which is the button under another name, is then where it
 // is found.
-class ButtonWhereRoom : public QWidget {
+class ButtonWhereRoom : public QObject {
  public:
-  explicit ButtonWhereRoom(QPushButton* button) : button_(button) {
-    button_->setParent(this);
+  ButtonWhereRoom(QPushButton* button, QWidget* before, QWidget* after, int spacing)
+      : QObject(button), button_(button), before_(before), after_(after), spacing_(spacing) {
+    button_->setParent(before_->parentWidget());
     button_->hide();
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  }
-  QSize sizeHint() const override {
-    return QSize(0, button_->sizeHint().height());
-  }
-  QSize minimumSizeHint() const override {
-    return sizeHint();
+    before_->installEventFilter(this);
+    after_->installEventFilter(this);
+    fit();
   }
 
  protected:
-  void resizeEvent(QResizeEvent* event) override {
-    QWidget::resizeEvent(event);
-    fit();
-  }
-  void showEvent(QShowEvent* event) override {
-    QWidget::showEvent(event);
-    fit();
+  // The two neighbours move when the row is laid out again, whatever made it: the window's width, or a
+  // widget of the row that is shown or hidden.
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    switch (event->type()) {
+      case QEvent::Move:
+      case QEvent::Resize:
+      case QEvent::Show:
+      case QEvent::Hide:
+        fit();
+        break;
+      default:
+        break;
+    }
+    return QObject::eventFilter(watched, event);
   }
 
  private:
   void fit() {
     const QSize wanted = button_->sizeHint();
-    button_->setGeometry(0, 0, wanted.width(), height());
-    button_->setVisible(width() >= wanted.width());
+    const int left = before_->geometry().right() + 1 + spacing_;
+    const int room = after_->geometry().left() - spacing_ - left;
+    button_->setGeometry(left, before_->y(), wanted.width(), before_->height());
+    button_->setVisible(!before_->isHidden() && !after_->isHidden() && room >= wanted.width());
   }
 
   QPushButton* button_;
+  QWidget* before_;
+  QWidget* after_;
+  int spacing_;
 };
 
 // Marks the widget it filters once that widget has been shown. A widget of a tab page that was never the
@@ -7137,12 +7146,7 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   shift_videos_button_->setObjectName("shiftVideosButton");
   // Its help says which of its two states the button is in, so updateRunControls() owns it.
   connect(shift_videos_button_, &QPushButton::clicked, this, [this]() { openShiftVideos(); });
-  // The bar has no room for one more button inside the 1440 pixels the window has to fit: with this one
-  // laid out like the others it needed 1512. So the button stands in the bar's stretch and is shown while
-  // the stretch is as wide as the button; in a narrower window Shift videos is its entry of the Tools menu.
-  auto* shift_videos_place = new ButtonWhereRoom(shift_videos_button_);
-  shift_videos_place->setObjectName("shiftVideosButtonPlace");
-  action_bar->addWidget(shift_videos_place, 1);
+  action_bar->addStretch(1);
   auto* playback_start_label = new QLabel("Playback start");
   playback_start_label->setObjectName("playbackStartTimeLabel");
   playback_start_label->setBuddy(playback_start_time_edit_);
@@ -7169,6 +7173,11 @@ void HStreamWindow::buildTopBar(QVBoxLayout* root) {
   action_bar->addWidget(stop_button_);
   root->addLayout(status_bar);
   root->addLayout(action_bar);
+  // The bar has no room for one more button inside the 1440 pixels the window has to fit: with this one
+  // laid out like the others it needed 1512. So the button is in no layout: it is shown in the bar's
+  // stretch, after Highlights, while the stretch has room for it, and in a narrower window Shift videos is
+  // its entry of the Tools menu.
+  new ButtonWhereRoom(shift_videos_button_, highlights_button_, playback_start_label, action_bar->spacing());
   ownership_notice_ = new QLabel();
   ownership_notice_->setObjectName("gameOwnershipNotice");
   ownership_notice_->setTextFormat(Qt::PlainText);

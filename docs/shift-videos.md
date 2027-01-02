@@ -2494,13 +2494,15 @@ raises the one that is open, and selecting another game closes it.
 
 The action bar has no room for one more button inside the 1440 pixels the
 main window has to fit: laid out like the others, this one made the bar
-need 1512 on one of the hosts it was measured on. So the button stands in
-the bar's stretch, between Highlights and Playback start, and is shown
-while that stretch is as wide as the button; the window's least width is
-what it was, and so is every other widget's place in the bar. The window
-opens at 1440 by 900, where the bar had no such room on the hosts
-measured: the button shows once the window is made wider, as when it is
-maximized on a wider screen. Until then Shift videos is its Tools entry,
+need 1512 on one of the hosts it was measured on. So the button is in no
+layout: it is shown in the room the bar has left between Highlights and
+Playback start, while that room holds the button with the bar's spacing on
+either side, and is hidden while it does not. The bar is laid out as it is
+without the button, so the window's least width is what it was, and so is
+every other widget's place in the bar. The window opens at 1440 by 900,
+where the bar had no such room on the hosts measured: the button shows
+once the window is made wider, as when it is maximized on a wider screen.
+Until then Shift videos is its Tools entry,
 which is the button under another name like the menu's other entries, and
 says the button's help when the pointer rests on it, the reason it is off
 among it.
