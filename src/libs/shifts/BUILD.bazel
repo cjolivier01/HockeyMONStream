@@ -1582,6 +1582,7 @@ cc_test(
 WINDOW_TARGETS = [
     ":game_evidence",
     ":progress",
+    ":scan_settings",
     ":shown",
     ":steps",
 ]

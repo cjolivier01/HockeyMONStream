@@ -134,6 +134,12 @@ filegroup(
         "TelemetryReplayControls.h",
         "RecordingVersionCombo.cpp",
         "RecordingVersionCombo.h",
+        "ShiftVideosDialog.cpp",
+        "ShiftVideosDialog.h",
+        "ShiftVideosModel.cpp",
+        "ShiftVideosModel.h",
+        "ShiftVideosWorker.cpp",
+        "ShiftVideosWorker.h",
         "PreviewDialogWindow.h",
         "NativePreviewSurface.cpp",
         "NativePreviewSurface.h",
@@ -1002,6 +1008,112 @@ cc_test(
     deps = [":recording_version_combo", "@qt//:qt_widgets", "@qt//:qt_test"],
 )
 
+# ---- Shift videos: what a game holds of its players' shifts, in a window. docs/shift-videos.md, "The Shift
+# videos dialog".
+
+# The dialog without its widgets and without Qt: one read of a game into a snapshot, and what the dialog says
+# of a snapshot. It builds wherever the shift library does. What it links of that library loads neither a
+# decoder nor ONNX Runtime (//src/libs/shifts:window_link_test).
+cc_library(
+    name = "shift_videos_model",
+    srcs = ["ShiftVideosModel.cpp"],
+    hdrs = ["ShiftVideosModel.h"],
+    copts = COMMON_COPTS,
+    deps = [
+        "//src/libs/common:baseline_config",
+        "//src/libs/recording",
+        "//src/libs/recording:published_archives",
+        "//src/libs/shifts:documents",
+        "//src/libs/shifts:effective",
+        "//src/libs/shifts:evidence",
+        "//src/libs/shifts:game_evidence",
+        "//src/libs/shifts:scan_settings",
+        "//src/libs/shifts:settings",
+        "//src/libs/shifts:shown",
+        "//src/libs/shifts:storage",
+        "//src/libs/shifts:time",
+        "//src/libs/shifts:videos",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+# Made-up games for the two tests, written with the shift library.
+cc_library(
+    name = "shift_videos_test_game",
+    testonly = True,
+    hdrs = ["ShiftVideosTestGame.h"],
+    copts = COMMON_COPTS,
+    deps = [
+        ":shift_videos_model",
+        "//src/libs/media:synthetic_mp4",
+        "//src/libs/recording",
+        "//src/libs/shifts:documents",
+        "//src/libs/shifts:effective",
+        "//src/libs/shifts:evidence",
+        "//src/libs/shifts:json",
+        "//src/libs/shifts:shown",
+        "//src/libs/shifts:storage",
+        "//src/libs/shifts:videos",
+        "@com_google_absl//absl/status",
+    ],
+)
+
+cc_test(
+    name = "shift_videos_model_test",
+    size = "small",
+    srcs = ["ShiftVideosModelTest.cpp"],
+    copts = COMMON_COPTS,
+    data = ["//configs:baseline.yaml"],
+    deps = [
+        ":shift_videos_model",
+        ":shift_videos_test_game",
+        "//src/libs/shifts:effective",
+        "//src/libs/shifts:shown",
+        "//src/libs/shifts:time",
+    ],
+)
+
+# The dialog and its one worker thread. Portable Qt: both x86-64 backends and a Jetson build with the Qt
+# applications have it.
+cc_library(
+    name = "shift_videos_dialog",
+    srcs = ["ShiftVideosDialog.cpp", "ShiftVideosWorker.cpp"],
+    hdrs = ["ShiftVideosDialog.h", "ShiftVideosWorker.h"],
+    copts = COMMON_COPTS,
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        ":action_icons",
+        ":archive_catalog",
+        ":log_text_edit",
+        ":preview_dialog_window",
+        ":recording_version_combo",
+        ":shift_videos_model",
+        "//src/libs/shifts:documents",
+        "//src/libs/shifts:videos",
+        "@qt//:qt_widgets",
+    ],
+)
+
+cc_test(
+    name = "shift_videos_dialog_test",
+    srcs = ["ShiftVideosDialogTest.cpp"],
+    copts = COMMON_COPTS,
+    data = ["//configs:baseline.yaml"],
+    env = {"QT_QPA_PLATFORM": "offscreen"},
+    target_compatible_with = QT_UI_COMPATIBILITY,
+    deps = [
+        ":log_text_edit",
+        ":recording_version_combo",
+        ":shift_videos_dialog",
+        ":shift_videos_model",
+        ":shift_videos_test_game",
+        ":value_control_wheel",
+        "@qt//:qt_test",
+        "@qt//:qt_widgets",
+    ],
+)
+
 cc_library(
     name = "highlights_encode_settings",
     srcs = ["HighlightsEncodeSettings.cpp"],
@@ -1264,6 +1376,7 @@ cc_library(
         ":rink_map_dialog",
         ":value_control_wheel",
         ":scoreboard_selection_dialog",
+        ":shift_videos_dialog",
         ":stitching_experiment_dialog",
         ":telemetry_csv_publisher",
         "//src/libs/common:baseline_config",
