@@ -18,6 +18,7 @@ to a player's video.
 hstream-shifts scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]]
       [--allow-drawn-picture] [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]
       [--no-wait] [--follow-stdin]
+hstream-shifts scan --can-scan
 ```
 
 A scan is one pass over what a finished run published: its telemetry database and one Program archive of
@@ -36,6 +37,10 @@ scan lists when it ends). The command is `src/apps/hstream-shifts/Scan.cpp`. Non
 A scan needs a software decoder for the archive's codec, and the Jetson's libavcodec has hardware decoders
 alone. There `scan` ends with status 69 before its pass over the telemetry, and says that a scan reads
 published files and runs on a desktop that holds the game. The tool's commands that scan nothing work there.
+`hstream-shifts scan --can-scan` asks that of the build alone, with no game, no baseline and no model: it
+ends with status 0 and a sentence where the build decodes H.264 or HEVC on the CPU, and with 69 and the
+sentence a scan would end with where it decodes neither. A program that would offer a scan asks it first
+(`docs/shift-programs.md`); in the library the question is `CheckScanDecoder`.
 
 ### A program of its own
 
@@ -294,11 +299,19 @@ HSTREAM_SHIFTS stage=telemetry done=139023 total=219532
 HSTREAM_SHIFTS stage=scan done=3859 total=7718
 ```
 
+Before them, only where the number reader's model has to be fetched, which the first scan of a home does:
+`HSTREAM_SHIFTS stage=model done=BYTES total=BYTES`, at the fetch's first report, then at most once a second,
+and once when the model is there, with `done` equal to `total`. `total` is 0 until the server has said how
+long the file is. Where the model is there already no such line is said.
+
 and, when it has published, how many instants and looks it stored and how many the gate kept, the evidence
 file and its size, what this run of the command added and how long each stage took, the peak memory, and
 the numbers that were read most with the looks that read each: a look counts for the number its surer band
 read, where that read's confidence is at least `summary_confidence`, 0.65, and it is not marked. That list
-is what a roster is typed from. Warnings and refusals go to standard error, and so does one line before
+is what a roster is typed from. Warnings and refusals go to standard error, a refusal that a program acts on
+with a second line after its sentence, `HSTREAM_SHIFTS refused=WORD` (`docs/shift-programs.md` has the words:
+a game start that is wanted, work of another scan, no work directory, no decoder, no model, another scan at
+work, an owner, a held lock, too few looks). So does one line before
 the pass over the telemetry, which says what the scan took: the archive, its kind and how it was paired, the
 database, the key pictures and the threads. It is said by a scan that goes on to the telemetry. A game that
 holds the scan's evidence already is answered in one line on standard output, and a launch that rules the
@@ -308,9 +321,11 @@ opened, which is before the look at the game's evidence, so both of those scans 
 has to fetch its model says `Downloading pretrained asset: ` with the file on standard output before that.
 
 The progress lines have one writer of their grammar and one reader, `FormatProgressLine` and
-`ParseProgressLine` of `src/libs/shifts/ShiftProgress.{h,cpp}`: the scan's program says its two stages
+`ParseProgressLine` of `src/libs/shifts/ShiftProgress.{h,cpp}`: the scan's program says its stages
 through the first, as `solve`, `cut` and `video` say theirs, and a program that starts a scan asks the second
-of each line the scan prints and takes every other line as it is.
+of each line the scan prints and takes every other line as it is. The refusal's line has the same pair,
+`FormatRefusalLine` and `ParseRefusalLine`, and the scan's program says it on its own standard error, which
+is the tool's: it reaches whoever started `hstream-shifts scan` or `detect` as the program wrote it.
 
 | Exit status | Meaning |
 | --- | --- |
@@ -589,6 +604,14 @@ is not there, or a file of that name there has another SHA-256, the reader fetch
 release `pretrained-assets-v1` (95.7 MB, once) and checks it. A host without a network says that the download
 failed. A package holds no copy of the file and no package script names it: an installed scan fetches it into
 the same place, for the user who runs it.
+
+The fetch has a whole limit of 900 s, so a scan says how far it is: the asset library reports the bytes
+received and the bytes the server states (`hm::assets::FetchTold`, which `EnsureCacheAsset` takes beside the
+stop it asked for before), `OpenNumberReader` hands that on (`ReaderModelFetched`), and the scan's program
+says it as the stage `model`, a line a second ("What a scan says"). A caller that gives no such function is
+told nothing, as before. A stop during the fetch ends it at the HTTPS client's next report, which is within
+a second, and leaves no part of the model: the bytes are written to a temporary beside the file and the file
+gets its name only when the whole of it has the model's hash.
 
 `HSTREAM_SHIFT_READER_ONNX=/path/to/file.onnx` makes the reader load that file instead, for a host without a
 network or for trying another export. Nothing compares that file's hash with anything: the reader hashes
@@ -1959,6 +1982,12 @@ whatever the solver's own floor is.
    numbers are known, the side that holds more of them is that side.
 
 A goalie cannot be told from a skater by his number: a goalie's number is suggested as a skater's.
+
+`roster GAME --suggest` prints the suggestion for a person, and with `--json` as one document for a program:
+each side's numbers with their sightings and minutes, each side as `roster --set` takes it, which side the
+first is where the roster says, and every number the scan read (`docs/shift-programs.md`). Both are made
+from one value, `ReadRosterSuggestion` of `src/libs/shifts/ShiftSuggestion.{h,cpp}`, which a window calls
+too: what it shows of a game is what the command prints of it.
 
 Measured by the program on six of its recorded games: the suggestion found 148 of the 168 skater numbers that
 were worn, 88%. It missed 20, one-digit numbers of sides the reader cannot read and two bare backs, and added

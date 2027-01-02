@@ -30,6 +30,12 @@ document describes what exists of that, as ten commands of one tool:
   `docs/shift-detection.md` describes what a scan and a solve do, how well,
   and what they get wrong.
 
+The tool's answers are sentences for a person. A program that starts it, such
+as a window or a web job, reads `docs/shift-programs.md`: the exit statuses as
+classes, the progress lines with every stage, the line
+`HSTREAM_SHIFTS refused=WORD` that says why a command refused, the two
+documents a command prints as JSON, and what a caller must not rely on.
+
 ## From a finished run to a player's video
 
 A finished run has left its Program archive and its telemetry database in the
@@ -792,7 +798,7 @@ intervals share once.
 ### Look at a list
 
 ```
-hstream-shifts list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]
+hstream-shifts list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json] [--check-evidence]
     [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]] [--follow-stdin]
 ```
 
@@ -952,7 +958,23 @@ as one JSON object, schema `hstream-shifts-summary-v1`: the list's name,
 `warnings`. That is less than the text has: what an import was made from or
 which run a detection is of, where the archive or the run begins, how many
 statements apply, a player's video, the periods, a side's report, the numbers
-on no roster and what is to check are not in it.
+on no roster and what is to check are not in it. Its last member, `made_with`,
+says whether the list is old, as `same`, `other` or `unknown` for each of
+`solver`, `settings`, `scanner` and `evidence`; `docs/shift-programs.md`,
+"Whether a list is old", says what each means.
+
+**Whether a list is old.** A list that was solved records what it was solved
+with, and `list` holds that to what would solve it now. Among what to check
+it says that the list was solved by another version of the solver than this
+build's, that the baseline's solver settings changed since, and that its
+evidence was read by another version of the scan: a solve, or a scan and a
+solve, brings the list up to date, and until then it is shown as it is.
+These three cost nothing and are asked always. `--check-evidence` asks a
+fourth, which reads the whole evidence file (83 to 156 MB for a game):
+whether the evidence in the game is still the one the list was solved from,
+or the run was scanned anew since. It goes with the default view and with
+`--json`. A list that records too little to say, as every imported list does,
+is not called old: nothing is said of it.
 
 `list` writes nothing into the game and takes no lock: a document is replaced
 whole, so a reader finds the one from before a save or the one after it. It
@@ -1096,6 +1118,12 @@ one 75 is its own, a source that changed after its index was read. `video`,
 `roster`, `correct`, `solve` and `sheet` have their own tables below. `scan`
 returns each of the eight; `docs/shift-detection.md` says what each means for
 a scan.
+
+Where a program that started the command does something else for one refusal
+than for another of the same status, the command says which it is: one line
+on the standard error directly after the refusal's sentence,
+`HSTREAM_SHIFTS refused=WORD`. `docs/shift-programs.md` has the words, and
+what each status is called there.
 
 ### What was measured
 
@@ -1667,7 +1695,10 @@ videos are written, which is said. With `--team` a player with nothing to cut
 is one line and no finding. That line is on standard output for a player who
 was named too: it is his line among the players' lines, which the line that
 sums up counts, and the status says that he was refused. Anything else ends
-the command at that player.
+the command at that player. For a program that reads why, each such finding
+has a line of its own on the standard error, with the player:
+`HSTREAM_SHIFTS refused=player-not-listed player=home:99`, or
+`refused=nothing-to-cut` (`docs/shift-programs.md`).
 
 The 75 for an archive that changed is `cut`'s: the archive's size is compared
 with the size its index was read at, when a video is planned and when its
@@ -1700,7 +1731,7 @@ is read, and none has a fallback in the program.
 ```
 hstream-shifts roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME]
     [--known-as SOURCE SIDE:NUMBER=OTHER ...] [--show] [--no-wait] [--follow-stdin]
-hstream-shifts roster GAME --suggest [--run N] [--follow-stdin]
+hstream-shifts roster GAME --suggest [--shifts NAME | --run N] [--json] [--follow-stdin]
 ```
 
 `GAME/_hockeymon/shifts/roster.json` says which numbers each side wore in the
@@ -1755,7 +1786,10 @@ away:
   to be that side and the other is the one to type; where it lists neither,
   nothing says which of the two is home. A goalie's number is among them as a
   skater's. `--run N` names the run where the game has the evidence of more
-  than one; no other option goes with `--suggest`. `docs/shift-detection.md`,
+  than one, and `--shifts NAME` names it by its list, `shifts-3` for
+  `shifts-3.evidence`, as `list --shifts` names a list. `--json` prints the
+  suggestion as one document for a program (`docs/shift-programs.md` has its
+  members); no other option goes with `--suggest`. `docs/shift-detection.md`,
   "Without a roster", has the rules and how good they were measured to be.
 
 What `roster GAME` alone prints is its result, as what `list` prints is, and
@@ -1843,7 +1877,7 @@ as it is.
 ## Find a run's shifts
 
 ```
-hstream-shifts solve GAME [--run N] [--from TIME] [--to TIME] [--no-wait] [--follow-stdin]
+hstream-shifts solve GAME [--shifts NAME | --run N] [--from TIME] [--to TIME] [--no-wait] [--follow-stdin]
 hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] [--to TIME]
     [--follow-stdin]
 hstream-shifts detect GAME [--run N] [--work-dir DIR] [--game-id ID] [--no-wait] [--follow-stdin]
@@ -1899,8 +1933,11 @@ four steps, `done` from 0 to 3, and once more when the last is through.
 
 **Which evidence.** The game's, where it has the evidence of one run. Where
 it has more, `--run N` says which, and the game is answered with their names
-without it. Two runs that share a number under two labels are solved by
-their files.
+without it. `--shifts NAME` says which by the name of the run's list,
+`shifts--night-5` for `shifts--night-5.evidence`, whether the game holds that
+list yet or not; a name that is no list's is refused as `list --shifts`
+refuses it. Two runs that share a number under two labels are solved by that
+name, or by their files.
 
 **Which players.** The dressed players of the game's roster. A skater gets
 shifts; a goalie is listed without any, because no shift is found for a
@@ -2624,11 +2661,12 @@ holds the same rules on every host by where each range begins and ends.
   its sidecar. It also lists a game's videos by their sidecars and says
   whether a cut made now would write one again as it is (`IsCurrentCut`).
 
-What the commands share with a second program is four more sources, each a
+What the commands share with a second program is seven more sources, each a
 public target of `src/libs/shifts/BUILD.bazel` that builds for both GPU
 backends and on the Jetson. The tool prints what they return: a program that
 shows a person a game's shifts calls the same functions, and says the same of
-the same game.
+the same game. `docs/shift-programs.md` is the page for such a program's
+author, and for one that starts the tool instead.
 
 - `ShiftShown` (target `shown`) is a list as a person is shown it. The three
   settings blocks and the patience in one read of the baseline
@@ -2659,26 +2697,58 @@ the same game.
   nothing written, where the list or the document is no longer that: the
   document in the words of a competing save. The step edits what it read
   itself, so what it was handed stays as it was.
-- `ShiftProgress` (target `progress`) is the progress lines:
-  `FormatProgressLine` writes the grammar, `ParseProgressLine` reads one line
-  back and takes no other text for one, and `ProgressWriter` is the line a
-  second of a long copy, with its second thread, for a stream or for a
+- `ShiftProgress` (target `progress`) is the lines a program reads:
+  `FormatProgressLine` writes the progress grammar, `ParseProgressLine` reads
+  one line back and takes no other text for one, and `ProgressWriter` is the
+  line a second of a long copy, with its second thread, for a stream or for a
   callback. `cut`, `video`, `scan` and `solve` say their lines through the
-  one function.
+  one function. `FormatRefusalLine` and `ParseRefusalLine` are the same for
+  the line that says why a command refused, and `StageTeller` is the line a
+  second of a stage whose steps come faster than that, as the reports of the
+  model's fetch do.
 - `ShiftGameEvidence` (target `game_evidence`) is a run's evidence as a solve
-  finds it: which file of the shift directory (`FindGameEvidence`), and the
-  file read whole with the hash of what was read (`ReadEvidenceWhole`).
+  finds it: which file of the shift directory (`FindGameEvidence`, by the
+  run's number or by the name of the run's list), and the file read whole
+  with the hash of what was read (`ReadEvidenceWhole`).
+- `ShiftRefusal` (target `refusal`) is what a program reads of an answer in
+  place of its sentence. `AnswerClassOf` gives a status its class (done,
+  failed, usage, refused, missing, try-later, configuration, stopped), and
+  `ExitStatusOfClass` the exit status a command ends with for it: the tool's
+  `ExitStatusOf` is written on the two, so a program in process and the
+  tool's exit status cannot disagree. A refusal a caller acts on carries a
+  word, `Refusal`, as a payload of its status, set where the refusal is made
+  (`Refused`) and read by `RefusalOf`; `Reworded` gives a status another
+  sentence and keeps its marks, and `ConfigurationFault` marks a fault of the
+  baseline, which has a refusal's code. The header owns the list of words
+  and their spellings. `docs/shift-programs.md` has the table of them, and
+  `//src/libs/shifts:shift_refusal_test` holds that table and the table of
+  classes to the header, both ways, and makes each word where the library
+  sets it.
+- `ShiftSuggestion` (target `suggestion`) is what a scan's evidence suggests
+  for a roster, as one value (`ReadRosterSuggestion`, and `RosterSuggestionOf`
+  for evidence that is read already): `roster --suggest` prints it, as prose
+  and, with `--json`, as the document `RosterSuggestionDocument` makes.
+- `ShiftListAge` (target `list_age`) says whether a list is old: what would
+  solve a list now (`ReadMadeNow`), which `CheckList` holds a list to, and
+  the one comparison that reads a file, of the list with the game's evidence
+  (`CheckListEvidence`).
 
-None of the four may link the decoder or ONNX Runtime: a desktop on the
+`ShiftReview` has the candidates a person answered beside the open ones
+(`AnsweredCandidates`): each with the answer, the action that gave it and
+the number it had before, which no statement moves.
+`//src/libs/shifts:shift_answered_candidates_test` holds the number across an
+answer, an undo and a redo, with the statements a correction's plan makes.
+
+None of the seven may link the decoder or ONNX Runtime: a desktop on the
 Jetson has no software decoder, and a program that loads either starts
 slower. `//src/libs/shifts:window_link_test` asks the system's loader what it
-mapped for a program that links the four and fails on a decoder's library or
+mapped for a program that links the seven and fails on a decoder's library or
 on `libonnxruntime`; `window_link_control_test` is the same program with the
 number reader and the key-frame reader linked too and a function of each
 named, and fails where neither library shows, so the names the first looks
 for are the build's. It is a check of what a program loads. Bazel links a
 test so that every shared library a target names is among what the program
-needs, and a dependency one of the four gains in the build file fails the
+needs, and a dependency one of the seven gains in the build file fails the
 test before any code uses it. The desktop package builds let the linker
 leave out a library that nothing uses (`build:deb_ubuntu24` in `.bazelrc`);
 linked with their flags, such a dependency loads nothing, in the test and in
@@ -2686,9 +2756,10 @@ a window alike, and the test fails only where code uses one. None reads
 an `HSTREAM_` variable, prints, or has a value of its own: a game's path, the
 settings and a stop come in as parameters, and the one read of the
 environment is the baseline's load. A function that refuses answers a status
-whose message is the sentence the tool prints behind its command's name; a
-stop is Cancelled, with where it landed as its message, and a command says
-its own sentence for one.
+whose message is the sentence the tool prints behind its command's name and
+which carries the refusal's word where a caller acts on it; a stop is
+Cancelled, with where it landed as its message, and a command says its own
+sentence for one.
 `FindGameScanSources`, which says which database and archives a scan of a
 game reads, stays in `ShiftScan` with the scan: its one caller is the scan's
 program.
@@ -2713,6 +2784,11 @@ them. `ShiftSolver` is where the solver's answer becomes a list.
 words and what it refuses of them, its usage, its exit status, what it says
 on the two outputs and through the checked writer, and for `scan` the work
 file, the one scan of a run at a time and the start of the scan's program.
+`Commands.cpp` has what every command ends with: `ExitStatusOf`, which is the
+library's class of an answer as a number, and `SayRefusal` and `EndWith`,
+which say the line of a refusal's word. `//src/apps/hstream-shifts:commands_test`
+holds the statuses, that a process says the line once whatever refuses after
+it, and that a line of one player's video is said for each player.
 `Shown.h` keeps the names `list` and `correct` call the library by and says
 what the settings' read refuses; `Progress.h` is the progress writer on the
 standard output. `Solve.cpp` has
@@ -2756,7 +2832,18 @@ the game then holds or the command says; and `roster --known-as`.
 (`ShiftsSharedToolTest.py`) runs the built tool where a command asks the
 library for what it shares and no other test starts it: `video --own` past
 its words, with the three things it refuses of a roster and the team it cuts,
-and `roster` on a game whose admission is busy. Two tests of
+and `roster` on a game whose admission is busy.
+`//src/apps/hstream-shifts:shifts_answers_tool_test`
+(`ShiftsAnswersToolTest.py`) runs the built tool for what a program needs of
+it: the line of a refusal's word, its place after the sentence and `video`'s
+lines a player; the words no other test reaches, with `answers_shim.so`
+preloaded, which answers that a game's file system has no room for a video
+and puts another document in a document's place between a command's read and
+its save; `scan --can-scan`; `solve` and `roster --suggest` with
+`--shifts NAME`; the document of `roster --suggest --json` against the prose;
+and what `list` says of a list that is old. Its table names, for every word
+of `docs/shift-programs.md`, the case of the tool's tests that reaches the
+word through a command, and it fails where the two lists differ. Two tests of
 one source (`ShiftsToolTest.py`) run the rest of the built tool:
 `//src/apps/hstream-shifts:shifts_tool_test` has the cases of `cut` on
 hand-written MP4s and of `import`, `list` and `video` on games it makes in a
