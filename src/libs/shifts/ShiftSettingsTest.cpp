@@ -191,6 +191,16 @@ void Keys() {
   expect(ResolveVideoSettings(With("video", "lead_in_seconds", "2.125"))->lead_in_ms == 2125, "2.125 s is 2125 ms");
   expect(ResolveVideoSettings(With("video", "lead_in_seconds", "0.5"))->lead_in_ms == 500, "0.5 s is 500 ms");
   expect(ResolveVideoSettings(With("video", "tail_seconds", "007"))->tail_ms == 7000, "Zeros before a number");
+  // Each key's own value is what is resolved, and no other key's: another value than the shipped one.
+  expect(
+      ResolveVideoSettings(With("video", "maximum_stoppage_seconds", "90"))->maximum_stoppage_ms == 90000,
+      "A longest stoppage of 90 s is 90000 ms");
+  expect(
+      ResolveVideoSettings(With("video", "merge_gap_seconds", "45"))->merge_gap_ms == 45000,
+      "A merge gap of 45 s is 45000 ms");
+  expect(
+      ResolveCorrectionSettings(With("correct", "minimum_piece_seconds", "3.5"))->minimum_piece_ms == 3500,
+      "A least piece of 3.5 s is 3500 ms");
   expect(
       ResolveVideoSettings(With("video", "minimum_confidence", "0.125"))->minimum_confidence == 0.125,
       "A share to three decimals");
